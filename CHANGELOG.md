@@ -3,6 +3,12 @@
 What changed in each release, newest first. Each release is tagged `vX.Y.Z` on GitHub, and the same version is on
 PyPI.
 
+## Unreleased
+
+### Fixed
+
+- `File` and `Formats` can be pickled (a `Formats` member pickles by name; a `File` reopens at its position).
+
 ## 0.5.1 (2026-11-26)
 
 ### Added

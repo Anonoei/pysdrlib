@@ -168,6 +168,10 @@ class Formats(Enum):
     ci4, ci8, ci16, ci32 = ci4t, ci8t, ci16t, ci32t
     i16_be, i32_be, ci16_be, ci32_be = i16t_be, i32t_be, ci16t_be, ci32t_be
 
+    def __reduce_ex__(self, protocol):
+        # By name: the default pickles the Layout value, which a new instance never equals
+        return (getattr, (type(self), self.name))
+
     def read(self, io, count):
         """`count` elements (-1: to the end) from a file object"""
         return self.value.read(io, count)

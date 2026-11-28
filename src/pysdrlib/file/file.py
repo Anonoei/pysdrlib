@@ -56,6 +56,20 @@ class File:
         """Whether the file is open (`open`, or the first read); `close` keeps the position for the next"""
         return self.f is not None
 
+    def __getstate__(self):
+        # The open handle and the logger don't pickle; the position does, and the file reopens there
+        state = self.__dict__.copy()
+        state["f"] = None
+        state["_was_open"] = self.f is not None
+        del state["log"]
+        return state
+    def __setstate__(self, state):
+        was_open = state.pop("_was_open")
+        self.__dict__.update(state)
+        self.log = logger.new("device.File")
+        if was_open:
+            self.open()
+
     def __str__(self):
         return f"File ({self.cur_samp}/{self.max_samp},{self.fmt.name}): {self.path}"
 

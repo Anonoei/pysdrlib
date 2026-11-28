@@ -461,3 +461,20 @@ class TestScale:
         f.scale = True
         assert f.next(1).tolist() == [0.5]
         f.close()
+
+
+def test_pickle_formats_and_file(tmp_path):
+    import pickle
+    import numpy as np
+    from pysdrlib import File, Formats
+    for fmt in Formats:
+        assert pickle.loads(pickle.dumps(fmt)) is fmt
+    p = tmp_path / "x.cfile"
+    np.arange(64, dtype=np.complex64).tofile(p)
+    f = File(p, "cf32")
+    f.next(10)
+    g = pickle.loads(pickle.dumps(f))
+    assert g.fmt is Formats.cf32 and g.cur_samp == 10 and g.is_open
+    assert np.array_equal(g.next(4), f.next(4))
+    f.close()
+    assert not pickle.loads(pickle.dumps(f)).is_open
