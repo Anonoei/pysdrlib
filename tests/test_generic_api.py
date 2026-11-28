@@ -78,14 +78,15 @@ class TestRead:
         s = sim(rate=1e6, realtime=False, block=65536)   # floods the 0.5 s ring while nothing reads
         s.start_rx()
         try:
-            s.read(1000, timeout=2)
-            deadline = time.monotonic() + 10   # until the ring has overflowed (a loaded machine floods it slower)
-            while s.stats.dropped == 0 and time.monotonic() < deadline:
+            _, first = s.read(1000, timeout=2, meta=True)
+            before = s.stats.dropped    # it may have overflowed already, ahead of the first read (a slow machine)
+            deadline = time.monotonic() + 10   # until the ring overflows again (a loaded machine floods it slower)
+            while s.stats.dropped == before and time.monotonic() < deadline:
                 time.sleep(0.05)
             _, m = s.read(1000, timeout=2, meta=True)
         finally:
             s.stop_rx()
-        assert m.dropped > 0 and m.gaps[0][0] == 0 and m.index == 1000 + m.dropped
+        assert m.dropped > 0 and m.gaps[0][0] == 0 and m.index == first.next_index + m.dropped
 
     def test_index_stays_absolute_across_gaps_inside_blocks(self):
         s = pysdrlib.open("sim")
