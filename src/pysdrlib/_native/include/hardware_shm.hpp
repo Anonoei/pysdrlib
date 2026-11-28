@@ -34,6 +34,7 @@ public:
     static constexpr uint64_t MAGIC = 0x31204d5344525350ull;   // "PSRDSM 1"
     static constexpr size_t GAPS = 1024;                       // gaps remembered (the most recent)
     static constexpr size_t HEADER_BYTES = 32768;              // the header, so the samples start page-aligned
+    static constexpr int MAX_ATTEMPTS = 64;                    // tries of a read a writer may spoil before it gives up
 
     static size_t segment_size(uint64_t capacity) { return HEADER_BYTES + capacity * sizeof(cfloat); }
 
@@ -46,16 +47,23 @@ public:
         h_->magic = MAGIC;   // last: a reader that sees it sees the rest
         std::atomic_thread_fence(std::memory_order_release);
         data_ = reinterpret_cast<cfloat*>(static_cast<unsigned char*>(base) + HEADER_BYTES);
+        cap_ = capacity;
     }
     // Reader
     ShmRing(void* base, size_t size) : h_(static_cast<Header*>(base)) {
         std::atomic_thread_fence(std::memory_order_acquire);
         if (size < HEADER_BYTES || h_->magic != MAGIC) throw std::invalid_argument("not a pysdrlib sample ring");
-        if (size < segment_size(h_->capacity)) throw std::invalid_argument("the segment is smaller than its ring");
+        // The header is whatever the segment's writer made it: believe nothing of it that the segment can't hold. (Dividing,
+        // since `segment_size` of a capacity near 2^61 wraps around to a small number.) What is read is kept: the writer can
+        // change the header again, and every read after this is bounded by this one
+        const uint64_t cap = h_->capacity;
+        if (cap == 0 || cap > (size - HEADER_BYTES) / sizeof(cfloat))
+            throw std::invalid_argument("the segment is smaller than its ring, or the ring has no room");
+        cap_ = cap;
         data_ = reinterpret_cast<cfloat*>(static_cast<unsigned char*>(base) + HEADER_BYTES);
     }
 
-    uint64_t capacity() const { return h_->capacity; }
+    uint64_t capacity() const { return cap_; }
     uint64_t stream_id() const { return h_->stream_id; }
     uint64_t head() const { return h_->head.load(std::memory_order_acquire); }   // the index after the newest sample
     bool closed() const { return h_->closed.load(std::memory_order_acquire) != 0; }
@@ -65,7 +73,7 @@ public:
 
     // Writer: append `n` samples whose first has stream index `first` (at or after head(); later is a gap)
     void publish(const cfloat* src, uint64_t n, uint64_t first) {
-        const uint64_t cap = h_->capacity;
+        const uint64_t cap = cap_;
         const uint64_t head = h_->head.load(std::memory_order_relaxed);
         if (first < head) throw std::invalid_argument("samples must be published in order");
         if (n == 0) return;
@@ -92,8 +100,8 @@ public:
     // end of a gap it is in). Returns how many; `*first` is the index of the first one, or (none) where the reader
     // should continue from: it can be past `pos`, which is how samples lost to a lapped cursor or a gap show.
     size_t read(cfloat* dst, size_t max_count, uint64_t pos, uint64_t* first) const {
-        const uint64_t cap = h_->capacity;
-        for (;;) {
+        const uint64_t cap = cap_;
+        for (int attempt = 0; attempt < MAX_ATTEMPTS; ++attempt) {
             const uint64_t head = h_->head.load(std::memory_order_acquire);
             const uint64_t reserve = h_->reserve.load(std::memory_order_acquire);
             uint64_t start = std::max(pos, reserve > cap ? reserve - cap : 0);   // older may be being overwritten
@@ -102,6 +110,7 @@ public:
             bool inside = false;
             for (uint64_t i = g, floor = g > GAPS ? g - GAPS : 0; i > floor; --i) {   // newest first
                 const Gap rec = h_->gap[(i - 1) % GAPS];
+                if (rec.count == 0 || rec.count > UINT64_MAX - rec.start) continue;   // not a gap (a writer that made one up)
                 if (rec.start + rec.count <= start) break;   // they are in order: the older ones end earlier still
                 if (rec.start <= start) {                    // in a gap: continue after it
                     pos = rec.start + rec.count;
@@ -123,6 +132,11 @@ public:
             if (start >= (after > cap ? after - cap : 0)) return n;   // nothing we copied was overwritten meanwhile
             pos = start;   // the writer got into it: go again from what is still valid
         }
+        // A writer that keeps getting into what is copied (or a header made to look as if it does): give up for now, saying
+        // where the ring still has samples
+        const uint64_t reserve = h_->reserve.load(std::memory_order_acquire);
+        *first = std::max(pos, reserve > cap ? reserve - cap : 0);
+        return 0;
     }
 
 private:
@@ -141,6 +155,7 @@ private:
 
     Header* h_;
     cfloat* data_;
+    uint64_t cap_ = 0;   // the capacity, as it was when this ring was made or attached
 };
 
 }  // namespace hw

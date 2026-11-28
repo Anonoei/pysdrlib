@@ -583,6 +583,8 @@ class RemoteDevice(Device):
             return
         if not name:
             return self._use_sockets("the server could not make a shared-memory segment")
+        if not shm.SEGMENT_NAME.fullmatch(name):   # a server names its own segments: no other name is one to map
+            return self._use_sockets(f"{name!r} is not the name of a segment of a server's")
         if name in self._retired:   # sent before the stream it belongs to was stopped
             return
         try:

@@ -24,6 +24,32 @@ def stream_dir(directory=None) -> str:
     return str(directory or os.environ.get(DIR_ENV) or os.path.join(tempfile.gettempdir(), "pysdrlib-shm"))
 
 
+def _trusted(directory) -> bool:
+    """The manifests in `directory` can be believed: it is ours, and no one else can add or replace one. (A manifest names a
+    segment a reader then maps and trusts: one a stranger planted in a shared temporary directory is a way to hand it one
+    of their own making.) Always true where that can't be asked (Windows)"""
+    if os.name != "posix":
+        return True
+    try:
+        st = os.stat(directory)
+    except OSError:
+        return False
+    return st.st_uid == os.getuid() and not st.st_mode & 0o022
+
+
+def _secure(directory) -> None:
+    """Make `directory` if there is none (private to us), and raise PermissionError for one that isn't ours. One of ours that
+    others could write to (made by an older pysdrlib) is tightened"""
+    os.makedirs(directory, mode=0o700, exist_ok=True)
+    if os.name != "posix":
+        return
+    st = os.stat(directory)
+    if st.st_uid != os.getuid():
+        raise PermissionError(f"{directory} belongs to another user: set {DIR_ENV}, or pass directory=, to a directory of your own")
+    if st.st_mode & 0o022:
+        os.chmod(directory, st.st_mode & ~0o022)
+
+
 def _alive(pid) -> bool:
     """The process `pid` is still running (True where that can't be asked)"""
     if not isinstance(pid, int) or pid <= 0:
@@ -59,6 +85,8 @@ def streams(directory=None, live=True, prefix="") -> list:
     """The manifests of the streams published here, by name. live: only those whose writer is still running. prefix:
     only the streams whose name starts with it (the others' manifests aren't read)"""
     d = stream_dir(directory)
+    if not _trusted(d):
+        return []
     try:
         files = sorted(f for f in os.listdir(d) if f.endswith(".json") and f.startswith(prefix))
     except OSError:
@@ -86,7 +114,7 @@ class ShmStream:
             raise ValueError(f"{name!r}: a stream name is letters, digits, '_', '.' and '-'")
         self.name = name
         self.directory = stream_dir(directory)
-        os.makedirs(self.directory, exist_ok=True)
+        _secure(self.directory)
         self.path = manifest_path(name, self.directory)
         taken = read_manifest(self.path)
         if taken is not None and taken.get("pid") != os.getpid() and _alive(taken.get("pid")):

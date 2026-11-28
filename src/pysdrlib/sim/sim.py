@@ -54,6 +54,8 @@ class Sim(NativeDevice):
     SAMPLE_FORMAT = convert.INT8   # the default; `sample_format=` gives an instance its own
     BLOCK_SAMPLES = 131072  # samples per delivery: one HackRF USB transfer (256 KiB)
     MAX_BUFFER_SAMPLES = 2**24
+    MAX_CHANNELS = 8        # what a stream's queues carry (`HardwareDevice::MAX_RX_SLOTS`)
+    MAX_BLOCK_SAMPLES = 2**22
 
     def __init__(self, realtime=True, block_samples=BLOCK_SAMPLES, tone=None, sample_format=convert.INT8, channels=1,
                  transmit=False, *, tones=None, noise=None, bursts=None, gain_ref=None, retune_delay=0.0, seed=None,
@@ -81,6 +83,10 @@ class Sim(NativeDevice):
         `pysdrlib.open("sim", air="lab", transmit=True)` work, and a server's `--open sim:air=lab,transmit=true`)
         """
         self.channels = int(channels)
+        if not 1 <= self.channels <= self.MAX_CHANNELS:
+            raise ValueError(f"channels is 1 to {self.MAX_CHANNELS}, not {channels!r}")
+        if not 1 <= int(block_samples) <= self.MAX_BLOCK_SAMPLES:
+            raise ValueError(f"block_samples is 1 to {self.MAX_BLOCK_SAMPLES:,}, not {block_samples!r}")
         self.transmit = bool(transmit)
         self.air = self._air(air)
         self._air_rx = None     # the receive channel from the air (while open)

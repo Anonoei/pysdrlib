@@ -80,7 +80,8 @@ MAX_BLOCK_SAMPLES = 131072
 
 # Device methods that are never callable remotely: lifecycle is C2's job and samples are streamed.
 BLOCKED_METHODS = frozenset({"open", "close", "get_samples", "read", "read_into", "read_available", "wait_available", "stream", "flush", "write",
-                             "set_chains"})   # (a server's chains are its frontends file)
+                             "set_chains",    # (a server's chains are its frontends file)
+                             "find", "sweep", "pump"})   # (find looks at the server's machine and network, sweep is a generator run client side, pump is a simulator's test hook that holds the device)
 
 # Errors are re-raised on the client as the same type if it is one of these
 _ERRORS = {
@@ -140,7 +141,10 @@ def fail(req_id, exc: BaseException) -> bytes:
     error = {"type": type(exc).__name__, "msg": str(exc)}
     if getattr(exc, "reason", None) is not None:   # err.NoDevice's
         error["reason"] = exc.reason
-    return pack({"id": req_id, "ok": False, "error": error})
+    try:
+        return pack({"id": req_id, "ok": False, "error": error})
+    except (TypeError, ValueError, RecursionError):   # a request id that cannot be sent back
+        return pack({"id": None, "ok": False, "error": error})
 
 def raise_error(error: dict):
     """Raise the exception described by a reply's `error`"""

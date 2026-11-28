@@ -20,12 +20,14 @@ across processes; this maps the memory and cleans up. `ShmStream` (in `stream`) 
 - `destroy` removes the name; readers that have the ring mapped keep it until `close`, and see `closed`.
 """
 import os
+import re
 import secrets
 import threading
 from multiprocessing import shared_memory
 
 from ..base.lib import samples as _samples
 
+SEGMENT_NAME = re.compile(r"psdr-[0-9a-f]{10}-[0-9]{1,10}")   # what `ShmWriter` names a segment
 MIN_CAPACITY = 1 << 18   # samples
 MAX_CAPACITY = 1 << 24
 

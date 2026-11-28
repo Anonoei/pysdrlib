@@ -183,6 +183,26 @@ anyone who can reach the server can list devices, receive samples, and claim any
 to `127.0.0.1` unless told otherwise. Use `--bind tcp://0.0.0.0:5555` only on a network you trust, or tunnel the ports
 (SSH, a VPN).
 
+What a stranger who reaches the sockets can do is still bounded:
+
+- A client passes a driver a serial, an index, a UHD radio's `addr` and a simulated radio's signal, and nothing else: the
+  arguments that name a host (`tcpiq`'s `host`, `listen`), a file (`file`'s `path` and `tx_path`, `shm`'s `directory`) or
+  a device string (UHD's `args`) are the operator's. `--open TYPE:KEY=VALUE` opens such a device at startup; `--allow-arg
+  TYPE:KEY,KEY` (`Server(client_args=...)`) lets clients choose those keys, and then a client can make the server read,
+  write and connect as it says: allow them only to clients you would give a shell.
+- A server hosts at most `--max-devices` (32) devices, refuses a request over 1 MiB (a block to transmit over 4 MiB), and
+  answers a request of the wrong shape with an error. A message that is not a single request frame does not stop it.
+- `find_gain` reads at most 4 Mi samples and for at most 30 s through a server, and `pump`, `sweep` and `find` are not
+  remote methods.
+- A subscription only counts when it is one of the device's own two topics, and an unsubscribe only when the last
+  subscriber of a topic has gone, so `socket_subscribers` is "someone is subscribed", not an exact count.
+- Streams in shared memory: the manifest directory is private to the user (`0700`) and one that another user owns, or
+  anyone can write to, is not believed; a reader refuses a ring whose header the segment cannot hold.
+
+What it cannot stop: anyone who can reach the sockets can still list devices, claim any free one, receive every stream
+and consume the server's CPU and bandwidth. A slow `open` (a radio that takes seconds to come up) still holds the C2
+thread while it opens.
+
 ## Layout
 
 | File | Contents |

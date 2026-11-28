@@ -5,7 +5,31 @@ PyPI.
 
 ## Unreleased
 
+### Changed
+
+- **A server no longer lets a client choose what a driver connects to or opens.** A client may pass a driver a serial, an
+  index, a UHD radio's `addr` and a simulated radio's signal; anything else (`tcpiq`'s `host`/`listen`, `file`'s `path` and
+  `tx_path`, `shm`'s `directory`, UHD's `args`, positional arguments) is refused with `err.InvalidValue`. Open those
+  with `pysdrlib server --open TYPE:KEY=VALUE`, or allow keys with `--allow-arg TYPE:KEY,KEY` (`Server(client_args=...)`).
+  It was a way to make a server read or write any file, or connect to any host, for anyone who could reach it.
+- A server hosts at most 32 devices (`--max-devices`), refuses requests over 1 MiB, and `Sim` takes at most 8 channels and
+  4 Mi samples per block. `pump`, `sweep` and `find` are no longer remote methods, and `find_gain` through a server is
+  bounded (4 Mi samples, 30 s).
+- A `socket_subscribers` / `shm_subscribers` count says someone is subscribed, not how many: a server counts a subscribe
+  but hears of an unsubscribe only from the last subscriber of a topic.
+- Shared-memory stream manifests: the directory is created `0700`, and one owned by another user (or writable by
+  others, as a shared `/tmp` would have it) is not believed.
+
 ### Fixed
+
+- **A message of the wrong shape stopped a server.** One with more than a request's frames killed the C2 thread (so the server
+  exited), a device's control thread, or its transmit thread. A forged unsubscribe on a device's RX socket cut off real
+  subscribers, and a flood of long subscriptions used gigabytes (a subscription is now at most 128 bytes, and only a device's own
+  topics count). A transmit write blocked on a radio that stopped taking samples kept the server from stopping.
+- A reader of a shared-memory ring refuses a header the segment cannot hold (a capacity of 0 divided by zero, one near
+  2^61 wrapped the size check) and gives up on a writer that keeps spoiling its reads.
+- `claim` and `program` text can no longer forge log lines or send escape sequences to a terminal; mDNS announcements with
+  bytes that are not UTF-8 no longer stop `discover`; a client maps only shared-memory segments named like a server's.
 
 - `File` and `Formats` can be pickled (a `Formats` member pickles by name). An unpickled `File` keeps its position and
   starts closed, opening at its first read. `copy.copy(file)` gives a `File` with its own handle and position: it used

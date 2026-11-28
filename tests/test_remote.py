@@ -252,8 +252,17 @@ class TestServer:
             pysdrlib.device("remote", server.endpoint, "nope").open()
 
     def test_failed_open_leaves_nothing_hosted(self, server):
-        with pytest.raises(TypeError):
-            pysdrlib.device("remote", server.endpoint, "sim", init_kwargs={"bogus": 1}).open()
+        with pytest.raises(ValueError):
+            pysdrlib.device("remote", server.endpoint, "sim", init_kwargs={"channels": 99}).open()
+        with Client(server.endpoint) as c:
+            assert c.list() == []
+
+    def test_a_client_passes_a_driver_only_what_the_server_allows(self, server):
+        for kwargs in ({"init_kwargs": {"bogus": 1}}, {"init_args": [1]}):
+            with pytest.raises(err.InvalidValue, match="may not pass|keyword arguments only"):
+                pysdrlib.device("remote", server.endpoint, "sim", **kwargs).open()
+        with pytest.raises(err.InvalidValue, match="may not pass 'path'"):
+            pysdrlib.device("remote", server.endpoint, "sim").open(path="/etc/passwd")
         with Client(server.endpoint) as c:
             assert c.list() == []
 
@@ -470,7 +479,7 @@ class TestCli:
         rec = tmp_path / "rec.sigmf"
         with pysdrlib.FileSink(rec, "cf32", rate=1e6, freq=144e6) as out:
             out.write(np.full(10_000, 0.5, np.complex64))
-        with Server("tcp://127.0.0.1:0", devices=["file"], lease=0) as s:
+        with Server("tcp://127.0.0.1:0", devices=["file"], lease=0, client_args={"file": ["path", "loop"]}) as s:
             out = tmp_path / "copy.sigmf"
             cli(["client", s.endpoint, "rx", "file", "--arg", f"path={rec}", "--arg", "loop=true", "-n", "25000",
                  "-o", str(out)])
@@ -872,7 +881,7 @@ def test_a_recording_is_served_like_a_radio(tmp_path):
         out.write(np.full(20_000, 0.25, np.complex64))
         out.retune(101e6)
         out.write(np.full(20_000, 0.5, np.complex64))
-    with Server("tcp://127.0.0.1:0", devices=["file"], lease=0) as s:
+    with Server("tcp://127.0.0.1:0", devices=["file"], lease=0, client_args={"file": ["path", "loop"]}) as s:
         d = pysdrlib.device("remote", s.endpoint, "file")
         d.open(path=str(path), loop=True)
         try:

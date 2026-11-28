@@ -1,0 +1,209 @@
+"""What a stranger who reaches a server's sockets can and can't do (see `pysdrlib.remote`, "Security"): no more than the
+requests say, and nothing that stops the server or cuts off other clients"""
+import json
+import struct
+import sys
+import time
+from multiprocessing import shared_memory
+
+import numpy as np
+import pytest
+
+zmq = pytest.importorskip("zmq")
+
+import pysdrlib
+from pysdrlib import err
+from pysdrlib.remote import Client, Server, protocol
+from pysdrlib.remote import server as server_mod
+from pysdrlib.shm import ShmReader, ring, stream
+
+
+@pytest.fixture
+def server():
+    with Server("tcp://127.0.0.1:0", devices=["sim"], lease=0, max_devices=3) as s:
+        yield s
+
+
+def raw(endpoint, frames, kind=zmq.DEALER, wait=0.3):
+    sock = zmq.Context.instance().socket(kind)
+    sock.setsockopt(zmq.LINGER, 1000)
+    sock.connect(endpoint)
+    sock.send_multipart(frames)
+    time.sleep(wait)
+    return sock
+
+
+def ask(endpoint, msg, timeout=3000):
+    sock = zmq.Context.instance().socket(zmq.DEALER)
+    sock.setsockopt(zmq.LINGER, 0)
+    sock.connect(endpoint)
+    try:
+        sock.send(json.dumps({"id": 1, **msg}).encode())
+        return json.loads(sock.recv()) if sock.poll(timeout) else None
+    finally:
+        sock.close()
+
+
+def local(ep):
+    return ep.replace("{host}", "127.0.0.1")
+
+
+class TestFrames:
+    def test_a_request_of_the_wrong_number_of_frames_is_answered_not_fatal(self, server):
+        raw(server.endpoint, [b"a", b"b"]).close()
+        assert ask(server.endpoint, {"op": "hello"})["ok"]
+        assert server._thread.is_alive()
+
+    def test_a_device_control_socket_survives_one_too(self, server):
+        with pysdrlib.device("remote", server.endpoint, "sim") as dev:
+            ctrl = local(dev._endpoints["ctrl"])
+            raw(ctrl, [b"a", b"b"]).close()
+            assert ask(ctrl, {"op": "status"})["ok"]
+
+    def test_the_transmit_socket_survives_a_bad_message(self, server):
+        with pysdrlib.device("remote", server.endpoint, "sim") as dev:
+            raw(local(dev._endpoints["tx"]), [b"x"], zmq.PUSH).close()
+            raw(local(dev._endpoints["tx"]), [b"x", b"y", b"z", b"w"], zmq.PUSH).close()
+            worker = server.workers[dev.id]
+            assert all(t.is_alive() for t in worker._threads)
+
+    def test_a_message_over_the_limit_is_refused(self, server):
+        big = b'{"id":1,"op":"status","pad":"' + b"A" * server_mod.MAX_REQUEST_BYTES + b'"}'
+        with pysdrlib.device("remote", server.endpoint, "sim") as dev:
+            ctrl = zmq.Context.instance().socket(zmq.DEALER)
+            ctrl.setsockopt(zmq.LINGER, 0)
+            ctrl.connect(local(dev._endpoints["ctrl"]))
+            ctrl.send(big)
+            assert not ctrl.poll(500)
+            ctrl.close()
+            assert ask(local(dev._endpoints["ctrl"]), {"op": "status"})["ok"]
+
+
+class TestSubscriptions:
+    def test_a_forged_unsubscribe_does_not_cut_off_a_subscriber(self, server):
+        dev = pysdrlib.device("remote", server.endpoint, "sim", transport="zmq")
+        dev.open()
+        try:
+            dev.start_rx()
+            dev.read(4096, timeout=5)
+            worker, topic = server.workers[dev.id], dev.id.encode()
+            assert worker._subs.get(topic) == 1
+            x = zmq.Context.instance().socket(zmq.XSUB)
+            x.setsockopt(zmq.LINGER, 0)
+            x.connect(local(dev._endpoints["rx"]))
+            time.sleep(0.2)
+            for junk in (b"\x00" + topic, b"\x02" + topic, b"\x01" + b"A" * 4096, b"\x00"):
+                x.send(junk)
+            time.sleep(0.5)
+            dev.flush()
+            assert len(dev.read(4096, timeout=5)) == 4096
+            worker._poll_subscriptions()
+            assert worker._subs.get(topic) == 1
+            x.close()
+        finally:
+            dev.close()
+
+
+class TestLimits:
+    def test_a_server_hosts_no_more_than_it_allows(self, server):
+        devs = [pysdrlib.device("remote", server.endpoint, "sim") for _ in range(3)]
+        try:
+            for d in devs:
+                d.open()
+            with pytest.raises(err.Busy, match="max_devices"):
+                pysdrlib.device("remote", server.endpoint, "sim").open()
+        finally:
+            for d in devs:
+                d.close()
+
+    @pytest.mark.parametrize("kwargs", [{"channels": 10**9}, {"channels": 0}, {"block_samples": 10**9}])
+    def test_a_simulated_radio_of_absurd_size_is_refused(self, server, kwargs):
+        with pytest.raises(ValueError):
+            pysdrlib.device("remote", server.endpoint, "sim", init_kwargs=kwargs).open()
+        with Client(server.endpoint) as c:
+            assert c.list() == []
+
+    def test_a_driver_takes_from_a_client_no_host_file_or_device_string(self, server):
+        policy = Server("tcp://127.0.0.1:0", devices=["sim"]).client_args
+        for dtype in ("tcpiq", "file", "shm", "uhd", "x310", "bladerf", "rtl_sdr", "hackrf"):
+            allowed = set(policy.get(dtype, policy["*"])["open"]) | set(policy.get(dtype, policy["*"])["init"])
+            assert not allowed & {"host", "port", "path", "tx_path", "directory", "args", "listen"}, dtype
+
+    def test_methods_that_hold_the_device_or_look_at_the_machine_are_not_remote(self, server):
+        with pysdrlib.device("remote", server.endpoint, "sim") as dev:
+            for name in ("pump", "find", "sweep"):
+                assert name not in dev.capabilities["methods"]
+
+    def test_find_gain_is_bounded_on_a_server(self, server):
+        with pysdrlib.device("remote", server.endpoint, "sim") as dev:
+            with pytest.raises(err.InvalidValue, match="count"):
+                dev.find_gain(count=10**12)
+
+
+class TestStrings:
+    def test_a_clients_text_cannot_forge_a_log_line_or_send_escapes(self):
+        assert server_mod._clean("x\n2026 ERROR forged\r\x1b[2J\x07end") == "x 2026 ERROR forged [2J end"
+        assert server_mod._program("\x1b]0;title\x07tuner") == "]0;title tuner"
+        assert server_mod._program("  \n ") is None
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX shared memory")
+class TestSharedMemory:
+    @staticmethod
+    def segment(capacity, size=32768 + 64):
+        shm = shared_memory.SharedMemory(create=True, size=size)
+        struct.pack_into("<QQQ", shm.buf, 0, 0x31204D5344525350, capacity, 1)
+        return shm
+
+    @pytest.mark.parametrize("capacity", [0, 2**61, 2**61 + 4, 2**64 - 1, 1000])
+    def test_a_reader_refuses_a_header_the_segment_cannot_hold(self, capacity):
+        shm = self.segment(capacity)
+        try:
+            with pytest.raises(ValueError):
+                ring._samples.ShmRing(shm.buf)
+        finally:
+            shm.close()
+            shm.unlink()
+
+    def test_gap_records_that_are_nonsense_do_not_hang_a_reader(self):
+        shm = self.segment(8, 32768 + 8 * 8)
+        try:
+            struct.pack_into("<Q", shm.buf, 64, 100)       # head
+            struct.pack_into("<Q", shm.buf, 128, 100)      # reserve
+            struct.pack_into("<Q", shm.buf, 192, 1)        # one gap ...
+            struct.pack_into("<QQ", shm.buf, 320, 0, 0)    # ... of nothing
+            r = ring._samples.ShmRing(shm.buf)
+            out = np.empty(4, np.complex64)
+            started = time.monotonic()
+            r.read(out, 96)
+            assert time.monotonic() - started < 2
+            r.release()
+        finally:
+            shm.close()
+            shm.unlink()
+
+    def test_a_segment_name_is_one_a_server_makes(self):
+        w = ring.ShmWriter(1 << 10, 3)
+        try:
+            assert ring.SEGMENT_NAME.fullmatch(w.name)
+        finally:
+            w.destroy()
+        for bad in ("psdr-../x", "/etc/passwd", "other", "psdr-zz-1", "psdr-0123456789-1 "):
+            assert not ring.SEGMENT_NAME.fullmatch(bad)
+
+    def test_manifests_of_a_directory_others_can_write_are_not_believed(self, tmp_path):
+        d = tmp_path / "shm"
+        with stream.ShmStream("mine", 1e6, 1e8, directory=str(d), capacity=1 << 18):
+            assert [m["name"] for m in stream.streams(str(d))] == ["mine"]
+            d.chmod(0o777)
+            assert stream.streams(str(d)) == []
+
+    def test_a_directory_made_for_streams_is_private(self, tmp_path):
+        d = tmp_path / "fresh"
+        with stream.ShmStream("mine", 1e6, 1e8, directory=str(d), capacity=1 << 18):
+            assert d.stat().st_mode & 0o077 == 0
+        loose = tmp_path / "loose"
+        loose.mkdir()
+        loose.chmod(0o777)
+        with stream.ShmStream("again", 1e6, 1e8, directory=str(loose), capacity=1 << 18):
+            assert loose.stat().st_mode & 0o022 == 0     # ours: tightened
