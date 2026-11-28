@@ -7,7 +7,9 @@ PyPI.
 
 ### Fixed
 
-- `File` and `Formats` can be pickled (a `Formats` member pickles by name; a `File` reopens at its position).
+- `File` and `Formats` can be pickled (a `Formats` member pickles by name). An unpickled `File` keeps its position and
+  starts closed, opening at its first read. `copy.copy(file)` gives a `File` with its own handle and position: it used
+  to share the original's handle.
 
 ## 0.5.1 (2026-11-26)
 
