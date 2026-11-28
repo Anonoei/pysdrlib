@@ -97,7 +97,6 @@ class TestSubscriptions:
             time.sleep(0.5)
             dev.flush()
             assert len(dev.read(4096, timeout=5)) == 4096
-            worker._poll_subscriptions()
             assert worker._subs.get(topic) == 1
             x.close()
         finally:
@@ -134,10 +133,31 @@ class TestLimits:
             for name in ("pump", "find", "sweep"):
                 assert name not in dev.capabilities["methods"]
 
-    def test_find_gain_is_bounded_on_a_server(self, server):
+    @pytest.mark.parametrize("args, kwargs, name", [
+        ((), {"count": 10**12}, "count"),
+        ((0, 10**12), {}, "count"),
+        ((), {"confirm": 10**12}, "confirm"),
+        ((0, 1024, 1e-4, 0.98, 0.0, 10**12), {}, "confirm"),
+        ((), {"skip": 10**12}, "skip"),
+        ((), {"channel": [0, 0]}, "channel"),
+    ])
+    def test_find_gain_is_bounded_on_a_server(self, server, args, kwargs, name):
         with pysdrlib.device("remote", server.endpoint, "sim") as dev:
-            with pytest.raises(err.InvalidValue, match="count"):
-                dev.find_gain(count=10**12)
+            with pytest.raises(err.InvalidValue, match=name):
+                dev.find_gain(*args, **kwargs)
+
+    def test_find_gain_within_the_limits_still_works(self, server):
+        with pysdrlib.device("remote", server.endpoint, "sim") as dev:
+            assert 0 <= dev.find_gain(0, 4096, timeout=float("inf")) <= 1
+            assert 0 <= dev.find_gain(count=server_mod.MAX_FIND_GAIN_SAMPLES // 2, confirm=0) <= 1
+
+    def test_a_refused_argument_says_so_when_the_server_picks_the_radio(self, server, monkeypatch):
+        unit = pysdrlib.devices.DeviceInfo("sim", "Sim A", "AAA", 0, {"serial": "AAA"})
+        monkeypatch.setattr(server_mod.devices, "find", lambda *a, **k: [unit])
+        reply = ask(server.endpoint, {"op": "open", "type": "sim", "need": {"channels": 1},
+                                      "init_kwargs": {"bogus": 1}})
+        assert reply["error"]["type"] == "InvalidValue"
+        assert not server.workers
 
 
 class TestStrings:

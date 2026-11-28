@@ -18,6 +18,8 @@ written. The server only does the work of a way someone is using.
 """
 import contextlib
 import hmac
+import inspect
+import math
 import os
 import re
 import secrets
@@ -64,7 +66,7 @@ MAX_REQUEST_BYTES = 1 << 20        # a JSON request on the C2 or a control socke
 MAX_TX_BLOCK_BYTES = 4 << 20       # a block of samples to transmit (MAX_BLOCK_SAMPLES of complex64 is 1 MiB)
 MAX_SUBSCRIPTION_BYTES = 128       # a subscription on the RX socket is a topic: a device id, with "shm:" before it
 
-MAX_FIND_GAIN_SAMPLES = 1 << 22    # what `find_gain` may read at a time through a server
+MAX_FIND_GAIN_SAMPLES = 1 << 22    # what each of `find_gain`'s reads (count, confirm, skip) may be through a server
 MAX_CALL_SECONDS = 30.0            # the longest a read inside a remote call waits for samples
 MAX_DEVICES = 32                   # devices one server hosts at once (each has three sockets and three threads)
 
@@ -297,6 +299,26 @@ class DeviceWorker:
             "control": {"calls": c["calls"], "errors": c["errors"]},
         }
 
+    def _bounded_find_gain(self, args, kwargs) -> dict:
+        """A client's arguments to `find_gain`, by name (however they were passed), with every read it makes bounded"""
+        bound = inspect.signature(self.device.find_gain).bind(*args, **kwargs)
+        bound.apply_defaults()
+        given = dict(bound.arguments)
+        count = given["count"]
+        for name, low in (("count", 1), ("confirm", 0), ("skip", 0)):
+            value = given[name]
+            if name == "confirm" and value is None and isinstance(count, int):   # its default, 4 * count, within the limit
+                value = given[name] = min(4 * count, MAX_FIND_GAIN_SAMPLES)
+            if type(value) is not int or not low <= value <= MAX_FIND_GAIN_SAMPLES:
+                raise err.InvalidValue(f"find_gain: {name} is {low} to {MAX_FIND_GAIN_SAMPLES} samples on a server")
+        channel = given["channel"]
+        if isinstance(channel, list) and (not all(type(c) is int for c in channel) or len(set(channel)) != len(channel)):
+            raise err.InvalidValue("find_gain: channel is a channel, or a list naming each once")
+        timeout = given["timeout"]
+        usable = isinstance(timeout, (int, float)) and math.isfinite(timeout) and timeout >= 0
+        given["timeout"] = min(float(timeout), MAX_CALL_SECONDS) if usable else MAX_CALL_SECONDS
+        return given
+
     # --- control socket --- #
     def _control_loop(self):
         while not self._stop.is_set():
@@ -357,11 +379,7 @@ class DeviceWorker:
         if not isinstance(args, list) or not isinstance(kwargs, dict):
             raise ValueError("`args` is a list and `kwargs` an object")
         if method == "find_gain":   # it reads samples with the device locked: no more than a bounded look
-            kwargs = {**kwargs}
-            count, timeout = kwargs.get("count", 65536), kwargs.get("timeout")
-            if not isinstance(count, int) or isinstance(count, bool) or not 1 <= count <= MAX_FIND_GAIN_SAMPLES:
-                raise err.InvalidValue(f"find_gain: count is 1 to {MAX_FIND_GAIN_SAMPLES} samples on a server")
-            kwargs["timeout"] = MAX_CALL_SECONDS if not isinstance(timeout, (int, float)) else min(float(timeout), MAX_CALL_SECONDS)
+            args, kwargs = (), self._bounded_find_gain(args, kwargs)
         with self.lock:
             try:
                 result = getattr(self.device, method)(*args, **kwargs)
@@ -1124,14 +1142,14 @@ class Server:
                 raise err.Busy("the radio picked has been taken or has gone since it was offered")
         wish = {**need, **want}
         for i, (kind, target, caps) in enumerate(candidates):
+            if client and kind != "hosted":   # outside the try: a refused argument is the answer, not a radio that failed
+                self._vet(target.driver, init_args, init_kwargs)
             try:
                 if kind == "hosted":
                     worker, token = target, target.claim(program)
                     worker.need, worker.want = need or None, want or None
                     self.log.info("%s: taken over by %s", worker.id, program or "a client")
                 else:
-                    if client:
-                        self._vet(target.driver, init_args, init_kwargs)
                     worker, token = self.open_device(target.driver, init_args, init_kwargs, (), dict(target.open_args),
                                                      controlled=True, wire=wire, program=program, need=need, want=want, unit=target)
             except Exception as e:      # taken, gone since the scan, in use by another process, no permission...: next best

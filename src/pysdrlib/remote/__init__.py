@@ -192,7 +192,7 @@ What a stranger who reaches the sockets can do is still bounded:
   write and connect as it says: allow them only to clients you would give a shell.
 - A server hosts at most `--max-devices` (32) devices, refuses a request over 1 MiB (a block to transmit over 4 MiB), and
   answers a request of the wrong shape with an error. A message that is not a single request frame does not stop it.
-- `find_gain` reads at most 4 Mi samples and for at most 30 s through a server, and `pump`, `sweep` and `find` are not
+- Each read `find_gain` makes through a server (`count`, `confirm`, `skip`) is at most 4 Mi samples and waits at most 30 s, and `pump`, `sweep` and `find` are not
   remote methods.
 - A subscription only counts when it is one of the device's own two topics, and an unsubscribe only when the last
   subscriber of a topic has gone, so `socket_subscribers` is "someone is subscribed", not an exact count.

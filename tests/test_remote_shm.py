@@ -217,8 +217,7 @@ class TestSharing:
             v.close()
             ctl._sub.close(0)                    # the sole subscriber goes away
             for _ in range(100):
-                time.sleep(0.05)
-                worker._poll_subscriptions()
+                time.sleep(0.05)   # the worker's thread reads the subscriptions (its socket is its own)
                 if not worker._subs.get(topic):
                     break
             assert not worker._subs.get(topic)
