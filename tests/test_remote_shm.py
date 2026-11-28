@@ -198,12 +198,31 @@ class TestSharing:
             v.read(4096, timeout=5)
             v.close()
             worker = server.workers[ctl.id]
-            for _ in range(100):
+            for _ in range(20):
                 ctl.read(4096, timeout=5)
-                if worker._subs.get(b"shm:" + ctl.id.encode()) == 1:
-                    break
-            assert worker._subs[b"shm:" + ctl.id.encode()] == 1
+            assert worker._subs[b"shm:" + ctl.id.encode()] >= 1     # the controller still reads: the topic stays subscribed
         finally:
+            ctl.close()
+
+    def test_the_last_subscriber_leaving_is_noticed(self, server):
+        ctl = open_sim(server)
+        try:
+            ctl.initialize(cf=100e6, Fs=10e6)
+            ctl.start_rx()
+            worker, topic = server.workers[ctl.id], b"shm:" + ctl.id.encode()
+            ctl.read(4096, timeout=5)
+            assert worker._subs.get(topic) == 1
+            v = view(server, ctl.id)
+            v.read(4096, timeout=5)
+            v.close()
+            ctl._sub.close(0)                    # the sole subscriber goes away
+            for _ in range(100):
+                time.sleep(0.05)   # the worker's thread reads the subscriptions (its socket is its own)
+                if not worker._subs.get(topic):
+                    break
+            assert not worker._subs.get(topic)
+        finally:
+            ctl._sub = None
             ctl.close()
 
     def test_a_restarted_stream_starts_over_for_everyone(self, server):

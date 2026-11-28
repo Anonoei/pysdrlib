@@ -18,7 +18,10 @@ written. The server only does the work of a way someone is using.
 """
 import contextlib
 import hmac
+import inspect
+import math
 import os
+import re
 import secrets
 import socket
 import threading
@@ -45,11 +48,41 @@ CLOSE_WAIT = 1.0        # how long a close request waits for the device before r
 STATUS_WAIT = 0.1       # how long `list` waits for a busy device before showing its last known status
 MAX_WAIT = 0.01         # a block that has not filled by then is published as it is
 
+_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]+")
+
+def _clean(value, limit=80):
+    """`value` as one line of printable text, for a log or a listing: a client's text may not forge a log line or send the
+    terminal of whoever reads it an escape sequence"""
+    return " ".join(_CONTROL.sub(" ", str(value)).split())[:limit]
+
 def _program(name):
     """The program name a client gave, tidied for logs and `list` (None if it gave none)"""
     if name is None:
         return None
-    return " ".join(str(name).split())[:80] or None
+    return _clean(name) or None
+
+# What a message on each socket may weigh (bytes): a larger one is refused by ZeroMQ, which drops the connection
+MAX_REQUEST_BYTES = 1 << 20        # a JSON request on the C2 or a control socket
+MAX_TX_BLOCK_BYTES = 4 << 20       # a block of samples to transmit (MAX_BLOCK_SAMPLES of complex64 is 1 MiB)
+MAX_SUBSCRIPTION_BYTES = 128       # a subscription on the RX socket is a topic: a device id, with "shm:" before it
+
+MAX_FIND_GAIN_SAMPLES = 1 << 22    # what each of `find_gain`'s reads (count, confirm, skip) may be through a server
+MAX_CALL_SECONDS = 30.0            # the longest a read inside a remote call waits for samples
+MAX_DEVICES = 32                   # devices one server hosts at once (each has three sockets and three threads)
+
+# What a *client* may pass to a driver's constructor ("init") and its `open` ("open"), by driver; "*" for the rest. Nothing
+# else goes through: a driver's arguments name hosts, files and device strings (tcpiq's host, file's path and tx_path,
+# shm's directory, UHD's args), and a client of a server is not trusted with them. The operator opens those with `--open`,
+# or allows one with `Server(client_args=...)` / `--allow-arg`.
+_SIM_KEYS = ("realtime", "block_samples", "tone", "channels", "transmit", "tones", "noise", "bursts", "gain_ref",
+             "retune_delay", "seed", "channel_db", "air")
+CLIENT_ARGS = {
+    "*": {"init": (), "open": ("serial", "serial_number", "index")},
+    "sim": {"init": _SIM_KEYS, "open": ("serial", "serial_number", "index") + _SIM_KEYS},
+    "uhd": {"init": (), "open": ("serial", "serial_number", "index", "addr")},
+    "x310": {"init": (), "open": ("serial", "serial_number", "index", "addr")},
+    "x410": {"init": (), "open": ("serial", "serial_number", "index", "addr")},
+}
 
 def _parse_bind(bind: str):
     """-> (scheme, host_or_path, port or None)"""
@@ -109,10 +142,15 @@ class DeviceWorker:
             ("rx_samples", "rx_blocks", "rx_bytes", "shm_notices", "tx_samples", "tx_blocks", "calls", "errors"), 0)
         self.ctrl = server._socket(zmq.ROUTER)
         self.rx = server._socket(zmq.XPUB)      # a PUB that also says who subscribed to what
-        self.rx.setsockopt(zmq.XPUB_VERBOSER, 1)
+        # VERBOSE, not VERBOSER: the socket then reports every subscribe, and an unsubscribe only when the last subscriber of
+        # a topic goes. (VERBOSER reports them all, so anyone could cut off a real subscriber with a forged unsubscribe.)
+        self.rx.setsockopt(zmq.XPUB_VERBOSE, 1)
         self.rx.setsockopt(zmq.SNDHWM, 64)
+        self.rx.setsockopt(zmq.MAXMSGSIZE, MAX_SUBSCRIPTION_BYTES)   # all it is sent are subscriptions
+        self.ctrl.setsockopt(zmq.MAXMSGSIZE, MAX_REQUEST_BYTES)
         self.tx = server._socket(zmq.PULL)
         self.tx.setsockopt(zmq.RCVHWM, 8)       # little queued here: a full device queue holds the sender back
+        self.tx.setsockopt(zmq.MAXMSGSIZE, MAX_TX_BLOCK_BYTES)
         self.endpoints = {
             "ctrl": server._bind(self.ctrl, f"{dev_id}.ctrl"),
             "rx": server._bind(self.rx, f"{dev_id}.rx"),
@@ -261,26 +299,54 @@ class DeviceWorker:
             "control": {"calls": c["calls"], "errors": c["errors"]},
         }
 
+    def _bounded_find_gain(self, args, kwargs) -> dict:
+        """A client's arguments to `find_gain`, by name (however they were passed), with every read it makes bounded"""
+        bound = inspect.signature(self.device.find_gain).bind(*args, **kwargs)
+        bound.apply_defaults()
+        given = dict(bound.arguments)
+        count = given["count"]
+        for name, low in (("count", 1), ("confirm", 0), ("skip", 0)):
+            value = given[name]
+            if name == "confirm" and value is None and isinstance(count, int):   # its default, 4 * count, within the limit
+                value = given[name] = min(4 * count, MAX_FIND_GAIN_SAMPLES)
+            if type(value) is not int or not low <= value <= MAX_FIND_GAIN_SAMPLES:
+                raise err.InvalidValue(f"find_gain: {name} is {low} to {MAX_FIND_GAIN_SAMPLES} samples on a server")
+        channel = given["channel"]
+        if isinstance(channel, list) and (not all(type(c) is int for c in channel) or len(set(channel)) != len(channel)):
+            raise err.InvalidValue("find_gain: channel is a channel, or a list naming each once")
+        timeout = given["timeout"]
+        usable = isinstance(timeout, (int, float)) and math.isfinite(timeout) and timeout >= 0
+        given["timeout"] = min(float(timeout), MAX_CALL_SECONDS) if usable else MAX_CALL_SECONDS
+        return given
+
     # --- control socket --- #
     def _control_loop(self):
         while not self._stop.is_set():
-            if not self.ctrl.poll(POLL_MS):
-                continue
-            ident, data = self.ctrl.recv_multipart()
-            req_id = None
             try:
-                msg = protocol.unpack(data)
-                req_id = msg.get("id")
-                self._reply_stream = None
-                result = self._handle(msg)
-                reply = protocol.ok(req_id, result, self._reply_stream)
-            except Exception as e:
-                if not isinstance(e, (err._Error, ValueError, TypeError, AttributeError, NotImplementedError)):
-                    self.log.exception("control request failed")
-                self.counters["errors"] += 1
-                reply = protocol.fail(req_id, e)
-            self.counters["calls"] += 1
-            self.ctrl.send_multipart([ident, reply])
+                if not self.ctrl.poll(POLL_MS):
+                    continue
+                frames = self.ctrl.recv_multipart()
+                ident, req_id = frames[0], None
+                try:
+                    if len(frames) != 2:   # a request is the sender's identity and one frame
+                        raise err.ProtocolError(f"a request is one frame, not {len(frames) - 1}")
+                    msg = protocol.unpack(frames[1])
+                    req_id = msg.get("id")
+                    self._reply_stream = None
+                    result = self._handle(msg)
+                    reply = protocol.ok(req_id, result, self._reply_stream)
+                except Exception as e:
+                    if not isinstance(e, (err._Error, ValueError, TypeError, AttributeError, NotImplementedError)):
+                        self.log.exception("control request failed")
+                    self.counters["errors"] += 1
+                    reply = protocol.fail(req_id, e)
+                self.counters["calls"] += 1
+                self.ctrl.send_multipart([ident, reply])
+            except zmq.ZMQError:
+                if self._stop.is_set():
+                    return
+            except Exception:   # whatever a peer sends, this thread is what answers the device's clients
+                self.log.exception("control loop failed")
 
     def _handle(self, msg):
         op = msg.get("op")
@@ -310,6 +376,10 @@ class DeviceWorker:
         if not controller and not protocol.is_readonly(method):
             raise err.NotController(f"`{method}` requires the controller of {self.id}")
         args, kwargs = msg.get("args", []), msg.get("kwargs", {})
+        if not isinstance(args, list) or not isinstance(kwargs, dict):
+            raise ValueError("`args` is a list and `kwargs` an object")
+        if method == "find_gain":   # it reads samples with the device locked: no more than a bounded look
+            args, kwargs = (), self._bounded_find_gain(args, kwargs)
         with self.lock:
             try:
                 result = getattr(self.device, method)(*args, **kwargs)
@@ -382,9 +452,11 @@ class DeviceWorker:
         """Count who subscribes to what (the RX socket reports every subscribe and unsubscribe)"""
         while self.rx.poll(0):
             msg = self.rx.recv()
-            if msg:
+            # Only a subscribe (1) or unsubscribe (0) to one of this device's own two topics means anything: the rest is
+            # whatever a stranger sent. An unsubscribe comes only when the last subscriber of a topic has gone.
+            if len(msg) > 1 and msg[0] in (0, 1) and bytes(msg[1:]) in (self._topic, self._shm_topic):
                 topic = bytes(msg[1:])
-                self._subs[topic] = max(0, self._subs.get(topic, 0) + (1 if msg[0] == 1 else -1))
+                self._subs[topic] = self._subs.get(topic, 0) + 1 if msg[0] == 1 else 0
 
     def _take_changes(self):
         """The stream changes the device recorded since the last look (`Device._note`: retunes, gains, flushes), as a
@@ -466,10 +538,14 @@ class DeviceWorker:
             if not self.tx.poll(POLL_MS):
                 continue
             try:
-                token, header, payload = self.tx.recv_multipart(copy=False)
+                frames = self.tx.recv_multipart(copy=False)
             except zmq.ZMQError:
                 continue
-            if self.token is None or token.bytes.decode(errors="replace") != self.token:
+            if len(frames) != 3:   # a block is a token, a header and the samples
+                self.tx_refused += 1
+                continue
+            token, header, payload = frames
+            if not self.is_controller(token.bytes.decode(errors="replace")):
                 self.tx_refused += 1
                 if self.tx_refused == 1:
                     self.log.warning("TX blocks from something other than the controller are dropped")
@@ -479,12 +555,21 @@ class DeviceWorker:
                 if not self.device.state.get("tx"):
                     self.tx_refused += 1
                     continue
-                self.device.write(samples, channel=channel)
+                self._write(samples, channel)
                 self.counters["tx_blocks"] += 1
                 self.counters["tx_samples"] += samples.shape[-1]
             except Exception:
                 if not self._stop.is_set():
                     self.log.exception("transmitting failed")
+
+    def _write(self, samples, channel):
+        """Queue a block for the device in short waits, so that a device that has stopped taking samples holds this thread
+        for no longer than that (`close` must be able to stop it), and a long block is not one wait of its own length"""
+        done, step = 0, 16384
+        while done < len(samples) and not self._stop.is_set():
+            if not self.device.state.get("tx"):
+                return
+            done += self.device.write(samples[done:done + step], timeout=0.5, channel=channel)
 
     # --- teardown --- #
     def close(self):
@@ -492,7 +577,9 @@ class DeviceWorker:
         self._stop.set()
         self.streaming.clear()
         for t in self._threads:
-            t.join()
+            t.join(5.0)
+            if t.is_alive():
+                self.log.warning("%s: %s did not stop within 5 s", self.id, t.name)
         self._destroy_rings()
         self.ctrl.close(0)
         self.rx.close(0)
@@ -603,7 +690,7 @@ class RelayWorker(DeviceWorker):
 class Server:
     def __init__(self, bind="tcp://127.0.0.1:5555", port_range=None, devices=None, lease=15.0, wire="native", shm=True,
                  shm_samples=None, scan_interval=0.0, frontends=None, advertise=False, name=None, kind="server",
-                 stats_interval=0.0):
+                 stats_interval=0.0, max_devices=MAX_DEVICES, client_args=None):
         """
         bind: C2 endpoint, tcp://host:port (port 0 or * picks one; see `endpoint`) or ipc://path.
         port_range: (low, high) for the per-device tcp ports; default lets the OS pick.
@@ -619,11 +706,21 @@ class Server:
         kind: what it announces itself as, "server" or "relay".
         stats_interval: seconds between log lines saying what each streaming device published, to how many subscribers,
             and what it dropped (0 = never). `metrics()` (the "metrics" request, `pysdrlib client ADDRESS stats`) has it all.
+        max_devices: devices hosted at once; a client that asks for one more gets `err.Busy`.
+        client_args: what a client may pass a driver, {type: [argument names]} on top of `CLIENT_ARGS` (by default a serial, an
+            index, a UHD radio's `addr`, and a simulated radio's signal). Anything else is refused, since a driver's arguments name
+            hosts, files and device strings: open those with `open_device` (`--open`), or name them here
+            (`{"tcpiq": ["host", "port", "sample_format"]}`) to let clients choose them.
         """
         self.log = logger.new("remote.server")
         self.scheme, self._host, self._port = _parse_bind(bind)
         self.port_range = tuple(port_range) if port_range else None
         self.allowed = list(devices) if devices else None
+        self.max_devices = int(max_devices)
+        self.client_args = {k: {"init": tuple(v["init"]), "open": tuple(v["open"])} for k, v in CLIENT_ARGS.items()}
+        for dtype, names in (client_args or {}).items():
+            base = self.client_args.get(dtype, self.client_args["*"])
+            self.client_args[dtype] = {kind: (*base[kind], *names) for kind in ("init", "open")}
         self.lease = float(lease)
         self.frontends = frontends_mod.load(frontends) if isinstance(frontends, (str, os.PathLike)) else (frontends or frontends_mod.Frontends())
         protocol.wire_format(wire) if wire != "native" else None    # validate now
@@ -746,19 +843,28 @@ class Server:
     def _run(self):
         self.log.info("serving on %s", self.endpoint)
         while not self._stop.is_set():
-            if self._c2.poll(POLL_MS):
-                ident, data = self._c2.recv_multipart()
-                req_id = None
-                try:
-                    msg = protocol.unpack(data)
-                    req_id = msg.get("id")
-                    reply = protocol.ok(req_id, self._dispatch(msg))
-                except Exception as e:
-                    if not isinstance(e, (err._Error, ValueError, TypeError, KeyError, AttributeError)):
-                        self.log.exception("request failed")
-                    reply = protocol.fail(req_id, e)
-                self._c2.send_multipart([ident, reply])
-            self._expire_leases()
+            try:
+                if self._c2.poll(POLL_MS):
+                    frames = self._c2.recv_multipart()
+                    ident, req_id = frames[0], None
+                    try:
+                        if len(frames) != 2:   # a request is the sender's identity and one frame
+                            raise err.ProtocolError(f"a request is one frame, not {len(frames) - 1}")
+                        msg = protocol.unpack(frames[1])
+                        req_id = msg.get("id")
+                        reply = protocol.ok(req_id, self._dispatch(msg))
+                    except Exception as e:
+                        if not isinstance(e, (err._Error, ValueError, TypeError, KeyError, AttributeError)):
+                            self.log.exception("request failed")
+                        reply = protocol.fail(req_id, e)
+                    self._c2.send_multipart([ident, reply])
+                self._expire_leases()
+            except zmq.ZMQError:
+                if self._stop.is_set():
+                    return
+            except Exception:   # whatever a peer sends, this thread answers every client of the server
+                self.log.exception("the C2 loop failed")
+                time.sleep(IDLE_SLEEP)
             if self.stats_interval > 0 and time.monotonic() - self._stats_at >= self.stats_interval:
                 self._log_stats()
 
@@ -840,12 +946,30 @@ class Server:
         """Device types clients may open: the `devices` given to the server, or every driver"""
         return self.allowed if self.allowed is not None else devices.ls()
 
+    def _vet(self, dtype, init_args=(), init_kwargs=None, args=(), kwargs=None):
+        """Refuse what a client may not pass to a driver (see `client_args`): positional arguments, and any keyword not allowed"""
+        policy = self.client_args.get(dtype, self.client_args["*"])
+        if init_args or args:
+            raise err.InvalidValue("a client passes a driver keyword arguments only")
+        for kind, given in (("init", init_kwargs), ("open", kwargs)):
+            if given is not None and not isinstance(given, dict):
+                raise err.InvalidValue(f"the {kind} arguments are an object")
+            for name in given or ():
+                if name not in policy[kind]:
+                    raise err.InvalidValue(f"a client may not pass {name!r} to {dtype}'s {'constructor' if kind == 'init' else 'open'}"
+                                           " on this server (the operator opens such a device with --open, or allows it with --allow-arg)")
+
     def open_device(self, dtype, init_args=(), init_kwargs=None, args=(), kwargs=None, controlled=False, wire=None,
-                    program=None, need=None, want=None, unit=None):
+                    program=None, need=None, want=None, unit=None, client=False):
         """Create and open a device of vendor package `dtype` and start hosting it.
         program/need/want: what the controller said it runs and needs (shown by `list`; see `choose`). unit: the `DeviceInfo`
         of the radio, when it was picked from the attached ones.
+        client: the arguments came from a client, and are held to what it may pass (`client_args`).
         -> (worker, token) where token is None unless `controlled`"""
+        if client:
+            self._vet(dtype, init_args, init_kwargs, args, kwargs)
+        if len(self.workers) >= self.max_devices:
+            raise err.Busy(f"this server hosts {len(self.workers)} devices, the most it allows (max_devices)")
         if dtype not in self.types():
             raise err.NoDevice(f"device type {dtype!r} is not available on this server (have: {', '.join(self.types())})",
                                reason="no_type")
@@ -999,7 +1123,7 @@ class Server:
             worker.close()
 
     def open_matching(self, dtype=None, serial=None, label=None, need=None, want=None, program=None, init_args=(),
-                      init_kwargs=None, wire=None, pick=None):
+                      init_kwargs=None, wire=None, pick=None, client=False):
         """Open (or take over, if it is hosted and nobody controls it) the best radio for the request (see `choose`).
         pick: the `key` of one of `candidates`: open that radio or none, `err.Busy` if it no longer fits the request or is
         no longer free (a client that compared servers by `candidates` then tries its next best, which may be elsewhere).
@@ -1018,6 +1142,8 @@ class Server:
                 raise err.Busy("the radio picked has been taken or has gone since it was offered")
         wish = {**need, **want}
         for i, (kind, target, caps) in enumerate(candidates):
+            if client and kind != "hosted":   # outside the try: a refused argument is the answer, not a radio that failed
+                self._vet(target.driver, init_args, init_kwargs)
             try:
                 if kind == "hosted":
                     worker, token = target, target.claim(program)
@@ -1057,6 +1183,8 @@ class Server:
         watch it (False: local programs can receive but not change anything).
         name: the id it has here (default: the far device's). Returns the `RelayWorker`.
         """
+        if len(self.workers) >= self.max_devices:
+            raise err.Busy(f"this server hosts {len(self.workers)} devices, the most it allows (max_devices)")
         if (device is None) == (open is None):
             raise ValueError("give exactly one of `device` (a hosted device's id) or `open` (a device type to open there)")
         upstream = RemoteDevice(address, open, id=device, timeout=timeout, transport=transport)
@@ -1118,12 +1246,12 @@ class Server:
             if any(msg.get(k) is not None for k in ("serial", "label", "need", "want", "pick")) or msg.get("type") is None:
                 worker, token, granted = self.open_matching(
                     msg.get("type"), msg.get("serial"), msg.get("label"), msg.get("need"), msg.get("want"), program,
-                    msg.get("init_args", []), msg.get("init_kwargs"), msg.get("wire"), pick=msg.get("pick"))
+                    msg.get("init_args", []), msg.get("init_kwargs"), msg.get("wire"), pick=msg.get("pick"), client=True)
                 self.log.info("%s: %s opened by %s", worker.id, worker.capabilities.get("name"), program or "a client")
             else:
                 worker, token = self.open_device(
                     msg.get("type"), msg.get("init_args", []), msg.get("init_kwargs"),
-                    msg.get("args", []), msg.get("kwargs"), controlled=True, wire=msg.get("wire"), program=program)
+                    msg.get("args", []), msg.get("kwargs"), controlled=True, wire=msg.get("wire"), program=program, client=True)
             return {"device": worker.id, "token": token, "lease": self.lease, "endpoints": worker.endpoints,
                     "type": worker.type, "granted": granted}
         if op == "attach":
@@ -1134,7 +1262,7 @@ class Server:
                     "controlled": worker.token is not None, "wire": protocol.wire_name(worker.wire)}
         if op == "claim":
             program = _program(msg.get("program"))
-            self.log.info("%s: claimed by %s", msg.get("device"), program or "a client")
+            self.log.info("%s: claimed by %s", _clean(msg.get("device")), program or "a client")
             return {"token": self._worker(msg).claim(program), "lease": self.lease}
         if op == "release":
             worker = self._controller(msg)

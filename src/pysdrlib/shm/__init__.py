@@ -56,7 +56,7 @@ same) is the end.
 
 The ring's own rules (one writer, complex64, polling, gaps) are in `ring`. Tests are in `tests/test_shm_stream.py` (the ring alone: `tests/test_shm.py`).
 """
-from .ring import MAX_CAPACITY, MIN_CAPACITY, ShmReader, ShmWriter, fit_capacity
+from .ring import MAX_CAPACITY, MIN_CAPACITY, SEGMENT_NAME, ShmReader, ShmWriter, fit_capacity
 from .stream import ShmStream, streams
 from .device import ShmDevice
 

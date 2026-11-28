@@ -98,7 +98,7 @@ sdr = pysdrlib.connect("tcp://127.0.0.1:5556", "hackrf-0", claim=True)    # the 
 ## Command line
 
 ```
-pysdrlib server [--bind ENDPOINT] [--port-range LOW-HIGH] [--devices a,b] [--open TYPE[:KEY=VALUE,...]]... [--frontends FILE] [--wire FMT] [--lease S] [--no-shm] [--advertise [--advertise-name NAME]] [--stats-interval S] [-v]
+pysdrlib server [--bind ENDPOINT] [--port-range LOW-HIGH] [--devices a,b] [--open TYPE[:KEY=VALUE,...]]... [--allow-arg TYPE:KEY,KEY]... [--max-devices N] [--frontends FILE] [--wire FMT] [--lease S] [--no-shm] [--advertise [--advertise-name NAME]] [--stats-interval S] [-v]
 pysdrlib relay ADDRESS (DEVICE | --open TYPE) [--bind ENDPOINT] [--control auto|yes|no] [--name ID] [--timeout S] [--lease S] [--no-shm] [--advertise [--advertise-name NAME]] [-v]
 pysdrlib client ADDRESS [--timeout S] COMMAND
 pysdrlib discover [--timeout S] [--list] [--all-versions]
@@ -119,9 +119,11 @@ pysdrlib discover [--timeout S] [--list] [--all-versions]
 - An output ending in `.sigmf`, or `--sigmf`, records SigMF, with the sample rate, the frequency, every retune and
   where samples were lost.
 - Transmit files are raw `complex64`.
-- `--arg KEY=VALUE` (client) and `--open TYPE:KEY=VALUE,...` (server) pass arguments to the device's `open()`: a
-  recording to serve (`--open file:path=cap.sigmf,loop=true`), or a TCP stream's address
-  (`--arg host=10.0.0.5 --arg sample_format=cu8`).
+- `--open TYPE:KEY=VALUE,...` (server) passes arguments to a device's `open()`: a recording to serve
+  (`--open file:path=cap.sigmf,loop=true`), or a TCP stream's address (`--open tcpiq:host=10.0.0.5,port=1234`).
+  `--arg KEY=VALUE` (client) does the same from a client, but a server refuses what names a host or a file unless its
+  operator allows it (`--allow-arg tcpiq:host,port,sample_format`): see *Security* in the
+  [`pysdrlib.remote`](../api/remote.md) page.
 - `--port-range` limits the ports the per-device sockets use, which is what you open in a firewall.
 - `python -m pysdrlib` is the same as the `pysdrlib` command.
 

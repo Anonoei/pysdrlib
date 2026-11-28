@@ -47,7 +47,11 @@ def add_parsers(sub):
     s.add_argument("--devices", help="comma separated device types clients may open (default: all)")
     s.add_argument("--open", action="append", default=[], metavar="TYPE[:KEY=VALUE,...]",
                    help="open a device at startup, uncontrolled until a client claims it; KEY=VALUE pairs go to its open() "
-                        "(e.g. file:path=cap.sigmf,loop=true or tcpiq:host=10.0.0.5,port=1234) (repeatable)")
+                        "(e.g. file:path=cap.sigmf,loop=true or tcpiq:host=10.0.0.5,port=1234); opened by the operator, so not limited as a client's arguments are (repeatable)")
+    s.add_argument("--allow-arg", action="append", default=[], metavar="TYPE:KEY[,KEY...]",
+                   help="let clients pass these arguments to a driver's constructor and open() (repeatable). By default they may pass a serial, an index, "
+                        "a UHD radio's addr and a simulated radio's signal, nothing that names a host or a file: e.g. tcpiq:host,port,sample_format")
+    s.add_argument("--max-devices", type=int, default=32, help="devices the server hosts at once (default %(default)s)")
     s.add_argument("--frontends", metavar="FILE", help="JSON (or TOML) file saying what sits between each radio and the air (LNB or converter LO, tx chain, antenna), so clients ask for over-the-air frequencies; see pysdrlib.remote.frontends")
     s.add_argument("--wire", "--rx-wire", dest="wire", default="native", help="default RX wire format: native (device's own sample layout, default), complex64, int8, int16, ...")
     s.add_argument("--lease", type=float, default=15.0, help="seconds a silent controller keeps control, 0 = forever (default %(default)s)")
@@ -283,10 +287,17 @@ def _serve(args, log):
     from .server import Server
     from .discovery import NotAdvertisable
     devices = args.devices.split(",") if args.devices else None
+    allowed = {}
+    for spec in args.allow_arg:
+        dtype, _, keys = spec.partition(":")
+        if not dtype.strip() or not keys.strip():
+            raise SystemExit(f"--allow-arg: expected TYPE:KEY[,KEY...], got {spec!r}")
+        allowed.setdefault(dtype.strip(), []).extend(k.strip() for k in keys.split(",") if k.strip())
     try:
         server = Server(args.bind, port_range=args.port_range, devices=devices, lease=args.lease, wire=args.wire, shm=args.shm,
                         scan_interval=args.scan_interval, frontends=args.frontends, advertise=args.advertise,
-                        name=args.advertise_name, stats_interval=args.stats_interval)
+                        name=args.advertise_name, stats_interval=args.stats_interval, max_devices=args.max_devices,
+                        client_args=allowed)
     except NotAdvertisable as e:
         raise SystemExit(f"--advertise: {e}")
     except ValueError as e:     # a frontends file that cannot be read or is wrong

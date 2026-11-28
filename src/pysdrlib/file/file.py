@@ -23,6 +23,10 @@ class File:
     Nor does a file whose extension names its format (".cfile", ".cf32", ".cs16", ".cu8"...; see `Formats.from_extension`).
     Reading past the end raises `pysdrlib.err.Overflow` (or, with `partial=True`, returns what is left). Reading opens the
     file if it isn't open yet.
+
+    A `File` can be pickled (to hand to a worker process) and copied. The new one has the same position and its own
+    handle, and starts closed: it opens at its first read, which is where a missing file raises. A relative path is
+    relative to the reader's working directory.
     """
     def __init__(self, path=None, fmt: str | None = None, scale: bool = False):
         self.log = logger.new("device.File")
@@ -55,6 +59,16 @@ class File:
     def is_open(self) -> bool:
         """Whether the file is open (`open`, or the first read); `close` keeps the position for the next"""
         return self.f is not None
+
+    def __getstate__(self):
+        # The open handle and the logger don't pickle. The copy starts closed, so loading it can't fail on the file
+        state = self.__dict__.copy()
+        state["f"] = None
+        del state["log"]
+        return state
+    def __setstate__(self, state):
+        self.__dict__.update(state)
+        self.log = logger.new("device.File")
 
     def __str__(self):
         return f"File ({self.cur_samp}/{self.max_samp},{self.fmt.name}): {self.path}"

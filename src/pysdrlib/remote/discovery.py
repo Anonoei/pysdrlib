@@ -139,7 +139,8 @@ def discover(timeout=2.0, all_versions=False) -> list[dict]:
             info = z.get_service_info(SERVICE, name, timeout=int(max(timeout, 0.5) * 1000))
             if info is None or not info.port:
                 continue
-            props = {k.decode(): (v.decode() if v is not None else None) for k, v in info.properties.items()}
+            props = {k.decode(errors="replace"): (v.decode(errors="replace") if v is not None else None)
+                     for k, v in info.properties.items()}
             try:
                 proto = int(props.get("proto") or 0)
             except ValueError:

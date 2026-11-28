@@ -1,10 +1,15 @@
 """Tests for pysdrlib.file.File"""
+import copy
+import multiprocessing
+import pickle
+from concurrent.futures import ProcessPoolExecutor
+
 import numpy as np
 import pytest
 
 from pysdrlib import err
 from pysdrlib.base import Formats
-from pysdrlib.file import File
+from pysdrlib.file import File, FileSink
 from pysdrlib.file import err as file_err
 
 N = 100
@@ -461,3 +466,66 @@ class TestScale:
         f.scale = True
         assert f.next(1).tolist() == [0.5]
         f.close()
+
+
+class TestPickle:
+    @pytest.fixture
+    def path(self, tmp_path):
+        p = tmp_path / "x.cfile"
+        np.arange(64, dtype=np.complex64).tofile(p)
+        return p
+
+    @pytest.mark.parametrize("protocol", range(pickle.HIGHEST_PROTOCOL + 1))
+    def test_formats_members_load_as_themselves(self, protocol):
+        for fmt in Formats:
+            assert pickle.loads(pickle.dumps(fmt, protocol)) is fmt
+
+    @pytest.mark.parametrize("protocol", range(pickle.HIGHEST_PROTOCOL + 1))
+    def test_a_file_loads_closed_at_its_position(self, path, protocol):
+        with File(path, "cf32") as f:
+            f.next(10)
+            g = pickle.loads(pickle.dumps(f, protocol))
+            assert g.fmt is Formats.cf32 and g.cur_samp == 10 and not g.is_open
+            assert g.next(4).tolist() == f.next(4).tolist() == [10, 11, 12, 13]
+            assert g.is_open
+            g.close()
+
+    def test_sigmf(self, tmp_path):
+        with FileSink(tmp_path / "cap.sigmf", "cf32", rate=1e6, freq=100e6) as s:
+            s.write(np.arange(8, dtype=np.complex64))
+        f = File(tmp_path / "cap.sigmf")
+        f.seek(2)
+        g = pickle.loads(pickle.dumps(f))
+        assert (g.rate, g.freq, g.meta) == (1e6, 100e6, f.meta)
+        assert g.next(2).tolist() == [2, 3]
+        g.close()
+
+    @pytest.mark.parametrize("copier", [copy.copy, copy.deepcopy])
+    def test_a_copy_has_its_own_handle_and_position(self, path, copier):
+        with File(path, "cf32") as f:
+            f.next(10)
+            g = copier(f)
+            assert g.next(4).tolist() == [10, 11, 12, 13]
+            assert g.f is not f.f
+            g.close()
+            assert f.next(2).tolist() == [10, 11]
+
+    def test_a_missing_file_raises_at_the_first_read(self, path):
+        with File(path, "cf32") as f:
+            data = pickle.dumps(f)
+        path.unlink()
+        g = pickle.loads(data)
+        with pytest.raises(FileNotFoundError):
+            g.next(1)
+
+    def test_in_a_spawned_process(self, path, tmp_path):
+        with File(path, "cf32") as f:
+            f.next(10)
+            with ProcessPoolExecutor(1, mp_context=multiprocessing.get_context("spawn")) as pool:
+                assert pool.submit(File.next, f, 4).result(timeout=60).tolist() == [10, 11, 12, 13]
+                gone = File(path, "cf32")
+                gone.path = tmp_path / "gone.cfile"
+                # The task's own error, and the pool survives it
+                with pytest.raises(FileNotFoundError):
+                    pool.submit(File.next, gone, 1).result(timeout=60)
+                assert pool.submit(File.next, f, 1).result(timeout=60).tolist() == [10]
