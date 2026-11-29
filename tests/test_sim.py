@@ -3,6 +3,7 @@
 The simulated device exercises pysdrlib's generic layers (Device base class, driver-style
 callback, conversion, RotatingBuffer) with no hardware.
 """
+import threading
 import time
 
 import numpy as np
@@ -549,6 +550,40 @@ class TestLost:
         with pytest.raises(err.StreamStalled) as e:
             live.read(4096, timeout=2.0)
         assert not isinstance(e.value, err.Lost)
+
+
+def test_a_flushed_gain_change_discards_the_block_being_made(monkeypatch):
+    """A block built at the old gain but queued after the change passed for one at the new gain: `find_gain` on a loaded
+    machine then settled on the wrong one"""
+    monkeypatch.setattr(Sim, "_run", lambda self: None)   # the blocks are delivered here, by hand
+    dev = Sim(realtime=False, block_samples=4096, tones=[(125_000, -20)], gain_ref=32)
+    dev.open()
+    dev.initialize(cf=100e6, Fs=1e6)
+    dev.set_rx_gain_db(50)
+    dev.start_rx()
+    built, go = threading.Event(), threading.Event()
+    received = dev._received
+    def held(x, ch):
+        out = received(x, ch)
+        built.set()
+        assert go.wait(5)
+        return out
+    monkeypatch.setattr(dev, "_received", held)
+    block = threading.Thread(target=dev._deliver)
+    block.start()
+    assert built.wait(5)
+    change = threading.Thread(target=dev.set_rx_gain_db, args=(30,), kwargs={"flush": True})
+    change.start()
+    change.join(0.3)    # (it may wait for the block: that is the fix)
+    go.set()
+    block.join(5)
+    change.join(5)
+    assert not block.is_alive() and not change.is_alive()
+    monkeypatch.setattr(dev, "_received", received)
+    dev._deliver()
+    x = dev.read(4096, timeout=1.0)
+    dev.close()
+    assert np.abs(x).max() == pytest.approx(10 ** ((30 - 52) / 20), rel=0.15)
 
 
 class TestFindGain:

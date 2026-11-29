@@ -206,6 +206,12 @@ class Sim(NativeDevice):
     def stalled(self):
         return time.monotonic() < self._stall_until
 
+    def _note(self, *args, **kwargs):
+        # A block being made when a setting changed may be from before it: let it be queued first, so that a flush
+        # discards it and it can't pass for one made since. (A radio's transfers in flight are its settling time)
+        with self._deliver_lock:
+            super()._note(*args, **kwargs)
+
     def pump(self, blocks=1):
         """Deliver `blocks` blocks synchronously from the calling thread, not paced.
         For deterministic tests/benchmarks; not allowed while streaming."""

@@ -66,6 +66,8 @@ Samples, streams and files:
   channel; transmit gain calls on a receiver raise `err.NotSupported`; the total-gain split is cached again; continuous
   stages with fractional limits stay within them; an unhashable `on_drop` raises `ValueError`.
 - Full scale no longer wraps to the opposite extreme in 32-bit integer files.
+- `Sim`: a block being made as a setting changed could pass for one made after it, so `find_gain` on a loaded machine
+  could settle on the wrong gain.
 - Replay: `seek` while stopped updates the reported frequency. `File.set_path` switches an open file properly.
   `FileSink` writes one SigMF capture per frequency change.
 - Shared memory and air: closing a stream while another thread reads it no longer crashes; receivers place samples after a
