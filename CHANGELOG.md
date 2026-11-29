@@ -3,6 +3,94 @@
 What changed in each release, newest first. Each release is tagged `vX.Y.Z` on GitHub, and the same version is on
 PyPI.
 
+## 0.6.0 (2026-11-28)
+
+### Breaking
+
+- **A server also vets the values a client sends.** A `serial`, `serial_number` or `addr` that isn't text, or contains
+  `,`, `=` or control characters, and an `index` that isn't a whole number are refused: a comma let a client add any UHD
+  device argument (`fpga=`, `fw=`) past 0.5.2's limits.
+- A remote client that has lost control now says so: `is_controller` turns False, `write` raises `NotController`,
+  `claim()` takes control again or raises `Busy`, and `close()` / `detach()` no longer raise. `open()` arguments are no
+  longer silently ignored when the server chooses the radio: they are applied or refused.
+- bladeRF: receive and transmit share one sample rate (`caps.shared["rate"]` is "device"); setting either sets both.
+- B210: while receiving, a transmit rate or channel count that would move the master clock raises `err.Busy` instead of
+  silently pausing reception.
+- Drivers: `set_rx_buffer` returns the old stream total, a multi-channel driver delivers its first channel first in each
+  round, and out-of-tree extensions must be rebuilt.
+- `File.set_path` starts the new file at sample 0 with its own format (unless `fmt` was given; an unknown extension
+  raises `err.UnknownFormat`). `open("file", path=X, tx_path=X)` raises `ValueError` instead of erasing the recording.
+  A second `ShmStream` of a name already open in this process raises `FileExistsError`. A recording that can't be read
+  during playback raises `err.Lost`.
+- Writing a float sample of +1.0 to a 32-bit integer format with `scale=True` raises without `clip=True`, as for 16-bit.
+
+### Changed
+
+- `write`'s `timeout` bounds the whole call. A transmit queue that takes nothing for `stall_timeout` raises
+  `err.StreamStalled` (`err.Lost` when the device is gone).
+- `close()` stops receiving and transmitting first.
+- `PYSDRLIB_CACHE` takes precedence for building and finding vendor libraries, and a current cached library is preferred
+  over a stale one.
+- A driver's gain-stage hook may return the dB it actually set, which is then reported.
+- `Sim` changing its rate while receiving resizes its queue, as a radio does. A forked child no longer removes its
+  parent's shared-memory stream.
+- SigMF reading honours `core:offset`, and `Meta.datetime` is the first sample's time.
+- Reopening a `FileSink` (not appending) starts its counts, captures and annotations over.
+
+### Added
+
+- `pysdrlib.open("sim", ...)` takes `channels`, `block_samples` and `sample_format`, as documented.
+
+### Fixes
+
+Building vendor libraries:
+
+- **`pysdrlib build` could exhaust a machine's memory**, starting every compiler at once on Linux and macOS. It now runs
+  one per processor, and no more than the available memory (or a container's or systemd unit's cgroup limit) has room for
+  at 1 GiB each. `CMAKE_BUILD_PARALLEL_LEVEL` sets the number.
+- **The bundled UHD did not compile without UHD's headers already installed**, and with them could compile against
+  another version's. Nor did it link with Boost 1.83.
+- Rebuilding a library no longer crashes programs that have it loaded, and an interrupted build isn't taken as current.
+
+Samples, streams and files:
+
+- Multi-channel streams stay aligned: through an aligned `read` with lost samples, a rate change while receiving, and a
+  `write` that times out.
+- Events are no longer lost or misplaced in blocks with lost samples; per-stage receive gain setters record them too.
+- `write` no longer hangs or spins when the transmit stream dies or is stopped or closed by another thread.
+- `flush` discards everything queued, past gaps too. Infinite or very large timeouts wait. `hw_time` stays right after a
+  rate change.
+- A device closed while streaming starts cleanly when reopened. A refused sample rate leaves the old one reported.
+- `sweep` starts the channel it reads and shifts the right way behind an inverting chain; `stream` takes a numpy integer
+  channel; transmit gain calls on a receiver raise `err.NotSupported`; the total-gain split is cached again; continuous
+  stages with fractional limits stay within them; an unhashable `on_drop` raises `ValueError`.
+- Full scale no longer wraps to the opposite extreme in 32-bit integer files.
+- Replay: `seek` while stopped updates the reported frequency. `File.set_path` switches an open file properly.
+  `FileSink` writes one SigMF capture per frequency change.
+- Shared memory and air: closing a stream while another thread reads it no longer crashes; receivers place samples after a
+  pause at the right time, keep up when the publisher raises its rate, lose nothing at a retune or close, and don't start
+  with old backlog. On Windows a crashed publisher is detected and files in use are retried.
+
+Radios (those marked † not yet confirmed on one):
+
+- HackRF†: each direction keeps its own RF amp setting (transmit could run with the amp on while reporting 0 dB), the
+  chosen filter bandwidth survives a rate change, and unplugging during transmit wakes the writer.
+- USRP†: no false overflows with Unix or GPS device time; closing during a control call no longer crashes; partial sends
+  are completed; a B210 rate change reports what the other direction's rate became.
+- bladeRF†: no repeated transmit samples after a USB stall.
+- bladeRF† and USRP†: a failed receive stream raises `err.StreamStalled` at once with the library's reason.
+- RX-888†: reported gains are those set. RTL-SDR†: gain mode follows `set_agc` and gain changes, and the frequency
+  correction survives a reopen. Both: per-stage gain setters take `channel=`.
+
+Remote:
+
+- A relay passes on a far radio's or server's failure instead of leaving reads waiting, and `find_gain` works through one.
+- A slow `open` no longer expires other clients' leases; a failed `open` no longer holds the radio, and a closed
+  `RemoteDevice` opens again.
+- Restarted streams: multi-channel ones keep shared memory and lose nothing, viewers get their first events, frequency
+  and rate, settings changed while idle don't discard their start, and `start_rx` on a running stream changes nothing.
+- Closing or detaching while another thread reads or writes ends that call cleanly.
+
 ## 0.5.2 (2026-11-28)
 
 ### Breaking
