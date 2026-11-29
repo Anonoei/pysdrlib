@@ -6,9 +6,16 @@
     pysdrlib build uhd --force      # build it again, even where one is installed or built before
 
 Drivers need their vendor's library (libhackrf, libuhd...). Use the one you installed, or build the copy that comes with
-pysdrlib: it is built out of the source tree with cmake into a per-user cache, and nothing is installed system-wide. Importing
+pysdrlib: it is built out of the source tree with cmake into a cache, and nothing is installed system-wide. Importing
 a driver never builds anything by itself (UHD alone takes minutes): it says to run this. `PYSDRLIB_BUILD=auto` in the
 environment restores building on first use.
+
+The cache is `_ext/cache` inside the installed package where that can be written (a virtual environment, a checkout),
+else the per-user cache (`~/.cache/pysdrlib`, `%LOCALAPPDATA%\\pysdrlib`). `PYSDRLIB_CACHE=DIR` in the environment makes DIR
+the cache: it is built into and looked in first. A copy built from the current sources is preferred to an older one.
+
+A build compiles one file per processor at once, or fewer if the available memory has no room for that many (1 GiB each).
+`CMAKE_BUILD_PARALLEL_LEVEL=N` in the environment sets the number instead.
 """
 import importlib
 import sys

@@ -28,7 +28,8 @@ def cache(lib, tmp_path, monkeypatch):
     """Isolated cache locations: (package cache, user cache)"""
     pkg, user = tmp_path / "pkg" / lib.name, tmp_path / "user" / lib.name
     monkeypatch.setattr(utils, "PATH_LIB", pkg.parent)
-    monkeypatch.setenv("PYSDRLIB_CACHE", str(user.parent))
+    monkeypatch.delenv("PYSDRLIB_CACHE", raising=False)
+    monkeypatch.setattr(utils, "user_cache", lambda name: user.parent / name)
     return pkg, user
 
 
@@ -395,3 +396,80 @@ class TestSamplesExtension:
             for flag in ("-ffp-contract=off", "-fno-trapping-math"):   # exact rounding; vectorisable clamps
                 assert flag in utils.samples_extension().extra_compile_args
                 assert flag in ext.get().extra_compile_args
+
+
+class TestCacheChoice:
+    """Which copy is built and loaded when there is more than one place"""
+
+    def test_PYSDRLIB_CACHE_wins(self, lib, tmp_path, monkeypatch, no_system_library):
+        monkeypatch.setattr(utils, "PATH_LIB", tmp_path / "pkg")
+        monkeypatch.setenv("PYSDRLIB_CACHE", str(tmp_path / "named"))
+        cached_copy(lib, tmp_path / "pkg" / lib.name)
+        named = cached_copy(lib, tmp_path / "named" / lib.name)
+        assert lib.build_dir() == named.parent and lib.find_cached() == named
+
+    def test_nothing_else_is_built_into_when_it_cannot_be_written(self, lib, tmp_path, monkeypatch):
+        monkeypatch.setattr(utils, "PATH_LIB", tmp_path / "pkg")
+        monkeypatch.setenv("PYSDRLIB_CACHE", str(tmp_path / "named"))
+        monkeypatch.setattr(utils, "writable", lambda p: "named" not in p.parts)
+        monkeypatch.setattr(utils.shutil, "which", lambda n: "/usr/bin/" + n)
+        monkeypatch.setattr(utils.subprocess, "check_call", lambda *a, **k: pytest.fail("nowhere to put it: no build"))
+        with pytest.raises(RuntimeError, match="named"):
+            lib.build()
+
+    def test_a_current_copy_beats_a_stale_one_found_earlier(self, lib, cache, no_system_library):
+        pkg, user = cache
+        cached_copy(lib, pkg, stamp=False)
+        fresh = cached_copy(lib, user)
+        assert lib.find_cached() == fresh and lib.locate() == ("cached", str(fresh))
+
+    def test_of_stale_copies_the_first(self, lib, cache, no_system_library):
+        pkg, user = cache
+        first = cached_copy(lib, pkg, stamp=False)
+        cached_copy(lib, user, stamp=False)
+        assert lib.find_cached() == first
+
+
+class TestAtomicCache:
+    """A library may be loaded, or being read, while it is rebuilt; and a build may be interrupted"""
+
+    @pytest.fixture
+    def cmake(self, lib, monkeypatch):
+        def check_call(cmd, **kw):
+            if "--build" in cmd:
+                for name in lib.files[:2]:
+                    (Path(cmd[2]) / name).write_bytes(b"new library")
+        monkeypatch.setattr(utils.shutil, "which", lambda n: "/usr/bin/" + n)
+        monkeypatch.setattr(utils.subprocess, "check_call", check_call)
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="Windows can't replace an open file")
+    def test_a_loaded_library_is_replaced_not_overwritten(self, lib, cache, cmake):
+        pkg, _ = cache
+        old = cached_copy(lib, pkg)
+        with open(old, "rb") as held:   # as a program that has it mapped
+            lib.build()
+            assert held.read() == b"lib"
+        assert old.read_bytes() == b"new library"
+        assert sorted(p.name for p in pkg.iterdir()) == sorted([*lib.files[:2], f"{lib.name}.stamp"])
+
+    def test_an_interrupted_install_is_not_taken_for_current(self, lib, cache, cmake, monkeypatch):
+        pkg, _ = cache
+        cached_copy(lib, pkg)   # an earlier build of the same sources, stamped
+        copy, copied = utils.shutil.copy2, []
+        def interrupted(source, dest):
+            if copied:
+                Path(dest).write_bytes(b"half")
+                raise KeyboardInterrupt
+            copied.append(copy(source, dest))
+        monkeypatch.setattr(utils.shutil, "copy2", interrupted)
+        with pytest.raises(KeyboardInterrupt):
+            lib.build()
+        assert lib.is_stale(pkg / lib.files[0])
+        assert all(p.read_bytes() != b"half" for p in pkg.iterdir())
+
+    def test_a_cache_that_cannot_be_replaced_is_explained(self, lib, cache, cmake, monkeypatch):
+        def locked(source, dest):
+            raise PermissionError("in use")
+        monkeypatch.setattr(utils.os, "replace", locked)
+        with pytest.raises(RuntimeError, match="close any program"):
+            lib.build()

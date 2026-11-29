@@ -28,8 +28,9 @@ math(EXPR UHD_VERSION_ADDED "${UHD_VERSION_MAJOR} * 1000000 + ${UHD_VERSION_API}
 
 find_package(Threads REQUIRED)
 # The only compiled Boost libraries a B2xx libuhd links (upstream also asks for program_options, serialization
-# and unit_test_framework, which --as-needed drops)
-find_package(Boost 1.71 REQUIRED COMPONENTS filesystem thread)
+# and unit_test_framework, which --as-needed drops). chrono: Boost.Thread's sleeps call it in some Boost versions
+# (1.83's), where --as-needed drops it from others
+find_package(Boost 1.71 REQUIRED COMPONENTS chrono filesystem thread)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(LIBUSB REQUIRED IMPORTED_TARGET libusb-1.0)
 
@@ -126,13 +127,15 @@ set_property(TARGET uhd-resources PROPERTY POSITION_INDEPENDENT_CODE ON)
 
 # ------------------------------------------------------------------ libuhd
 add_library(uhd SHARED ${UHD_SOURCES})
-target_include_directories(uhd PRIVATE ${UHD_INCLUDE_DIRS})
+# generated/include: headers UHD's configure step renders (uhd/version.hpp). Without it, only an installed UHD's headers
+# (/usr/include/uhd, whatever their version) let the library compile
+target_include_directories(uhd PRIVATE ${UHD_SNAPSHOT}/generated/include ${UHD_INCLUDE_DIRS})
 target_compile_definitions(uhd PRIVATE
     HAVE_CONFIG_H UHD_DLL_EXPORTS
     BOOST_ERROR_CODE_HEADER_ONLY BOOST_ASIO_HAS_STD_STRING_VIEW BOOST_ASIO_DISABLE_STD_EXPERIMENTAL_STRING_VIEW
     UHD_LOG_MIN_LEVEL=1 UHD_LOG_CONSOLE_LEVEL=2 UHD_LOG_FILE_LEVEL=2 UHD_LOG_CONSOLE_COLOR)
 target_link_libraries(uhd PRIVATE
-    Boost::filesystem Boost::thread Boost::headers
+    Boost::chrono Boost::filesystem Boost::thread Boost::headers
     PkgConfig::LIBUSB Threads::Threads ${CMAKE_DL_LIBS} uhd_rc)
 set_target_properties(uhd PROPERTIES
     VERSION ${UHD_VERSION_MAJOR}.${UHD_VERSION_API}.${UHD_VERSION_ABI} SOVERSION ${UHD_VERSION_MAJOR})

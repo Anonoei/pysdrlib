@@ -18,7 +18,10 @@ pysdrlib build --all        # build every one that is missing
 
 Importing a driver never builds anything by itself. Without its library it fails with a message that says to run the
 command above. (`PYSDRLIB_BUILD=auto` in the environment restores building on first use, and `find(build=True)` builds
-what is missing.) Building is done out of the source tree into a per-user cache and installs nothing system-wide.
+what is missing.) Building is done out of the source tree into a cache (inside the installed package where that is
+writable, else per-user; `PYSDRLIB_CACHE=DIR` chooses it) and installs nothing system-wide.
+It compiles as many files at once as there are processors and memory for (1 GiB each);
+`CMAKE_BUILD_PARALLEL_LEVEL=N` sets the number, if a build still runs out of memory.
 `find()` only asks the drivers whose library is there.
 
 Prebuilt `librtlsdr` / `libhackrf` / `libextio_sdcc` / `libuhd` / `libbladeRF` packages can be installed instead of
