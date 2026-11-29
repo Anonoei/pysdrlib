@@ -181,7 +181,10 @@ def _setting(item):
     key, eq, value = item.partition("=")
     if not eq:
         raise SystemExit(f"expected KEY=VALUE, got {item!r}")
-    return key.strip(), _value(value)
+    key = key.strip()
+    if key in ("serial", "serial_number", "addr") and value.strip().lower() != "none":
+        return key, value.strip()   # text, even when it is all digits ("00000001")
+    return key, _value(value)
 
 def _open_spec(spec):
     """`TYPE[:KEY=VALUE,...]` -> (type, {key: value})"""

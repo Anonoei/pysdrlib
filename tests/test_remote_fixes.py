@@ -1,0 +1,443 @@
+"""Ownership, restarts, relays and client arguments of a remote device, each where it once went wrong (the sim device)"""
+import sys
+import threading
+import time
+
+import numpy as np
+import pytest
+
+zmq = pytest.importorskip("zmq")
+
+import pysdrlib
+from pysdrlib import err
+from pysdrlib.remote import Client, RemoteDevice, Server
+from pysdrlib.remote import cli
+from pysdrlib.remote import server as server_mod
+from pysdrlib import sim as sim_mod
+
+SIM = {"realtime": True, "block_samples": 8192}
+posix = pytest.mark.skipif(sys.platform == "win32", reason="POSIX shared memory")
+TRANSPORTS = ["zmq", pytest.param("shm", marks=posix)]
+
+
+@pytest.fixture
+def server():
+    with Server("tcp://127.0.0.1:0", devices=["sim"], lease=0) as s:
+        yield s
+
+
+@pytest.fixture
+def opened():
+    """`opened(RemoteDevice(...))` opens it, and whatever is still open at the end is closed"""
+    made = []
+    def make(dev, **kwargs):
+        dev.open(**kwargs)
+        made.append(dev)
+        return dev
+    yield make
+    for dev in reversed(made):
+        if dev.state["open"]:
+            try:
+                dev.close()
+            except (err._Error, TimeoutError):
+                pass
+
+
+def controller(opened, server, transport="zmq", rate=2e6, **kw):
+    dev = opened(RemoteDevice(server.endpoint, "sim", transport=transport, **kw))
+    dev.initialize(cf=100e6, Fs=rate)
+    return dev
+
+
+def wait_for(condition, seconds=5.0):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if condition():
+            return True
+        time.sleep(0.02)
+    return False
+
+
+def attached(monkeypatch, *units):
+    monkeypatch.setattr(server_mod.devices, "find", lambda *a, **k: list(units))
+
+
+UNIT = pysdrlib.devices.DeviceInfo("sim", "Sim A", "AAA", open_args={"serial": "AAA"})
+
+
+# --- what a client may say about the unit to open --- #
+class TestUnitArguments:
+    @pytest.mark.parametrize("dtype", ["uhd", "x310", "x410"])
+    @pytest.mark.parametrize("kwargs", [
+        {"addr": "192.0.2.1,fpga=/tmp/x.bit"}, {"serial": "X,fw=/etc/passwd"}, {"serial_number": "a=b"},
+        {"addr": ["192.0.2.1"]}, {"serial": 5}, {"serial": "a\nb"}, {"index": "0,fpga=x"}, {"index": -1},
+    ])
+    def test_a_value_that_would_add_device_arguments_is_refused(self, dtype, kwargs, monkeypatch):
+        monkeypatch.setattr(server_mod.devices, "get", lambda name: pytest.fail("it reached the driver"))
+        s = Server("tcp://127.0.0.1:0")
+        try:
+            with pytest.raises(err.InvalidValue):
+                s.open_device(dtype, kwargs=kwargs, client=True)
+        finally:
+            s.stop()
+
+    def test_also_for_an_argument_the_operator_allowed_on_the_constructor(self):
+        s = Server("tcp://127.0.0.1:0", client_args={"uhd": ["addr"]})
+        try:
+            with pytest.raises(err.InvalidValue, match="addr"):
+                s._vet("uhd", init_kwargs={"addr": "x,fpga=y"})
+        finally:
+            s.stop()
+
+    def test_serials_indexes_and_addresses_pass(self):
+        s = Server("tcp://127.0.0.1:0")
+        try:
+            for kwargs in ({"serial": "30AD123"}, {"serial": "00000001"}, {"addr": "192.168.10.2"},
+                           {"addr": "usrp-1.local"}, {"addr": "fe80::1"}, {"index": 0}, {"serial": None}):
+                s._vet("uhd", kwargs=kwargs)
+        finally:
+            s.stop()
+
+    def test_when_the_server_picks_the_radio_too(self, server, monkeypatch):
+        attached(monkeypatch, UNIT)
+        with pytest.raises(err.InvalidValue, match="addr|may not pass"):
+            RemoteDevice(server.endpoint, "sim", need={"rate": 1e6}).open(addr="x,fpga=y")
+        with pytest.raises(err.InvalidValue, match="serial"):
+            RemoteDevice(server.endpoint, "sim", need={"rate": 1e6}).open(serial="x,fpga=y")
+        assert not server.workers
+
+    def test_the_command_line_keeps_a_serial_as_text(self):
+        assert cli._setting("serial=00000001") == ("serial", "00000001")
+        assert cli._setting("addr=none") == ("addr", None)
+        assert cli._setting("index=2") == ("index", 2)
+
+
+class TestOpenArgumentsWhenChoosing:
+    def test_they_reach_the_radio_chosen(self, server, monkeypatch, opened):
+        attached(monkeypatch, UNIT)
+        dev = opened(RemoteDevice(server.endpoint, "sim", need={"rate": 1e6}), transmit=True, serial="AAA")
+        assert server.workers[dev.id].device.transmit
+
+    @pytest.mark.parametrize("kwargs, match", [({"path": "/etc/passwd"}, "may not pass"), ({"serial": "BBB"}, "another radio")])
+    def test_one_that_cannot_be_used_is_refused(self, server, monkeypatch, kwargs, match):
+        attached(monkeypatch, UNIT)
+        with pytest.raises(err.InvalidValue, match=match):
+            RemoteDevice(server.endpoint, "sim", need={"rate": 1e6}).open(**kwargs)
+        assert not server.workers
+
+    def test_a_radio_open_already_takes_none(self, server, monkeypatch):
+        attached(monkeypatch)
+        worker, _ = server.open_device("sim", init_kwargs=SIM)
+        with pytest.raises(err.NoDevice, match="takes no open"):
+            RemoteDevice(server.endpoint, "sim", need={"rate": 1e6}).open(transmit=True)
+        assert worker.token is None
+
+
+# --- ownership --- #
+def test_a_slow_open_does_not_expire_another_controllers_lease(monkeypatch, opened):
+    with Server("tcp://127.0.0.1:0", devices=["sim"], lease=1.0) as s:
+        first = controller(opened, s)
+        real = sim_mod.Device._open
+        def slow(self, *args, **kwargs):
+            time.sleep(1.6)
+            return real(self, *args, **kwargs)
+        monkeypatch.setattr(sim_mod.Device, "_open", slow)
+        opened(RemoteDevice(s.endpoint, "sim", timeout=10))
+        time.sleep(0.5)
+        assert s.workers[first.id].token == first.token is not None
+
+
+class TestLostControl:
+    @pytest.fixture
+    def lost(self, opened):
+        """A controller that is transmitting, and the server's worker after it took control away (as a lease expiry does)"""
+        with Server("tcp://127.0.0.1:0", devices=["sim"], lease=0.6) as s:
+            dev = controller(opened, s, init_kwargs={"transmit": True})
+            dev.start_tx()
+            worker = s.workers[dev.id]
+            worker.release()
+            yield s, dev, worker
+
+    def test_the_heartbeat_finds_out(self, lost):
+        _, dev, _ = lost
+        assert wait_for(lambda: not dev.is_controller, 3)
+        dev.state["tx"] = True
+        with pytest.raises(err.NotController):
+            dev.write(np.zeros(1000, np.complex64), timeout=1)
+
+    def test_claim_takes_it_back(self, lost):
+        _, dev, worker = lost
+        dev._beat_stop.set()
+        dev._beat.join()
+        dev.claim()
+        assert worker.token == dev.token is not None
+        assert dev.set_rx_freq(101e6) == 101e6
+
+    def test_claim_says_when_someone_else_has_it(self, lost):
+        _, dev, worker = lost
+        dev._beat_stop.set()
+        dev._beat.join()
+        worker.claim("other")
+        with pytest.raises(err.Busy):
+            dev.claim()
+        assert not dev.is_controller
+
+    def test_a_refused_call_drops_the_token(self, lost):
+        _, dev, _ = lost
+        dev._beat_stop.set()
+        dev._beat.join()
+        with pytest.raises(err.NotController):
+            dev.set_rx_freq(101e6)
+        assert not dev.is_controller
+
+    @pytest.mark.parametrize("how", ["close", "detach"])
+    def test_leaving_does_not_raise(self, lost, how):
+        _, dev, _ = lost
+        dev._beat_stop.set()
+        dev._beat.join()
+        getattr(dev, how)()
+        assert not dev.state["open"]
+
+
+class TestOpenAgain:
+    def test_after_close(self, server, opened):
+        dev = controller(opened, server)
+        dev.start_rx()
+        dev.read(4096, timeout=5)
+        dev.close()
+        dev.open()
+        dev.initialize(cf=100e6, Fs=2e6)
+        dev.start_rx()
+        assert len(dev.read(4096, timeout=5)) == 4096
+
+    def test_a_failed_open_leaves_nothing_hosted_and_can_be_tried_again(self, opened):
+        with Server("tcp://127.0.0.1:0", devices=["sim"], lease=0, shm=False) as s:
+            dev = RemoteDevice(s.endpoint, "sim", transport="shm")
+            with pytest.raises(err.NotSupported):
+                dev.open()
+            assert wait_for(lambda: not s.workers) and dev.id is None and not dev.is_controller
+            dev.transport = "auto"
+            opened(dev)
+            assert dev.is_controller
+
+
+# --- streams that start again --- #
+@pytest.mark.parametrize("transport", TRANSPORTS)
+class TestRestart:
+    def test_two_channels_restart_cleanly(self, server, opened, transport):
+        dev = controller(opened, server, transport, init_kwargs={"channels": 2})
+        for _ in range(6):
+            dev.start_rx(channels=(0, 1))
+            _, metas = dev.read(200_000, timeout=5, meta=True, channel=(0, 1))
+            assert [m.dropped for m in metas] == [0, 0]
+            assert dev._shm_mode == (transport == "shm")
+            dev.stop_rx()
+
+    def test_what_was_changed_while_idle_does_not_reach_the_next_stream(self, server, opened, transport):
+        dev = controller(opened, server, transport)
+        view = opened(RemoteDevice(server.endpoint, id=dev.id, transport=transport))
+        dev.find_gain(count=1 << 19, confirm=1 << 19)   # (its flush leaves a point far into a stream)
+        dev.start_rx()
+        _, m = view.read(4096, timeout=5, meta=True)
+        assert m.discarded == 0 and m.index == 0
+
+    def test_a_viewer_keeps_the_new_streams_first_changes(self, server, opened, transport):
+        dev = controller(opened, server, transport)
+        view = opened(RemoteDevice(server.endpoint, id=dev.id, transport=transport))
+        time.sleep(0.2)
+        for _ in range(3):
+            dev.start_rx()
+            _, m = view.read(4096, timeout=5, meta=True)
+            assert m.index == 0 and m.hw_time is not None
+            view.read(200_000, timeout=5)
+            dev.stop_rx()
+            time.sleep(0.1)
+            view.flush()
+
+    def test_a_viewer_is_told_what_changed_while_stopped(self, server, opened, transport):
+        dev = controller(opened, server, transport)
+        dev.start_rx()
+        view = opened(RemoteDevice(server.endpoint, id=dev.id, transport=transport))
+        view.read(100_000, timeout=5)
+        dev.stop_rx()
+        dev.set_rx_freq(433e6)
+        dev.set_rx_sample_rate(1e6)
+        dev.start_rx()
+        deadline = time.monotonic() + 5
+        while True:
+            _, m = view.read(8192, timeout=5, meta=True)
+            if m.freq == 433e6 or time.monotonic() > deadline:
+                break
+        assert (m.freq, m.rate) == (433e6, 1e6)
+
+    def test_a_viewer_of_two_channels_loses_nothing_at_a_start(self, server, opened, transport):
+        dev = controller(opened, server, transport, init_kwargs={"channels": 2})
+        view = opened(RemoteDevice(server.endpoint, id=dev.id, transport=transport))
+        view._rx_channels = (0, 1)
+        time.sleep(0.2)
+        for _ in range(3):
+            dev.start_rx(channels=(0, 1))
+            view.state["rx"], view._rx_channels = True, (0, 1)
+            _, metas = view.read(50_000, timeout=5, meta=True, channel=(0, 1))
+            assert [(m.index, m.dropped) for m in metas] == [(0, 0), (0, 0)]
+            dev.stop_rx()
+            time.sleep(0.1)
+            view.flush()
+
+    def test_start_rx_while_receiving_changes_nothing(self, server, opened, transport):
+        dev = controller(opened, server, transport)
+        dev.start_rx()
+        view = opened(RemoteDevice(server.endpoint, id=dev.id, transport=transport))
+        view.read(200_000, timeout=5)
+        dev.read(400_000, timeout=5)
+        dev.start_rx()
+        for d in (view, dev):
+            _, m = d.read(200_000, timeout=5, meta=True)
+            assert m.dropped == 0 and m.index > 0
+
+    def test_a_client_that_starts_over_at_every_start_rx_keeps_receiving(self, server, opened, transport, monkeypatch):
+        dev = controller(opened, server, transport)
+        dev.start_rx()
+        dev.read(100_000, timeout=5)
+        view = opened(RemoteDevice(server.endpoint, id=dev.id, transport=transport))
+        view.read(100_000, timeout=5)
+        dev._drop_received()   # as a 0.5.2 client did before any start_rx, without saying `keeps_stream`
+        dev._control().request("call", method="start_rx", args=[], kwargs={}, token=dev.token)
+        dev.read(400_000, timeout=5)
+        _, m = view.read(400_000, timeout=5, meta=True)
+        assert m.dropped < 100_000 and view.stats.dropped < 100_000   # (what was in the old ring, at most)
+
+    def test_a_read_of_two_channels_across_a_restart_returns(self, server, opened, transport):
+        dev = controller(opened, server, transport, init_kwargs={"channels": 2})
+        dev.start_rx(channels=(0, 1))
+        view = opened(RemoteDevice(server.endpoint, id=dev.id, transport=transport))
+        view.read(2_000_000, timeout=10, channel=(0, 1))   # a stream that has got far ...
+        result = []
+        def read():
+            try:
+                result.append(view.read(1_000_000, timeout=8, channel=(0, 1)).shape)
+            except Exception as e:
+                result.append(e)
+        reader = threading.Thread(target=read)
+        reader.start()
+        time.sleep(0.15)
+        dev.stop_rx()
+        dev.start_rx(channels=(0, 1))                       # ... and starts again in the middle of a read
+        started = time.monotonic()
+        reader.join(10)
+        assert result == [(2, 1_000_000)] and time.monotonic() - started < 4
+
+
+@pytest.mark.parametrize("transport", TRANSPORTS)
+@pytest.mark.parametrize("how", ["close", "detach"])
+def test_closing_while_another_thread_reads_ends_the_read(server, transport, how):
+    for _ in range(3):
+        dev = RemoteDevice(server.endpoint, "sim", transport=transport)
+        dev.open()
+        dev.initialize(cf=100e6, Fs=2e6)
+        dev.start_rx()
+        raised = []
+        def read():
+            try:
+                while True:
+                    dev.read(50_000_000)
+            except Exception as e:
+                raised.append(e)
+        reader = threading.Thread(target=read, daemon=True)
+        reader.start()
+        time.sleep(0.2)
+        getattr(dev, how)()
+        reader.join(5)
+        assert not reader.is_alive() and isinstance(raised[0], (err.NotOpen, err.NotStreaming)), raised
+
+
+# --- transmitting --- #
+def test_a_restarted_transmit_stream_owes_no_channel_anything(server, opened, monkeypatch):
+    dev = controller(opened, server, init_kwargs={"channels": 2, "transmit": True})
+    sent = {0: 0, 1: 0}
+    full = [True]
+    def tx_write(samples, timeout, slot=0):
+        if slot == 1 and full[0]:
+            time.sleep(timeout)
+            return 0
+        sent[slot] += len(samples)
+        return len(samples)
+    monkeypatch.setattr(dev, "_tx_write", tx_write)
+    dev.start_tx(channels=(0, 1))
+    x = np.zeros((2, 5000), np.complex64)
+    assert dev.write(x, timeout=0.2) == 0 and sent[0] == 5000   # channel 0 took what channel 1 did not
+    dev.stop_tx()
+    dev.start_tx(channels=(0, 1))
+    full[0], sent[0] = False, 0
+    assert dev.write(x, timeout=1) == 5000
+    assert sent == {0: 5000, 1: 5000}
+
+
+# --- relays --- #
+@pytest.fixture
+def relayed(opened):
+    """(far server, relay server, a local controller of the relayed radio)"""
+    with Server("tcp://127.0.0.1:0", devices=["sim"], lease=0, shm=False) as far:
+        with Server("tcp://127.0.0.1:0", lease=0) as near:
+            worker = near.relay(far.endpoint, open="sim", timeout=1.0)
+            dev = RemoteDevice(near.endpoint, id=worker.id, timeout=3)
+            opened(dev)
+            dev.claim()
+            dev.initialize(cf=100e6, Fs=1e6)
+            dev.stall_timeout = 0.5
+            yield far, near, dev
+            if dev.state["open"]:
+                dev.detach()
+
+
+class TestRelay:
+    def test_find_gain(self, relayed):
+        _, _, dev = relayed
+        assert 0 <= dev.find_gain(count=4096) <= 1
+        assert 0 <= dev.find_gain(0, 4096) <= 1
+        with pytest.raises(err.InvalidValue, match="count"):
+            dev.find_gain(count=10**12)
+
+    @staticmethod
+    def read_until_it_raises(dev, seconds=10):
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            dev.read(50_000, timeout=seconds)
+
+    def test_a_far_device_that_is_gone_is_lost_here(self, relayed):
+        far, _, dev = relayed
+        dev.start_rx()
+        dev.read(50_000, timeout=5)
+        def gone(*args, **kwargs):
+            raise err.Lost("unplugged")
+        next(iter(far.workers.values())).device.read_available = gone
+        with pytest.raises(err.Lost, match="gone"):
+            self.read_until_it_raises(dev)
+
+    def test_a_far_server_that_stops_is_lost_here(self, relayed):
+        far, _, dev = relayed
+        dev.start_rx()
+        dev.read(50_000, timeout=5)
+        far.stop()
+        with pytest.raises(err.Lost):
+            self.read_until_it_raises(dev)
+        with Client(dev.address) as c:
+            assert c.list()[0]["health"] == "lost"
+
+    def test_a_restart_reaches_the_programs_here(self, relayed, opened):
+        _, near, dev = relayed
+        view = opened(RemoteDevice(near.endpoint, id=dev.id))
+        time.sleep(0.2)
+        for freq in (100e6, 433e6, 868e6):
+            dev.set_rx_freq(freq)
+            dev.start_rx()
+            deadline = time.monotonic() + 5
+            while True:
+                _, m = view.read(8192, timeout=5, meta=True)
+                if m.freq == freq or time.monotonic() > deadline:
+                    break
+            assert m.freq == freq
+            view.read(100_000, timeout=5)
+            dev.stop_rx()
+            time.sleep(0.6)   # (the relay's watcher sees it)
+            view.flush()

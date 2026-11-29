@@ -1,4 +1,5 @@
 """pysdrlib.open("file", ...): a recording played back as a receiving device"""
+import os
 import time
 
 import numpy as np
@@ -248,3 +249,44 @@ class TestSweep:
             sdr.initialize(cf=100e6, Fs=1e6)
             (_, _, a), (_, _, b) = sdr.sweep([1e6, 2e6], count=1000, skip=5000, timeout=2, meta=True)
             assert b.index - a.index >= 6000
+
+
+@pytest.mark.parametrize("path, tx", [("same.cf32", "same.cf32"), ("same.cf32", "./sub/../same.cf32"),
+                                      ("same.cf32", "link.cf32"), ("rec.sigmf", "rec.sigmf-data"),
+                                      ("rec.sigmf-meta", "rec.sigmf"), ("rec.sigmf-data", "rec.sigmf-meta")])
+def test_transmitting_into_the_recording_is_refused(tmp_path, path, tx):
+    (tmp_path / "sub").mkdir()
+    np.ones(100, np.complex64).tofile(tmp_path / "same.cf32")
+    (tmp_path / "link.cf32").hardlink_to(tmp_path / "same.cf32")
+    with FileSink(tmp_path / "rec.sigmf", rate=1e6) as out:
+        out.write(np.ones(100, np.complex64))
+    before = {p.name: p.read_bytes() for p in tmp_path.iterdir() if p.is_file()}
+    with pytest.raises(ValueError, match="tx_path"):
+        pysdrlib.open("file", path=tmp_path / path, rate=1e6, tx_path=f"{tmp_path}/{tx}")
+    assert {p.name: p.read_bytes() for p in tmp_path.iterdir() if p.is_file()} == before
+
+
+def test_a_seek_while_stopped_retunes(rec):
+    with pysdrlib.open("file", path=rec, realtime=False) as sdr:
+        sdr.initialize()
+        sdr.seek(N + 100)
+        sdr.start_rx()
+        _, m = sdr.read(100, timeout=2, meta=True)
+        assert m.freq == 101e6 and sdr.get_rx_freq() == 101e6 and sdr.get_rx_context().freq == 101e6
+        sdr.stop_rx()
+
+
+def test_a_recording_that_fails_while_playing_is_lost(tmp_path):
+    path = ramp(tmp_path, 100_000)
+    with pysdrlib.open("file", path=path, rate=1e6, block_samples=1000, realtime=False) as sdr:
+        sdr.initialize()
+        os.truncate(path, 8000)   # 1000 samples left
+        sdr.start_rx()
+        assert np.array_equal(sdr.read(1000, timeout=2).real, np.arange(1000))
+        with pytest.raises(pysdrlib.err.Lost, match="playback failed"):
+            sdr.read(1000, timeout=5)
+        sdr.stop_rx()
+        sdr.seek(0)               # what is there plays again
+        sdr.start_rx()
+        assert len(sdr.read(1000, timeout=2)) == 1000
+        sdr.stop_rx()

@@ -21,7 +21,7 @@ class Queue:
     `rx_stats`...) is the extension's own: conversion, queue and counters in C++. `feed` plays the driver
     delivering a transfer, as its streaming thread does. Tuning, gain and streaming calls go to a fake driver."""
     RECEIVE_PATH = ("set_rx_buffer", "reset_rx_stats", "read_rx", "wait_rx", "rx_stats", "rx_slots", "read_rx_into",
-                    "rx_counters")
+                    "rx_counters", "flush_rx")
 
     def __init__(self, spec):
         self._native = spec.native.device()

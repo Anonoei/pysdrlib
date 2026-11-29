@@ -1,11 +1,14 @@
 """SigMF recordings: FileSink writes them, File reads them"""
+import datetime
 import json
+import os
 
 import numpy as np
 import pytest
 
 import pysdrlib
 from pysdrlib import File, FileSink, Formats
+from pysdrlib.base import io as base_io
 from pysdrlib.base.stream import Event, RxMeta
 from pysdrlib.file import sigmf
 
@@ -307,3 +310,115 @@ class TestRxContext:
         back = sigmf.read(tmp_path / "cal.sigmf").context
         assert back == ctx and meta_of(tmp_path / "cal.sigmf")["global"]["core:extensions"][0]["version"] == sigmf.EXTENSION_VERSION
         assert pysdrlib.RxContext.from_json({"freq": 1.0}).ppm_accuracy is None # (a 1.0.0 recording: not known)
+
+
+class TestSinkAgain:
+    def test_reopening_starts_the_recording_over(self, tmp_path):
+        out = FileSink(tmp_path / "r.sigmf", clip=True, freq=1e6)
+        with out:
+            out.write(tone(10), meta=RxMeta(index=0, count=10, freq=1e6, rate=1e3, gaps=((5, 3),)))
+            out.retune(2e6)
+            out.write(np.full(4, np.nan, np.complex64))
+            out.write(np.full(4, 1, np.complex64))
+        with out:
+            assert out.count == 0 and out.clipped == 0
+            out.write(tone(3), meta=RxMeta(index=0, count=3, freq=2e6, rate=5e3))
+        doc = meta_of(tmp_path / "r.sigmf")
+        assert out.count == 3 and doc["annotations"] == [] and doc["global"]["core:sample_rate"] == 5e3
+        assert [(c["core:sample_start"], c["core:frequency"]) for c in doc["captures"]] == [(0, 2e6)]
+        assert File(tmp_path / "r.sigmf").max_samp == 3
+
+    def test_appending_keeps_the_count(self, tmp_path):
+        out = FileSink(tmp_path / "r.cf32", append=True)
+        for _ in range(2):
+            with out:
+                out.write(tone(3))
+        assert out.count == 6
+
+    def test_one_capture_for_one_retune(self, tmp_path):
+        with FileSink(tmp_path / "c.sigmf") as out:
+            out.write(tone(100), meta=RxMeta(index=0, count=100, freq=1e8, rate=1e6, events=(Event(0, "freq", 1e8),)))
+            out.write(tone(100), meta=RxMeta(index=100, count=100, freq=1e8, rate=1e6, events=(Event(50, "freq", 2e8),)))
+            out.write(tone(100), meta=RxMeta(index=200, count=100, freq=2e8, rate=1e6, events=(Event(0, "freq", 2e8),)))
+            out.write(tone(100), meta=RxMeta(index=300, count=100, freq=2e8, rate=1e6, events=(Event(10, "freq", 2e8),)))
+            out.write(tone(100), meta=RxMeta(index=400, count=100, freq=3e8, rate=1e6, events=(Event(0, "freq", 3e8),)))
+        assert [(c["core:sample_start"], c["core:frequency"]) for c in meta_of(tmp_path / "c.sigmf")["captures"]] == \
+            [(0, 1e8), (150, 2e8), (400, 3e8)]
+
+
+class TestForeignMetadata:
+    def write(self, tmp_path, glob, captures, annotations=()):
+        np.zeros(3000, np.complex64).tofile(tmp_path / "o.sigmf-data")
+        doc = {"global": {"core:datatype": "cf32_le", "core:sample_rate": 1000, **glob}, "captures": captures,
+               "annotations": list(annotations)}
+        (tmp_path / "o.sigmf-meta").write_text(json.dumps(doc))
+        return sigmf.read(tmp_path / "o")
+
+    def test_sample_starts_are_relative_to_core_offset(self, tmp_path):
+        m = self.write(tmp_path, {"core:offset": 1_000_000},
+                       [{"core:sample_start": 1_000_000, "core:frequency": 1e6},
+                        {"core:sample_start": 1_002_000, "core:frequency": 2e6}],
+                       [{"core:sample_start": 1_000_500, "core:comment": "here"},
+                        {"core:sample_start": 999_900, "core:sample_count": 300, "core:comment": "straddles"},
+                        {"core:sample_start": 10, "core:sample_count": 5, "core:comment": "before"}])
+        assert m.captures == [(0, 1e6), (2000, 2e6)] and m.freq_at(2500) == 2e6
+        assert [(a["core:sample_start"], a.get("core:sample_count"), a["core:comment"]) for a in m.annotations] == \
+            [(500, None, "here"), (0, 200, "straddles")]
+        assert m.raw["annotations"][0]["core:sample_start"] == 1_000_500   # as the file says
+
+    def test_of_the_captures_before_the_file_the_last_holds_at_its_start(self, tmp_path):
+        m = self.write(tmp_path, {"core:offset": 5000}, [{"core:sample_start": 0, "core:frequency": 1e6},
+                                                         {"core:sample_start": 4000, "core:frequency": 2e6},
+                                                         {"core:sample_start": 6000, "core:frequency": 3e6}])
+        assert m.captures == [(0, 2e6), (1000, 3e6)] and m.freq == 2e6
+
+    def test_a_later_captures_time_is_taken_back_to_the_first_sample(self, tmp_path):
+        m = self.write(tmp_path, {}, [{"core:sample_start": 0},
+                                      {"core:sample_start": 2000, "core:datetime": "2020-01-01T00:00:02Z"}])
+        assert m.start_time == pytest.approx(sigmf_time("2020-01-01T00:00:00+00:00"), abs=1e-3)
+
+    def test_the_first_captures_time_is_kept_as_written(self, tmp_path):
+        m = self.write(tmp_path, {}, [{"core:sample_start": 0, "core:datetime": "2020-01-01T00:00:00.123456789Z"}])
+        assert m.datetime == "2020-01-01T00:00:00.123456789Z"
+
+    def test_a_later_time_without_a_rate_says_nothing(self, tmp_path):
+        m = self.write(tmp_path, {"core:sample_rate": None},
+                       [{"core:sample_start": 0}, {"core:sample_start": 2000, "core:datetime": "2020-01-01T00:00:02Z"}])
+        assert m.datetime is None and m.start_time is None
+
+
+def sigmf_time(text):
+    return datetime.datetime.fromisoformat(text).timestamp()
+
+
+class TestReplaceOnWindows:
+    """Windows refuses to replace (or open) a file another process has open at that moment. Simulated: not run there"""
+    def busy(self, monkeypatch, times):
+        real, calls = os.replace, []
+        def replace(src, dst):
+            calls.append(dst)
+            if len(calls) <= times:
+                raise PermissionError(13, "Access is denied")
+            real(src, dst)
+        monkeypatch.setattr(os, "replace", replace)
+        return calls
+
+    def test_the_metadata_is_written_once_the_reader_lets_go(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(base_io, "_WINDOWS", True)
+        calls = self.busy(monkeypatch, 3)
+        sigmf.write(tmp_path / "w", "cf32", 1000)
+        assert len(calls) == 4 and sigmf.read(tmp_path / "w").rate == 1000
+
+    def test_one_that_never_lets_go_raises(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(base_io, "_WINDOWS", True)
+        monkeypatch.setattr(base_io, "BUSY_SECONDS", 0.05)
+        self.busy(monkeypatch, 10**9)
+        with pytest.raises(PermissionError):
+            sigmf.write(tmp_path / "w", "cf32", 1000)
+
+    def test_elsewhere_a_permission_error_is_one(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(base_io, "_WINDOWS", False)
+        calls = self.busy(monkeypatch, 1)
+        with pytest.raises(PermissionError):
+            sigmf.write(tmp_path / "w", "cf32", 1000)
+        assert len(calls) == 1

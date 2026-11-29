@@ -51,6 +51,8 @@ class ShmDevice(NativeDevice):
         self._ended = None          # why the stream ended (the publisher closed it, or is gone)
         self._thread = None
         self._stop = threading.Event()
+        self._queue_size = 0        # samples the queue holds
+        self._queue_lock = threading.RLock()   # the queue and its index base, between a read and the thread growing it
 
     @classmethod
     def find(cls, directory=None):
@@ -116,6 +118,44 @@ class ShmDevice(NativeDevice):
     def _rx_lost(self):
         return self._ended
 
+    # --- the queue, which grows under a reader when the publisher's rate does --- #
+    def _wanted_queue(self):
+        return min(int(self.BUFFER_SECONDS * self._Fs), self.MAX_BUFFER_SAMPLES)
+
+    def _rate_changed(self):
+        super()._rate_changed()
+        self._queue_size = self._wanted_queue()
+
+    def _grow_queue(self):
+        """On the ring's thread, between deliveries: a queue for the new, higher rate. A new queue starts empty, so what
+        is queued is given BUFFER_SECONDS to be read first (what isn't by then shows as a gap)"""
+        deadline = time.monotonic() + self.BUFFER_SECONDS
+        while not self._stop.is_set():
+            with self._queue_lock:
+                s = self.device.rx_stats()
+                if not s["pending"] + s["reading"] or time.monotonic() >= deadline:
+                    self._rx_base += s["total"]
+                    self._queue_size = self._wanted_queue()
+                    self.device.set_rx_buffer(self._queue_size, 1)
+                    self._dropped_reported = 0
+                    self._watchdog.set_rate(self._Fs)
+                    return
+            self._stop.wait(self.POLL_SECONDS)
+
+    def _rx_read_into(self, out, timeout, slot=0):
+        self.device.wait_rx(len(out), float(timeout), slot)   # outside the lock: the thread isn't held up meanwhile
+        with self._queue_lock:
+            n, first, *counters = self.device.read_rx_into(out, 0.0, slot)
+            first += self._rx_base
+            if n:
+                self._take_stamp(slot)
+        self._check_counters(*counters, have_samples=n > 0)   # outside it: `on_drop` may call anything (stop_rx)
+        return n, first
+
+    def _rx_position(self, slot=0):
+        with self._queue_lock:
+            return super()._rx_position(slot)
+
     # --- the publisher's ring, on a thread --- #
     def _attach(self, m):
         try:
@@ -152,6 +192,8 @@ class ShmDevice(NativeDevice):
         checked = time.monotonic()
         try:
             while not self._stop.is_set():
+                # Closed is looked at first: all that was published before it closed is then there for this read
+                closed = reader is None or reader.closed
                 n, first = reader.read(buf, pos) if reader is not None else (0, pos)
                 if n:
                     if first != expect:
@@ -161,8 +203,10 @@ class ShmDevice(NativeDevice):
                     self.device._dispatch_rx(buf[:n].view(np.float32), None, 0)
                     pos = expect = first + n
                     continue
-                pos = max(pos, first)
-                if reader is None or reader.closed:   # retuned (a new generation is published first) or closed
+                if first > pos:   # nothing, but further on: go on from there
+                    pos = first
+                    continue
+                if closed:   # read to its end: retuned (a new generation is published first) or closed
                     new = self._latest()
                     if new is not None and new["segment"] != m["segment"]:
                         if reader is not None:
@@ -182,7 +226,12 @@ class ShmDevice(NativeDevice):
                 reader.close()
 
     def _start_rx(self):
+        latest = self._latest()   # retuned (or published again) since it was last looked at: start there
+        if latest is not None and latest["segment"] != self.manifest["segment"]:
+            self._follow(latest)
         super()._start_rx()
+        for kind, value in (("freq", self._cf), ("rate", self._Fs)):   # what the stream starts at
+            self._rx_now[(kind, 0)] = value
         self._ended = None
         self._stop.clear()
         m = dict(self.manifest)
@@ -202,7 +251,12 @@ class ShmDevice(NativeDevice):
         pass   # the publisher's (caps hold it to that)
 
     def _set_rx_sample_rate(self, Fs, channel=0):
-        pass
+        if self._thread is None:
+            return   # (start_rx sizes the queue)
+        if self._wanted_queue() > self._queue_size:
+            self._grow_queue()
+        else:
+            self._watchdog.set_rate(self._Fs)
 
     def _set_rx_gain(self, gain, channel=0):
         pass   # no stages: a total of 0 dB

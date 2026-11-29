@@ -6,6 +6,7 @@ from devices import BY_NAME
 # A device whose vendor library cannot be built here (missing system packages) is skipped, not failed
 pytest.importorskip("pysdrlib.extio", exc_type=ImportError)
 
+from pysdrlib import err
 from pysdrlib.extio import Device as RX888
 
 config = RX888.CAPS
@@ -95,3 +96,39 @@ class TestAdcControls:
     def test_toggles(self, sdr, setter, driver):
         getattr(sdr, setter)(1)
         assert calls(sdr, driver) == [(True,)]
+
+
+class TestReportedGain:
+    """The driver snaps to the active input's steps: what it set is what is returned and reported"""
+
+    def hf_and_vhf(self, sdr):
+        """An RF stage that stops at 0 dB on HF (the attenuator) and reaches 49.6 on VHF; no IF stage on HF"""
+        device = sdr.device
+        def rf(gain):
+            return min(gain, 49.6 if device.is_vhf else 0.0)
+        def set_freq(freq):
+            device.is_vhf = freq > 32e6
+        device._returns.update(set_rx_rf_gain=rf, set_rx_if_gain=lambda g: g if device.is_vhf else None)
+        device.set_freq = set_freq
+
+    def test_a_snapped_gain_is_the_one_reported(self, sdr):
+        self.hf_and_vhf(sdr)
+        assert sdr.set_rx_rf_gain(30) == 0
+        assert sdr.set_rx_if_gain(10, channel=0) == 0
+        assert sdr.get_rx_gains_db() == {"RF": 0, "IF": 0}
+
+    def test_the_other_inputs_steps_are_reported_after_a_retune(self, sdr):
+        self.hf_and_vhf(sdr)
+        sdr.set_rx_rf_gain(30)
+        sdr.set_rx_if_gain(10)
+        sdr.set_rx_freq(100e6)
+        assert sdr.get_rx_gains_db() == {"RF": 30, "IF": 10}
+        sdr.set_rx_freq(7e6)
+        assert sdr.get_rx_gains_db() == {"RF": 0, "IF": 0}
+
+
+@pytest.mark.parametrize("stage", ["rf", "if"])
+def test_the_stage_setters_take_a_channel(sdr, stage):
+    assert getattr(sdr, f"set_rx_{stage}_gain")(5, channel=0) == 5
+    with pytest.raises(err.InvalidValue):
+        getattr(sdr, f"set_rx_{stage}_gain")(5, channel=1)

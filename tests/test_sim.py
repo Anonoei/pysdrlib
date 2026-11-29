@@ -652,3 +652,45 @@ def test_sigmf_sink_annotates_a_gap_inside_a_block_once(tmp_path):
 def dev_settings(dev):
     from pysdrlib.base.device import _gain_settings
     return _gain_settings(dev.caps.gains["rx"])
+
+
+class TestOpenArguments:
+    def test_channels_and_the_stream_can_be_given_to_open(self):
+        with pysdrlib.open("sim", channels=2, block_samples=1000, sample_format="ci16", realtime=False,
+                           channel_db=[0, -6]) as dev:
+            assert dev.caps.channels == {"rx": 2, "tx": 0} and dev.SAMPLE_FORMAT == convert.INT16
+            dev.start_rx(channels=(0, 1))
+            x = dev.read(3000, timeout=2, channel=(0, 1))
+            assert x.shape == (2, 3000) and np.abs(x[1]).mean() == pytest.approx(np.abs(x[0]).mean() / 2, rel=0.02)
+            assert dev.block_samples == 1000
+            dev.stop_rx()
+
+    def test_reopening_with_fewer_channels(self):
+        dev = Sim(channels=2, transmit=True, realtime=False)
+        dev.open()
+        dev.start_rx(channels=1)
+        dev.close()
+        dev.open(channels=1)
+        assert dev.rx_channels == (0,) and dev.channel_db == [0.0] and list(dev.transmitted) == [0]
+        dev.start_rx()
+        assert len(dev.read(100, timeout=2)) == 100
+        dev.close()
+
+    @pytest.mark.parametrize("bad", [{"channels": 99}, {"block_samples": 0}])
+    def test_out_of_range(self, bad):
+        with pytest.raises(ValueError):
+            pysdrlib.open("sim", **bad)
+
+
+def test_a_lower_rate_while_receiving_is_not_a_shortfall():
+    with pysdrlib.open("sim") as dev:
+        dev.initialize(Fs=20e6)
+        dev.on_drop = "raise"
+        dev.start_rx()
+        dev.read(100_000, timeout=2)
+        dev.set_rx_sample_rate(1e6, flush=True)
+        end = time.monotonic() + 2.5
+        while time.monotonic() < end:
+            dev.read(100_000, timeout=2)
+        assert dev.stats.missing == 0
+        dev.stop_rx()

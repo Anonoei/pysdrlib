@@ -57,8 +57,10 @@ def _close_open_devices():
 
 atexit.register(_close_open_devices)
 
-READ_SLICE = 0.1   # seconds a read waits at a time, between checks on the stream (stalls, stop_rx)
+READ_SLICE = 0.1   # seconds a read or write waits at a time, between checks on the stream (stalls, stop_rx, stop_tx)
 TX_CHUNK = 16384   # samples a multi-channel write queues per channel at a time (so no channel's queue starves another)
+TX_STALL = 1.0     # seconds a write's queue may take nothing before it is stalled, for a device with no `stall_timeout`
+TX_BLOCK = 1 << 17   # the most samples a transmit queue may take in one piece (a remote device's blocks)
 
 def _stage_setter(cls, direction, stage, spec, name):
     hook = f"_set_{direction.lower()}_{stage.lower()}_gain"
@@ -157,6 +159,9 @@ class Device:
         self._caps_open = False
         self._rx_channels = (0,)    # what the receive stream carries (slot k: the k-th of them)
         self._tx_channels = (0,)
+        self._tx_epoch = 0          # counts transmit streams started and stopped: a `write` ends with the one it began in
+        self._tx_ahead = {}         # slot -> samples queued past what `write` has returned (its channels took unevenly)
+        self._gain_busy = False     # a gain call is under way: it marks the stream once, not once for each stage
         self._rx_reset()
 
     def __str__(self):
@@ -217,11 +222,17 @@ class Device:
         return self._get_gain_db(d, None, 0)
 
     def close(self):
-        """Disconnect from device"""
+        """Disconnect from device, stopping what is streaming first"""
         self.log.trace("close()")
         self._ensure_open("close")
+        for direction, stop in (("rx", self.stop_rx), ("tx", self.stop_tx)):
+            if self.state[direction]:
+                try:
+                    stop()
+                except Exception as exc:   # (a device that is gone must still close)
+                    self.log.warning("close: stop_%s failed: %s", direction, exc)
         self._close()
-        self.state["open"] = False
+        self.state.update(open=False, rx=False, tx=False)
         self._caps = None
         _OPEN.discard(self)
 
@@ -290,6 +301,8 @@ class Device:
             if chs != (0,) or self._tx_channels != (0,):
                 self._set_tx_channels(chs)
             self._tx_channels = chs
+        self._tx_epoch += 1
+        self._tx_ahead = {}
         self._start_tx()
         self.state["tx"] = True
     def stop_tx(self):
@@ -299,6 +312,8 @@ class Device:
             return
         self.log.trace("stop_tx()")
         self._ensure_open("stop_tx")
+        self._tx_epoch += 1   # first: a `write` another thread is in ends, not waiting on a queue that is stopping
+        self._tx_ahead = {}
         self._stop_tx()
         self.state["tx"] = False
 
@@ -402,8 +417,16 @@ class Device:
         rx_before = self._Fs
         at = self._rx_mark()
         self._Fs = hw
-        done = [(self._set_rx_sample_rate if d == "rx" else self._set_tx_sample_rate)(hw, channel=channel)   # may snap self._Fs
-                for d in self._hooked(direction, dirs, "rate")]
+        done, rx_set = [], False
+        try:
+            for d in self._hooked(direction, dirs, "rate"):
+                setter = self._set_rx_sample_rate if d == "rx" else self._set_tx_sample_rate
+                done.append(setter(hw, channel=channel))   # may snap self._Fs
+                rx_set = rx_set or d == "rx"
+        except BaseException:
+            if not rx_set:   # refused: the receiver is at the rate it was
+                self._Fs = rx_before
+            raise
         actual = next((a for a in done if a is not None), None)
         if actual is None:   # the driver says nothing: what it snapped self._Fs to (receive), else what was asked
             actual = self._Fs if "rx" in dirs else hw
@@ -556,18 +579,23 @@ class Device:
         self.log.trace("set_%s_gain_db(%s, stage=%s)", d, gain, stage)
         self._ensure_open(f"set_{d}_gain_db")
         self._direction(d, channel)
+        self._need_tx(d)
         at = self._rx_mark() if d == "rx" else None
-        if stage is None:
-            total = "default" if gain is None else self._check_gain(gain, d.upper())
-            (self._set_rx_gain if d == "rx" else self._set_tx_gain)(total, channel=channel)
-        else:
-            name = str(stage).upper()
-            setter = getattr(self, f"_set_{d}_{name.lower()}_gain", None)
-            if name not in self.caps.gains[d] or setter is None:
-                raise err.NotSupported(f"{type(self).NAME} has no {d.upper()} gain stage {stage!r} (it has {list(self.caps.gains[d])})")
-            self._set_gain_stage(d.upper(), name, gain, setter, channel)
+        busy, self._gain_busy = self._gain_busy, True
+        try:
+            if stage is None:
+                total = "default" if gain is None else self._check_gain(gain, d.upper())
+                (self._set_rx_gain if d == "rx" else self._set_tx_gain)(total, channel=channel)
+            else:
+                name = str(stage).upper()
+                setter = getattr(self, f"_set_{d}_{name.lower()}_gain", None)
+                if name not in self.caps.gains[d] or setter is None:
+                    raise err.NotSupported(f"{type(self).NAME} has no {d.upper()} gain stage {stage!r} (it has {list(self.caps.gains[d])})")
+                self._set_gain_stage(d.upper(), name, gain, setter, channel)
+        finally:
+            self._gain_busy = busy
         value = self._get_gain_db(d, stage, channel)
-        if d == "rx":
+        if d == "rx" and not busy:   # (called by a hook of another gain call: that one marks the stream)
             self._note("gain", value, channel, flush, at=at)
         return value
 
@@ -819,7 +847,8 @@ class Device:
         (None: wait as long as the device delivers; a stalled device raises err.StreamStalled).
         meta=True returns (samples, RxMeta): the first sample's index, where samples were lost, retunes...
         channel: one of `rx_channels`, or several (a sequence): then a (channels, count) array whose rows start at
-        the same sample index (the same instant), and a list of RxMeta.
+        the same sample index (the same instant), and a list of RxMeta. (Samples one channel alone lost inside the block
+        move the rest of its row: see its `gaps`.)
         on_drop="raise": raise err.Dropped if samples were lost inside this block (`RxMeta.gaps`), for a capture that
         must be contiguous; the exception carries the block (`.samples`, `.meta`, `.lost`). None: return it anyway.
         latest=True: the newest `count` samples at the current settings, for a display: what is queued before them
@@ -839,25 +868,30 @@ class Device:
         return (out, m) if meta else out
 
     def _read_aligned(self, count, timeout, meta, channels):
-        out = np.empty((len(channels), count), dtype=np.complex64)
-        metas = [self._read_into(out[k], timeout, ch) for k, ch in enumerate(channels)]
-        for _ in range(8):   # a channel that lost samples the others didn't is behind: bring it up to them
-            start = max(m.index for m in metas)
-            late = [k for k, m in enumerate(metas) if m.index < start]
+        deadline = None if timeout is None else time.monotonic() + timeout
+
+        def read(n, channel, skip_to=0):
+            left = None if deadline is None else max(0.0, deadline - time.monotonic())
+            x = np.empty(n, dtype=np.complex64)
+            return x, self._read_into(x, left, channel, skip_to)
+
+        rows = [list(read(count, ch)) for ch in channels]
+        while count:   # a channel that lost samples the others didn't is behind: bring it up to them
+            start = max(m.index for _, m in rows)
+            late = [k for k, (_, m) in enumerate(rows) if m.index < start]
             if not late:
                 break
             for k in late:
-                skip = start - metas[k].index
-                keep = out[k, skip:].copy() if skip < count else np.empty(0, np.complex64)
-                if skip >= count:   # it is a whole block (or more) behind: catch up first
-                    self._read_into(np.empty(skip - count, np.complex64), timeout, channels[k])
-                more = np.empty(count - len(keep), dtype=np.complex64)
-                m = self._read_into(more, timeout, channels[k]) if len(more) else metas[k]
-                out[k] = np.concatenate((keep, more))
-                metas[k] = RxMeta(index=start, count=count, freq=metas[k].freq, rate=metas[k].rate, channel=channels[k],
-                                  gaps=metas[k].gaps + m.gaps, discarded=metas[k].discarded + skip, time=metas[k].time,
-                                  events=metas[k].events,
-                                  hw_time=None if metas[k].hw_time is None else metas[k].hw_time + skip / metas[k].rate)
+                x, m = rows[k]
+                early = _offset_of(start, m.index, m.gaps, count)   # how many of the row's samples come before `start`
+                more, tail = read(early, channels[k], skip_to=start if early == count else 0)
+                rows[k] = [np.concatenate((x[early:], more)), _realigned(m, early, tail)]
+            if deadline is not None and time.monotonic() >= deadline and len({m.index for _, m in rows}) > 1:
+                raise err.Timeout(f"{type(self).NAME}: channels {list(channels)} didn't line up in {timeout}s")
+        out = np.empty((len(channels), count), dtype=np.complex64)
+        for k, (x, _) in enumerate(rows):
+            out[k] = x
+        metas = [m for _, m in rows]
         return (out, metas) if meta else out
     def read_into(self, out, timeout=None, meta=False, channel=0, on_drop=None):
         """`read` into a complex64 array you own (filled completely). Returns its length, or (length, RxMeta)"""
@@ -888,7 +922,8 @@ class Device:
 
         step: Hz between steps (default: 80% of the sample rate, as a band's edges roll off). offset: tune this far
         above each frequency and shift the samples back, so the device's DC spike (its LO leaking through) lands
-        `offset` Hz off the middle of each step's spectrum, not on it. skip: samples to discard after each retune on top
+        `offset` Hz off the middle of each step's spectrum, not on it (the samples of an inverting chain stay mirrored,
+        see `get_rx_inverted`). skip: samples to discard after each retune on top
         of the device's own settling (`caps.retune_settle`). repeat: sweep again and again, until the loop breaks.
         meta: yield (frequency, samples, RxMeta). on_drop: "raise" (as `read`'s), or "retry": capture a step again
         when samples were lost inside it, up to `retries` times, then raise err.Dropped. Starts receiving if it wasn't,
@@ -907,8 +942,8 @@ class Device:
             raise ValueError("no frequencies to sweep")
         started = not self.state["rx"]
         if started:
-            self.start_rx()
-        shift, shift_rate = None, None
+            self.start_rx(channels=None if channel in self._rx_channels else (channel,))
+        shift, shift_of = None, None
         try:
             while True:
                 for f in freqs:
@@ -925,10 +960,12 @@ class Device:
                                 raise
                             self.log.debug("sweep at %g Hz lost %d samples: capturing it again", tuned, e.lost)
                     if offset:
-                        if shift is None or len(shift) != count or shift_rate != m.rate:
-                            shift_rate = m.rate
-                            shift = np.exp(2j * np.pi * offset / m.rate * np.arange(count)).astype(np.complex64)
-                        x *= shift   # the signal at `tuned` sat at -offset: bring it to the middle
+                        # the signal at `tuned` sat at -offset (+offset where the chain mirrors the spectrum)
+                        up = -offset if self.get_rx_inverted(channel) else offset
+                        if shift is None or len(shift) != count or shift_of != (up, m.rate):
+                            shift_of = (up, m.rate)
+                            shift = np.exp(2j * np.pi * up / m.rate * np.arange(count)).astype(np.complex64)
+                        x *= shift   # bring it to the middle
                         m = dataclasses.replace(m, freq=m.freq - offset)
                     yield (tuned, x, m) if meta else (tuned, x)
                 if not repeat:
@@ -984,7 +1021,7 @@ class Device:
 
         started = not self.state["rx"]
         if started:
-            self.start_rx(channels=channels if channels != (0,) else None)
+            self.start_rx(channels=None if channels == (0,) and 0 in self._rx_channels else channels)
         self._quiet_gain_rounding = True
         try:
             lo = dict.fromkeys(channels, -1)                          # index of the highest setting known not to clip
@@ -1090,7 +1127,8 @@ class Device:
         viewer's state can be older than the server's)"""
         raise err.NotStreaming(f"{type(self).NAME} isn't receiving (call start_rx(), or use stream())")
 
-    def _read_into(self, out, timeout, channel):
+    def _read_into(self, out, timeout, channel, skip_to=0):
+        """Fill `out` with a channel's next samples and return their RxMeta. skip_to: discard what comes before it"""
         self._ensure_open("read")
         self._check_channel("rx", channel)
         slot = self._slot(channel)
@@ -1114,12 +1152,13 @@ class Device:
                     raise err.Timeout(f"{type(self).NAME}: got {got} of {count} samples in {timeout}s")
                 continue
             idx, expect = int(idx), self._rx_next.get(channel, 0)
-            if self._rx_discard > expect:          # samples a flush skipped on purpose are not a gap
-                skipped = max(0, min(idx, self._rx_discard) - expect)
+            floor = max(self._rx_discard, skip_to)
+            if floor > expect:                     # samples a flush skipped on purpose are not a gap
+                skipped = max(0, min(idx, floor) - expect)
                 discarded += skipped
                 expect += skipped
-            if idx < self._rx_discard:             # ... nor are the ones still settling
-                cut = min(n, self._rx_discard - idx)
+            if idx < floor:                        # ... nor are the ones still settling
+                cut = min(n, floor - idx)
                 discarded += cut
                 if cut < n:
                     out[got:got + n - cut] = out[got + cut:got + n]
@@ -1139,12 +1178,13 @@ class Device:
         return self._meta(first if first is not None else self._rx_next.get(channel, 0), count, channel, gaps, discarded)
 
     def _meta(self, first, count, channel, gaps, discarded):
-        events, later, stamp = [], [], None
+        events, stamp = [], None
         before = self._rx_ends.get(channel, 0)          # where the last block returned ended: changes before it were reported
-        for change in self._rx_events:
+        end = first + count + sum(n for at, n in gaps if at > 0)
+        # (a copy, and only what is past is taken out: another thread may be noting a change meanwhile)
+        for change in tuple(self._rx_events):
             index, kind, value, ch = change
             if ch != channel:                           # another channel's: its own reads report it
-                later.append(change)
                 continue
             if index <= first:
                 self._rx_now[(kind, ch)] = value        # in effect at the block's start
@@ -1152,16 +1192,14 @@ class Device:
                 # one: the whole block is at the new setting, as RxMeta says
                 if index >= before and kind != "hw_time" and count and not discarded:
                     events.append(Event(0, kind, value, ch))
-                continue
-            if index < first + count:
+                self._rx_events.remove(change)
+            elif index < end:
                 if kind == "hw_time":                   # (index, seconds): how the radio's clock reads, not a change
                     stamp = stamp or value
                 else:
-                    events.append(Event(index - first, kind, value, ch))
-            later.append(change)
-        self._rx_events = later
+                    events.append(Event(_offset_of(index, first, gaps, count), kind, value, ch))
         if count:
-            self._rx_ends[channel] = first + count + sum(n for at, n in gaps if at > 0)
+            self._rx_ends[channel] = end
         total, age = self._rx_position(slot=self._slot(channel))
         when = self._stream_time(channel, self._Fs, sample_time(self._Fs, total, age, first), first)
         rate = self._rx_now.get(("rate", channel), self._Fs)
@@ -1267,9 +1305,12 @@ class Device:
     # ------------------------------------------------------------------ transmitting
     def write(self, samples, timeout=None, channel=None):
         """Queue samples (complex, full scale +-1) for transmission, after `start_tx`. Blocks while the queue is full,
-        up to `timeout` seconds (None: until all are queued). Returns how many (per channel) were queued.
+        up to `timeout` seconds for the whole call (None: until all are queued). Returns how many (per channel) were
+        queued: fewer when the time ran out, or `stop_tx` or `close` (from another thread) ended the stream. A queue
+        that takes nothing for `stall_timeout` seconds raises err.StreamStalled (err.Lost: the device is gone).
         channel: one of `tx_channels` (default: the stream's only one), or several with a (channels, n) array: those
-        rows go out sample for sample together"""
+        rows go out sample for sample together. After a short count, carry on from it (`samples[:, n:]`): a channel
+        that had queued more than that isn't sent those again"""
         self._ensure_open("write")
         if not self.caps.channels.get("tx"):
             raise err.NotSupported(f"{type(self).NAME} can't transmit")
@@ -1285,18 +1326,74 @@ class Device:
             slots = [self._tx_channels.index(c) for c in chans]
         except ValueError:
             raise err.InvalidValue(f"channels {chans}: start_tx(channels=...) has {self._tx_channels}") from None
-        limit = -1.0 if timeout is None else float(timeout)
+        return self._write_queued(x, slots, timeout)
+
+    def _write_queued(self, x, slots, timeout):
+        """The loop of `write`: queue row k of `x` on slot `slots[k]`, in short waits, until all of it is queued on every
+        slot, the time is up or the stream ends. Returns how many samples are queued on all of them. What some took
+        beyond that is kept in `_tx_ahead`, and the next write doesn't send it to them again, so they stay aligned"""
+        epoch = self._tx_epoch
+
+        def ended():   # stopped or closed under us (by another thread)
+            return epoch != self._tx_epoch or not self.state["tx"]
+
+        deadline = None if timeout is None else time.monotonic() + max(0.0, float(timeout))
+        stall = getattr(self, "stall_timeout", TX_STALL)
+        ahead = self._tx_ahead
         n, done = x.shape[1], 0
         step = n if len(slots) == 1 else TX_CHUNK
-        while done < n:
-            want = min(step, n - done)
-            got = min(self._tx_write(np.ascontiguousarray(x[k, done:done + want]), limit, slot=s)
-                      for k, s in enumerate(slots))
-            done += got
-            self._tx_check()
-            if got < want and timeout is not None:   # timed out
+        moved = time.monotonic()   # when a queue last took something
+        while done < n and not ended():
+            want = reach = min(step, n - done)
+            took, began = 0, time.monotonic()
+            try:
+                # the channel furthest behind first: the others are offered no more than it has then
+                for k, slot in sorted(enumerate(slots), key=lambda ks: ahead.get(ks[1], 0)):
+                    have = ahead.get(slot, 0)
+                    if have < reach:
+                        wait = READ_SLICE if deadline is None else max(0.0, min(READ_SLICE, deadline - time.monotonic()))
+                        got = self._tx_write(np.ascontiguousarray(x[k, done + have:done + reach]), wait, slot=slot)
+                        have = ahead[slot] = have + got
+                        took += got
+                    reach = min(reach, have)
+                if not ended():
+                    self._tx_check()
+            except err.StreamStalled as exc:
+                if ended():
+                    break
+                self._tx_gone(exc)
+                raise
+            except Exception:
+                if ended():
+                    break
+                raise
+            for slot in slots:
+                ahead[slot] = ahead.get(slot, 0) - reach
+            done += reach
+            now = time.monotonic()
+            if took or reach:
+                moved = now
+            if deadline is not None and now >= deadline and reach < want:   # timed out
                 break
+            if not (took or reach) and not ended():
+                if stall is not None and now - moved > stall:
+                    # (a queue taking whole blocks is quiet for as long as one takes to send)
+                    rate = self.get_tx_sample_rate(self._tx_channels[slots[0]]) or self._Fs
+                    if now - moved > stall + (min(want, TX_BLOCK) / rate if rate else 0.0):
+                        exc = err.StreamStalled(f"{type(self).NAME} stopped transmitting: its queue took nothing for "
+                                                f"{now - moved:.1f}s. Call stop_tx() and start_tx() to restart it")
+                        self._tx_gone(exc)
+                        raise exc
+                if now - began < 0.001:
+                    time.sleep(0.001)   # (a queue that refuses at once)
         return done
+
+    def _tx_gone(self, exc):
+        """A transmit stream stalled: raise err.Lost instead of `exc` when the device is known to be gone"""
+        lost = getattr(self, "_rx_lost", None)
+        why = lost() if lost else None
+        if why:
+            raise err.Lost(f"{type(self).NAME}: {why}") from exc
     def get_tx_stats(self, channel=None):
         """The transmit stream's counts for a channel (default: its first): written, sent, underruns, pending..."""
         slot = 0 if channel is None else self._tx_channels.index(channel)
@@ -1410,7 +1507,9 @@ class Device:
                 return self._set_gain_stage("RX", "MIXER", gain, self._set_rx_mixer_gain)
 
         Handles the open check, the device's default, validation against the stage's limits declared
-        in its caps, and then calls `setter(validated_gain)`. Returns the gain that was set.
+        in its caps, and then calls `setter(validated_gain, channel=channel)`. Returns the gain that was set: what
+        `setter` returns, in dB, where the hardware chose another (None: the one it was given). While receiving, a
+        receive stage set on its own is marked in the stream, as `set_rx_gain_db` is (`RxMeta.events`).
         A stage the driver lists `values` for (uneven steps) snaps to the nearest of them.
         """
         label = f"{direction} {stage}".replace("_", " ")
@@ -1424,8 +1523,18 @@ class Device:
         gain = self._clamp_gain(gain, label, spec.step, spec.min, spec.max)
         if spec.values:
             gain = min(spec.values, key=lambda v: abs(v - gain))
-        setter(gain, channel=channel)
+        busy = self._gain_busy
+        at = None if busy or direction != "RX" else self._rx_mark()
+        self._gain_busy = True
+        try:
+            actual = setter(gain, channel=channel)
+        finally:
+            self._gain_busy = busy
+        if actual is not None:
+            gain = float(actual)
         self._gain_values.setdefault((direction, channel), {})[stage] = gain
+        if direction == "RX" and not busy:
+            self._note("gain", gain, channel, False, at=at)
         return gain
 
     def _ensure_open(self, name):
@@ -1482,7 +1591,7 @@ class Device:
         d = direction.lower()
         stages = self.caps.gains[d]
         if not stages:
-            raise NotImplementedError(f"{type(self).NAME} has no {d.upper()} gain stages")
+            raise err.NotSupported(f"{type(self).NAME} has no {d.upper()} gain stages")
         shares = {n: s.default for n, s in stages.items()} if gain == "default" else self._split_gain(gain, d)
         out = {}
         for name, value in shares.items():
@@ -1537,8 +1646,43 @@ class Device:
         raise err.NotSupported(f"{type(self).NAME} has no transmit statistics")
 
 
-# --- the gain split (Device._split_gain), cached: a device's stages are fixed, and a GUI's gain slider asks again and again
-@functools.lru_cache(maxsize=1024)
+def _offset_of(index, first, gaps, count):
+    """The offset in a block (starting at stream index `first`, with these RxMeta gaps) of its first sample at stream
+    index `index` or later (`count`: it has none)"""
+    lost = 0
+    for at, n in gaps:
+        if at <= 0:
+            continue
+        if index < first + at + lost:
+            break
+        if index < first + at + lost + n:   # lost: from the sample after the gap
+            return at
+        lost += n
+    return min(max(index - first - lost, 0), count)
+
+def _realigned(m, early, tail):
+    """The RxMeta of a block with its first `early` samples (of the `m.count`) taken off, and the `early` samples that
+    follow it (`tail`: their RxMeta) added at its end"""
+    kept = m.count - early
+    if not kept:   # nothing of it is left: what follows, after everything lost and skipped on the way
+        lead = sum(n for _, n in m.gaps)
+        return dataclasses.replace(tail, discarded=m.discarded + early + tail.discarded,
+                                   gaps=(((0, lead),) if lead else ()) + tail.gaps)
+    index = m.index_at(early)
+    lead = sum(n for at, n in m.gaps if at <= early)
+    gaps = ((0, lead),) if lead else ()
+    gaps += tuple((at - early, n) for at, n in m.gaps if at > early)
+    gaps += tuple((at + kept, n) for at, n in tail.gaps)
+    now = {"freq": m.freq, "rate": m.rate}
+    now.update((e.kind, e.value) for e in m.events if e.offset <= early and e.kind in now)
+    events = tuple(dataclasses.replace(e, offset=e.offset - early) for e in m.events if e.offset >= early)
+    events += tuple(dataclasses.replace(e, offset=e.offset + kept) for e in tail.events)
+    later = (index - m.index) / m.rate if m.rate else 0.0
+    return RxMeta(index=index, count=m.count, channel=m.channel, freq=now["freq"], rate=now["rate"], gaps=gaps,
+                  discarded=m.discarded + early + tail.discarded, events=events,
+                  time=None if m.time is None else m.time + later,
+                  hw_time=None if m.hw_time is None else m.hw_time + later)
+
 def _check_on_drop(on_drop):
     if on_drop not in (None, "raise"):
         raise ValueError(f"on_drop is None or 'raise', not {on_drop!r}")
@@ -1565,6 +1709,8 @@ def _gain_settings(stages):
         return sorted(set(np.arange(lo, hi, 1.0).tolist()) | {hi})
     return sorted({round(sum(combo), 6) for combo in itertools.product(*options)})
 
+# --- the gain split (Device._split_gain), cached: a device's stages are fixed, and a GUI's gain slider asks again and again
+@functools.lru_cache(maxsize=1024)
 def _split(stages, reserve, by_db, total, name):
     """{stage: gain} sharing `total` between `stages` ((name, GainStage) pairs, in signal order); see `_split_gain`"""
     names = [n for n, _ in stages]
@@ -1606,10 +1752,15 @@ def _resolution(spec):
     return min(gaps) if gaps else 0
 
 def _stage_values(spec):
-    """The gains a stage can be set to: its table, its steps, or (continuous) whole dB"""
+    """The gains a stage can be set to: its table, its steps, or (continuous) whole dB from its least, and its most"""
     if spec.values:
         return tuple(spec.values)
     step = spec.step or 1
     if all(isinstance(v, int) for v in (spec.min, spec.max, step)):
         return tuple(range(spec.min, spec.max + 1, step))
-    return tuple(np.arange(spec.min, spec.max + step / 2, step).tolist())
+    values = [v for v in np.arange(spec.min, spec.max + step / 2, step).tolist() if v <= spec.max + 1e-9]
+    if values and abs(values[-1] - spec.max) <= 1e-9:
+        values[-1] = spec.max
+    elif not spec.step:
+        values.append(spec.max)
+    return tuple(values)

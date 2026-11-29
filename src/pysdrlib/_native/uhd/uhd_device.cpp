@@ -81,9 +81,11 @@ void UHDDevice::open(const std::string& args) {
 }
 
 void UHDDevice::close() {
+    std::lock_guard<std::recursive_mutex> life(life_);
     if (!handle_) return;
     stop_tx();
     stop_rx();
+    std::lock_guard<std::mutex> lock(ctl_);   // not under a control call that is using the handle
     ushim* s = handle_;
     handle_ = nullptr;
     ushim_close(s);
@@ -112,18 +114,21 @@ static void check_channels(const std::vector<size_t>& channels, size_t available
 }
 
 void UHDDevice::set_rx_channels(const std::vector<size_t>& channels) {
+    std::lock_guard<std::recursive_mutex> life(life_);
     check_channels(channels, num_channels(Dir::RX), MAX_RX_SLOTS, "rx channels");
     if (rx_running_.load()) throw HardwareError(UHD_PY_INVALID, "stop_rx() before changing the rx channels");
     rx_channels_ = channels;
 }
 
 void UHDDevice::set_tx_channels(const std::vector<size_t>& channels) {
+    std::lock_guard<std::recursive_mutex> life(life_);
     check_channels(channels, num_channels(Dir::TX), MAX_TX_SLOTS, "tx channels");
     if (tx_running_.load()) throw HardwareError(UHD_PY_INVALID, "stop_tx() before changing the tx channels");
     tx_channels_ = channels;
 }
 
 void UHDDevice::start_rx() {
+    std::lock_guard<std::recursive_mutex> life(life_);
     ushim* s = require();
     if (rx_running_.load()) return;
     if (rx_thread_.joinable()) rx_thread_.join();   // a thread that stopped itself on an error
@@ -152,6 +157,7 @@ void UHDDevice::start_rx() {
 }
 
 void UHDDevice::stop_rx() {
+    std::lock_guard<std::recursive_mutex> life(life_);
     require();   // a closed device is an error, like the other drivers'
     if (!rx_thread_.joinable() && !rx_running_.load()) return;
     // Stop the radio first and let the thread read what is still in flight until the stream goes quiet: packets left
@@ -171,16 +177,22 @@ void UHDDevice::rx_loop(size_t max_samps) {
     for (size_t k = 0; k < n; k++) ptrs[k] = bufs[k].data();
     // Where the next packet should start (device time): a later one means samples were lost on the way (an overflow).
     // Every channel lost the same ones: their queues skip them, so readers see the gap and the channels stay aligned
-    double next_time = 0;
+    // Times are kept as UHD gives them, whole seconds and a fraction: one double holding a date (Unix or GPS time) is
+    // only good to ~2e-7 s, several samples, which would look like losses
+    int64_t next_full = 0;
+    double next_frac = 0;
     bool have_time = false;
+    uint64_t stamped = 0;   // the queues the stream was last stamped in (rx_generation)
     auto account = [&](size_t got) {
-        double t = 0;
+        int64_t full = 0;
+        double frac = 0;
         const double rate = rx_rate_.load();
         if (rx_clock_moved_.exchange(false)) have_time = false;
-        if (ushim_rx_time(s, &t) != 0 || rate <= 0) { have_time = false; return; }
+        if (ushim_rx_time(s, &full, &frac) != 0 || rate <= 0) { have_time = false; return; }
+        const uint64_t generation = rx_generation();   // new queues lost the stamps
         bool restamp = !have_time;
         if (have_time) {
-            const double missing = (t - next_time) * rate;
+            const double missing = (static_cast<double>(full - next_full) + (frac - next_frac)) * rate;
             if (missing > 0.5 && missing < 60 * rate) {
                 const size_t lost = static_cast<size_t>(missing + 0.5);
                 for (size_t k = 0; k < n; k++) skip_rx(lost, k);
@@ -188,9 +200,14 @@ void UHDDevice::rx_loop(size_t max_samps) {
             }
             restamp = std::abs(missing) > 0.5;   // the count and the clock parted: readers extrapolate from here
         }
-        if (restamp)
-            for (size_t k = 0; k < n; k++) stamp_rx(t, k);
-        next_time = t + static_cast<double>(got) / rate;
+        if (restamp || generation != stamped) {
+            for (size_t k = 0; k < n; k++) stamp_rx(static_cast<double>(full) + frac, k);
+            stamped = generation;
+        }
+        const double end = frac + static_cast<double>(got) / rate;
+        const double whole = std::floor(end);
+        next_full = full + static_cast<int64_t>(whole);
+        next_frac = end - whole;
         have_time = true;
     };
     auto deliver = [&](size_t got) {   // every channel's samples, each to its slot; false: stop
@@ -223,6 +240,7 @@ void UHDDevice::rx_loop(size_t max_samps) {
         } else {
             std::lock_guard<std::mutex> lock(err_m_);
             rx_error_ = ushim_error(s);
+            if (rx_error_.empty()) rx_error_ = "uhd_rx_streamer_recv failed (error " + std::to_string(code) + ")";
             break;
         }
     }
@@ -232,6 +250,7 @@ void UHDDevice::rx_loop(size_t max_samps) {
 // ---- transmit ---- //
 
 void UHDDevice::start_tx() {
+    std::lock_guard<std::recursive_mutex> life(life_);
     ushim* s = require();
     if (tx_running_.load()) return;
     if (tx_thread_.joinable()) tx_thread_.join();
@@ -249,6 +268,7 @@ void UHDDevice::start_tx() {
 }
 
 void UHDDevice::stop_tx() {
+    std::lock_guard<std::recursive_mutex> life(life_);
     require();
     if (!tx_thread_.joinable() && !tx_running_.load()) return;
     tx_stop_ = true;
@@ -266,9 +286,10 @@ void UHDDevice::tx_loop(size_t max_samps) {
     std::vector<const void*> ptrs(nch);
     for (size_t k = 0; k < nch; k++) ptrs[k] = out[k].data();
     bool first = true;
-    auto fail = [&] {
+    auto fail = [&](int code) {
         std::lock_guard<std::mutex> lock(err_m_);
         tx_error_ = ushim_error(s);
+        if (tx_error_.empty()) tx_error_ = "uhd_tx_streamer_send failed (error " + std::to_string(code) + ")";
     };
     // What every channel has queued: they go out together, so the channels stay aligned as they were written
     auto ready = [&] {
@@ -296,16 +317,27 @@ void UHDDevice::tx_loop(size_t max_samps) {
         }
         for (size_t k = 0; k < nch; k++)
             hw::encode_samples(SC16, in[k].data(), n, reinterpret_cast<unsigned char*>(out[k].data()));
-        size_t sent = 0;
-        const int code = ushim_tx_send(s, ptrs.data(), n, 0.5, first ? 1 : 0, 0, &sent);
-        if (code) { fail(); break; }
-        first = false;
-        if (ushim_tx_async(s) > 0) ++tx_async_errors_;
+        // A send that times out has taken only some of it: send the rest, until it is gone or the stream is stopped
+        size_t done = 0;
+        int code = 0;
+        std::vector<const void*> rest(ptrs);
+        while (done < n) {
+            for (size_t k = 0; k < nch; k++) rest[k] = out[k].data() + 2 * done;
+            size_t sent = 0;
+            code = ushim_tx_send(s, rest.data(), n - done, 0.5, first ? 1 : 0, 0, &sent);
+            if (code) break;
+            if (sent) first = false;
+            done += sent;
+            if (ushim_tx_async(s) > 0) ++tx_async_errors_;
+            if (tx_stop_.load()) break;
+        }
+        if (code) { fail(code); break; }
     }
     if (!first) {   // end the burst
         size_t sent = 0;
         ushim_tx_send(s, ptrs.data(), 0, 0.1, 0, 1, &sent);
     }
+    for (auto& q : tx_) q.close();   // nothing reads them now: a writer waiting for room must not wait on
     tx_running_ = false;
 }
 

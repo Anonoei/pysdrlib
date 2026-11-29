@@ -61,15 +61,26 @@ class NativeDevice(Device):
 
     def _rate_changed(self):
         """Size the queue, and judge the stream, for the current sample rate; call when it changes"""
-        if self.state["rx"]:   # resizing the queue discards it and restarts its count: keep the stream's indices going
-            self._rx_base += self.device.rx_stats()["total"]
-            self._rx_discard = max(self._rx_discard, self._rx_base)
         size = int(type(self).BUFFER_SECONDS * self._Fs)
         if type(self).MAX_BUFFER_SAMPLES is not None:
             size = min(size, type(self).MAX_BUFFER_SAMPLES)
-        self.device.set_rx_buffer(size, len(self._rx_channels))   # a queue per channel
+        reached = self.device.set_rx_buffer(size, len(self._rx_channels))   # a queue per channel
+        if self.state["rx"]:   # resizing the queue discards it and restarts its count: keep the stream's indices going
+            self._rx_base += reached
+            self._rx_discard = max(self._rx_discard, self._rx_base)
+            self._forget_stamps()
         self._dropped_reported = 0
         self._watchdog.set_rate(self._Fs)
+
+    def _forget_stamps(self):
+        """The hardware timestamps taken so far counted samples at the rate before: extrapolating from them at the new one
+        would be wrong. (The driver's thread stamps the new queue; until then, or if it doesn't, `hw_time` is None)"""
+        for change in tuple(self._rx_events):
+            if change[1] == "hw_time" and change in self._rx_events:
+                self._rx_events.remove(change)
+        for key in tuple(self._rx_now):
+            if key[0] == "hw_time":
+                self._rx_now.pop(key, None)
 
     def _close(self):
         self.device.close()
@@ -77,6 +88,12 @@ class NativeDevice(Device):
     def _rx_lost(self):
         """Why the device is known to be gone (unplugged...), or None, saying what to do about it. A driver that can tell
         overrides it, so `read` raises err.Lost, not err.StreamStalled after `stall_timeout`"""
+        return None
+
+    def _rx_failed(self):
+        """Why the receive stream ended on an error while the device is still there (the driver's thread gave up), or None.
+        A driver that can tell overrides it: once nothing is left to read, `read` raises err.StreamStalled with the reason,
+        without waiting for `stall_timeout`"""
         return None
 
     def _start_rx(self):
@@ -124,7 +141,7 @@ class NativeDevice(Device):
         _, total, _, _, age = self.device.rx_counters(slot)
         return self._rx_base + total, None if age < 0 else age
     def _rx_flush(self, slot=0):
-        return len(self.device.read_rx(None, slot))
+        return self.device.flush_rx(slot)   # all of it: a `read_rx` stops at a gap
 
     # --- transmitting (Device.write) on the native transmit queues, one per channel of the stream --- #
     # The extension's transmit thread (or callback) encodes complex64 to the hardware's format without the GIL
@@ -178,6 +195,10 @@ class NativeDevice(Device):
             why = self._rx_lost()
             if why:
                 raise err.Lost(f"{type(self).NAME}: {why}")
+            failed = self._rx_failed()
+            if failed:
+                raise err.StreamStalled(f"{type(self).NAME} stopped receiving: {failed}. Call stop_rx() and start_rx() "
+                                        "to restart it; if that does not help, close and reopen the device.")
         if report.stalled and not have_samples:
             stats = self.stats
             raise err.StreamStalled(

@@ -122,6 +122,21 @@ class TestControls:
 
 
 class TestRate:
+    @pytest.mark.parametrize("direction", ["rx", "tx"])
+    def test_one_sample_clock_serves_both_directions(self, sdr, direction):
+        sdr.set_rx_sample_rate(10e6)
+        assert getattr(sdr, f"set_{direction}_sample_rate")(2e6) == 2e6
+        assert sdr.caps.shared["rate"] == "device"
+        assert sdr.get_rx_sample_rate() == 2e6 and sdr.get_tx_sample_rate() == 2e6
+        assert calls(sdr, "set_rx_rate")[-1] == (2e6, 0)   # through the receiver: the extension times its samples by it
+        assert calls(sdr, "set_rx_buffer")[-1][0] == int(type(sdr).BUFFER_SECONDS * 2e6)
+
+    def test_a_transmit_rate_marks_the_receive_stream(self, sdr):
+        sdr.set_rx_sample_rate(10e6)
+        sdr.start_rx()
+        sdr.set_tx_sample_rate(2e6)
+        assert ("rate", 2e6) in [(kind, value) for _, kind, value, _ in sdr._rx_events]
+
     def test_rx_rate_is_what_the_hardware_chose(self, sdr):
         sdr.device._returns["set_rx_rate"] = lambda rate, c=0: 9_999_998
         assert sdr.set_rx_sample_rate(10e6) == 9_999_998

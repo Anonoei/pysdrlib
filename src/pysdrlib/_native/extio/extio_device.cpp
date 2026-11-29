@@ -45,6 +45,7 @@ HardwareError ExtIODevice::not_open_error() const {
 }
 
 void ExtIODevice::open() {
+    std::lock_guard<std::recursive_mutex> life(life_);
     close();
 
     std::unique_ptr<fx3class> fx3(CreateUsbHandler());
@@ -63,6 +64,7 @@ void ExtIODevice::open() {
 }
 
 void ExtIODevice::close() {
+    std::lock_guard<std::recursive_mutex> life(life_);
     if (!handle_) return;
     RadioHandlerClass* handler = handle_;
     handle_ = nullptr;
@@ -82,6 +84,7 @@ void ExtIODevice::rx_trampoline(void* context, const float* data, uint32_t lengt
 }
 
 void ExtIODevice::start_rx() {
+    std::lock_guard<std::recursive_mutex> life(life_);
     RadioHandlerClass* h = require();
     // Until the first tuning picks an input (HF or VHF), the ADC is idle: the stream would start and deliver nothing
     if (h->GetmodeRF() == NOMODE) throw HardwareError(EXTIO_ERROR_INVALID_PARAM, "Tune the RX888 (set_freq) before start_rx");
@@ -90,6 +93,7 @@ void ExtIODevice::start_rx() {
 }
 
 void ExtIODevice::stop_rx() {
+    std::lock_guard<std::recursive_mutex> life(life_);
     require()->Stop();
     streaming_ = false;
 }
@@ -106,6 +110,7 @@ void ExtIODevice::set_freq(uint64_t freq_hz) {
 }
 
 double ExtIODevice::set_sample_rate(double rate_hz) {
+    std::lock_guard<std::recursive_mutex> life(life_);
     RadioHandlerClass* h = require();
     int best = 0;
     for (int i = 1; i < rate_count(); i++) {

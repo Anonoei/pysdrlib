@@ -23,8 +23,10 @@ sdr.start_tx(); sdr.write(tone)               # complex64, full scale is +-1; sd
 | Clock | `internal`, `external` (`set_clock_source`) |
 | Extras | `sensors()` (rfic_temperature, pll_locked); `open(args="*:instance=1")` takes a libbladeRF device string |
 
-The AD9361 has one RX and one TX synthesizer: a frequency is shared by a direction's channels (`caps.shared`), and a stream's
-channels share its rate. Two channels are streamed as the pair `(0, 1)`.
+The AD9361 has one RX and one TX synthesizer: a frequency is shared by a direction's channels (`caps.shared`). Receive and
+transmit have **one sample rate** between them: `set_rx_sample_rate` and `set_tx_sample_rate` each set both (from the
+AD9361 driver's clock setup; not yet confirmed on a radio with different rates asked each way). Two channels are streamed
+as the pair `(0, 1)`.
 
 Samples are carried over USB 3 (SuperSpeed); `caps.info["usb_speed"]` says which one the unit is on, and a USB 2 port cannot carry
 more than a few MS/s. Overruns are counted from the timestamps libbladeRF puts in the receive stream (`stats`, `err.Dropped`).

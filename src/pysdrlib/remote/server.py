@@ -84,6 +84,21 @@ CLIENT_ARGS = {
     "x410": {"init": (), "open": ("serial", "serial_number", "index", "addr")},
 }
 
+# Arguments that say which unit to open. A driver may put one into a vendor device string ("serial=...,addr=..."), where a
+# "," or "=" in it would add arguments of the client's choosing: so these are held to being what their name says
+_TEXT_ARGS = ("serial", "serial_number", "addr")
+_UNIT_ARGS = _TEXT_ARGS + ("index",)
+
+def _check_value(name, value):
+    """Refuse a client's value of an argument that names a unit if it could say anything else (see `_TEXT_ARGS`)"""
+    if value is None or name not in _UNIT_ARGS:
+        return
+    if name == "index":
+        if type(value) is not int or value < 0:
+            raise err.InvalidValue(f"{name!r} is a whole number, 0 or more, not {value!r}")
+    elif not isinstance(value, str) or "," in value or "=" in value or _CONTROL.search(value):
+        raise err.InvalidValue(f"{name!r} is text without ',' or '=', not {value!r}")
+
 def _parse_bind(bind: str):
     """-> (scheme, host_or_path, port or None)"""
     scheme, sep, rest = bind.partition("://")
@@ -122,16 +137,19 @@ class DeviceWorker:
         self._sent_discard = 0                  # the device's flush point last sent to clients (see `_take_changes`)
         self._change_seq = 0                    # numbers the stream changes
         self._changes = []                      # ... taken from the device, not yet published (guarded by `lock`)
+        self._starting = None                   # how a new stream starts, until a change has said so (see `_new_stream`)
+        self._device_streams = getattr(device, "_streams", 0)   # streams a relay's upstream has seen start
         self._reply_stream = None               # the change the request being answered made (control thread only)
         self.wire = protocol.resolve_wire(wire, device)    # format RX blocks are published in
 
         self.shm_enabled = bool(shm)            # offer clients on this machine the samples in shared memory
         self._shm_samples = shm_samples         # ring capacity in samples (default: SHM_SECONDS at the device's top rate)
         self._rings = {}                        # channel -> shm.ShmWriter of the current stream
-        self._stream_gen = 0                    # counts start_rx calls: a new stream gets new rings
+        self._stream_gen = 0                    # numbers the streams (see `_new_stream`): a new one gets new rings
         self._ring_gen = -1
         self._ring_failed = False
-        self._ends = {}                         # channel -> index after the last sample published
+        self._renew_rings = False               # a client needs the stream's rings again, under new names (see `_call`)
+        self._ends = {}                         # channel -> index after the last sample read of this stream
         self._subs = {}                         # topic -> subscribers, from the RX socket's subscription messages
         self._topic = dev_id.encode()
         self._shm_topic = protocol.SHM_PREFIX + self._topic
@@ -381,13 +399,17 @@ class DeviceWorker:
         if method == "find_gain":   # it reads samples with the device locked: no more than a bounded look
             args, kwargs = (), self._bounded_find_gain(args, kwargs)
         with self.lock:
+            # (a start_rx while receiving changes nothing: the stream, its indices and its rings carry on)
+            starts = method == "start_rx" and not self._receiving()
             try:
                 result = getattr(self.device, method)(*args, **kwargs)
                 if method in ("start_rx", "stop_rx", "start_tx", "stop_tx"):
                     self.log.info("%s: %s", self.id, method)
-                if method == "start_rx":
-                    self._stream_gen += 1   # a new stream: indices start again, and the rings with them
-                    self._sent_discard = 0   # ... and the device's flush point
+                if starts:
+                    self._new_stream()
+                elif method == "start_rx" and not msg.get("keeps_stream"):
+                    # a 0.5.2 client lets go of its rings before any start_rx, and won't take the same names again
+                    self._renew_rings = True
                 return result
             finally:
                 self._reply_stream = self._take_changes()   # the caller gets its change in the reply, the rest on the stream
@@ -418,12 +440,23 @@ class DeviceWorker:
                 self.device.wait_available(MAX_WAIT, channels[0], batch)
                 with self.lock:   # a change (set_rx_freq...) lands entirely before or after: its event precedes its samples
                     reads = [(ch, *self.device.read_available(ch)) for ch in channels]
+                    # a stream that started again without a start_rx here: someone else restarted it (a relay's upstream
+                    # says so), or the device did by itself (its indices went back)
+                    if (getattr(self.device, "_streams", 0) != self._device_streams
+                            or any(len(x) and index < self._ends.get(ch, 0) for ch, x, index in reads)):
+                        self._new_stream()
+                    for ch, x, index in reads:
+                        if len(x):
+                            self._ends[ch] = index + len(x)
                     self._take_changes()   # after reading: a change the device made itself, inside what was read, too
                     changes, self._changes = self._changes, []
+                    gen = self._stream_gen   # the stream what was just read belongs to
+                    if self._renew_rings:
+                        self._renew_rings, self._ring_gen = False, -1
                 self._publish_changes(changes)
                 for ch, samples, index in reads:
                     if len(samples):
-                        self._publish(ch, samples, index)
+                        self._publish(ch, samples, index, gen)
                 if broken:
                     self.log.info("%s: reading the device works again", self.id)
                 stalled = False
@@ -458,19 +491,47 @@ class DeviceWorker:
                 topic = bytes(msg[1:])
                 self._subs[topic] = self._subs.get(topic, 0) + 1 if msg[0] == 1 else 0
 
+    def _receiving(self):
+        """Whether the device is receiving (call with `lock` held)"""
+        return bool(self.device.state.get("rx"))
+
+    def _new_stream(self):
+        """A new receive stream: indices from 0 again, new rings, and what was queued about the last one is void. The next
+        change says how it starts. Call with `lock` held"""
+        self._stream_gen += 1
+        self._ends = {}
+        self._changes = []
+        self._sent_discard = 0   # the device's flush point
+        self._device_streams = getattr(self.device, "_streams", 0)
+        self._starting = self._stream_start()
+
+    def _stream_start(self):
+        """How the stream starts, for clients: its channels, and what each is tuned to"""
+        dev = self.device
+        channels = list(getattr(dev, "rx_channels", (0,)))
+        now = getattr(dev, "_rx_now", {})   # what `start_rx` noted (a relay's upstream: what its server said)
+        start = {"channels": channels}
+        for kind, otherwise in (("freq", "_cf"), ("rate", "_Fs")):
+            start[kind] = [[ch, now.get((kind, ch), getattr(dev, otherwise, None))] for ch in channels]
+        return start
+
     def _take_changes(self):
         """The stream changes the device recorded since the last look (`Device._note`: retunes, gains, flushes), as a
         `protocol.change` queued for the pump to publish (None: none). Taken from the device, since the server reads it
         with `read_available`, which never reports them. Call with `lock` held"""
-        dev = self.device
+        dev, start = self.device, self._starting
         with getattr(dev, "_rx_lock", contextlib.nullcontext()):   # a relay's upstream adds them on its own reads
             events, discard = getattr(dev, "_rx_events", None), getattr(dev, "_rx_discard", 0)
-            if events is None or (not events and discard == self._sent_discard):
-                return None
-            dev._rx_events = []
+            if start is None:
+                # (a device that isn't receiving has no stream to change: `find_gain` leaves its flush point behind)
+                if events is None or not dev.state.get("rx") or (not events and discard == self._sent_discard):
+                    return None
+            if events is not None:
+                dev._rx_events = []
+        self._starting = None
         self._sent_discard = discard
         self._change_seq += 1
-        change = protocol.change(self._change_seq, events, discard)
+        change = protocol.change(self._change_seq, events or (), discard, self._stream_gen, start)
         self._changes.append(change)
         return change
 
@@ -482,16 +543,13 @@ class DeviceWorker:
                 if self._subs.get(topic):
                     self.rx.send_multipart([topic, header, payload])
 
-    def _publish(self, ch, samples, index):
-        """One read of a channel, to whoever wants it: into shared memory (and a notice, for clients on this machine), as
-        blocks over the socket (for the rest)"""
+    def _publish(self, ch, samples, index, gen):
+        """One read of a channel of stream `gen`, to whoever wants it: into shared memory (and a notice, for clients on this
+        machine), as blocks over the socket (for the rest)"""
         now = time.time()
-        if index < self._ends.get(ch, 0):   # the indices went back: the stream was restarted (not by one of our own clients)
-            self._stream_gen += 1
-        self._ends[ch] = index + len(samples)
         self.counters["rx_samples"] += len(samples)
         if self._subs.get(self._shm_topic):
-            ring = self._ring(ch) if self.shm_enabled else None
+            ring = self._ring(ch, gen) if self.shm_enabled else None
             if ring is not None:
                 ring.publish(samples, index)
             header, payload = protocol.pack_notice(self._notice_seq, now, ch, index, len(samples), ring.name if ring else "")
@@ -507,11 +565,11 @@ class DeviceWorker:
                 self.counters["rx_bytes"] += len(header) + payload.nbytes
                 self.rx.send_multipart([self._topic, header, payload], copy=False)
 
-    def _ring(self, ch):
-        """The shared-memory ring of a channel of the current stream, made when first needed (None: it can't be made)"""
-        if self._ring_gen != self._stream_gen:   # a new stream: its own rings
+    def _ring(self, ch, gen):
+        """The shared-memory ring of a channel of stream `gen`, made when first needed (None: it can't be made)"""
+        if self._ring_gen != gen:   # a new stream: its own rings
             self._destroy_rings()
-            self._ring_gen, self._ring_failed = self._stream_gen, False
+            self._ring_gen, self._ring_failed = gen, False
         ring = self._rings.get(ch)
         if ring is None and not self._ring_failed:
             top = max((r.hi for r in self.device.caps.rates), default=20e6)
@@ -520,7 +578,7 @@ class DeviceWorker:
             try:
                 if not capacity:
                     raise OSError("no room in /dev/shm")
-                ring = self._rings[ch] = shm.ShmWriter(capacity, self._stream_gen)
+                ring = self._rings[ch] = shm.ShmWriter(capacity, gen)
             except (OSError, ValueError) as exc:
                 self.log.warning("no shared memory for %s (%s): clients on this machine use the socket", self.id, exc)
                 self._ring_failed = True
@@ -613,6 +671,7 @@ class RelayWorker(DeviceWorker):
         self._owns = owns                   # the relay opened the far device: closing the relay closes it
         status = upstream.refresh()
         self.lost = threading.Event()
+        self._far_health = status.get("health", "ok")   # of the far device's stream, as its server last said
         native = (upstream.capabilities or {}).get("native_wire")
         try:
             protocol.wire_format(native)    # the far device's own layout is the best one to pass on: lossless and compact
@@ -624,6 +683,14 @@ class RelayWorker(DeviceWorker):
         watcher = threading.Thread(target=self._watch_loop, name=f"pysdrlib-{dev_id}-watch", daemon=True)
         self._threads.append(watcher)
         watcher.start()
+
+    def serial(self):
+        """The far radio's serial number (not asked of a far server that is lost: whoever asks must not wait for it)"""
+        return None if self.lost.is_set() else super().serial()
+
+    def _receiving(self):
+        self.upstream.refresh()   # someone else may have started or stopped it since the watcher looked
+        return super()._receiving()
 
     def _capabilities(self):
         caps = dict(self.upstream.capabilities)   # the far device's name, methods, wire; the sockets are this relay's own
@@ -640,7 +707,9 @@ class RelayWorker(DeviceWorker):
     def status(self):
         """The far device's state as this relay last heard it (every forwarded call, and the watcher, refresh it)"""
         up = self.upstream
-        return {"id": self.id, "type": self.type, "name": up.capabilities["name"], "state": dict(up.state),
+        # what is wrong with the far end is what is wrong here: a local client waiting for samples asks, and raises
+        health = "lost" if self.lost.is_set() else self._far_health if self._far_health != "ok" else self.health
+        return {"health": health, "id": self.id, "type": self.type, "name": up.capabilities["name"], "state": dict(up.state),
                 "cf": up._cf, "Fs": up._Fs, "controlled": self.token is not None, "wire": protocol.wire_name(self.wire),
                 "rx_channels": list(up.rx_channels), "tx_channels": list(up.tx_channels), "lost": self.lost.is_set(),
                 "program": self.program, "need": self.need, "want": self.want, "serial": None}
@@ -661,7 +730,7 @@ class RelayWorker(DeviceWorker):
         while not self._stop.wait(self.WATCH):
             try:
                 with self.lock:
-                    self.upstream.refresh()
+                    self._far_health = self.upstream.refresh().get("health", "ok")
                 failed = 0
             except Exception as exc:
                 failed += 1
@@ -847,6 +916,7 @@ class Server:
                 if self._c2.poll(POLL_MS):
                     frames = self._c2.recv_multipart()
                     ident, req_id = frames[0], None
+                    began = time.monotonic()
                     try:
                         if len(frames) != 2:   # a request is the sender's identity and one frame
                             raise err.ProtocolError(f"a request is one frame, not {len(frames) - 1}")
@@ -858,6 +928,7 @@ class Server:
                             self.log.exception("request failed")
                         reply = protocol.fail(req_id, e)
                     self._c2.send_multipart([ident, reply])
+                    self._credit_leases(time.monotonic() - began)
                 self._expire_leases()
             except zmq.ZMQError:
                 if self._stop.is_set():
@@ -932,6 +1003,15 @@ class Server:
             if self._stop.wait(self.scan_interval if self.scan_interval > 0 else 10.0):
                 return
 
+    def _credit_leases(self, busy):
+        """The C2 thread took `busy` seconds over a request (a slow radio to open): the heartbeats sent meanwhile are still
+        queued behind it, so that time is not counted as a controller's silence"""
+        if self.lease <= 0 or busy < min(1.0, self.lease / 10):
+            return
+        now = time.monotonic()
+        for w in list(self.workers.values()):
+            w.last_seen = min(now, w.last_seen + busy)
+
     def _expire_leases(self):
         if self.lease <= 0:
             return
@@ -947,17 +1027,19 @@ class Server:
         return self.allowed if self.allowed is not None else devices.ls()
 
     def _vet(self, dtype, init_args=(), init_kwargs=None, args=(), kwargs=None):
-        """Refuse what a client may not pass to a driver (see `client_args`): positional arguments, and any keyword not allowed"""
+        """Refuse what a client may not pass to a driver (see `client_args`): positional arguments, any keyword not allowed,
+        and a serial, index or address that is not one (see `_check_value`)"""
         policy = self.client_args.get(dtype, self.client_args["*"])
         if init_args or args:
             raise err.InvalidValue("a client passes a driver keyword arguments only")
         for kind, given in (("init", init_kwargs), ("open", kwargs)):
             if given is not None and not isinstance(given, dict):
                 raise err.InvalidValue(f"the {kind} arguments are an object")
-            for name in given or ():
+            for name, value in (given or {}).items():
                 if name not in policy[kind]:
                     raise err.InvalidValue(f"a client may not pass {name!r} to {dtype}'s {'constructor' if kind == 'init' else 'open'}"
                                            " on this server (the operator opens such a device with --open, or allows it with --allow-arg)")
+                _check_value(name, value)
 
     def open_device(self, dtype, init_args=(), init_kwargs=None, args=(), kwargs=None, controlled=False, wire=None,
                     program=None, need=None, want=None, unit=None, client=False):
@@ -1122,11 +1204,28 @@ class Server:
             self.workers.pop(worker.id, None)
             worker.close()
 
+    @staticmethod
+    def _unit_open_args(unit, kwargs):
+        """What to `open` an attached radio with: what the scan says picks it out, and the caller's other arguments. One that
+        would pick another unit than the one chosen is refused"""
+        extra = dict(kwargs or {})
+        for name in _UNIT_ARGS:
+            if name not in extra:
+                continue
+            chosen = unit.serial if name.startswith("serial") else None
+            chosen = unit.open_args.get(name, chosen)
+            if chosen is None or str(extra.pop(name)) != str(chosen):
+                raise err.InvalidValue(f"open({name}=...) would pick another radio than the one chosen "
+                                       f"({unit.label}): say which with serial= or label= when connecting")
+        return {**extra, **unit.open_args}
+
     def open_matching(self, dtype=None, serial=None, label=None, need=None, want=None, program=None, init_args=(),
-                      init_kwargs=None, wire=None, pick=None, client=False):
+                      init_kwargs=None, wire=None, pick=None, client=False, args=(), kwargs=None):
         """Open (or take over, if it is hosted and nobody controls it) the best radio for the request (see `choose`).
         pick: the `key` of one of `candidates`: open that radio or none, `err.Busy` if it no longer fits the request or is
         no longer free (a client that compared servers by `candidates` then tries its next best, which may be elsewhere).
+        init_args/init_kwargs, args/kwargs: for the driver's constructor and `open` of a radio this opens. One taken over is
+        open already: the constructor's are not used on it, and with arguments for `open` it is passed over.
         -> (worker, token, granted) where `granted` is what the radio can do nearest to `want` (and `need`)"""
         need, want = choose.normalize(need, "need"), choose.normalize(want, "want")
         last = None
@@ -1142,15 +1241,22 @@ class Server:
                 raise err.Busy("the radio picked has been taken or has gone since it was offered")
         wish = {**need, **want}
         for i, (kind, target, caps) in enumerate(candidates):
-            if client and kind != "hosted":   # outside the try: a refused argument is the answer, not a radio that failed
-                self._vet(target.driver, init_args, init_kwargs)
+            open_kwargs = None
+            if kind != "hosted":   # outside the try: a refused argument is the answer, not a radio that failed
+                if client:
+                    self._vet(target.driver, init_args, init_kwargs, args, kwargs)
+                open_kwargs = self._unit_open_args(target, kwargs)
+            elif args or any(not (name in ("serial", "serial_number") and str(value) == str(target.serial()))
+                             for name, value in (kwargs or {}).items()):
+                last = err.InvalidValue(f"{target.id} is open already: it takes no open() arguments")
+                continue
             try:
                 if kind == "hosted":
                     worker, token = target, target.claim(program)
                     worker.need, worker.want = need or None, want or None
                     self.log.info("%s: taken over by %s", worker.id, program or "a client")
                 else:
-                    worker, token = self.open_device(target.driver, init_args, init_kwargs, (), dict(target.open_args),
+                    worker, token = self.open_device(target.driver, init_args, init_kwargs, args, open_kwargs,
                                                      controlled=True, wire=wire, program=program, need=need, want=want, unit=target)
             except Exception as e:      # taken, gone since the scan, in use by another process, no permission...: next best
                 self.log.warning("could not open %s: %s", getattr(target, "label", getattr(target, "id", target)), e)
@@ -1246,7 +1352,8 @@ class Server:
             if any(msg.get(k) is not None for k in ("serial", "label", "need", "want", "pick")) or msg.get("type") is None:
                 worker, token, granted = self.open_matching(
                     msg.get("type"), msg.get("serial"), msg.get("label"), msg.get("need"), msg.get("want"), program,
-                    msg.get("init_args", []), msg.get("init_kwargs"), msg.get("wire"), pick=msg.get("pick"), client=True)
+                    msg.get("init_args", []), msg.get("init_kwargs"), msg.get("wire"), pick=msg.get("pick"), client=True,
+                    args=msg.get("args", []), kwargs=msg.get("kwargs"))
                 self.log.info("%s: %s opened by %s", worker.id, worker.capabilities.get("name"), program or "a client")
             else:
                 worker, token = self.open_device(

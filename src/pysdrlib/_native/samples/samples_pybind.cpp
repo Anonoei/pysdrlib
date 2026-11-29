@@ -4,7 +4,10 @@
 #include <pybind11/numpy.h>
 #include <pybind11/pybind11.h>
 
+#include <atomic>
 #include <memory>
+#include <mutex>
+#include <shared_mutex>
 #include <string>
 
 #include "hardware_convert.hpp"
@@ -37,7 +40,8 @@ std::pair<const unsigned char*, size_t> contiguous_bytes(const py::buffer_info& 
 }
 
 // A ShmRing over a buffer the caller maps (a multiprocessing.shared_memory segment): it keeps the buffer exported until
-// release(), so the owner must release() before it closes the segment
+// release(), so the owner must release() before it closes the segment. release() may come while other threads are in a
+// call (a device closed while one is being read): it waits for them, and later calls raise ValueError.
 class PyShmRing {
 public:
     PyShmRing(py::buffer buf, py::object capacity, uint64_t stream_id)
@@ -46,15 +50,27 @@ public:
         if (capacity.is_none()) ring_ = std::make_unique<ShmRing>(info_->ptr, size);
         else ring_ = std::make_unique<ShmRing>(info_->ptr, size, capacity.cast<uint64_t>(), stream_id);
     }
-    ShmRing& ring() {
-        if (!ring_) throw py::value_error("the ring is released");
-        return *ring_;
+    // `f(ring)`, with the ring kept from being released meanwhile. `f` must not need the GIL if the caller released it
+    template <typename F>
+    auto use(F&& f) {
+        if (!releasing_.load()) {
+            std::shared_lock<std::shared_mutex> lock(m_);
+            if (ring_) return f(*ring_);
+        }
+        throw py::value_error("the ring is released");
     }
-    void release() {
-        ring_.reset();
+    void release() {   // with the GIL
+        releasing_ = true;   // no new calls: a stream of them could keep the lock shared for good
+        {
+            py::gil_scoped_release nogil;
+            std::unique_lock<std::shared_mutex> lock(m_);
+            ring_.reset();
+        }
         info_.reset();
     }
 private:
+    std::shared_mutex m_;   // shared: using the ring; exclusive: releasing it
+    std::atomic<bool> releasing_{false};
     std::unique_ptr<py::buffer_info> info_;
     std::unique_ptr<ShmRing> ring_;
 };
@@ -191,31 +207,29 @@ PYBIND11_MODULE(_samples, m) {
              py::arg("stream_id") = 0,
              "With `capacity`, the writer: lays the ring out in `buffer` (zeroed, ShmRing.segment_size(capacity) bytes). "
              "Without, a reader of one a writer laid out.")
-        .def_property_readonly("capacity", [](PyShmRing& r) { return r.ring().capacity(); })
-        .def_property_readonly("stream_id", [](PyShmRing& r) { return r.ring().stream_id(); })
-        .def_property_readonly("head", [](PyShmRing& r) { return r.ring().head(); },
+        .def_property_readonly("capacity", [](PyShmRing& r) { return r.use([](ShmRing& s) { return s.capacity(); }); })
+        .def_property_readonly("stream_id", [](PyShmRing& r) { return r.use([](ShmRing& s) { return s.stream_id(); }); })
+        .def_property_readonly("head", [](PyShmRing& r) { return r.use([](ShmRing& s) { return s.head(); }); },
                                "The stream index after the newest published sample.")
-        .def_property_readonly("closed", [](PyShmRing& r) { return r.ring().closed(); })
-        .def("close", [](PyShmRing& r) { r.ring().close(); }, "Writer: no more samples are coming.")
+        .def_property_readonly("closed", [](PyShmRing& r) { return r.use([](ShmRing& s) { return s.closed(); }); })
+        .def("close", [](PyShmRing& r) { r.use([](ShmRing& s) { s.close(); }); }, "Writer: no more samples are coming.")
         .def("publish", [](PyShmRing& r, py::array_t<cfloat, py::array::c_style | py::array::forcecast> samples, uint64_t first) {
             py::buffer_info info = samples.request();
             const cfloat* src = static_cast<const cfloat*>(info.ptr);
             const uint64_t n = static_cast<uint64_t>(info.size);
-            ShmRing& ring = r.ring();
             py::gil_scoped_release release;
-            ring.publish(src, n, first);
+            r.use([&](ShmRing& ring) { ring.publish(src, n, first); });
         }, py::arg("samples"), py::arg("first"),
            "Writer: append samples whose first has stream index `first` (at or after head; later records a gap).")
         .def("read", [](PyShmRing& r, py::array_t<cfloat, py::array::c_style> out, uint64_t pos) {
             py::buffer_info info = out.request(true);
             cfloat* dst = static_cast<cfloat*>(info.ptr);
             const size_t want = static_cast<size_t>(info.size);
-            ShmRing& ring = r.ring();
             size_t got = 0;
             uint64_t first = 0;
             {
                 py::gil_scoped_release release;
-                got = ring.read(dst, want, pos, &first);
+                got = r.use([&](ShmRing& ring) { return ring.read(dst, want, pos, &first); });
             }
             return py::make_tuple(got, first);
         }, py::arg("out"), py::arg("pos"),

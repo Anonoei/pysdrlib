@@ -379,3 +379,23 @@ def test_big_endian_formats_round_trip_and_match_numpy(tmp_path):
         assert got.dtype.isnative and np.array_equal(got, little.read(_io.BytesIO(b.getvalue()), -1)), name
     for bad in ("i8", "ci8", "i16o"):
         assert f"{bad}_be" not in formats.Formats.__members__
+
+
+class TestFullScale32:
+    """float32 can't hold 2^31 - 1 (or 2^32 - 1): it rounds up, one past the largest value, which must not wrap"""
+    @pytest.mark.parametrize("fmt, data", [
+        ("ci32t", np.array([1 + 0j], np.complex64) * np.float32(2**31)),
+        ("i32t", np.array([2**31], np.float32)),
+        ("ui32", np.array([2**32], np.float32)),
+        ("i32t_be", np.array([2**31], np.float32)),
+    ])
+    def test_one_past_the_top_is_refused(self, fmt, data):
+        buf = _io.BytesIO()
+        with pytest.raises(ValueError, match="within"):
+            formats.Formats[fmt].write(buf, data)
+        assert buf.getvalue() == b""
+
+    def test_the_exact_limits_are_written(self):
+        buf = _io.BytesIO()
+        formats.Formats.ci32t.write(buf, np.array([2147483647 - 2147483648j]))   # complex128 holds them
+        assert np.frombuffer(buf.getvalue(), "<i4").tolist() == [2147483647, -2147483648]

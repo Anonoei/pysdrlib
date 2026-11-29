@@ -49,15 +49,22 @@ public:
         data_.notify_all();
     }
 
+    bool closed() const {
+        std::lock_guard<std::mutex> lock(m_);
+        return closed_;
+    }
+
     // Queue up to `n` samples, waiting up to `timeout` seconds (negative: no limit) for room. Returns how many
     size_t write(const cfloat* src, size_t n, double timeout) {
         std::unique_lock<std::mutex> lock(m_);
-        const auto deadline = clock::now() + std::chrono::duration_cast<clock::duration>(std::chrono::duration<double>(timeout < 0 ? 0 : timeout));
+        const bool forever = unlimited(timeout);
+        const auto deadline = clock::now() + std::chrono::duration_cast<clock::duration>(
+            std::chrono::duration<double>(!forever && timeout > 0 ? timeout : 0));
         size_t done = 0;
         while (done < n) {
             if (cap_ == 0) break;
             auto room = [&] { return closed_ || cap_ - pending_ > 0; };
-            if (timeout < 0) space_.wait(lock, room);
+            if (forever) space_.wait(lock, room);
             else if (!space_.wait_until(lock, deadline, room)) break;
             if (closed_) break;
             const size_t take = std::min(n - done, cap_ - pending_);

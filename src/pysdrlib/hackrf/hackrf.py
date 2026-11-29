@@ -46,6 +46,8 @@ class HackRF(NativeDevice):
 
     def __init__(self):
         super().__init__()
+        self._amp = {"rx": False, "tx": False}   # the one RF amplifier, as each direction wants it
+        self._filter = None                      # the baseband filter bandwidth last chosen (None: libhackrf's own)
         lib.hackrf.init()
 
     def _open(self, serial_number=None):
@@ -60,6 +62,8 @@ class HackRF(NativeDevice):
 
     def _set_rx_sample_rate(self, Fs, channel=0):
         self.device.set_sample_rate(int(Fs))
+        if self._filter is not None:   # libhackrf picks a filter for the rate: put the chosen one back
+            self.device.set_baseband_filter_bandwidth(self._filter)
         self._rate_changed()
     def _set_rx_freq(self, freq, channel=0):
         self.device.set_freq(int(freq))
@@ -68,18 +72,22 @@ class HackRF(NativeDevice):
     # Device-specific controls: `set_rx_if_gain` and the rest are made from CAPS (see Device._make_stage_setters),
     # these apply them. A total (`set_rx_gain`, `set_rx_gain_db`) is split across them by Device._split_gain.
     def _set_rx_rf_gain(self, gain, channel=0):
-        gain = bool(gain)
-        self.device.set_amp_enable(gain)
+        self._set_amp("rx", gain)
     def _set_rx_if_gain(self, gain, channel=0):
         self.device.set_lna_gain(int(gain))
     def _set_rx_bb_gain(self, gain, channel=0):
         self.device.set_vga_gain(int(gain))
 
     def _set_tx_rf_gain(self, gain, channel=0):
-        gain = bool(gain)
-        self.device.set_amp_enable(gain)
+        self._set_amp("tx", gain)
     def _set_tx_if_gain(self, gain, channel=0):
         self.device.set_txvga_gain(int(gain))
+
+    # One switch amplifies in both directions: each keeps its own setting, applied when it streams
+    def _set_amp(self, direction, gain):
+        self._amp[direction] = bool(gain)
+        if not self.state["tx" if direction == "rx" else "rx"]:   # else it is the streaming direction's
+            self.device.set_amp_enable(bool(gain))
 
     def _set_bias_t(self, bias):
         self.device.set_antenna_enable(bool(bias))
@@ -102,6 +110,7 @@ class HackRF(NativeDevice):
     def _set_bandwidth(self, direction, bandwidth, channel=0):
         # One baseband filter serves both directions
         self.device.set_baseband_filter_bandwidth(int(bandwidth))
+        self._filter = int(bandwidth)
         return bandwidth
 
 
@@ -110,9 +119,11 @@ class HackRF(NativeDevice):
     def _start_rx(self):
         if self.state["tx"]:
             raise err.Busy(f"{type(self).NAME} is half-duplex: stop_tx() before start_rx()")
+        self.device.set_amp_enable(self._amp["rx"])
         super()._start_rx()
 
     def _start_tx(self):
         if self.state["rx"]:
             raise err.Busy(f"{type(self).NAME} is half-duplex: stop_rx() before start_tx()")
+        self.device.set_amp_enable(self._amp["tx"])
         super()._start_tx()

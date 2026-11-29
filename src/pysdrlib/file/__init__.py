@@ -37,6 +37,8 @@ file is ignored.
 
 - `FileSink(path, fmt, append=False, open=False, clip=False)` truncates an existing file unless `append=True`. The format
   of an existing file is **not** checked when appending.
+- Opening a sink again after closing it starts the file over (`count`, captures and annotations too), unless
+  `append=True`.
 - `write()` takes 1-D samples (other shapes raise `ValueError`: flatten, or write each channel to its own file) and needs
   the sink open (`open()`, `open=True` or `with`).
 - A value outside the format's range (including NaN or infinity in an integer format) raises `ValueError`; nothing
@@ -56,6 +58,8 @@ file is ignored.
 - Datatypes: every format with a SigMF name (`Formats.cf32.sigmf == "cf32_le"`; `Formats.get("cu8")` works too).
   Not supported: big-endian, multi-channel recordings, and formats SigMF has no name for (4-bit, one's complement,
   float16). Appending to a SigMF recording isn't supported.
+- Reading, sample numbers count from the data file's first sample (`core:offset` is taken off), and `meta.datetime` is
+  that sample's time.
 
 ## Replay
 
@@ -64,6 +68,7 @@ file is ignored.
 - The frequency follows the recording: each SigMF capture is a retune, an `Event` in `RxMeta`. `set_rx_freq` only
   relabels the stream, and the sample rate is fixed at the recording's.
 - At the end it starts again with `loop=True`; otherwise delivery stops, `sdr.eof` is True, and `read` times out.
+- A recording that can't be read while it plays (cut short, a disk error) ends the stream: `read` raises `err.Lost`.
 - `sdr.seek(sample)`, `sdr.position` and `sdr.length` move around the recording.
 - `RxMeta.hw_time` is when the recording took each sample (from the SigMF `core:datetime`), across loops and seeks.
 - A server hosts it like any radio: `pysdrlib.device("remote", address, "file").open(path=..., loop=True)`, or
@@ -76,6 +81,7 @@ file is ignored.
 - With `realtime` (the default) it goes out at the transmit rate like a radio's: `write` blocks while more than
   `TX_BUFFER_SECONDS` is queued ahead of the clock, and `get_tx_stats()` counts `sent`, `pending` and `underruns` (a
   write that came after everything had gone out). `realtime=False` takes it as fast as it is written.
+- `tx_path` can't be the recording being played (`ValueError`).
 - With `path` too, it plays a recording and records what is transmitted at once (a loopback for testing); without, it
   only transmits.
 

@@ -5,6 +5,10 @@ sample on, and when the recording started), and annotations (pysdrlib marks samp
 How the radio received is its own extension, `pysdrlib:rx` in the global object (an `RxContext`: the chain between the
 radio and the air with its LO and whether it inverts the spectrum, the reference correction and clock source, gains,
 antenna port), declared in `core:extensions` as optional: other readers skip it, `Meta.context` gives it back.
+Sample numbers are counted from the first sample of the data file: `core:offset` (a recording split over files) is
+taken off the captures' and annotations' `core:sample_start`, in `Meta` (`Meta.raw` is the file as it is). When the
+first capture has no `core:datetime` but a later one does, the first sample's time is worked back from it at the sample
+rate.
 Only single-channel, little-endian recordings in a datatype `Formats` has (see `Formats.sigmf`).
 """
 import datetime as _dt
@@ -16,6 +20,7 @@ from typing import Optional
 
 from .. import err as _err
 from ..base import Formats
+from ..base.io import retry_busy
 
 VERSION = "1.2.0"
 EXTENSION, EXTENSION_VERSION = "pysdrlib", "1.2.0" # Our namespace in a recording's global object (`pysdrlib:rx`);
@@ -44,7 +49,8 @@ def now():
 @dataclass
 class Meta:
     """What a `.sigmf-meta` says, as pysdrlib uses it. captures: [(first sample, frequency or None)], in order;
-    raw: the whole JSON, for any other field"""
+    datetime: when the first sample was taken. Sample numbers (captures, annotations) count from the data file's first;
+    raw: the whole JSON, as it is, for any other field"""
     fmt: Formats
     rate: Optional[float] = None
     captures: list = field(default_factory=list)
@@ -88,7 +94,7 @@ class Meta:
 def read(path) -> Meta:
     """The metadata of the recording `path` names. Raises ValueError for one pysdrlib can't read"""
     _, meta_path = paths(path)
-    with open(meta_path, encoding="utf-8") as f:
+    with retry_busy(open, meta_path, encoding="utf-8") as f:
         raw = json.load(f)
     glob = raw.get("global", {})
     datatype = glob.get("core:datatype")
@@ -99,10 +105,39 @@ def read(path) -> Meta:
     if int(glob.get("core:num_channels", 1)) != 1:
         raise ValueError(f"{meta_path}: {glob['core:num_channels']} channels; only single-channel recordings are supported")
     caps = sorted(raw.get("captures", []), key=lambda c: c.get("core:sample_start", 0))
-    captures = [(int(c.get("core:sample_start", 0)), c.get("core:frequency")) for c in caps]
-    when = next((c["core:datetime"] for c in caps if "core:datetime" in c), None)
+    offset = int(glob.get("core:offset", 0) or 0)
+    starts = [int(c.get("core:sample_start", 0)) - offset for c in caps]
+    captures = [(max(0, start), c.get("core:frequency")) for k, (start, c) in enumerate(zip(starts, caps))
+                if not (k + 1 < len(starts) and start < 0 and starts[k + 1] <= 0)]   # (superseded before the file starts)
     rate = glob.get("core:sample_rate")
-    return Meta(fmt, float(rate) if rate is not None else None, captures, when, raw.get("annotations", []), raw)
+    rate = float(rate) if rate is not None else None
+    when = next(((start, c["core:datetime"]) for start, c in zip(starts, caps) if "core:datetime" in c), None)
+    if when is not None:
+        when = _first_sample_time(*when, rate)
+    annotations = raw.get("annotations", [])
+    if offset:
+        annotations = [a for a in (_shifted(a, offset) for a in annotations) if a is not None]
+    return Meta(fmt, rate, captures, when, annotations, raw)
+
+def _first_sample_time(start, text, rate):
+    """When sample 0 was taken, from `text`, the time of sample `start` (None: can't be worked out)"""
+    if start == 0:
+        return text   # as written
+    taken = Meta(None, datetime=text).start_time
+    if taken is None or not rate:
+        return None
+    return iso(taken - start / rate)
+
+def _shifted(annotation, offset):
+    """The annotation with its samples counted from the data file's first, cut to what is in the file; None if none is"""
+    start = int(annotation.get("core:sample_start", 0)) - offset
+    out = {**annotation, "core:sample_start": max(0, start)}
+    count = annotation.get("core:sample_count")
+    if start < 0:
+        if count is None or start + count <= 0:
+            return None
+        out["core:sample_count"] = start + count
+    return out
 
 def _plain(obj):
     """json.dump default: a numpy scalar (a gain, a frequency) as the Python number it holds"""
@@ -141,4 +176,4 @@ def write(path, fmt, rate=None, captures=(), datetime=None, annotations=(), extr
     tmp = meta_path.with_name(meta_path.name + ".tmp")
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(doc, f, indent=2, default=_plain)
-    os.replace(tmp, meta_path)
+    retry_busy(os.replace, tmp, meta_path)

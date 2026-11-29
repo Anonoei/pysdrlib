@@ -71,11 +71,14 @@ def collect(dev, blocks, count=4096):
 
 
 def catch_up(ctl, viewers, count=4096):
-    """Viewers read from where they joined (their subscription takes a moment to reach the server), the controller from
-    the stream's start: bring the controller up to them, so all of them read the same stretch"""
-    start = max(v.read(count, timeout=5, meta=True)[1].index for v in viewers)
-    while ctl.read(count, timeout=5, meta=True)[1].index + count < start:
-        pass
+    """Viewers read from where each joined (its subscription takes a moment to reach the server: one that joined later
+    starts later), the controller from the stream's start: bring all of them up to the one furthest on, so they read the
+    same stretch"""
+    at = {dev: dev.read(count, timeout=5, meta=True)[1].index for dev in (ctl, *viewers)}
+    start = max(at.values())
+    for dev, index in at.items():
+        while index + count < start:
+            index = dev.read(count, timeout=5, meta=True)[1].index
 
 
 class TestTransport:

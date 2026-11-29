@@ -39,6 +39,7 @@ class File:
         self.max_samp = 0
         self._fsize = 0
         self.f = None
+        self._fmt_given = False   # `fmt` was given (it stays), not derived from a file (the next one has its own)
         if fmt is not None:
             self.set_fmt(fmt)
         if path is not None:
@@ -71,7 +72,7 @@ class File:
         self.log = logger.new("device.File")
 
     def __str__(self):
-        return f"File ({self.cur_samp}/{self.max_samp},{self.fmt.name}): {self.path}"
+        return f"File ({self.cur_samp}/{self.max_samp},{self.fmt.name if self.fmt else None}): {self.path}"
 
     # Invariant while open: the file position is cur_samp * fmt.bytes
     def open(self):
@@ -81,7 +82,8 @@ class File:
             self.log.warning("File is already open!")
         else:
             self.f = open(self.path, "rb")
-            self._seek(self.cur_samp)
+            if self.fmt is not None:
+                self._seek(self.cur_samp)
     def close(self):
         """Close the file; the position is kept"""
         self.log.trace("close()")
@@ -111,6 +113,7 @@ class File:
         """Set the sample format by name (a `pysdrlib.Formats` member); the file length in samples follows"""
         self.log.trace("set_fmt(%s)", fmt)
         self.fmt = Formats.get(fmt)
+        self._fmt_given = True
         if not self._fsize == 0:
             self.max_samp = self._fsize // self.fmt.bytes
     def get_fmt(self):
@@ -118,23 +121,25 @@ class File:
         return self.fmt
 
     def set_path(self, path):
-        """Set the file to read. Raises `FileNotFoundError` if it doesn't exist. A SigMF recording's metadata is read,
-        and sets the format if none was given"""
+        """Set the file to read, from its first sample. Raises `FileNotFoundError` if it doesn't exist (the file read
+        before then stays). A SigMF recording's metadata is read. The format is the one given (`fmt`, `set_fmt`) if one
+        was; else this file's own, from its metadata or extension (None: neither says, so `set_fmt` it before reading).
+        An open `File` stays open, on the new file"""
         self.log.trace("set_path(%s)", path)
         path = Path(path)
-        data, meta = _sigmf.paths(path)
-        self.meta = None
-        if _sigmf.is_sigmf(path) or (not path.exists() and meta.is_file()):
+        data, meta_path = _sigmf.paths(path)
+        meta = None
+        if _sigmf.is_sigmf(path) or (not path.exists() and meta_path.is_file()):
             path = data
-            self.meta = _sigmf.read(meta)
-            if self.fmt is None:
-                self.fmt = self.meta.fmt
-        elif self.fmt is None:
-            self.fmt = Formats.from_extension(path)
-        self.path = path
-        self._fsize = path.stat().st_size
-        if self.fmt is not None:
-            self.max_samp = self._fsize // self.fmt.bytes
+            meta = _sigmf.read(meta_path)
+        fmt = self.fmt if self._fmt_given else (meta.fmt if meta is not None else Formats.from_extension(path))
+        size = path.stat().st_size
+        handle = open(path, "rb") if self.f is not None else None
+        if self.f is not None:
+            self.f.close()
+        self.f, self.path, self.meta, self.fmt, self._fsize = handle, path, meta, fmt, size
+        self.cur_samp = 0
+        self.max_samp = size // fmt.bytes if fmt is not None else 0
     def get_path(self):
         """The file being read (a `pathlib.Path`)"""
         return self.path
@@ -161,6 +166,7 @@ class File:
         """
         self.log.trace("next()")
         self._ensure_open("next")
+        self._need_fmt()
         if partial:
             count = max(0, min(count, self.max_samp - self.cur_samp))
         if self.cur_samp + count > self.max_samp:
@@ -174,6 +180,7 @@ class File:
         """Move back <count> samples and return them (the samples just before the old position)"""
         self.log.trace("prev()")
         self._ensure_open("prev")
+        self._need_fmt()
         if self.cur_samp - count < 0:
             raise err.Overflow(f"{self.cur_samp}-{count} < 0")
         self.cur_samp -= count
@@ -192,6 +199,10 @@ class File:
             if self.path is None:
                 raise err.NotOpen(f"Cannot call `{name}` before a file is given (set_path)")
             self.open()
+
+    def _need_fmt(self):
+        if self.fmt is None:
+            raise err.UnknownFormat(f"{self.path}: give the sample format (set_fmt): its extension doesn't name one, and it isn't SigMF")
 
     def _read(self, count: int):
         """Read <count> samples at the current position (does not touch cur_samp)"""

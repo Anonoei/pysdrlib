@@ -40,12 +40,20 @@ class RTLSDR(NativeDevice):
         """Open the dongle with this serial number, or else the `index`th one attached"""
         try:
             if serial_number is None:
-                return lib.rtl_sdr.open(index)
-            return lib.rtl_sdr.open_by_serial(serial_number)
+                device = lib.rtl_sdr.open(index)
+            else:
+                device = lib.rtl_sdr.open_by_serial(serial_number)
         except lib.err.NOT_FOUND as exc:
             raise err.NoDevice("No RTL-SDR devices found!") from exc
         except lib.err.OPEN_FAILED as exc:
             raise err.NoDevice(str(exc)) from exc
+        if self._ppm_hw:   # a reopened dongle starts uncorrected: give it back the correction still reported
+            try:
+                device.set_freq_correction(self._ppm_hw)
+            except BaseException:
+                device.close()
+                raise
+        return device
 
     def _set_rx_sample_rate(self, Fs, channel=0):
         low, high = self.SAMPLE_RATE_GAP
@@ -63,21 +71,22 @@ class RTLSDR(NativeDevice):
 
     # The tuner has a single gain control, with discrete steps; the driver snaps to the nearest.
     # `set_rx_gain` is the same control.
-    def set_rx_rf_gain(self, gain=None):
+    def set_rx_rf_gain(self, gain=None, channel=0):
         """Tuner gain, 0-49.6 dB. Turns automatic gain off"""
-        return self._set_gain_stage("RX", "RF", gain, self._set_rx_rf_gain)
+        self._check_channel("rx", channel)
+        return self._set_gain_stage("RX", "RF", gain, self._set_rx_rf_gain, channel)
 
     def _set_rx_gain(self, gain, channel=0):
         if gain == "default":
             gain = self.caps.gains["rx"]["RF"].default
-        return {"rf": self.set_rx_rf_gain(gain)}
+        return {"rf": self.set_rx_rf_gain(gain, channel=channel)}
     def _set_rx_rf_gain(self, gain, channel=0):
         self.device.set_rx_rf_gain(float(gain))
+        self._gain_mode[("rx", channel)] = "manual"   # setting a gain turns the tuner's automatic gain off
 
     def set_agc(self, enable):
-        """Let the tuner choose its gain, or (False) return to the gain last set"""
-        self._ensure_open("set_agc")
-        self.device.set_agc(bool(enable))
+        """Let the tuner choose its gain, or (False) return to the gain last set: `set_rx_gain_mode("auto" / "manual")`"""
+        self.set_rx_gain_mode("auto" if enable else "manual")
 
     def _set_bias_t(self, bias):
         """Bias tee on the antenna port (RTL-SDR Blog V3 and V4 only; no effect on other dongles)"""

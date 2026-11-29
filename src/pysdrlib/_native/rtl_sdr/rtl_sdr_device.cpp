@@ -33,6 +33,7 @@ HardwareError RTLSDRDevice::not_open_error() const {
 }
 
 void RTLSDRDevice::open(uint32_t index) {
+    std::lock_guard<std::recursive_mutex> life(life_);
     close();
     if (index >= rtlsdr_get_device_count())
         throw HardwareError(RTLSDR_ERROR_NOT_FOUND, "No RTL-SDR with index " + std::to_string(index));
@@ -52,6 +53,7 @@ void RTLSDRDevice::open_by_serial(const std::string& serial) {
 }
 
 void RTLSDRDevice::close() {
+    std::lock_guard<std::recursive_mutex> life(life_);
     if (!handle_) return;
     stop_stream();                  // joins the streaming thread
     rtlsdr_dev_t* h = handle_;
@@ -66,6 +68,7 @@ void RTLSDRDevice::rx_trampoline(unsigned char* buf, uint32_t len, void* ctx) {
 }
 
 void RTLSDRDevice::start_rx() {
+    std::lock_guard<std::recursive_mutex> life(life_);
     rtlsdr_dev_t* dev = require();
     std::lock_guard<std::mutex> lock(stream_mutex_);
     if (running_)
@@ -80,6 +83,7 @@ void RTLSDRDevice::start_rx() {
 }
 
 void RTLSDRDevice::stop_rx() {
+    std::lock_guard<std::recursive_mutex> life(life_);
     require();
     stop_stream();
 }

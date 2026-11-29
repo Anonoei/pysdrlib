@@ -379,13 +379,14 @@ int ushim_rx_recv(ushim* s, void** bufs, size_t samps, double timeout, size_t* g
     }
 }
 
-int ushim_rx_time(ushim* s, double* seconds) {
+int ushim_rx_time(ushim* s, int64_t* full_secs, double* frac_secs) {
     bool has = false;
     int64_t full = 0;
     double frac = 0;
     if (uhd_rx_metadata_has_time_spec(s->rxmd, &has) || !has) return 1;
     if (uhd_rx_metadata_time_spec(s->rxmd, &full, &frac)) return 1;
-    *seconds = (double)full + frac;
+    *full_secs = full;
+    *frac_secs = frac;
     return 0;
 }
 

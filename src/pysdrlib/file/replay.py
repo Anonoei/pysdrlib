@@ -2,8 +2,10 @@
 `pysdrlib.open("file", path=..., tx_path=...)`"""
 import collections
 import dataclasses
+import os
 import threading
 import time
+from pathlib import Path
 
 import numpy as np
 
@@ -14,6 +16,21 @@ from ..base.native import NativeDevice
 from .. import err
 from .file import File
 from .sink import FileSink
+from . import sigmf as _sigmf
+
+def _same_file(a, b):
+    """The two paths name one file (by any spelling or link; one that doesn't exist yet: by the path it resolves to)"""
+    try:
+        return os.path.samefile(a, b)
+    except OSError:
+        return os.path.normcase(os.path.realpath(a)) == os.path.normcase(os.path.realpath(b))
+
+def _check_not_the_recording(f, tx_path):
+    """ValueError if transmitting to `tx_path` would overwrite the recording `File` `f` plays (or its metadata)"""
+    reads = [f.path] + ([_sigmf.paths(f.path)[1]] if f.meta is not None else [])
+    writes = _sigmf.paths(tx_path) if _sigmf.is_sigmf(tx_path) else (Path(tx_path),)
+    if any(_same_file(r, w) for r in reads for w in writes):
+        raise ValueError(f"tx_path={str(tx_path)!r} is the recording being played ({f.path}): transmitting would erase it")
 
 class Replay(NativeDevice):
     """A recording, received like a radio: the same `read`, `stream`, `RxMeta` and drop reporting, from a thread that
@@ -26,9 +43,10 @@ class Replay(NativeDevice):
 
     The frequency follows the recording: each SigMF capture is a retune (an `Event` in `RxMeta`, and `get_rx_freq`).
     `set_rx_freq` only relabels the stream (a recording can't be retuned), and the rate is the recording's. At the end,
-    `loop` starts it again; otherwise delivery stops and `eof` is True (`read` then times out).
+    `loop` starts it again; otherwise delivery stops and `eof` is True (`read` then times out). If the recording can't
+    be read (cut short while it plays, a disk error), `read` raises `err.Lost` once what was read before it is read.
 
-    With `tx_path` it also transmits, into a file: `start_tx` and `write` as on a radio, at the transmit rate when
+    With `tx_path` (not the recording itself) it also transmits, into a file: `start_tx` and `write` as on a radio, at the transmit rate when
     `realtime` (a write blocks while more than `TX_BUFFER_SECONDS` are ahead of the clock; written late, an underrun is
     counted), the transmit frequency recorded as SigMF captures. Without `path` it only transmits.
 
@@ -54,6 +72,7 @@ class Replay(NativeDevice):
         self.realtime = True
         self.block_samples = 65536
         self._eof = False
+        self._failed = None            # why playback stopped, when the recording couldn't be read
         self._seek_to = None
         self._next_samp = None         # the recording's sample after the last block delivered
         self._freq = None              # the recording's frequency at the playback position
@@ -80,6 +99,8 @@ class Replay(NativeDevice):
             rate = rate if rate is not None else f.rate
             if rate is None:
                 raise ValueError(f"{path}: give the sample rate (rate=...); the recording doesn't say")
+            if tx_path is not None:
+                _check_not_the_recording(f, tx_path)
         self.file, self.loop, self.realtime = f, bool(loop), bool(realtime)
         self.block_samples = int(block_samples)
         self._rate = float(rate) if rate is not None else None   # the recording's: the only rate it plays at
@@ -230,6 +251,16 @@ class Replay(NativeDevice):
         return np.ascontiguousarray(x, dtype=np.complex64)
 
     def _run(self):
+        try:
+            self._play()
+        except Exception as exc:   # on the playback thread: for the reader to raise (see _rx_lost)
+            self.log.error("playback of %s failed: %r", self.file.path, exc)
+            self._failed = f"playback failed ({type(exc).__name__}: {exc}): stop_rx() and start_rx() to try again"
+
+    def _rx_lost(self):
+        return self._failed
+
+    def _play(self):
         total = 0
         next_t = time.perf_counter()
         while not self._stop.is_set():
@@ -260,9 +291,10 @@ class Replay(NativeDevice):
 
     def _start_rx(self):
         self._need_recording("start_rx")
+        self._take_retunes()   # what a seek (or the last run) left: the device is at that frequency now
         super()._start_rx()
         self._next_samp = None
-        self._retunes.clear()
+        self._failed = None
         if self._freq is not None:   # what the first block is at (the playback thread runs ahead of _cf)
             self._rx_now[("freq", 0)] = self._freq
         self._stop.clear()

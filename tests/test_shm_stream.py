@@ -1,4 +1,6 @@
 """Streams in shared memory (pysdrlib.shm): ShmStream publishes, the "shm" driver receives"""
+import builtins
+import gc
 import json
 import os
 import subprocess
@@ -10,7 +12,9 @@ import pytest
 
 import pysdrlib
 from pysdrlib import err
-from pysdrlib.shm import ShmStream, stream
+from pysdrlib.air import Air
+from pysdrlib.base import io as base_io
+from pysdrlib.shm import ShmStream, ring, stream
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="the ring needs POSIX shared memory semantics here")
 
@@ -281,3 +285,234 @@ class TestAnotherProcess:
             if p.poll() is None:
                 p.kill()
             p.wait()
+
+
+def after_one_empty_read(monkeypatch, attr, then):
+    """Run `then` once, just after the next ShmReader.<attr> that found nothing: between a reader's two looks"""
+    state = {"armed": False}
+    real = getattr(ring.ShmReader, attr)
+    if attr == "read":
+        def read(self, out, pos):
+            got = real(self, out, pos)
+            if state["armed"] and not got[0]:
+                state["armed"] = False
+                then()
+            return got
+        monkeypatch.setattr(ring.ShmReader, attr, read)
+    else:
+        def head(self):
+            value = real.fget(self)
+            if state["armed"]:
+                state["armed"] = False
+                then()
+            return value
+        monkeypatch.setattr(ring.ShmReader, attr, property(head))
+    return state
+
+
+class TestFollowing:
+    def test_a_rate_increase_gets_a_queue_for_it(self, d):
+        with ShmStream("t.ch1", Fs=1e4, cf=1e8, directory=d, capacity=1 << 21) as out:
+            sdr = opened(d)
+            try:
+                out.publish(ramp(0, 1000), 0)
+                read(sdr, 1000)
+                out.retune(Fs=1e7)
+                for k in range(10):
+                    out.publish(ramp(k * 100_000, 100_000), k * 100_000)
+                    time.sleep(0.02)
+                x, m = read(sdr, 1_000_000)
+                assert m.gaps == () and m.index == 1000 and np.array_equal(x, ramp(0, 1_000_000))
+                assert sdr.stats.dropped == 0 and m.rate == 1e7
+            finally:
+                sdr.close()
+
+    def test_what_is_queued_survives_the_queue_growing(self, d):
+        with ShmStream("t.ch1", Fs=1e4, cf=1e8, directory=d, capacity=1 << 21) as out:
+            sdr = opened(d)
+            try:
+                out.publish(ramp(0, 1000), 0)
+                time.sleep(0.05)                       # queued, not read
+                out.retune(Fs=1e7)
+                out.publish(ramp(1000, 100_000), 0)
+                time.sleep(0.1)                        # read late, but within what the reader is given
+                x, m = read(sdr, 101_000)
+                assert m.gaps == () and m.discarded == 0 and np.array_equal(x, ramp(0, 101_000))
+            finally:
+                sdr.close()
+
+    def test_the_tail_before_a_retune_is_not_lost(self, d, monkeypatch):
+        with ShmStream("t.ch1", Fs=1e5, cf=1e6, directory=d) as out:
+            def then():
+                out.publish(ramp(0, 1000), 0)
+                out.retune(cf=2e6)
+                out.publish(ramp(1000, 1000), 0)
+            state = after_one_empty_read(monkeypatch, "read", then)
+            sdr = opened(d)
+            try:
+                time.sleep(0.02)
+                state["armed"] = True
+                x, m = read(sdr, 2000)
+                assert np.array_equal(x, ramp(0, 2000)) and m.gaps == ()
+            finally:
+                sdr.close()
+
+    def test_the_tail_before_a_close_is_not_lost_to_the_air(self, d, monkeypatch):
+        air = Air("tail", directory=d)
+        tx, rx = air.tx_channel(1000, 0, "samples"), air.rx_channel()
+        tx.write(np.ones(100, np.complex64))
+        assert rx.receive(0, 100, 0, 1000, "samples").real.sum() == 100
+        def then():
+            tx.write(np.ones(100, np.complex64))
+            tx.close()
+        after_one_empty_read(monkeypatch, "head", then)["armed"] = True
+        rx.receive(100, 100, 0, 1000, "samples")                # the interleaving
+        assert rx.receive(100, 100, 0, 1000, "samples").real.sum() == 100
+        rx.close()
+
+    def test_a_retune_before_start_rx_leaves_the_backlog(self, d):
+        with ShmStream("t.ch1", Fs=1e6, cf=1e8, directory=d) as out:
+            sdr = pysdrlib.open("shm", name="t.ch1", directory=d)
+            try:
+                sdr.initialize()
+                out.retune(Fs=2e6, cf=2e8)
+                out.publish(np.full(5000, 7, np.complex64), 0)
+                sdr.start_rx()
+                assert sdr.get_rx_freq() == 2e8 and sdr.get_rx_sample_rate() == 2e6
+                out.publish(ramp(0, 500), 5000)
+                x, m = read(sdr, 500)
+                assert np.array_equal(x, ramp(0, 500)) and (m.index, m.freq, m.rate, m.events) == (0, 2e8, 2e6, ())
+            finally:
+                sdr.close()
+
+
+class TestOneOfAName:
+    def test_a_second_publisher_in_this_process_is_refused(self, d):
+        with ShmStream("t.ch1", Fs=1e6, cf=1e8, directory=d) as out:
+            with pytest.raises(FileExistsError, match="this process"):
+                ShmStream("t.ch1", Fs=2e6, cf=2e8, directory=d)
+            assert stream.read_manifest(out.path)["segment"] == out.writer.name
+        with ShmStream("t.ch1", Fs=2e6, cf=2e8, directory=d):   # closed: the name is free
+            pass
+
+    def test_one_that_was_dropped_frees_the_name(self, d):
+        ShmStream("t.ch1", Fs=1e6, cf=1e8, directory=d)
+        gc.collect()
+        with ShmStream("t.ch1", Fs=1e6, cf=1e8, directory=d):
+            pass
+
+
+FORKS = """
+import gc, os, sys, numpy as np
+from pysdrlib.shm import ShmStream, ring
+out = ShmStream("t.ch1", Fs=1e6, cf=1e8, directory=sys.argv[1])
+bare = ring.ShmWriter(ring.MIN_CAPACITY)
+pid = os.fork()
+if pid == 0:
+    try:
+        out.publish(np.zeros(0, np.complex64), 0)
+        try:
+            out.retune(cf=2e8)
+        except ValueError:
+            pass
+        else:
+            os._exit(2)
+        out.close()
+        bare.close_stream()
+        bare.destroy()
+        del out, bare
+        gc.collect()
+    except BaseException:
+        os._exit(1)
+    os._exit(0)
+status = os.waitpid(pid, 0)[1]
+assert status == 0, status
+assert os.path.exists(out.path) and not out.writer.ring.closed and not bare.ring.closed
+for w in (out.writer, bare):
+    ring.ShmReader(w.name).close()       # the segment is still there
+out.publish(np.zeros(10, np.complex64), 0, wall_time=1.0)
+out.close(); bare.destroy()
+assert not os.path.exists(out.path)
+print("ok")
+"""
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="needs fork")
+def test_a_forked_child_leaves_the_parents_stream_alone(d):
+    p = subprocess.run([sys.executable, "-I", "-c", FORKS, d], capture_output=True, text=True, timeout=30,
+                       env={**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)})
+    assert p.returncode == 0 and p.stdout.strip() == "ok", p.stderr
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="needs fork")
+def test_the_manifest_keeps_the_publishers_pid(d, monkeypatch):
+    with ShmStream("t.ch1", Fs=1e6, cf=1e8, directory=d) as out:
+        pid = os.getpid()
+        monkeypatch.setattr(os, "getpid", lambda: pid + 1)     # as in a forked child that publishes
+        out.publish(ramp(0, 10), 0)
+        monkeypatch.undo()
+        assert stream.read_manifest(out.path)["pid"] == pid
+
+
+class FakeKernel32:
+    """The calls `_alive` makes on Windows: processes {pid: exit code} (259: still running); `denied` pids can't be opened"""
+    def __init__(self, processes, denied=()):
+        self.processes, self.denied, self.error, self.closed = processes, set(denied), 0, 0
+    def OpenProcess(self, access, inherit, pid):
+        if pid in self.denied:
+            self.error = 5            # ERROR_ACCESS_DENIED
+        elif pid not in self.processes:
+            self.error = 87           # ERROR_INVALID_PARAMETER: no such process
+        else:
+            return pid
+        return None
+    def GetExitCodeProcess(self, handle, code):
+        code._obj.value = self.processes[handle]
+        return 1
+    def CloseHandle(self, handle):
+        self.closed += 1
+        return 1
+
+
+class TestWindows:
+    """Simulated: these check the logic, not the real calls (nothing here runs on Windows)"""
+    def test_whether_a_publisher_runs(self, monkeypatch):
+        fake = FakeKernel32({10: 259, 11: 0, 12: 1}, denied=[13])
+        monkeypatch.setattr(stream, "_WINDOWS", True)
+        monkeypatch.setattr(stream, "_kernel32", lambda: (fake, lambda: fake.error))
+        assert [stream._alive(p) for p in (10, 11, 12, 13, 14, 0, None)] == [True, False, False, True, False, False, False]
+        assert fake.closed == 3
+
+    def test_a_dead_publishers_name_is_free(self, d, monkeypatch):
+        os.makedirs(d)
+        with open(os.path.join(d, "t.ch1.json"), "w") as f:
+            json.dump({"format": 1, "name": "t.ch1", "segment": "psdr-none", "gen": 4, "Fs": 1, "cf": 1, "pid": 999}, f)
+        fake = FakeKernel32({})
+        monkeypatch.setattr(stream, "_WINDOWS", True)
+        monkeypatch.setattr(stream, "_kernel32", lambda: (fake, lambda: fake.error))
+        assert stream.streams(d) == []
+        with ShmStream("t.ch1", Fs=1e6, cf=1e8, directory=d) as out:
+            assert out.gen == 5
+
+    def test_a_manifest_busy_being_replaced_is_waited_for(self, d, monkeypatch):
+        with ShmStream("t.ch1", Fs=1e6, cf=1e8, directory=d) as out:
+            monkeypatch.setattr(base_io, "_WINDOWS", True)
+            calls = {"replace": 0, "open": 0}
+            real_replace, real_open = os.replace, builtins.open
+            def replace(src, dst):
+                calls["replace"] += 1
+                if calls["replace"] < 3:
+                    raise PermissionError(13, "Access is denied")
+                real_replace(src, dst)
+            def busy_open(path, *a, **k):
+                if str(path) == out.path:
+                    calls["open"] += 1
+                    if calls["open"] < 3:
+                        raise PermissionError(13, "Access is denied")
+                return real_open(path, *a, **k)
+            monkeypatch.setattr(os, "replace", replace)
+            out.publish(ramp(0, 10), 0)                       # writes the anchor
+            monkeypatch.setattr(builtins, "open", busy_open)
+            assert stream.read_manifest(out.path)["segment"] == out.writer.name
+            assert calls == {"replace": 3, "open": 3}
+            monkeypatch.undo()
