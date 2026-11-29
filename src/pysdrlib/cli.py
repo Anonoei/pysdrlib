@@ -14,7 +14,15 @@ import sys
 
 from ._ext import build
 from .file import play
-from .remote import cli as remote
+
+try:
+    from .remote import cli as remote
+except ImportError as exc:
+    if "pyzmq" not in str(exc):
+        raise
+    remote, NO_REMOTE = None, str(exc)   # without it the other commands still work
+
+REMOTE_COMMANDS = ("server", "relay", "client", "discover")
 
 
 def build_parser():
@@ -23,12 +31,19 @@ def build_parser():
     sub = parser.add_subparsers(dest="mode", required=True)
     build.add_arguments(sub)
     play.add_arguments(sub)
-    remote.add_parsers(sub)
+    if remote is not None:
+        remote.add_parsers(sub)
+    else:
+        for name in REMOTE_COMMANDS:   # listed by --help; `main` answers them before they are parsed
+            sub.add_parser(name, help="needs pyzmq: pip install pysdrlib[remote]")
     return parser
 
 
 def main(argv=None):
     """Entry point of the `pysdrlib` command"""
+    argv = sys.argv[1:] if argv is None else list(argv)
+    if remote is None and argv and argv[0] in REMOTE_COMMANDS:
+        raise SystemExit(NO_REMOTE)
     args = build_parser().parse_args(argv)
     if args.mode == "build":   # needs no pyzmq
         raise SystemExit(build.run(args))

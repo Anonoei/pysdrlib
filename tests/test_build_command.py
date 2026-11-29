@@ -1,12 +1,13 @@
 """`pysdrlib build` (pysdrlib/_ext/build.py): build the vendor libraries drivers need, on request"""
 import argparse
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
 from pysdrlib import devices
 from pysdrlib._ext import build, utils
-from pysdrlib import cli
 
 
 @pytest.fixture
@@ -69,17 +70,25 @@ def test_a_failed_build_says_why_and_the_others_still_go(libs, monkeypatch, caps
     assert "install cmake please" in capsys.readouterr().err and list(libs) == ["uhd"]
 
 
-def test_the_command_needs_no_pyzmq(libs, monkeypatch, capsys):
-    import builtins
-    real = builtins.__import__
-    def no_zmq(name, *a, **k):
-        if name == "zmq":
-            raise ImportError("no zmq")
-        return real(name, *a, **k)
-    monkeypatch.setattr(builtins, "__import__", no_zmq)
-    with pytest.raises(SystemExit) as exit:
-        cli.main(["build"])
-    assert exit.value.code == 0 and "hackrf" in capsys.readouterr().out
+def without_pyzmq(*argv):
+    """The `pysdrlib` command in a fresh interpreter where pyzmq can't be imported. (In this one `pysdrlib.remote` is
+    imported already, which is how a command that needed it went unnoticed.)"""
+    code = "import sys; sys.modules['zmq'] = None; from pysdrlib.cli import main; main(sys.argv[1:])"
+    return subprocess.run([sys.executable, "-c", code, *argv], capture_output=True, text=True, timeout=120)
+
+
+def test_the_command_needs_no_pyzmq():
+    done = without_pyzmq("build")
+    assert done.returncode == 0, done.stderr
+    assert "hackrf" in done.stdout
+    assert without_pyzmq("--help").returncode == 0
+
+
+@pytest.mark.parametrize("argv", [("server", "--bind", "tcp://127.0.0.1:0"), ("client", "tcp://127.0.0.1:1", "list"),
+                                  ("discover",), ("relay", "tcp://127.0.0.1:1", "x")])
+def test_a_remote_command_without_pyzmq_says_what_to_install(argv):
+    done = without_pyzmq(*argv)
+    assert done.returncode == 1 and "pip install pysdrlib[remote]" in done.stderr and "Traceback" not in done.stderr
 
 
 class TestFindBuilding:

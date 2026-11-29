@@ -51,6 +51,7 @@ Building vendor libraries:
 - **The bundled UHD did not compile without UHD's headers already installed**, and with them could compile against
   another version's. Nor did it link with Boost 1.83.
 - Rebuilding a library no longer crashes programs that have it loaded, and an interrupted build isn't taken as current.
+- `pysdrlib build` and `pysdrlib play` no longer fail without pyzmq installed (every `pysdrlib` command did).
 
 Samples, streams and files:
 
