@@ -205,3 +205,81 @@ def test_config_limits_are_the_b210s():
 def test_error_classes_derive_from_UHDError():
     for name in ("NOT_FOUND", "NOT_OPEN", "USB", "TIMEOUT", "OVERFLOW", "OTHER"):
         assert issubclass(getattr(lib_err, name), lib_err.UHDError)
+
+
+class TestSharedMasterClock:
+    """RX and TX rates come from one master clock: setting one never silently changes the other"""
+
+    @pytest.fixture
+    def radio(self, sdr):
+        """A radio whose rates are the master clock over a whole decimation, which a new clock recomputes"""
+        state = {"mcr": 40e6, "rx": 10e6, "tx": 10e6}
+        def actual(rate):
+            return state["mcr"] / max(1, round(state["mcr"] / rate))
+        def clock(mcr):
+            state.update(mcr=mcr)
+            state.update(rx=actual(state["rx"]), tx=actual(state["tx"]))
+        sdr.device._returns.update(
+            get_master_clock_rate=lambda: state["mcr"], set_master_clock_rate=clock,
+            set_rx_rate=lambda r, c=0: state.update(rx=actual(r)), get_rx_rate=lambda c=0: state["rx"],
+            set_tx_rate=lambda r, c=0: state.update(tx=actual(r)), get_tx_rate=lambda c=0: state["tx"],
+            is_streaming=lambda: sdr.state["rx"], is_transmitting=lambda: sdr.state["tx"])
+        return state
+
+    def test_a_clock_that_gives_both_rates_is_chosen(self, sdr, radio):
+        sdr.set_rx_sample_rate(7.68e6)
+        sdr.set_tx_sample_rate(10.24e6 / 2)   # 30.72 MHz gives both: 30.72 / 7.68 = 4, / 5.12 = 6
+        assert radio["mcr"] == pytest.approx(30.72e6)
+        assert radio["rx"] == pytest.approx(7.68e6) and radio["tx"] == pytest.approx(5.12e6)
+
+    def test_a_receive_rate_the_clock_cannot_keep_is_reported(self, sdr, radio):
+        sdr.set_rx_sample_rate(10e6)
+        with pytest.warns(Warning, match="RX rate"):
+            sdr.set_tx_sample_rate(7e6)
+        assert sdr.get_tx_sample_rate() == pytest.approx(7e6)
+        assert radio["rx"] != 10e6 and sdr.get_rx_sample_rate() == radio["rx"] == sdr._Fs
+
+    def test_a_transmit_rate_the_clock_cannot_keep_is_reported_even_when_strict(self, sdr, radio):
+        sdr.set_tx_sample_rate(10e6)
+        sdr.strict = True
+        with pytest.warns(Warning, match="TX rate"):
+            assert sdr.set_rx_sample_rate(7e6) == pytest.approx(7e6)
+        assert sdr.get_tx_sample_rate() == radio["tx"] != 10e6
+
+    def test_a_transmit_rate_that_would_interrupt_reception_is_refused(self, sdr, radio):
+        sdr.set_rx_sample_rate(10e6)
+        sdr.start_rx()
+        sdr.device.calls.clear()
+        with pytest.raises(err.Busy, match="stop_rx"):
+            sdr.set_tx_sample_rate(7e6)
+        assert not {"stop_rx", "start_rx", "set_master_clock_rate", "set_tx_rate"} & set(sdr.device.names())
+        assert sdr.get_rx_sample_rate() == sdr._Fs == 10e6 and sdr.get_tx_sample_rate() is None
+
+    def test_one_the_running_clock_gives_is_not(self, sdr, radio):
+        sdr.set_rx_sample_rate(10e6)
+        sdr.start_rx()
+        assert sdr.set_tx_sample_rate(5e6) == 5e6 and "set_master_clock_rate" not in sdr.device.names()
+
+    def test_nor_is_one_the_running_clock_gives_where_another_would_suit_both_better(self, sdr, radio):
+        sdr.set_rx_sample_rate(10e6)
+        with pytest.warns(Warning):
+            sdr.set_tx_sample_rate(7e6)       # 28 MHz: RX runs at a third of it, an odd decimation
+        sdr.start_rx()
+        assert sdr.set_tx_sample_rate(14e6) == 14e6 and radio["mcr"] == 28e6
+
+    def test_two_transmit_channels_that_would_interrupt_reception_are_refused(self, sdr, radio):
+        sdr.set_rx_sample_rate(10e6)   # 40 MHz: more than two channels allow
+        sdr.start_rx()
+        sdr.device.calls.clear()
+        with pytest.raises(err.Busy, match="stop_rx"):
+            sdr.start_tx(channels=(0, 1))
+        assert not {"stop_rx", "set_master_clock_rate", "set_tx_channels"} & set(sdr.device.names())
+        assert sdr.tx_channels == (0,) and not sdr.state["tx"]
+
+    def test_the_rates_are_kept_under_a_frequency_correction(self, sdr, radio):
+        radio.update(mcr=7e6)
+        sdr.set_freq_correction(20)
+        sdr.set_rx_sample_rate(10e6)
+        sdr.set_tx_sample_rate(5e6)
+        sdr.set_rx_sample_rate(1e6)   # moves the clock: the corrected TX rate must be asked for again, and fits
+        assert sdr.get_tx_sample_rate() == pytest.approx(5e6)

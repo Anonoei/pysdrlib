@@ -85,6 +85,7 @@ void BladeRFDevice::open(const std::string& identifier) {
 }
 
 void BladeRFDevice::close() {
+    std::lock_guard<std::recursive_mutex> life(life_);
     if (!handle_) return;
     try { stop_tx(); } catch (...) {}
     try { stop_rx(); } catch (...) {}
@@ -118,12 +119,14 @@ static void check_channels(const std::vector<size_t>& channels, size_t available
 }
 
 void BladeRFDevice::set_rx_channels(const std::vector<size_t>& channels) {
+    std::lock_guard<std::recursive_mutex> life(life_);
     check_channels(channels, num_channels(Dir::RX), "rx channels");
     if (rx_running_.load()) throw HardwareError(BRF_PY_INVALID, "stop_rx() before changing the rx channels");
     rx_channels_ = channels;
 }
 
 void BladeRFDevice::set_tx_channels(const std::vector<size_t>& channels) {
+    std::lock_guard<std::recursive_mutex> life(life_);
     check_channels(channels, num_channels(Dir::TX), "tx channels");
     if (tx_running_.load()) throw HardwareError(BRF_PY_INVALID, "stop_tx() before changing the tx channels");
     tx_channels_ = channels;
@@ -158,6 +161,7 @@ void BladeRFDevice::module_off(Dir d, const std::vector<size_t>& channels) {
 // ---- receive ---- //
 
 void BladeRFDevice::start_rx() {
+    std::lock_guard<std::recursive_mutex> life(life_);
     require();
     if (rx_running_.load()) return;
     if (rx_thread_.joinable()) rx_thread_.join();   // a thread that stopped itself on an error
@@ -176,6 +180,7 @@ void BladeRFDevice::start_rx() {
 }
 
 void BladeRFDevice::stop_rx() {
+    std::lock_guard<std::recursive_mutex> life(life_);
     require();   // a closed device is an error, like the other drivers'
     if (!rx_thread_.joinable() && !rx_running_.load()) return;
     rx_stop_ = true;
@@ -202,6 +207,7 @@ void BladeRFDevice::rx_loop(size_t per_channel) {
     uint64_t ts_base = 0;
     double base_rate = 0;
     bool stamped = false;
+    uint64_t stamped_in = 0;   // the queues the stream was last stamped in (rx_generation)
     while (!rx_stop_.load()) {
         const int code = bladerf_sync_rx(dev, raw.data(), static_cast<unsigned>(n * per_channel), &meta, POLL_MS);
         if (rx_stop_.load()) break;
@@ -224,6 +230,11 @@ void BladeRFDevice::rx_loop(size_t per_channel) {
         if (rx_clock_moved_.exchange(false) && stamped && base_rate > 0) {   // carry the time across the new rate
             t_base += static_cast<double>(meta.timestamp - ts_base) / base_rate;
             ts_base = meta.timestamp;
+            stamped = false;
+        }
+        const uint64_t generation = rx_generation();
+        if (generation != stamped_in) {   // new queues lost the stamps
+            stamped_in = generation;
             stamped = false;
         }
         if (!stamped && r > 0) {
@@ -255,6 +266,7 @@ void BladeRFDevice::rx_loop(size_t per_channel) {
 // ---- transmit ---- //
 
 void BladeRFDevice::start_tx() {
+    std::lock_guard<std::recursive_mutex> life(life_);
     require();
     if (tx_running_.load()) return;
     if (tx_thread_.joinable()) tx_thread_.join();
@@ -271,6 +283,7 @@ void BladeRFDevice::start_tx() {
 }
 
 void BladeRFDevice::stop_tx() {
+    std::lock_guard<std::recursive_mutex> life(life_);
     require();
     if (!tx_thread_.joinable() && !tx_running_.load()) return;
     tx_stop_ = true;
@@ -287,6 +300,7 @@ void BladeRFDevice::tx_loop(size_t per_channel) {
     std::vector<std::vector<int16_t>> enc(nch, std::vector<int16_t>(2 * per_channel));
     std::vector<int16_t> out(2 * nch * per_channel);   // the channels' samples interleaved, as libbladeRF takes them
     bool first = true;
+    size_t filled = 0;   // samples (of all channels) in the buffer libbladeRF is filling
     // What every channel has queued: they go out together, so the channels stay aligned as they were written
     auto ready = [&] {
         size_t n = per_channel;
@@ -323,17 +337,28 @@ void BladeRFDevice::tx_loop(size_t per_channel) {
             src = out.data();
         }
         first = false;
-        for (;;) {   // libbladeRF queues what it is given; a full queue times out, and the thread looks at its stop flag
-            const int code = bladerf_sync_tx(dev, src, static_cast<unsigned>(n * nch), nullptr, POLL_MS);
-            if (code == BLADERF_ERR_TIMEOUT && !tx_stop_.load()) continue;
-            if (code < 0 && code != BLADERF_ERR_TIMEOUT) {
+        // libbladeRF copies into its buffers as it goes, and a call that times out waiting for the next one doesn't say
+        // how much it took. So each call stays within one buffer: then it can only time out before taking anything, and
+        // is simply made again
+        const size_t total = n * nch;
+        for (size_t done = 0; done < total;) {
+            const size_t take = std::min<size_t>(total - done, BUFFER_SAMPLES - filled);
+            const int code = bladerf_sync_tx(dev, src + 2 * done, static_cast<unsigned>(take), nullptr, POLL_MS);
+            if (code == BLADERF_ERR_TIMEOUT) {   // a full queue: look at the stop flag
+                if (tx_stop_.load()) break;
+                continue;
+            }
+            if (code < 0) {
                 std::lock_guard<std::mutex> lock(err_m_);
                 tx_error_ = std::string("bladerf_sync_tx: ") + bladerf_strerror(code);
                 tx_stop_ = true;
+                break;
             }
-            break;
+            done += take;
+            filled = (filled + take) % BUFFER_SAMPLES;
         }
     }
+    for (auto& q : tx_) q.close();   // nothing reads them now: a writer waiting for room must not wait on
     tx_running_ = false;
 }
 

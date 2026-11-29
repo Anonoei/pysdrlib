@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import uuid
 import warnings
 from dataclasses import dataclass
 from pathlib import Path
@@ -55,11 +56,94 @@ def load_global(path):
     # RTLD_GLOBAL so the extension's undefined symbols resolve against it
     ctypes.CDLL(str(path), mode=getattr(ctypes, "RTLD_GLOBAL", 0))
 
+JOB_MEMORY = 1 << 30    # what one compiler of a vendor library may need (UHD's C++ is the heaviest)
+CGROUP = Path("/sys/fs/cgroup")
+CGROUP_SELF = Path("/proc/self/cgroup")
+MEMINFO = Path("/proc/meminfo")
+
+def cgroup_memory() -> list:
+    """Bytes still to be had under each memory limit on this process's control group and the groups above it (a
+    container's, a systemd unit's `MemoryMax`), cgroup v2 and v1. The file cache a group holds doesn't count as used: the
+    kernel gives it up when memory is needed"""
+    try:
+        lines = CGROUP_SELF.read_text().splitlines()
+    except OSError:
+        lines = ["0::/"]
+    found = []
+    for line in lines:
+        _, _, rest = line.partition(":")
+        controllers, _, path = rest.partition(":")
+        if not controllers:            # v2: one tree
+            root, limit, used, cache = CGROUP, "memory.max", "memory.current", ("inactive_file", "active_file")
+        elif "memory" in controllers.split(","):
+            root, limit, used = CGROUP / "memory", "memory.limit_in_bytes", "memory.usage_in_bytes"
+            cache = ("total_inactive_file", "total_active_file")
+        else:
+            continue
+        parts = [p for p in path.split("/") if p not in ("", "..")]
+        for depth in range(len(parts), -1, -1):    # a container may show its own group as the root: look at every level
+            group = root.joinpath(*parts[:depth])
+            try:    # "max" (no limit) isn't a number
+                most, taken = int((group / limit).read_text()), int((group / used).read_text())
+            except (OSError, ValueError):
+                continue
+            try:
+                stat = dict(line.split() for line in (group / "memory.stat").read_text().splitlines())
+                taken -= sum(int(stat.get(name, 0)) for name in cache)
+            except (OSError, ValueError):
+                pass
+            found.append(max(0, most - max(0, taken)))
+    return found
+
+def available_memory():
+    """Bytes a build may use now: the machine's, or what a control group's limit leaves (`cgroup_memory`) if that is less.
+    None where it can't be told"""
+    found = []
+    try:
+        line = next(l for l in MEMINFO.read_text().splitlines() if l.startswith("MemAvailable:"))
+        found.append(int(line.split()[1]) * 1024)
+    except (OSError, StopIteration, ValueError, IndexError):
+        if sys.platform == "win32":
+            class Status(ctypes.Structure):   # MEMORYSTATUSEX
+                _fields_ = [("length", ctypes.c_ulong), ("load", ctypes.c_ulong),
+                            *((n, ctypes.c_ulonglong) for n in ("total", "available", "total_page", "available_page",
+                                                                 "total_virtual", "available_virtual", "extended"))]
+            status = Status(length=ctypes.sizeof(Status))
+            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+                found.append(status.available)
+        else:
+            try:    # (all of it, where what is free isn't said: macOS)
+                found.append(os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES"))
+            except (OSError, ValueError):
+                pass
+    found += cgroup_memory()
+    return min(found, default=None)
+
+def build_jobs() -> int:
+    """Compilers a vendor library's build runs at once: CMAKE_BUILD_PARALLEL_LEVEL if set, else one per processor, and no
+    more than the memory has room for (`JOB_MEMORY` each). Never unlimited, which is what a bare `--parallel` asks of make"""
+    asked = os.environ.get("CMAKE_BUILD_PARALLEL_LEVEL", "")
+    if asked.isdecimal() and int(asked) > 0:
+        return int(asked)
+    cpus = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count() or 1
+    memory = available_memory()
+    return max(1, cpus if memory is None else min(cpus, memory // JOB_MEMORY))
+
 def writable(path: Path) -> bool:
     """True if `path` (or the nearest existing parent) can be written"""
     while not path.exists() and path != path.parent:
         path = path.parent
     return os.access(path, os.W_OK)
+
+
+def _replace(path: Path, write):
+    """Replace `path` atomically with what `write(temporary path)` makes"""
+    temp = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
+    try:
+        write(temp)
+        os.replace(temp, path)
+    finally:
+        temp.unlink(missing_ok=True)
 
 
 @dataclass
@@ -76,16 +160,27 @@ class VendorLibrary:
     inputs: tuple = ()              # pysdrlib's own sources compiled into it (paths under PATH_MOD), e.g. a link-time shim
 
     def cache_dirs(self):
-        """Where a built library may live: next to the package (dev checkouts), then the user cache"""
-        return [PATH_LIB / self.name, user_cache(self.name)]
+        """Where a built library may live, preferred first: next to the package (dev checkouts), then the user cache. With
+        PYSDRLIB_CACHE set, the directory it names comes first (and is the only one built into)"""
+        package, user = PATH_LIB / self.name, user_cache(self.name)
+        return [user, package] if os.environ.get("PYSDRLIB_CACHE") else [package, user]
+
+    def build_dir(self):
+        """The directory `build` caches into: PYSDRLIB_CACHE's if set, else the first of `cache_dirs` that can be
+        written; None if that can't be"""
+        dirs = self.cache_dirs()
+        if os.environ.get("PYSDRLIB_CACHE"):
+            dirs = dirs[:1]
+        return next((d for d in dirs if writable(d)), None)
 
     def find_cached(self):
-        """Path of a previously built library, or None"""
+        """Path of a previously built library, or None: the first copy built from these sources, else the first copy"""
+        found = []
         for directory in self.cache_dirs():
-            for file in self.files:
-                if (directory / file).exists():
-                    return directory / file
-        return None
+            library = next((directory / f for f in self.files if (directory / f).exists()), None)
+            if library is not None:
+                found.append(library)
+        return next((p for p in found if not self.is_stale(p)), found[0] if found else None)
 
     # A built copy is only as current as what it was built from: the vendored snapshot (its PROVENANCE names the upstream
     # commit), the CMake project, and any of pysdrlib's own sources compiled in. Their hash is stamped beside the library
@@ -151,28 +246,44 @@ class VendorLibrary:
         if not (self.source / "CMakeLists.txt").exists():
             raise RuntimeError(f"The bundled {self.name} sources are missing from {self.source}: reinstall pysdrlib, or in a "
                                f"source checkout run `python tools/vendor.py snapshot {self.driver or self.name}`. {self.help}")
-        target = next((d for d in self.cache_dirs() if writable(d)), None)
+        target = self.build_dir()
         if target is None:
-            raise RuntimeError(f"No writable place to cache {self.name} (tried {self.cache_dirs()}); "
-                               f"set PYSDRLIB_CACHE. {self.help}")
+            tried = self.cache_dirs()[:1] if os.environ.get("PYSDRLIB_CACHE") else self.cache_dirs()
+            raise RuntimeError(f"No writable place to cache {self.name} (tried {', '.join(map(str, tried))}); "
+                               f"set PYSDRLIB_CACHE to a directory you can write. {self.help}")
 
+        jobs = build_jobs()
+        print(f"{self.name}: compiling with {jobs} job(s) (CMAKE_BUILD_PARALLEL_LEVEL sets it)", flush=True)
         with tempfile.TemporaryDirectory(prefix=f"pysdrlib-{self.name}-") as tmp:
             try:
                 subprocess.check_call(["cmake", "-S", str(self.source), "-B", tmp, "-DCMAKE_BUILD_TYPE=Release"])
-                subprocess.check_call(["cmake", "--build", tmp, "--config", "Release", "--parallel"])
+                subprocess.check_call(["cmake", "--build", tmp, "--config", "Release", "--parallel", str(jobs)])
             except (subprocess.CalledProcessError, OSError) as exc:
                 raise RuntimeError(f"Building {self.name} failed ({exc}). {self.help}") from exc
             built = [p for glob in (self.build_globs or self.files) for p in Path(tmp).rglob(glob)]
             if not built:
                 raise RuntimeError(f"The {self.name} build produced no library. {self.help}")
-            target.mkdir(parents=True, exist_ok=True)
-            for file in built:
-                shutil.copy2(file, target / file.name)   # follows symlinks: soname files become real copies
+            try:
+                self._install(built, target)
+            except OSError as exc:   # (Windows can't replace a library a program has loaded)
+                raise RuntimeError(f"Could not cache the built {self.name} in {target} ({exc}): close any program using "
+                                   f"it and build again. {self.help}") from exc
         found = next((target / f for f in self.files if (target / f).exists()), None)
         if found is None:
             raise RuntimeError(f"Could not find the built {self.name} in {target}. {self.help}")
-        self.stamp_path(target).write_text(self.fingerprint() + "\n")
         return found
+
+    def _install(self, built, target: Path):
+        """Put the built files into the cache directory `target`. Each is written beside its place and renamed over it, so
+        a program that has the old library loaded keeps it, and no reader sees part of a file. The stamp is removed first
+        and written last: an interrupted install leaves a copy that counts as stale"""
+        target.mkdir(parents=True, exist_ok=True)
+        stamp = self.stamp_path(target)
+        stamp.unlink(missing_ok=True)
+        for file in built:   # follows symlinks: soname files become real copies
+            _replace(target / file.name, lambda temp, file=file: shutil.copy2(file, temp))
+        text = self.fingerprint() + "\n"
+        _replace(stamp, lambda temp: temp.write_text(text))
 
     def load(self, build=None) -> str:
         """Make the library's symbols available to the extension; returns a description of what was loaded. Builds the

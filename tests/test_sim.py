@@ -3,6 +3,7 @@
 The simulated device exercises pysdrlib's generic layers (Device base class, driver-style
 callback, conversion, RotatingBuffer) with no hardware.
 """
+import threading
 import time
 
 import numpy as np
@@ -551,6 +552,40 @@ class TestLost:
         assert not isinstance(e.value, err.Lost)
 
 
+def test_a_flushed_gain_change_discards_the_block_being_made(monkeypatch):
+    """A block built at the old gain but queued after the change passed for one at the new gain: `find_gain` on a loaded
+    machine then settled on the wrong one"""
+    monkeypatch.setattr(Sim, "_run", lambda self: None)   # the blocks are delivered here, by hand
+    dev = Sim(realtime=False, block_samples=4096, tones=[(125_000, -20)], gain_ref=32)
+    dev.open()
+    dev.initialize(cf=100e6, Fs=1e6)
+    dev.set_rx_gain_db(50)
+    dev.start_rx()
+    built, go = threading.Event(), threading.Event()
+    received = dev._received
+    def held(x, ch):
+        out = received(x, ch)
+        built.set()
+        assert go.wait(5)
+        return out
+    monkeypatch.setattr(dev, "_received", held)
+    block = threading.Thread(target=dev._deliver)
+    block.start()
+    assert built.wait(5)
+    change = threading.Thread(target=dev.set_rx_gain_db, args=(30,), kwargs={"flush": True})
+    change.start()
+    change.join(0.3)    # (it may wait for the block: that is the fix)
+    go.set()
+    block.join(5)
+    change.join(5)
+    assert not block.is_alive() and not change.is_alive()
+    monkeypatch.setattr(dev, "_received", received)
+    dev._deliver()
+    x = dev.read(4096, timeout=1.0)
+    dev.close()
+    assert np.abs(x).max() == pytest.approx(10 ** ((30 - 52) / 20), rel=0.15)
+
+
 class TestFindGain:
     """find_gain on a sim whose signal scales with gain (gain_ref) and clips at full scale"""
 
@@ -652,3 +687,45 @@ def test_sigmf_sink_annotates_a_gap_inside_a_block_once(tmp_path):
 def dev_settings(dev):
     from pysdrlib.base.device import _gain_settings
     return _gain_settings(dev.caps.gains["rx"])
+
+
+class TestOpenArguments:
+    def test_channels_and_the_stream_can_be_given_to_open(self):
+        with pysdrlib.open("sim", channels=2, block_samples=1000, sample_format="ci16", realtime=False,
+                           channel_db=[0, -6]) as dev:
+            assert dev.caps.channels == {"rx": 2, "tx": 0} and dev.SAMPLE_FORMAT == convert.INT16
+            dev.start_rx(channels=(0, 1))
+            x = dev.read(3000, timeout=2, channel=(0, 1))
+            assert x.shape == (2, 3000) and np.abs(x[1]).mean() == pytest.approx(np.abs(x[0]).mean() / 2, rel=0.02)
+            assert dev.block_samples == 1000
+            dev.stop_rx()
+
+    def test_reopening_with_fewer_channels(self):
+        dev = Sim(channels=2, transmit=True, realtime=False)
+        dev.open()
+        dev.start_rx(channels=1)
+        dev.close()
+        dev.open(channels=1)
+        assert dev.rx_channels == (0,) and dev.channel_db == [0.0] and list(dev.transmitted) == [0]
+        dev.start_rx()
+        assert len(dev.read(100, timeout=2)) == 100
+        dev.close()
+
+    @pytest.mark.parametrize("bad", [{"channels": 99}, {"block_samples": 0}])
+    def test_out_of_range(self, bad):
+        with pytest.raises(ValueError):
+            pysdrlib.open("sim", **bad)
+
+
+def test_a_lower_rate_while_receiving_is_not_a_shortfall():
+    with pysdrlib.open("sim") as dev:
+        dev.initialize(Fs=20e6)
+        dev.on_drop = "raise"
+        dev.start_rx()
+        dev.read(100_000, timeout=2)
+        dev.set_rx_sample_rate(1e6, flush=True)
+        end = time.monotonic() + 2.5
+        while time.monotonic() < end:
+            dev.read(100_000, timeout=2)
+        assert dev.stats.missing == 0
+        dev.stop_rx()

@@ -6,6 +6,7 @@ from devices import BY_NAME
 # A device whose vendor library cannot be built here (missing system packages) is skipped, not failed
 pytest.importorskip("pysdrlib.rtl_sdr", exc_type=ImportError)
 
+from pysdrlib import err
 from pysdrlib.rtl_sdr import Device as RTLSDR
 
 config = RTLSDR.CAPS
@@ -93,3 +94,37 @@ class TestOpen:
         sdr = make_sdr(open_error=spec.lib.err.OPEN_FAILED("no permission"))
         with pytest.raises(err.NoDevice, match="permission"):
             sdr.open()
+
+
+class TestGainMode:
+    """`get_rx_gain_mode` says what the tuner is doing, however it was told"""
+
+    def test_setting_a_gain_ends_automatic_gain(self, sdr):
+        sdr.set_rx_gain_mode("auto")
+        sdr.set_rx_gain_db(20)
+        assert sdr.get_rx_gain_mode() == "manual"
+
+    def test_set_agc_is_the_gain_mode(self, sdr):
+        sdr.set_agc(True)
+        assert sdr.get_rx_gain_mode() == "auto"
+        sdr.set_agc(False)
+        assert sdr.get_rx_gain_mode() == "manual" and calls(sdr, "set_agc") == [(True,), (False,)]
+
+
+def test_the_stage_setter_takes_a_channel(sdr):
+    assert sdr.set_rx_rf_gain(20, channel=0) == 20
+    with pytest.raises(err.InvalidValue):
+        sdr.set_rx_rf_gain(20, channel=1)
+
+
+class TestReopen:
+    def test_the_dongle_gets_the_frequency_correction_again(self, sdr):
+        sdr.set_freq_correction(20)
+        sdr.close()
+        sdr.open()
+        assert calls(sdr, "set_freq_correction") == [(20,)] and sdr.get_freq_correction() == 20
+
+    def test_none_set_none_sent(self, sdr):
+        sdr.close()
+        sdr.open()
+        assert calls(sdr, "set_freq_correction") == []

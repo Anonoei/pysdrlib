@@ -72,6 +72,7 @@ public:
 
 protected:
     HardwareError not_open_error() const override;
+    bool tx_died() const override;
 
 private:
     static int rx_trampoline(hackrf_transfer* transfer);

@@ -149,3 +149,48 @@ class TestTransmit:
         sdr.start_tx()
         with pytest.raises(err.Busy):
             sdr.start_rx()
+
+
+class TestOneAmplifier:
+    """The RF amp is one switch for both directions: each keeps its own setting, applied when it streams"""
+
+    def test_transmit_settings_do_not_undo_the_receive_amp(self, sdr):
+        sdr.initialize(cf=915e6, Fs=10e6, rx_gain_db={"RF": 11})   # initialize sets the TX defaults (amp off) after
+        sdr.start_rx()
+        assert calls(sdr, "set_amp_enable")[-1] == (True,) and sdr.get_rx_gain_db("RF") == 11
+
+    def test_transmit_uses_its_own_setting(self, sdr):
+        sdr.set_tx_gain_db(0, stage="RF")
+        sdr.set_rx_gain_db(11, stage="RF")
+        sdr.start_tx()
+        names = sdr.device.names()
+        assert calls(sdr, "set_amp_enable")[-1] == (False,)
+        assert max(i for i, n in enumerate(names) if n == "set_amp_enable") < names.index("start_tx")
+        sdr.stop_tx()
+        sdr.start_rx()
+        assert calls(sdr, "set_amp_enable")[-1] == (True,)
+
+    @pytest.mark.parametrize("streaming, other", [("rx", "tx"), ("tx", "rx")])
+    def test_the_other_directions_setting_waits_for_its_stream(self, sdr, streaming, other):
+        getattr(sdr, f"start_{streaming}")()
+        sdr.device.calls.clear()
+        getattr(sdr, f"set_{other}_rf_gain")(11)
+        assert calls(sdr, "set_amp_enable") == []
+        getattr(sdr, f"set_{streaming}_rf_gain")(11)
+        assert calls(sdr, "set_amp_enable") == [(True,)]
+
+
+class TestBandwidth:
+    """libhackrf picks a baseband filter at every sample rate change: the one chosen is put back"""
+
+    @pytest.mark.parametrize("direction", ["rx", "tx"])
+    def test_a_chosen_filter_survives_a_rate_change(self, sdr, direction):
+        getattr(sdr, f"set_{direction}_bandwidth")(1.75e6)
+        sdr.device.calls.clear()
+        sdr.set_rx_sample_rate(10e6)
+        assert sdr.device.names().index("set_sample_rate") < sdr.device.names().index("set_baseband_filter_bandwidth")
+        assert calls(sdr, "set_baseband_filter_bandwidth") == [(1_750_000,)]
+
+    def test_with_none_chosen_libhackrfs_stays(self, sdr):
+        sdr.set_rx_sample_rate(10e6)
+        assert calls(sdr, "set_baseband_filter_bandwidth") == []

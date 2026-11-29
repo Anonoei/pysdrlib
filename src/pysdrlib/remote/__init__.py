@@ -52,6 +52,16 @@ A hosted device has at most **one controller** and any number of **viewers**.
 - `pysdrlib server --open hackrf` hosts a device at startup with no controller until a client claims it.
 - A controller must keep talking to the server (the client sends heartbeats itself). One that is silent for `--lease`
   seconds (default 15) loses control: receiving and transmitting stop, the device stays open and can be claimed again.
+  Time the server spends on a request that holds it up (a radio slow to open) counts against nobody.
+- A client that finds it has lost control (a heartbeat or a call is refused) says so in its log and is a viewer from then
+  on: `is_controller` is False, `write` raises `err.NotController`, `claim()` takes control again if it is free
+  (`err.Busy` if not), and `close()` / `detach()` just disconnect.
+- A new stream (`stop_rx`, `start_rx`) reaches every client: viewers start over at index 0, with the channels,
+  frequency and rate it starts at. `start_rx` while receiving changes nothing, as on a local device. A read of several
+  channels that a restart lands in starts over on the new stream; a read of one may return the end of the old one and
+  the start of the new in one block.
+- A `RemoteDevice` closed and opened again connects as it was constructed to. An `open` that fails after the server
+  opened the radio closes it there.
 
 ## Saying who you are and what you need
 
@@ -77,6 +87,9 @@ A program can tell the server its name and let the server pick the radio, instea
   whose antenna (`ANT500`: a 20-88 cm 50 ohm whip, best 75 MHz to 1 GHz; add your own with a `kind` such as `lpda` or `dish`, a
   `size` in metres and an `impedance`, all shown by `list`) is best at the wanted `freq` comes first; outside its best
   band it is only less preferred, not refused.
+- Arguments to `open()` (and `init_args` / `init_kwargs`) go to the radio the server opens. A hosted radio that would be
+  taken over is open already: with `open()` arguments it is passed over, and constructor arguments are not used on it.
+  An `open()` argument that names another unit than the one chosen (`serial`, `index`, `addr`) is refused.
 - Nothing stops a controller from tuning outside `need`/`want`: they are for choosing and for show, not limits.
 - Command line: `rx --serial SN --program NAME`, or `rx --need rate=2e6 --freq 433.92e6 --rate 10e6` (with no type).
 
@@ -101,9 +114,9 @@ by default (`transport="auto"`), so the cost of serving one reader or five is al
   shared memory and tells readers when it has written. Each reader has its own place in it: a reader that falls behind
   loses the samples it was too slow for, and sees that in `read(..., meta=True)` (`m.gaps`, `m.dropped`) like any other
   loss. It never slows the radio, the server, or another reader.
-- A client starts on the position of the block it first hears of; the one that called `start_rx` reads from the
-  stream's first sample. When the controller restarts the stream (`stop_rx`, `start_rx`) readers move to its new ring and
-  indices start again from 0.
+- A client starts on the position of the block it first hears of; the one that called `start_rx`, and any attached when a
+  stream starts, reads from its first sample. When the controller restarts the stream (`stop_rx`, `start_rx`) readers
+  move to its new ring and indices start again from 0.
 - A client on another machine, or one that cannot attach the segment, takes blocks over the socket as before, with no
   setting. `transport="zmq"` forces that; `transport="shm"` insists on shared memory (`err.NotSupported` if there is none).
   `pysdrlib server --no-shm` (or `Server(shm=False)`) doesn't offer it.
@@ -142,6 +155,9 @@ machine that hosts the far device: it takes the stream once, and the programs he
   stream starts over for programs here too.
 - The far samples travel in the far device's own layout (8-bit for a HackRF), as to any client, and are shared here as
   `complex64`. Transmitting works when the relay has control. The relay adds a hop: its server publishes in batches of about 2 ms, so expect a few milliseconds more than a direct connection (not measured).
+- What goes wrong far away shows here: a device the far server reports stalled, lost or failing, and a far server that
+  has stopped answering (`lost`), make a local `read` raise `err.StreamStalled` or `err.Lost`, as with a direct
+  connection.
 - It does not reconnect: when the far server stops answering (about two timeouts) `pysdrlib relay` exits with an error,
   so a supervisor can restart it. From Python, `worker.lost` is set and `list` shows `lost`. `Server.relay(address, device)`
   does the same inside your own server.
@@ -190,6 +206,8 @@ What a stranger who reaches the sockets can do is still bounded:
   a device string (UHD's `args`) are the operator's. `--open TYPE:KEY=VALUE` opens such a device at startup; `--allow-arg
   TYPE:KEY,KEY` (`Server(client_args=...)`) lets clients choose those keys, and then a client can make the server read,
   write and connect as it says: allow them only to clients you would give a shell.
+- A `serial`, `serial_number` or `addr` a client gives is text with no `,`, `=` or control character, and an `index` a
+  whole number: a driver may build a device string from them, which they must not be able to add to.
 - A server hosts at most `--max-devices` (32) devices, refuses a request over 1 MiB (a block to transmit over 4 MiB), and
   answers a request of the wrong shape with an error. A message that is not a single request frame does not stop it.
 - Each read `find_gain` makes through a server (`count`, `confirm`, `skip`) is at most 4 Mi samples and waits at most 30 s, and `pump`, `sweep` and `find` are not

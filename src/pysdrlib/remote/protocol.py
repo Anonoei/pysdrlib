@@ -32,8 +32,15 @@ the name of the segment as the payload (empty: the server could not make one, so
 encodes and sends full blocks only while someone subscribes to the device id.
 
 Changes to the stream (a retune, a new gain, a flush) go to both topics as *events*: FLAG_EVENT in the header and a
-JSON payload `{"seq": n, "events": [[index, kind, value, channel], ...], "discard": index}`, published before any
-sample from after the change. The reply to the call that made the change carries it too (`"stream"`), so the caller
+JSON payload `{"seq": n, "events": [[index, kind, value, channel], ...], "discard": index, "gen": g}`, published before any
+sample from after the change. `gen` numbers the device's streams. A new stream (indices from 0) begins with an event
+that also has `"start": {"channels": [...], "freq": [[channel, Hz], ...], "rate": [[channel, S/s], ...]}`, published
+before its first sample and sent in the reply to the `start_rx` that made it: a client then drops what it knew of the
+last stream, ignores changes of an earlier `gen`, and drops blocks and notices that were still on their way. `gen` and
+`start` are additions to protocol 4: a 0.5.2 client ignores them, and from a 0.5.2 server, which sends neither, a
+client tells a new stream by its indices going back. A `call` of `start_rx` says `"keeps_stream": true` if the client
+keeps what it has received when the device is receiving already; for one that doesn't (0.5.2), the server then moves
+the stream to new rings. The reply to the call that made the change carries it too (`"stream"`), so the caller
 has it before its next read. A client applies each `seq` once, as a local device would, so `read(meta=True)` reports
 retunes inside a block and `set_rx_freq(..., flush=True)` skips what came before. Blocks and notices are numbered
 separately, each from 0.
@@ -202,11 +209,17 @@ def unpack_notice(header: bytes, payload):
         raise err.ProtocolError("not a shared-memory notice")
     return seq, timestamp, channel, index, count, bytes(payload).decode()
 
-def change(seq: int, events, discard: int) -> dict:
+def change(seq: int, events, discard: int, gen=None, start=None) -> dict:
     """A change to the receive stream (see the module docs): `events` are (index, kind, value, channel) as `Device`
     records them, `discard` the stream index before which samples are settling or flushed, `seq` numbers the changes of
-    a device (a client applies each once: it may get one both in a reply and on the stream)"""
-    return {"seq": int(seq), "events": [list(e) for e in events], "discard": int(discard)}
+    a device (a client applies each once: it may get one both in a reply and on the stream). gen: the number of the stream
+    it changes; start: how that stream starts, in the first change of one (see the module docs)"""
+    out = {"seq": int(seq), "events": [list(e) for e in events], "discard": int(discard)}
+    if gen is not None:
+        out["gen"] = int(gen)
+    if start is not None:
+        out["start"] = start
+    return out
 
 def pack_event(timestamp: float, change: dict):
     """-> (header bytes, payload bytes): a `change` on the RX stream. Sent on both topics, ahead of any sample published

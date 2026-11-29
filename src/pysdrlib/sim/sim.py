@@ -79,14 +79,11 @@ class Sim(NativeDevice):
         channel_db: dB added to the built signal of each channel (a list, one per channel): channels of different strength
         air: a `pysdrlib.air.Air`, or its name: transmit into it, and hear it (see `pysdrlib.air`)
 
-        `realtime`, `transmit` and `air` can also be given to `open` (so `pysdrlib.open("sim", realtime=False)` and
+        Every argument can also be given to `open` (so `pysdrlib.open("sim", channels=2, realtime=False)` and
         `pysdrlib.open("sim", air="lab", transmit=True)` work, and a server's `--open sim:air=lab,transmit=true`)
         """
+        self._check_shape(channels, block_samples)
         self.channels = int(channels)
-        if not 1 <= self.channels <= self.MAX_CHANNELS:
-            raise ValueError(f"channels is 1 to {self.MAX_CHANNELS}, not {channels!r}")
-        if not 1 <= int(block_samples) <= self.MAX_BLOCK_SAMPLES:
-            raise ValueError(f"block_samples is 1 to {self.MAX_BLOCK_SAMPLES:,}, not {block_samples!r}")
         self.transmit = bool(transmit)
         self.air = self._air(air)
         self._air_rx = None     # the receive channel from the air (while open)
@@ -105,7 +102,7 @@ class Sim(NativeDevice):
         self._thread = None
         self._stamp = False     # stamp the next block with the time (RxMeta.hw_time)
         self._stop = threading.Event()
-        self._gains = [{n.lower(): s.default for n, s in self.CAPS.gains["rx"].items()} for _ in range(self.channels)]
+        self._gains = [self._default_gains() for _ in range(self.channels)]
         self.channel_db = [0.0] * self.channels
         self.configure(tones=tones, noise=noise, bursts=bursts, gain_ref=gain_ref, retune_delay=retune_delay, seed=seed,
                        channel_db=channel_db)
@@ -117,6 +114,32 @@ class Sim(NativeDevice):
         self._stall_until = 0.0
         self.disconnected = False
         self._make_block()
+
+    @classmethod
+    def _check_shape(cls, channels=None, block_samples=None):
+        if channels is not None and not 1 <= int(channels) <= cls.MAX_CHANNELS:
+            raise ValueError(f"channels is 1 to {cls.MAX_CHANNELS}, not {channels!r}")
+        if block_samples is not None and not 1 <= int(block_samples) <= cls.MAX_BLOCK_SAMPLES:
+            raise ValueError(f"block_samples is 1 to {cls.MAX_BLOCK_SAMPLES:,}, not {block_samples!r}")
+
+    def _reshape(self, channels, block_samples, sample_format):
+        """`open`'s channels, block_samples and sample_format (None: as it was)"""
+        self._check_shape(channels, block_samples)
+        if sample_format is not None:
+            self.SAMPLE_FORMAT = convert.sample_format(sample_format)
+        if block_samples is not None:
+            self.block_samples = int(block_samples)
+        if channels is not None and int(channels) != self.channels:
+            self.channels = int(channels)
+            self.transmitted = {ch: [] for ch in range(self.channels)}
+            self._gains = [self._default_gains() for _ in range(self.channels)]
+            self.channel_db = [0.0] * self.channels
+            self._tx_written, self._tx_gain = {}, {}
+            self._rx_channels = self._tx_channels = (0,)
+        self._make_block()
+
+    def _default_gains(self):
+        return {n.lower(): s.default for n, s in self.CAPS.gains["rx"].items()}
 
     # --- simulation interface --- #
     SIGNAL = ("tone", "tones", "noise", "bursts", "gain_ref", "retune_delay", "seed", "channel_db")
@@ -182,6 +205,12 @@ class Sim(NativeDevice):
     @property
     def stalled(self):
         return time.monotonic() < self._stall_until
+
+    def _note(self, *args, **kwargs):
+        # A block being made when a setting changed may be from before it: let it be queued first, so that a flush
+        # discards it and it can't pass for one made since. (A radio's transfers in flight are its settling time)
+        with self._deliver_lock:
+            super()._note(*args, **kwargs)
 
     def pump(self, blocks=1):
         """Deliver `blocks` blocks synchronously from the calling thread, not paced.
@@ -362,9 +391,12 @@ class Sim(NativeDevice):
             else:
                 time.sleep(0)  # let the consumer thread run
 
-    def _open(self, serial_number=None, index=None, realtime=None, air=None, transmit=None, **signal):
-        """realtime, air, transmit: as the constructor's (None: as it was given). signal: as `configure`'s (anything else
-        raises TypeError). serial_number and index pick a unit on a radio: a sim is any unit asked for"""
+    def _open(self, serial_number=None, index=None, realtime=None, air=None, transmit=None, channels=None,
+              block_samples=None, sample_format=None, **signal):
+        """realtime, air, transmit, channels, block_samples, sample_format: as the constructor's (None: as it was given).
+        signal: as `configure`'s (anything else raises TypeError). serial_number and index pick a unit on a radio: a sim
+        is any unit asked for"""
+        self._reshape(channels, block_samples, sample_format)
         self.configure(**signal)
         if realtime is not None:
             self.realtime = bool(realtime)
@@ -457,8 +489,9 @@ class Sim(NativeDevice):
 
     def _set_rx_sample_rate(self, Fs, channel=0):
         self._make_block()
-        if not self.state["rx"]:
-            self._rate_changed()
+        self._rate_changed()   # while receiving too, as on a radio: the queue and the watchdog are the rate's
+        if self.state["rx"]:
+            self._stamp = True   # the new queue gets the time again
     def _set_rx_freq(self, freq, channel=0):
         if getattr(self, "retune_delay", 0) > 0 and self._sim_cf is not None:
             self._pending_cf = (self._produced + int(self.retune_delay * self._Fs), float(freq))

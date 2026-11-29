@@ -13,8 +13,8 @@ class BladeRF(NativeDevice):
     `start_rx(channels=(0, 1))` / `start_tx(channels=(0, 1))` stream both together (coherent: one clock, one LO per
     direction). The bladeRF 1.0 (x40, x115) is not supported: opening one raises `err.NoDevice`.
 
-    The AD9361 has one receive and one transmit synthesizer, so a frequency is shared by a direction's channels. Gain, filter
-    and bias tee are per channel.
+    The AD9361 has one receive and one transmit synthesizer, so a frequency is shared by a direction's channels. Its sample
+    clock is one for the whole radio: setting either direction's rate sets both. Gain, filter and bias tee are per channel.
 
     The gain is one stage per direction, under libbladeRF's names: the receiver's `full` gain (`set_rx_full_gain`) and the
     transmitter's `dsa` (`set_tx_dsa_gain`, the digital step attenuator: 0 dB is full power, so its values are zero or
@@ -76,13 +76,20 @@ class BladeRF(NativeDevice):
     def _channels(self, direction):
         return range(self.device.num_rx_channels() if direction == "rx" else self.device.num_tx_channels())
 
+    def _rx_failed(self):
+        """What ended the receive thread, if an error did"""
+        if self.device is None or not self.state["rx"]:
+            return None
+        return self.device.rx_error() or None
+
     # --- tuning --- #
     def _set_rx_sample_rate(self, Fs, channel=0):
         self._Fs = self.device.set_rx_rate(float(Fs), channel)
         self._rate_changed()
         return self._Fs
     def _set_tx_sample_rate(self, Fs, channel=0):
-        return self.device.set_tx_rate(float(Fs), channel)
+        # The same clock: setting it through the receiver also tells the extension, which stamps received samples by it
+        return self._set_rx_sample_rate(Fs, channel)
 
     def _set_rx_freq(self, freq, channel=0):
         self.device.set_rx_freq(int(freq), channel)
@@ -103,8 +110,8 @@ class BladeRF(NativeDevice):
     def _capabilities(self, caps):
         d = self.device
         caps.channels = {"rx": d.num_rx_channels(), "tx": d.num_tx_channels()}
-        # one synthesizer per direction; a stream's channels share its rate; the rest is per channel
-        caps.shared = {"freq": "direction", "rate": "direction", "gain": "channel", "bandwidth": "channel", "antenna": "channel"}
+        # one synthesizer per direction; one sample clock for everything; the rest is per channel
+        caps.shared = {"freq": "direction", "rate": "device", "gain": "channel", "bandwidth": "channel", "antenna": "channel"}
         caps.bandwidths = {"rx": [Range(*d.rx_bandwidth_range(0)[:2])], "tx": [Range(*d.tx_bandwidth_range(0)[:2])]}
         caps.gain_modes = {"rx": ["manual", "auto"], "tx": ["manual"]}
         caps.clock_sources = list(CLOCK_SOURCES)

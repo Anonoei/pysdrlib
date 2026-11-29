@@ -16,7 +16,8 @@ class FileSink:
     """Counterpart of File: `FileSink(path, fmt)`, then `write(samples)`. `fmt` left out: the one the extension names
     (".cs16" -> ci16t...; see `Formats.from_extension`), else cf32.
 
-    Truncates an existing file unless `append=True` (the format of an existing file is not checked).
+    Truncates an existing file unless `append=True` (the format of an existing file is not checked). So opening a sink
+    again after `close` starts the file over: `count`, `clipped`, the captures and the annotations start over with it.
     `open=True` opens it on construction.
     `scale=True` takes samples as a device gives them (full scale at +-1) and stores them at the format's full scale, the
     inverse of `File(..., scale=True)`. `clip=True` saturates values outside the format's range (and stores NaN as 0 in integer formats)
@@ -52,6 +53,8 @@ class FileSink:
             freq = context.freq if freq is None else freq
             hw = context.hw if hw is None else hw
         self.rate = rate
+        self._rate_from_meta = False  # `rate` came from an RxMeta, so it is this recording's alone
+        self._opened = False
         self.hw = hw
         self.captures = [(0, freq)]   # (first sample, frequency) (SigMF)
         self.annotations = []
@@ -72,9 +75,22 @@ class FileSink:
             self.log.warning("File is already open!")
         else:
             self.f = open(self.path, "ab" if self.append else "wb")
+            if self._opened and not self.append:
+                self._start_over()
+            self._opened = True
             if self.sigmf:
                 self._datetime = _sigmf.now()
                 self._write_meta()
+    def _start_over(self):
+        """The file was truncated again: nothing said about what it held stands (the frequency now does)"""
+        self.count = self.clipped = 0
+        self.captures = [(0, self.freq)]
+        self.annotations = []
+        self._last_index = None
+        self._rate_warned = False
+        if self._rate_from_meta:
+            self.rate, self._rate_from_meta = None, False
+
     def close(self):
         """Close the file (writing the SigMF metadata), logging a warning if `clip=True` saturated any samples"""
         self.log.trace("close()")
@@ -101,17 +117,23 @@ class FileSink:
 
     def retune(self, freq):
         """The samples written from now on are at `freq` (a new SigMF capture)"""
-        if self.captures[-1][0] == self.count:
-            self.captures[-1] = (self.count, freq)
+        self._capture(self.count, freq)
+
+    def _capture(self, start, freq):
+        """The samples from `start` on (at or after the last capture's) are at `freq`: one capture per change"""
+        if self.captures[-1][0] == start:
+            self.captures[-1] = (start, freq)
+            if len(self.captures) > 1 and self.captures[-2][1] == freq:
+                self.captures.pop()
         elif freq != self.freq:
-            self.captures.append((self.count, freq))
+            self.captures.append((start, freq))
 
     def _note(self, meta):
         """What a device's RxMeta says about the block about to be written"""
         if self.count == 0 and meta.hw_time is not None and meta.hw_time > _EPOCH_PLAUSIBLE:
             self._datetime = _sigmf.iso(meta.hw_time)   # the radio's clock holds a date (GPS, set_time_now): it's exact
         if self.rate is None:
-            self.rate = meta.rate
+            self.rate, self._rate_from_meta = meta.rate, True
         elif meta.rate != self.rate and self.sigmf and not self._rate_warned:
             self._rate_warned = True
             self.log.warning("the sample rate changed to %s while recording %s (SigMF has one rate)", meta.rate, self.path)
@@ -130,7 +152,7 @@ class FileSink:
     def _events(self, meta, base):
         for e in meta.events:
             if e.kind == "freq":
-                self.captures.append((base + e.offset, e.value))
+                self._capture(base + e.offset, e.value)
 
     def write(self, samples, meta=None):
         """Append samples (a 1-D array-like) in the sink's format.
@@ -165,6 +187,8 @@ class FileSink:
         if limits is None or arr.size == 0:
             return arr, 0
         lo, hi = limits
+        if self.fmt.value.wide() and arr.dtype.kind in "fc":   # in float32, one past the top would pass as the top
+            arr = arr.astype(np.complex128 if arr.dtype.kind == "c" else np.float64, copy=False)
         is_complex = arr.dtype.kind == "c"
         # clip I and Q separately, in the array's own precision
         parts = np.ascontiguousarray(arr).view(arr.real.dtype) if is_complex else arr

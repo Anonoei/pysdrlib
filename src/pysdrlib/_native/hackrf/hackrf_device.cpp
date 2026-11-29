@@ -45,23 +45,27 @@ HardwareError HackRFDevice::not_open_error() const {
 }
 
 void HackRFDevice::open() {
+    std::lock_guard<std::recursive_mutex> life(life_);
     hackrf_ensure_init();
     close();
     hackrf_check(hackrf_open(&handle_), "hackrf_open");
 }
 
 void HackRFDevice::open_by_serial(const std::string& serial) {
+    std::lock_guard<std::recursive_mutex> life(life_);
     hackrf_ensure_init();
     close();
     hackrf_check(hackrf_open_by_serial(serial.c_str(), &handle_), "hackrf_open_by_serial");
 }
 
 void HackRFDevice::open_from_list(hackrf_device_list_t* list, int index) {
+    std::lock_guard<std::recursive_mutex> life(life_);
     close();
     hackrf_check(hackrf_device_list_open(list, index, &handle_), "hackrf_device_list_open");
 }
 
 void HackRFDevice::close() {
+    std::lock_guard<std::recursive_mutex> life(life_);
     if (!handle_) return;
     hackrf_device* h = handle_;
     handle_ = nullptr;
@@ -78,11 +82,13 @@ int HackRFDevice::rx_trampoline(hackrf_transfer* transfer) {
 }
 
 void HackRFDevice::start_rx() {
+    std::lock_guard<std::recursive_mutex> life(life_);
     if (tx_active_.load()) throw HardwareError(HACKRF_ERROR_BUSY, "HackRF is transmitting (half-duplex): stop_tx() first");
     hackrf_check(hackrf_start_rx(require(), &HackRFDevice::rx_trampoline, this), "hackrf_start_rx");
 }
 
 void HackRFDevice::stop_rx() {
+    std::lock_guard<std::recursive_mutex> life(life_);
     hackrf_check(hackrf_stop_rx(require()), "hackrf_stop_rx");
 }
 
@@ -102,6 +108,7 @@ int HackRFDevice::tx_trampoline(hackrf_transfer* transfer) {
 }
 
 void HackRFDevice::start_tx() {
+    std::lock_guard<std::recursive_mutex> life(life_);
     hackrf_device* h = require();
     if (tx_active_.load()) return;
     if (tx_[0].capacity() == 0) throw HardwareError(HACKRF_ERROR_INVALID_PARAM, "set_tx_buffer() before start_tx()");
@@ -118,6 +125,7 @@ void HackRFDevice::start_tx() {
 }
 
 void HackRFDevice::stop_tx() {
+    std::lock_guard<std::recursive_mutex> life(life_);
     hackrf_device* h = require();
     if (!tx_active_.load()) return;
     tx_[0].close();   // wakes writers blocked on a full queue
@@ -125,7 +133,14 @@ void HackRFDevice::stop_tx() {
     hackrf_check(hackrf_stop_tx(h), "hackrf_stop_tx");
 }
 
+// libhackrf just stops calling the transmit callback when the stream dies (a transfer fails, the radio is unplugged)
+bool HackRFDevice::tx_died() const {
+    std::unique_lock<std::recursive_mutex> life(life_, std::try_to_lock);   // busy: stopping or closing closes the queue
+    return life && handle_ && tx_active_.load() && hackrf_is_streaming(handle_) != HACKRF_TRUE;
+}
+
 std::string HackRFDevice::tx_error() const {
+    std::lock_guard<std::recursive_mutex> life(life_);
     if (!tx_active_.load() || !handle_) return "";
     const int r = hackrf_is_streaming(handle_);
     if (r == HACKRF_TRUE) return "";
@@ -134,6 +149,7 @@ std::string HackRFDevice::tx_error() const {
 }
 
 bool HackRFDevice::is_streaming() const {
+    std::lock_guard<std::recursive_mutex> life(life_);
     if (!handle_) return false;
     int r = hackrf_is_streaming(handle_);
     if (r == HACKRF_TRUE) return true;

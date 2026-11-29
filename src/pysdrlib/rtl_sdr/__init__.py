@@ -10,7 +10,7 @@
 - Sample rate (225,001 - 300,000 Hz and 900,001 - 3.2 MHz): rates between the two ranges snap to the nearest edge. Over about 2.56 MHz a dongle on USB 2.0 usually drops samples
 - Samples (complex uint8, offset binary, converted to complex64)
 - Gain (dB): one tuner gain, `set_rx_rf_gain` (same as `set_rx_gain`), 0 - 49.6 in uneven steps; the driver snaps to the nearest.
-  `set_agc(True)` lets the tuner choose instead
+  `set_agc(True)` (or `set_rx_gain_mode("auto")`) lets the tuner choose instead, until a gain is set
 - Bias-T (RTL-SDR Blog V3 and V4 only), frequency correction in ppm (`set_freq_correction`)
 - `open(serial_number=None, index=0)` picks a dongle when several are attached
 

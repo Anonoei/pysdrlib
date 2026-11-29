@@ -145,7 +145,8 @@ int connect_within(sock_t s, const addrinfo* ai, double timeout) {
             pollfd p{};
             p.fd = s;
             p.events = POLLOUT;
-            const int ms = timeout < 0 ? -1 : static_cast<int>(std::ceil(timeout * 1000));
+            const int ms = timeout < 0 || timeout >= 2e6 ? -1   // (or too long to count in an int of milliseconds)
+                           : timeout > 0 ? static_cast<int>(std::ceil(timeout * 1000)) : 0;
             int r = sock_poll(&p, 1, ms);
             if (r == 0) {
                 err = -1;   // timed out
@@ -271,8 +272,8 @@ void TcpIqDevice::close() {
 }
 
 void TcpIqDevice::start_rx() {
-    require();
     std::lock_guard<std::mutex> lock(stream_mutex_);
+    require();   // under the lock: close() on another thread frees what the receive thread would use
     if (streaming_) throw HardwareError(TCPIQ_ERROR_BUSY, "the TCP IQ stream is already receiving");
     streaming_ = true;
     if (listening_) return;   // the thread is already reading
@@ -284,8 +285,8 @@ void TcpIqDevice::start_rx() {
 }
 
 void TcpIqDevice::stop_rx() {
-    require();
     std::lock_guard<std::mutex> lock(stream_mutex_);
+    require();   // under the lock: close() on another thread frees what the receive thread would use
     streaming_ = false;
     if (!listening_) stop_thread();   // listening, the thread keeps draining the client
 }

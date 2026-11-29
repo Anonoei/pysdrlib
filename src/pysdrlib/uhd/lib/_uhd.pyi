@@ -66,6 +66,10 @@ class device:
         ...
     def close(self) -> None:
         ...
+    def flush_rx(self, slot: typing.SupportsInt | typing.SupportsIndex = 0) -> int:
+        """
+        Discard everything queued in a slot, gaps and all; returns how many samples.
+        """
     def get_clock_source(self) -> str:
         ...
     def get_master_clock_rate(self) -> float:
@@ -150,9 +154,9 @@ class device:
         ...
     def set_rx_bandwidth(self, bandwidth: typing.SupportsFloat | typing.SupportsIndex, channel: typing.SupportsInt | typing.SupportsIndex = 0) -> float:
         ...
-    def set_rx_buffer(self, samples: typing.SupportsInt | typing.SupportsIndex, slots: typing.SupportsInt | typing.SupportsIndex = 1) -> None:
+    def set_rx_buffer(self, samples: typing.SupportsInt | typing.SupportsIndex, slots: typing.SupportsInt | typing.SupportsIndex = 1) -> int:
         """
-        Queue up to `samples` complex samples (the oldest are dropped past that) in each of `slots` queues (one per channel of a multi-channel stream); discards pending ones.
+        Queue up to `samples` complex samples (the oldest are dropped past that) in each of `slots` queues (one per channel of a multi-channel stream); discards pending ones. Returns the `total` of the first queue as it was discarded.
         """
     def set_rx_channels(self, channels: collections.abc.Sequence[typing.SupportsInt | typing.SupportsIndex]) -> None:
         ...

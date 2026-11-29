@@ -4,19 +4,26 @@
         out.publish(x, first)          # complex64; `first` is the stream index of x[0] (later than the last: a gap)
         out.retune(cf=434.1e6)         # a new generation: readers follow it, with a freq / rate event
 """
+import ctypes
 import json
 import os
 import re
 import tempfile
+import threading
 import time
+import weakref
 from typing import Optional
 
+from ..base.io import retry_busy
 from . import ring
 
 FORMAT = 1                    # the manifest's "format": a reader refuses a later one
 DIR_ENV = "PYSDRLIB_SHM_DIR"
 ANCHORS = 8                   # earlier generations whose time anchor the manifest keeps
 NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*")
+_WINDOWS = os.name == "nt"
+_open_streams = weakref.WeakValueDictionary()   # manifest path -> this process's ShmStream publishing it
+_open_lock = threading.RLock()
 
 
 def stream_dir(directory=None) -> str:
@@ -54,6 +61,8 @@ def _alive(pid) -> bool:
     """The process `pid` is still running (True where that can't be asked)"""
     if not isinstance(pid, int) or pid <= 0:
         return False
+    if _WINDOWS:
+        return _alive_windows(pid)
     if os.name != "posix":
         return True
     try:
@@ -65,10 +74,34 @@ def _alive(pid) -> bool:
     return True
 
 
+def _kernel32():
+    """(kernel32, how to ask the last call's error)"""
+    from ctypes import wintypes
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.OpenProcess.argtypes, k.OpenProcess.restype = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD], wintypes.HANDLE
+    k.GetExitCodeProcess.argtypes, k.GetExitCodeProcess.restype = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)], wintypes.BOOL
+    k.CloseHandle.argtypes, k.CloseHandle.restype = [wintypes.HANDLE], wintypes.BOOL
+    return k, ctypes.get_last_error
+
+
+def _alive_windows(pid) -> bool:
+    """`_alive` on Windows, where `os.kill(pid, 0)` would not ask but signal"""
+    QUERY_LIMITED_INFORMATION, STILL_ACTIVE, ACCESS_DENIED = 0x1000, 259, 5
+    kernel32, last_error = _kernel32()
+    handle = kernel32.OpenProcess(QUERY_LIMITED_INFORMATION, False, pid)
+    if not handle:
+        return last_error() == ACCESS_DENIED   # someone else's, and there; else no such process
+    try:
+        code = ctypes.c_ulong()
+        return not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)) or code.value == STILL_ACTIVE
+    finally:
+        kernel32.CloseHandle(handle)
+
+
 def read_manifest(path) -> Optional[dict]:
     """The manifest at `path`, or None if there is none (a stream closed), it isn't one, or it's of a later format"""
     try:
-        with open(path, encoding="utf-8") as f:
+        with retry_busy(open, path, encoding="utf-8") as f:
             m = json.load(f)
     except (OSError, ValueError):
         return None
@@ -107,7 +140,11 @@ class ShmStream:
     `/dev/shm` has room for). directory: where the manifest goes (see `stream_dir`). Every other keyword is written to
     the manifest's "info" (JSON values: a bandwidth, a label...) for readers to show.
 
-    Raises FileExistsError if a running process publishes `name` already, OSError if `/dev/shm` has no room for a ring.
+    Raises FileExistsError if `name` is published already (by a running process, or an open `ShmStream` of this one),
+    OSError if `/dev/shm` has no room for a ring.
+
+    The stream is the process's that made it: a forked child's `close` (or exit) leaves it published, and the child
+    can't `retune` it.
     """
     def __init__(self, name: str, Fs: float, cf: float, capacity: Optional[int] = None, directory=None, **info):
         if not isinstance(name, str) or not NAME.fullmatch(name):
@@ -116,6 +153,18 @@ class ShmStream:
         self.directory = stream_dir(directory)
         _secure(self.directory)
         self.path = manifest_path(name, self.directory)
+        self.pid = os.getpid()
+        self.writer = None
+        with _open_lock:
+            key = os.path.realpath(self.path)
+            mine = _open_streams.get(key)
+            if mine is not None and mine.writer is not None and mine.pid == self.pid:
+                raise FileExistsError(f"the stream {name!r} is published already (by this process: close it first)")
+            self._start(Fs, cf, capacity, info)
+            _open_streams[key] = self
+
+    def _start(self, Fs, cf, capacity, info):
+        name = self.name
         taken = read_manifest(self.path)
         if taken is not None and taken.get("pid") != os.getpid() and _alive(taken.get("pid")):
             raise FileExistsError(f"the stream {name!r} is published already (by process {taken['pid']})")
@@ -124,7 +173,6 @@ class ShmStream:
         self._capacity = capacity
         self._anchor = None            # (wall time, stream index) of this generation's first sample published
         self._anchors = {}             # segment -> [wall time, index] of the last generations (a reader may still be on one)
-        self.writer = None
         self.writer = self._new_ring()
         self._write_manifest()
 
@@ -140,7 +188,7 @@ class ShmStream:
         """What readers find in the manifest"""
         wall, index = self._anchor if self._anchor else (None, None)
         return {"format": FORMAT, "name": self.name, "segment": self.writer.name, "gen": self.gen,
-                "capacity": self.writer.capacity, "Fs": self.Fs, "cf": self.cf, "pid": os.getpid(),
+                "capacity": self.writer.capacity, "Fs": self.Fs, "cf": self.cf, "pid": self.pid,
                 "wall_time": wall, "wall_index": index, "anchors": self._anchors, "info": self.info}
 
     def _write_manifest(self):
@@ -149,7 +197,7 @@ class ShmStream:
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as f:
                 json.dump(self.manifest, f)
-            os.replace(tmp, self.path)
+            retry_busy(os.replace, tmp, self.path)
         except BaseException:
             try:
                 os.unlink(tmp)
@@ -179,6 +227,8 @@ class ShmStream:
         published next. `info` keywords update the manifest's "info" (None removes one)"""
         if self.writer is None:
             raise ValueError(f"the stream {self.name!r} is closed")
+        if os.getpid() != self.pid:
+            raise ValueError(f"the stream {self.name!r} belongs to process {self.pid}: a forked child can't retune it")
         old = self.writer
         self.gen += 1
         self.Fs = float(Fs) if Fs is not None else self.Fs
@@ -204,11 +254,14 @@ class ShmStream:
         if self.writer is None:
             return
         writer, self.writer = self.writer, None
+        if os.getpid() != self.pid:   # a forked child letting go of its parent's stream
+            writer.destroy()
+            return
         writer.close_stream()
         m = read_manifest(self.path)
         if m is not None and m.get("segment") == writer.name:   # (not one a later publisher of the name wrote)
             try:
-                os.unlink(self.path)
+                retry_busy(os.unlink, self.path)
             except FileNotFoundError:
                 pass
         writer.destroy()

@@ -18,6 +18,7 @@ across processes; this maps the memory and cleans up. `ShmStream` (in `stream`) 
 - There is no blocking wait: poll `head` (a cheap atomic load) and sleep a few ms. Start a new reader at `head`
   (minus the backlog it wants), not at 0.
 - `destroy` removes the name; readers that have the ring mapped keep it until `close`, and see `closed`.
+- The writer is the process that made it: in a forked child, `close_stream` does nothing and `destroy` only unmaps.
 """
 import os
 import re
@@ -67,6 +68,7 @@ class ShmWriter:
     """The server's end: creates the segment, and removes it with `destroy`"""
     def __init__(self, capacity: int, stream_id: int = 0):
         self.capacity = int(capacity)
+        self.pid = os.getpid()   # the owner: a forked child inherits this object, not the ring's fate
         # short: macOS limits the name to 31 characters
         self.shm = shared_memory.SharedMemory(create=True, size=_samples.shm_segment_size(self.capacity),
                                               name=f"psdr-{secrets.token_hex(5)}-{stream_id}")
@@ -82,7 +84,7 @@ class ShmWriter:
 
     def close_stream(self):
         """No more samples are coming (readers can still read what is there)"""
-        if self.shm is None:    # already destroyed (a new stream replaced this ring)
+        if self.shm is None or os.getpid() != self.pid:    # already destroyed (a new stream replaced this ring)
             return
         try:
             self.ring.close()
@@ -94,9 +96,13 @@ class ShmWriter:
         if self.shm is None:
             return
         shm, self.shm = self.shm, None
-        self.ring.close()
+        owner = os.getpid() == self.pid
+        if owner:
+            self.ring.close()
         self.ring.release()
         shm.close()
+        if not owner:
+            return
         try:
             shm.unlink()
         except FileNotFoundError:

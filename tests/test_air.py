@@ -352,3 +352,28 @@ def test_find_lists_the_air(air, monkeypatch):
         assert [i.open_args["air"] for i in sims] == ["test"]
     finally:
         tx.close()
+
+
+@pytest.mark.parametrize("first, n", [(0, 400), (150, 250), (50, 200), (0, 250), (299, 50)])
+def test_samples_after_a_pause_are_at_their_time(air, first, n):
+    tx, rx = air.tx_channel(1000, 0, "samples"), air.rx_channel()
+    tx.write(np.full(100, 1, np.complex64))
+    tx.index = 300                               # a pause: nothing from 100 to 300
+    tx.write(np.full(100, 2, np.complex64))
+    expect = np.zeros(400, np.complex64)
+    expect[:100], expect[300:] = 1, 2
+    assert np.array_equal(rx.receive(first, n, 0, 1000, "samples"), expect[first:first + n])
+    rx.close()
+    tx.close()
+
+
+def test_a_receiver_lapped_hears_what_is_left_at_its_time(tmp_path):
+    from pysdrlib.shm import ring
+    air = Air("lap", directory=str(tmp_path), capacity=ring.MIN_CAPACITY)
+    tx, rx = air.tx_channel(1000, 0, "samples"), air.rx_channel()
+    n = ring.MIN_CAPACITY + 1000
+    tx.write((np.arange(n) % 1000).astype(np.complex64))
+    y = rx.receive(500, 1000, 0, 1000, "samples")      # 500..999 are overwritten
+    assert not y[:500].any() and np.array_equal(y[500:].real, np.arange(1000, 1500) % 1000)
+    rx.close()
+    tx.close()

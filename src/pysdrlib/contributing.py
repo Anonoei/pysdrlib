@@ -48,12 +48,13 @@ stall and drop detection, and `read()`. A driver implements only what is particu
 | `_open(serial_number=None, ...)` | Returns the extension's device. Map "not found" to `err.NoDevice` |
 | `_set_rx_freq(freq)`, `_set_rx_sample_rate(Fs)` | Tune the receiver (and the transmitter too, when `DUPLEX` is False: one synthesizer). Call `self._rate_changed()` after a rate change |
 | `_set_tx_freq(freq)`, `_set_tx_sample_rate(Fs)` | Only a `DUPLEX` transmitter, whose transmit side is tuned separately. Where tx and rx share a synthesizer these call the `_set_rx_*` hooks already |
-| `_set_<dir>_<stage>_gain(gain)` | Apply one gain stage (one per stage in CAPS) |
+| `_set_<dir>_<stage>_gain(gain)` | Apply one gain stage (one per stage in CAPS). Returns the dB actually set (a float), or nothing |
 | `set_<dir>_<stage>_gain(gain=None)` | Not written: made from CAPS for each stage (write one yourself only to document it better; it calls `self._set_gain_stage("RX", "AMP", gain, self._set_rx_amp_gain)`) |
 | `_capabilities(caps)` | Refine `caps` for the attached unit |
 | `_set_bandwidth`, `_set_antenna`, `_set_gain_mode`, `_set_clock_source`, `_set_bias_t` | Only the controls the hardware has. A control left out raises `err.NotSupported` |
 | `_set_rx_channels`, `_set_tx_channels` | Only if it has several channels (see `caps.channels`, `caps.shared`) |
 | `_tx_write(samples, timeout, slot)`, `_start_tx`, `_stop_tx`, `_tx_check`, `_tx_stats` | Only if `CAN_TRANSMIT` |
+| `_rx_lost()`, `_rx_failed()` | Why the device is gone (`err.Lost`), or why its receive thread gave up (`err.StreamStalled`); None otherwise |
 
 Class attributes: `NAME`, `CAPS`, `CAN_TRANSMIT`, `DUPLEX` (separate receive and transmit synthesizers),
 `SAMPLE_FORMAT` (the raw stream the extension delivers), `RETUNE_SAMPLES` and `RETUNE_SETTLE` (what a retune leaves in
@@ -70,6 +71,11 @@ A hook takes the arguments the base class's does, including its keywords (`_set_
 transmit hooks): a driver with one channel ignores `channel`. `testing.check_driver` reports a hook that needs other
 arguments or leaves a keyword out. A `Setting` whose method takes `channel=` sets `per_channel=True`.
 
+**What a gain hook returns** is taken as the gain: where the hardware sets another one than asked (its steps depend on
+the input, say), return the dB actually set, as a float, and that is what the setter returns and `get_rx_gain_db`
+reports. Return None (or nothing) when it is as requested. Return nothing else: not a status code, and not the value of
+a vendor call that yields one, since any value but None becomes the gain.
+
 **Samples are complex64, full scale +-1.** The extension converts from the hardware's format (`SAMPLE_FORMAT`) on its
 streaming thread; do not go through complex128, or float64 at all.
 
@@ -84,7 +90,11 @@ statistics. Your code:
 
 - opens and closes the handle, and throws `HardwareError(code, message)` on failure;
 - on its streaming thread, passes each buffer to `dispatch_rx(data, valid_bytes, buffer_bytes)`, and reports samples
-  the hardware says it lost with `skip_rx(count)` so readers see the gap;
+  the hardware says it lost with `skip_rx(count)` so readers see the gap. With several channels (one queue slot
+  each), serve slot 0 first every time round, and if it stamps the stream (`stamp_rx`), stamp it again when
+  `rx_generation()` changes (new queues);
+- a transmitter's thread closes its queues (`tx_`) when it exits, and one fed by a library's callback overrides
+  `tx_died()`, so a writer never waits on a dead stream. Start, stop and close take `life_`;
 - exposes the device's controls (`set_freq`, `set_sample_rate`...) as methods, bound in `<name>_pybind.cpp`.
 
 The error codes you throw are listed once, in `<name>_pybind.cpp`'s `hw::register_errors(m, "MyRadioError", {{code, "NAME", "doc"}, ...})`: it makes the Python classes (`lib.err.NAME`, all subclasses of `MyRadioError`) and raises the right one for each code. `_native/rtl_sdr/` (a vendor callback) and

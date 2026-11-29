@@ -30,7 +30,10 @@ sdr.start_tx(); sdr.write(tone)            # complex64, full scale is +-1; sdr.t
 | Extras | `sensors()` (lo_locked, temp, rssi, ref_locked), `time()`/`set_time()`, `open(args="type=b200,...")` |
 
 The master clock is chosen from the sample rate (an even multiple of it in the AD9361's 25-61.44 MHz range) unless
-`master_clock_rate` is set; changing it pauses the streams.
+`master_clock_rate` is set; changing it pauses the streams. RX and TX run from the one clock, so it is chosen to give
+both rates where it can. Where it can't, the rate just set wins: the other direction's becomes what UHD makes of it
+(read it back; a warning says so). While receiving, a TX rate (or TX channel count) that would move the clock raises
+`err.Busy` instead, so a receive stream is never interrupted by the transmitter's settings: `stop_rx()` first.
 
 **Two channels.** A B210 has two RX and two TX channels (frontends A and B; a B200 has one). Every control takes
 `channel`:

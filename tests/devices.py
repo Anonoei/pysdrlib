@@ -94,6 +94,8 @@ class FakeDevice:
     driver's part played by `deliver`: the test hands it raw bytes as a USB transfer would. The conversion
     and ring are pysdrlib's Python ones here; the real C++ ones are tested in test_native_contract.py.
     """
+    is_vhf = False   # a property of the RX888 extension's device: which input the frequency selected
+
     def __init__(self, returns, fmt=None):
         self.calls = []
         self._returns = dict(returns)      # a copy: a test that changes one must not change the spec for the rest
@@ -125,9 +127,14 @@ class FakeDevice:
     # --- the buffered receive path --- #
     def set_rx_buffer(self, samples, slots=1):
         self.calls.append(("set_rx_buffer", samples) if slots == 1 else ("set_rx_buffer", samples, slots))
+        reached = self._rings[0].total
         self._rings = [self._ring] + [RotatingBuffer() for _ in range(slots - 1)]
         for ring in self._rings:
             ring.reset(samples)
+        return reached
+
+    def flush_rx(self, slot=0):
+        return len(self._rings[slot].read(None))
 
     def reset_rx_stats(self):
         self.calls.append(("reset_rx_stats",))
@@ -267,7 +274,8 @@ SPECS = [
          encode=lambda iq: iq.view(np.float32),
          rate=8e6,
          fake_returns={"sample_rates": lambda: RX888_RATES,
-                       "set_sample_rate": lambda v: min(RX888_RATES, key=lambda r: abs(r - v))},
+                       "set_sample_rate": lambda v: min(RX888_RATES, key=lambda r: abs(r - v)),
+                       "set_rx_rf_gain": lambda v: v, "set_rx_if_gain": lambda v: v},   # the gain the driver set
          closed_calls=(("start_rx",), ("stop_rx",), ("set_freq", 7_100_000),
                        ("set_sample_rate", 8e6), ("set_rx_rf_gain", 0.0), ("set_bias_t", False)),
          present=lambda native: native.device_count(), configure=_extio_configure),

@@ -10,6 +10,8 @@ import time
 from dataclasses import dataclass, field
 from typing import Optional
 
+import numpy as np
+
 @dataclass(frozen=True)
 class Event:
     """A setting that changed while receiving. offset: first sample of the block it applies to (it may still
@@ -152,8 +154,9 @@ class RxStream:
 
     def __enter__(self):
         if not self.device.state["rx"]:
-            chans = (self.channel,) if isinstance(self.channel, int) else tuple(self.channel)
-            self.device.start_rx(channels=chans if chans != (0,) else None)
+            chans = (self.channel,) if np.isscalar(self.channel) else tuple(self.channel)
+            # (channel 0 alone: the last channels will do, if it is one of them)
+            self.device.start_rx(channels=None if chans == (0,) and 0 in self.device.rx_channels else chans)
             self._started = True
         elif self._flush:
             self.device.flush()

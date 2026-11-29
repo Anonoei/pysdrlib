@@ -138,7 +138,8 @@ class RxChannel:
             k0 = int(np.floor(u0))
             k1 = int(np.ceil(u0 + (n - 1) * step)) + 2
             try:
-                head, closed = r.head, r.closed
+                closed = r.closed   # before head: once it is closed, head is the end
+                head = r.head
                 if k0 >= head and closed:   # heard to its end, and its transmitter is done: forgotten
                     self._forget(seg)
                     continue
@@ -173,11 +174,18 @@ def _read(r, k0, k1):
     buf = np.zeros(k1 - k0, np.complex64)
     pos = max(k0, 0)
     while pos < k1:
-        got, start = r.read(buf[pos - k0:], pos)
+        at = pos - k0
+        got, start = r.read(buf[at:], pos)
         if got == 0:
             if start <= pos:
                 break
             pos = start
             continue
+        if start > pos:   # a gap, or lapped: what was read belongs further on than where it was put
+            to = start - k0
+            fits = max(0, min(got, len(buf) - to))
+            if fits:
+                buf[to:to + fits] = buf[at:at + fits].copy()
+            buf[at:min(to, len(buf))] = 0
         pos = start + got
     return buf

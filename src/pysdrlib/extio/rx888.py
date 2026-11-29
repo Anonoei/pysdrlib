@@ -31,6 +31,7 @@ class RX888(NativeDevice):
 
     def __init__(self):
         super().__init__()
+        self._asked = {}   # {stage: dB asked for}: what each input is given when a retune switches to it
 
     def _open(self):
         try:
@@ -54,17 +55,24 @@ class RX888(NativeDevice):
             self._Fs = actual
         self._rate_changed()
     def _set_rx_freq(self, freq, channel=0):
+        was_vhf = self.device.is_vhf
         self.device.set_freq(int(freq))
+        if self.device.is_vhf != was_vhf:   # the other input has its own gain steps: record what it is given
+            for stage, gain in dict(self._asked).items():
+                setter = self._set_rx_rf_gain if stage == "RF" else self._set_rx_if_gain
+                self._set_gain_stage("RX", stage, gain, setter, channel)
 
     # Gain stages, in dB. Their meaning depends on the active input (chosen by the frequency, so set
     # the frequency first): HF direct sampling has an attenuator (RF) and a VGA (IF); VHF/UHF has the
     # tuner's RF and IF gain. The original RX888 has no IF stage on HF.
-    def set_rx_rf_gain(self, gain=None):
-        """RF attenuator (HF) / tuner RF gain (VHF), in dB"""
-        return self._set_gain_stage("RX", "RF", gain, self._set_rx_rf_gain)
-    def set_rx_if_gain(self, gain=None):
-        """VGA (HF) / tuner IF gain (VHF), in dB"""
-        return self._set_gain_stage("RX", "IF", gain, self._set_rx_if_gain)
+    def set_rx_rf_gain(self, gain=None, channel=0):
+        """RF attenuator (HF) / tuner RF gain (VHF), in dB. Returns the gain set"""
+        self._check_channel("rx", channel)
+        return self._set_gain_stage("RX", "RF", gain, self._set_rx_rf_gain, channel)
+    def set_rx_if_gain(self, gain=None, channel=0):
+        """VGA (HF) / tuner IF gain (VHF), in dB. Returns the gain set"""
+        self._check_channel("rx", channel)
+        return self._set_gain_stage("RX", "IF", gain, self._set_rx_if_gain, channel)
 
     def _set_rx_gain(self, gain, channel=0):
         """Total gain: the IF stage takes what it can, the rest goes to the RF stage (or attenuates it)"""
@@ -74,11 +82,18 @@ class RX888(NativeDevice):
         else:
             if_ = min(max(gain, stages["IF"].min), stages["IF"].max)
             rf = gain - if_
-        return {"rf": self.set_rx_rf_gain(rf), "if": self.set_rx_if_gain(if_)}
+        return {"rf": self.set_rx_rf_gain(rf, channel=channel), "if": self.set_rx_if_gain(if_, channel=channel)}
+    # Each returns the gain the driver set (the active input's nearest step), which is what is reported
     def _set_rx_rf_gain(self, gain, channel=0):
-        self.device.set_rx_rf_gain(float(gain))
+        self._asked["RF"] = gain
+        return self._apply_gain("RF", gain)
     def _set_rx_if_gain(self, gain, channel=0):
-        self.device.set_rx_if_gain(float(gain))
+        self._asked["IF"] = gain
+        return self._apply_gain("IF", gain)
+    def _apply_gain(self, stage, gain):
+        setter = self.device.set_rx_rf_gain if stage == "RF" else self.device.set_rx_if_gain
+        made = setter(float(gain))
+        return 0.0 if made is None else made   # None: the active input has no such stage
 
     def _set_bias_t(self, bias):
         """Bias tee on the active input"""

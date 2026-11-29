@@ -4,6 +4,7 @@
     python tools/vendor.py snapshot uhd                  # download the pinned upstream tag, trace a build, write the snapshot
     python tools/vendor.py snapshot uhd --source DIR     # use an upstream checkout instead of downloading
     python tools/vendor.py snapshot uhd --out DIR        # write somewhere other than the recipe's `dest` (to review first)
+                                                         # DIR: new, empty, or an earlier snapshot, which it replaces
     python tools/vendor.py trace uhd                     # only list the upstream files the build reads and what that weighs
     python tools/vendor.py snapshot --all                # every recipe
 
@@ -24,6 +25,7 @@ Check the result by building it (`pysdrlib build <driver>`) and running the test
 """
 import argparse
 import collections
+import contextlib
 import fnmatch
 import hashlib
 import io
@@ -202,11 +204,38 @@ def cmake_lists(cfg: dict, trace: Trace, snapshot: Path, version: str) -> str:
     return text
 
 
+def check_replaceable(out: Path):
+    """Exit unless `out` is nothing, an empty directory, or an earlier snapshot (it has a PROVENANCE): it is replaced whole"""
+    if out.exists() and (not out.is_dir() or (any(out.iterdir()) and not (out / "PROVENANCE").is_file())):
+        sys.exit(f"error: {out} is not empty and has no PROVENANCE, so it is not a snapshot: not replacing it "
+                 "(name a new or empty directory)")
+
+
+@contextlib.contextmanager
+def replacing(out: Path):
+    """A new directory to write the snapshot into, which takes `out`'s place only if the block succeeds"""
+    check_replaceable(out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=f".{out.name}-", dir=out.parent) as tmp:
+        new, old = Path(tmp) / "new", Path(tmp) / "old"
+        new.mkdir()
+        yield new
+        if out.exists():
+            out.rename(old)
+        try:
+            new.rename(out)
+        except OSError:
+            if old.exists():
+                old.rename(out)
+            raise
+
+
 def write_snapshot(cfg: dict, trace: Trace, out: Path, digest: str, version: str):
-    if out.exists():
-        for child in out.iterdir():
-            shutil.rmtree(child) if child.is_dir() and not child.is_symlink() else child.unlink()
-    out.mkdir(parents=True, exist_ok=True)
+    with replacing(out) as new:
+        _write_traced(cfg, trace, new, digest, version)
+
+
+def _write_traced(cfg: dict, trace: Trace, out: Path, digest: str, version: str):
     for path in sorted(trace.upstream):
         dst = out / "src" / path.relative_to(trace.source)
         dst.parent.mkdir(parents=True, exist_ok=True)
@@ -247,10 +276,11 @@ def snapshot_copy(cfg: dict, source: Path, out: Path, digest: str, extras=()):
     """mode = "copy": keep the files matching `include`, below `into` (and without the `strip` prefix) in the destination.
     `extras`: [(an `[[extra]]` table, its upstream checkout, its sha256)]: more repositories kept the same way (a library's
     git submodules, which its tarball lacks)"""
-    if out.exists():
-        for child in out.iterdir():
-            shutil.rmtree(child) if child.is_dir() and not child.is_symlink() else child.unlink()
-    out.mkdir(parents=True, exist_ok=True)
+    with replacing(out) as new:
+        _write_copy(cfg, source, new, digest, extras)
+
+
+def _write_copy(cfg: dict, source: Path, out: Path, digest: str, extras):
     kept = {}
     collect(cfg, source, kept)
     for extra, root, _ in extras:
@@ -290,6 +320,8 @@ def report(trace: Trace):
 def run_recipe(args, name: str):
     cfg = load(name)
     out = (args.out or ROOT / cfg["dest"]).resolve()
+    if args.action == "snapshot":
+        check_replaceable(out)    # before downloading and building anything
     with tempfile.TemporaryDirectory(prefix=f"vendor-{name}-") as tmp:
         work = args.keep.resolve() if args.keep else Path(tmp)
         work.mkdir(parents=True, exist_ok=True)

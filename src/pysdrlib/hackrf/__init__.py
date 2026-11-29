@@ -19,6 +19,12 @@
     - RF [amp] (0 or 11, default=0)
     - IF [txvga] (0-47:1, default=0)
 
+The RF amp is one switch used both ways: the receive and transmit RF gains are kept apart, and the one of the
+direction being started is applied (`start_rx`, `start_tx`). While neither streams, the switch follows the last one set.
+
+There is one baseband filter. libhackrf chooses its width at each sample rate change; once `set_rx_bandwidth` or
+`set_tx_bandwidth` has been called, the width chosen last is put back after a rate change.
+
 ## Transmit
 HackRF is half-duplex: it receives or transmits, never both. `start_tx` raises `err.Busy` while receiving (and
 `start_rx` while transmitting). Samples are complex64 in [-1, 1]; the transmit callback converts to int8. If `write`

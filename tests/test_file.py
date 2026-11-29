@@ -529,3 +529,70 @@ class TestPickle:
                 with pytest.raises(FileNotFoundError):
                     pool.submit(File.next, gone, 1).result(timeout=60)
                 assert pool.submit(File.next, f, 1).result(timeout=60).tolist() == [10]
+
+
+@pytest.mark.parametrize("fmt, data, stored", [
+    ("ci32t", np.array([1 - 1j, 0.5 + 0j], np.complex64), [2147483647, -2147483648, 1073741824, 0]),
+    ("i32t", np.array([1.0, -1.0], np.float32), [2147483647, -2147483648]),
+    ("ui32", np.array([1.0, -1.0], np.float32), [4294967295, 0]),
+])
+def test_32_bit_full_scale_saturates_instead_of_wrapping(tmp_path, fmt, data, stored):
+    path = tmp_path / "a.bin"
+    with FileSink(path, fmt, scale=True, clip=True) as out:
+        out.write(data)
+    assert np.fromfile(path, "<u4" if fmt == "ui32" else "<i4").tolist() == stored and out.clipped == 1
+    with FileSink(path, fmt, scale=True) as out:
+        with pytest.raises(ValueError, match="clip=True"):
+            out.write(data)
+
+
+class TestSetPathAgain:
+    def files(self, tmp_path):
+        one, two = tmp_path / "one.cf32", tmp_path / "two.cs16"
+        np.full(10, 1 + 1j, np.complex64).tofile(one)
+        np.full(10, 5, np.int16).tofile(two)
+        return one, two
+
+    @pytest.mark.parametrize("opened", [False, True])
+    def test_the_new_file_is_read_in_its_own_format_from_its_start(self, tmp_path, opened):
+        one, two = self.files(tmp_path)
+        file = File(one)
+        if opened:
+            file.open()
+        file.seek(3)
+        file.set_path(two)
+        assert (file.fmt, file.cur_samp, file.max_samp, file.is_open) == (Formats.ci16t, 0, 5, opened)
+        assert file.next(2).tolist() == [5 + 5j, 5 + 5j]
+
+    def test_a_format_given_stays(self, tmp_path):
+        one, two = self.files(tmp_path)
+        file = File(one, "i16t")
+        file.set_path(two)
+        assert file.fmt is Formats.i16t and file.max_samp == 10
+
+    def test_a_sigmf_recording_after_another(self, tmp_path):
+        for name, fmt in (("m1", "cf32"), ("m2", "ci16t")):
+            with FileSink(tmp_path / f"{name}.sigmf", fmt, rate=1) as out:
+                out.write(np.full(8, 100, np.complex64))
+        file = File(tmp_path / "m1.sigmf")
+        file.set_path(tmp_path / "m2.sigmf")
+        assert file.fmt is Formats.ci16t and file.max_samp == 8 and file.next(8)[0] == 100
+
+    def test_a_missing_file_leaves_the_old_one(self, tmp_path):
+        one, _ = self.files(tmp_path)
+        with File(one) as file:
+            with pytest.raises(FileNotFoundError):
+                file.set_path(tmp_path / "none.cs16")
+            assert file.path == one and file.fmt is Formats.cf32 and file.next(1)[0] == 1 + 1j
+
+    def test_an_unknown_format_is_asked_for(self, tmp_path):
+        one, _ = self.files(tmp_path)
+        other = tmp_path / "other.bin"
+        other.write_bytes(bytes(16))
+        with File(one) as file:
+            file.set_path(other)
+            assert file.fmt is None and file.max_samp == 0
+            with pytest.raises(err.UnknownFormat):
+                file.next(1)
+            file.set_fmt("cf32")
+            assert file.next(2).tolist() == [0j, 0j]

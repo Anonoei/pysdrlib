@@ -41,6 +41,9 @@ they receive the same stream but can't change it. `claim=True` (or `sdr.claim()`
 controls. A program on the server's machine takes samples through shared memory, so five readers cost little more than
 one.
 
+A controller the server stops hearing from (longer than `--lease`) loses control: it logs that, `is_controller` turns
+False and `write` raises `err.NotController`. `sdr.claim()` takes control again if nobody else has.
+
 ## Letting the server pick
 
 ```python
@@ -124,6 +127,7 @@ pysdrlib discover [--timeout S] [--list] [--all-versions]
   `--arg KEY=VALUE` (client) does the same from a client, but a server refuses what names a host or a file unless its
   operator allows it (`--allow-arg tcpiq:host,port,sample_format`): see *Security* in the
   [`pysdrlib.remote`](../api/remote.md) page.
+- A `serial` or `addr` is taken as text (`--arg serial=00000001` keeps its zeros) and may not contain `,` or `=`.
 - `--port-range` limits the ports the per-device sockets use, which is what you open in a firewall.
 - `python -m pysdrlib` is the same as the `pysdrlib` command.
 

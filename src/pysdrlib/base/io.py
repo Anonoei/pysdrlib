@@ -1,5 +1,26 @@
-"""How the sample file formats (`pysdrlib.base.formats.Formats`) are laid out, read and written. Little-endian."""
+"""How the sample file formats (`pysdrlib.base.formats.Formats`) are laid out, read and written. Little-endian.
+Also `retry_busy`, for files another process may have open (Windows)."""
+import os
+import time
+
 import numpy as np
+
+_WINDOWS = os.name == "nt"
+BUSY_SECONDS = 1.0    # how long `retry_busy` waits for another process to let go of a file
+
+def retry_busy(call, *args, **kwargs):
+    """`call(*args, **kwargs)`, trying again for up to BUSY_SECONDS while Windows refuses it with PermissionError: it
+    does that to replacing, removing or opening a file at the moment another process has it open, or is replacing it.
+    Elsewhere a PermissionError is about permissions, and raised at once"""
+    deadline, wait = time.monotonic() + BUSY_SECONDS, 0.001
+    while True:
+        try:
+            return call(*args, **kwargs)
+        except PermissionError:
+            if not _WINDOWS or time.monotonic() >= deadline:
+                raise
+        time.sleep(wait)
+        wait = min(2 * wait, 0.05)
 
 class RangeError(ValueError):
     """A value cannot be represented in the format"""
@@ -49,6 +70,11 @@ class Layout:
     def integer(self):
         return self.kind != "f"
 
+    def wide(self):
+        """32-bit integers: float32 can't hold their top value (2^31 - 1 rounds to 2^31, one past it), so floats are
+        range-checked, clipped and converted in float64"""
+        return self.integer() and self.bits == 32
+
     def limits(self):
         """(lo, hi) a value (I or Q) can hold, or None if unbounded (float32/64)"""
         if self.kind == "f":
@@ -89,10 +115,12 @@ class Layout:
     def write(self, f, data):
         """Any array-like (complex for a complex format). Raises RangeError rather than wrap or overflow"""
         if self.cplx:
-            x = np.ascontiguousarray(np.asarray(data, dtype=self.out))
+            x = np.ascontiguousarray(np.asarray(data, dtype=np.complex128 if self.wide() else self.out))
             data = x.view(x.real.dtype).ravel()
         arr = np.asarray(data)
         if self.integer() and arr.dtype.kind == "f":
+            if self.wide():
+                arr = arr.astype(np.float64, copy=False)
             arr = np.rint(arr)
         self._check(arr)
         if self.bits == 4:

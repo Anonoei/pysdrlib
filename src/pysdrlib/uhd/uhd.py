@@ -2,7 +2,7 @@
 from ..base.native import NativeDevice
 from ..base import convert
 from ..base.caps import Capabilities, GainStage, Range, Setting
-from .. import err
+from .. import err, warn
 
 from . import images, lib
 
@@ -55,6 +55,12 @@ class USRP(NativeDevice):
 
     def _channels(self, direction):
         return range(self.device.num_rx_channels() if direction == "rx" else self.device.num_tx_channels())
+
+    def _rx_failed(self):
+        """What ended the receive thread, if an error did"""
+        if self.device is None or not self.state["rx"]:
+            return None
+        return self.device.rx_error() or None
 
     # --- tuning: what a family without a shared synthesizer or a master clock to manage does --- #
     def _set_rx_sample_rate(self, Fs, channel=0):
@@ -182,43 +188,87 @@ class B210(USRP):
     def __init__(self):
         super().__init__()
         self._mcr_pinned = False   # the user chose a master clock rate: don't pick one per sample rate
+        self._rx_moved = None      # the receive rate a master clock change left, where it differs
 
     # --- tuning --- #
-    def _master_clock_for(self, Fs, channels=None):
+    @staticmethod
+    def _decimates(mcr, rate):
+        """Whether the master clock `mcr` gives sample rate `rate` with no, or an even, decimation"""
+        ratio = mcr / rate
+        return ratio >= 1 - 1e-6 and abs(ratio - round(ratio)) < 1e-6 and (round(ratio) == 1 or round(ratio) % 2 == 0)
+
+    def _master_clock_for(self, Fs, channels=None, also=None):
         """The master clock to run at for sample rate `Fs`: the current one if it already gives Fs with an even
         (or no) decimation, else the smallest power-of-two multiple of Fs the AD9361 runs well at (25-61.44 MHz).
         With two channels in a stream (`channels`, default the streams' own) the clock may be at most 30.72 MHz: then
         the largest power-of-two multiple under that, even below 25 MHz.
+        `also`: the other direction's rate: a clock that gives both, where there is one (else one for `Fs` alone).
         UHD's own choice fails when RX and TX rates are set one after the other, and picks odd decimations."""
         if channels is None:
             channels = max(len(self._rx_channels), len(self._tx_channels))
         top = self.MASTER_CLOCK_MAX_DUAL if channels > 1 else self.MASTER_CLOCK_MAX
         current = self.device.get_master_clock_rate()
-        ratio = current / Fs
-        if current <= top + 1 and ratio >= 1 - 1e-6 and abs(ratio - round(ratio)) < 1e-6 and (round(ratio) == 1 or round(ratio) % 2 == 0):
+        rates = [Fs] if also is None else [Fs, also]
+        if current <= top + 1 and all(self._decimates(current, r) for r in rates):
             return current
         mcr = float(Fs)
         while mcr < self.MASTER_CLOCK_GOOD_MIN and mcr * 2 <= top + 1:
             mcr *= 2
-        return mcr if self.MASTER_CLOCK_MIN - 1 <= mcr <= top + 1 else None   # 1 Hz: rates read back are not exact
+        if not self.MASTER_CLOCK_MIN - 1 <= mcr <= top + 1:   # 1 Hz: rates read back are not exact
+            mcr = None
+        if also is None or (mcr is not None and self._decimates(mcr, also)):
+            return mcr
+        both = [c for c in (float(Fs) * k for k in (1, *range(2, int((top + 1) // Fs) + 1, 2)))
+                if self.MASTER_CLOCK_MIN - 1 <= c <= top + 1 and self._decimates(c, also)]
+        if not both:
+            return self._master_clock_for(Fs, channels)
+        good = [c for c in both if c >= self.MASTER_CLOCK_GOOD_MIN]
+        return min(good) if good else max(both)
+
+    def _hw_rate(self, direction):
+        """The rate the hardware is asked for in `direction` (None: never set)"""
+        rate = self._tuning.get(("rate", direction, 0))
+        return rate / self._ppm_scale() if rate and self._ppm else rate
 
     def _fit_clock(self, channels):
         """Before streaming `channels` channels: a master clock they allow at the current rates (rates re-applied)"""
         if self._mcr_pinned:
             return
-        mcr = self._master_clock_for(self._Fs, channels)
+        rx, tx = self._hw_rate("rx") or self._Fs, self._hw_rate("tx")
+        mcr = self._clock_for_channels(channels)
         if mcr is None:
-            self._invalid(f"{channels} channels at {self._Fs:,.0f} S/s: no master clock fits "
+            self._invalid(f"{channels} channels at {rx:,.0f} S/s: no master clock fits "
                           f"(at most {self.MASTER_CLOCK_MAX_DUAL:,} Hz with two channels)")
             return
         if mcr != self.device.get_master_clock_rate():
             self._change_master_clock(mcr)
-            for d in ("rx", "tx"):
-                rate = self._Fs if d == "rx" else self._tuning.get(("rate", "tx", 0))
-                if rate:
-                    for ch in self._channels(d):
-                        (self.device.set_rx_rate if d == "rx" else self.device.set_tx_rate)(float(rate), ch)
-            self._Fs = self.device.get_rx_rate(0) or self._Fs
+            self._reapply_rate("rx", rx, mcr)
+            if tx:
+                self._reapply_rate("tx", tx, mcr)
+
+    def _clock_for_channels(self, channels):
+        """The master clock `channels` streaming channels need: one for both rates; while receiving, for the receive
+        rate alone, so the clock isn't moved under the stream for the transmitter's sake"""
+        also = None if self.device.is_streaming() else self._hw_rate("tx")
+        return self._master_clock_for(self._hw_rate("rx") or self._Fs, channels, also=also)
+
+    def _reapply_rate(self, direction, hw, mcr):
+        """After the master clock became `mcr`: ask for `direction`'s rate again and read back what it runs at. A
+        different one (the clock can't give it) is recorded as the direction's rate, with a warning"""
+        setter = self.device.set_rx_rate if direction == "rx" else self.device.set_tx_rate
+        for ch in self._channels(direction):
+            setter(float(hw), ch)
+        actual = (self.device.get_rx_rate if direction == "rx" else self.device.get_tx_rate)(0)
+        if not actual or abs(actual - hw) <= 1:
+            return
+        rate = actual * self._ppm_scale() if self._ppm else actual
+        for ch in self._channels(direction):
+            self._tuning[("rate", direction, ch)] = rate
+        if direction == "rx":
+            self._Fs = self._rx_moved = rate
+        # not `_invalid`: the value asked for was fine, so `strict` has nothing to refuse
+        warn.InvalidValue(f"{type(self).NAME}: a {mcr:,.0f} Hz master clock can't give the {direction.upper()} rate "
+                          f"{hw:,.0f}, which is now {actual:,.0f}")
 
     def _change_master_clock(self, mcr):
         """Streams cannot run across a master clock change (the radio stops answering): pause them around it"""
@@ -236,21 +286,35 @@ class B210(USRP):
                 self.device.start_tx()
 
     def _fit_rate_clock(self, Fs, direction):
-        """Before setting `direction`'s rate to `Fs`: a master clock that gives it (unless the user pinned one). The
-        clock moved under the other direction, so its rate is put back, if the new clock can still give it (when not,
-        e.g. both directions are being set to a new rate, the caller sets it next)"""
+        """Before setting `direction`'s rate to `Fs`: a master clock that gives it, and the other direction's too where
+        one can (unless the user pinned one). The clock moved under the other direction, so its rate is put back, or what
+        it became is recorded. A transmit rate that would need the clock to move under a running receive stream is
+        refused: the samples lost while it pauses could not be marked in the stream"""
         if self._mcr_pinned:
             return
-        mcr = self._master_clock_for(Fs)
+        other = "tx" if direction == "rx" else "rx"
+        rate = self._hw_rate(other)
+        receiving = direction == "tx" and self.device.is_streaming()   # then only a clock `Fs` itself needs counts
+        mcr = self._master_clock_for(Fs, also=None if receiving else rate)
         if mcr is None or mcr == self.device.get_master_clock_rate():
             return
+        if receiving:
+            self._refuse_clock_change(f"a TX rate of {Fs:,.0f} S/s", mcr)
         self._change_master_clock(mcr)
-        other = "tx" if direction == "rx" else "rx"
-        rate = self._tuning.get(("rate", other, 0))
-        ratio = mcr / rate if rate else 0
-        if rate and abs(ratio - round(ratio)) < 1e-6 and (round(ratio) == 1 or round(ratio) % 2 == 0):
-            for ch in self._channels(other):
-                (self.device.set_rx_rate if other == "rx" else self.device.set_tx_rate)(float(rate), ch)
+        if rate:
+            self._reapply_rate(other, rate, mcr)
+
+    def _refuse_clock_change(self, what, mcr):
+        raise err.Busy(f"{type(self).NAME}: {what} needs a {mcr:,.0f} Hz master clock, and changing it would interrupt "
+                       "reception: stop_rx() first")
+
+    def _tune_rate(self, Fs, direction, channel, flush):
+        # `Device` puts `self._Fs` (the receive rate) back after a transmit rate, also where the new clock changed it
+        self._rx_moved = None
+        rate = super()._tune_rate(Fs, direction, channel, flush)
+        if direction == "tx" and self._rx_moved is not None:
+            self._Fs = self._rx_moved
+        return rate
 
     def _set_rx_sample_rate(self, Fs, channel=0):
         """Every receive channel at `Fs` (a stream's channels run at one rate). Returns the rate set"""
@@ -307,7 +371,12 @@ class B210(USRP):
         self._fit_clock(max(len(channels), len(self._tx_channels)))
         super()._set_rx_channels(channels)
     def _set_tx_channels(self, channels):
-        self._fit_clock(max(len(channels), len(self._rx_channels)))
+        count = max(len(channels), len(self._rx_channels))
+        if not self._mcr_pinned and self.device.is_streaming():
+            mcr = self._clock_for_channels(count)
+            if mcr is not None and mcr != self.device.get_master_clock_rate():
+                self._refuse_clock_change(f"transmitting {len(channels)} channels", mcr)
+        self._fit_clock(count)
         super()._set_tx_channels(channels)
 
     # --- settings --- #

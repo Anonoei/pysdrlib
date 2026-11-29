@@ -1,0 +1,59 @@
+"""The UHD driver's C++ (`_native/uhd/uhd_device.cpp`: its receive and transmit threads, hardware time, close) and the
+transmit queue under it, built over a stand-in for the UHD shim (fake_uhd/shim.cpp): no libuhd and no radio. Builds
+with the C++ compiler, so it takes a while; skipped without one, without pybind11, and on Windows.
+"""
+import os
+import shutil
+import subprocess
+import sys
+import sysconfig
+from pathlib import Path
+
+import pytest
+
+TESTS = Path(__file__).parent
+NATIVE = TESTS.parent / "src" / "pysdrlib" / "_native"
+COMPILER = shutil.which(os.environ.get("CXX", "c++"))
+
+pytestmark = pytest.mark.skipif(sys.platform == "win32" or not COMPILER, reason="needs a C++ compiler (not on Windows)")
+
+
+@pytest.fixture(scope="module")
+def built(tmp_path_factory):
+    pybind11 = pytest.importorskip("pybind11")
+    if not (NATIVE / "uhd" / "uhd_device.cpp").is_file():
+        pytest.skip("no C++ sources here")
+    out = tmp_path_factory.mktemp("fake_uhd")
+    includes = [pybind11.get_include(), sysconfig.get_path("include"), NATIVE / "include", NATIVE / "uhd"]
+    command = [COMPILER, "-std=c++17", "-O1", "-shared", "-fPIC", "-fvisibility=hidden", "-pthread",
+               *(f"-I{path}" for path in includes), str(NATIVE / "uhd" / "uhd_device.cpp"),
+               str(NATIVE / "uhd" / "uhd_pybind.cpp"), str(TESTS / "fake_uhd" / "shim.cpp"),
+               "-o", str(out / ("_uhd" + sysconfig.get_config_var("EXT_SUFFIX")))]
+    if sys.platform == "darwin":
+        command += ["-undefined", "dynamic_lookup"]
+    made = subprocess.run(command, capture_output=True, text=True)
+    assert made.returncode == 0, made.stderr[-4000:]
+    return out
+
+
+def run(built, name):
+    done = subprocess.run([sys.executable, str(TESTS / "fake_uhd" / "scenarios.py"), str(built), name],
+                          capture_output=True, text=True, timeout=120,
+                          env={**os.environ, "PYTHONPATH": os.pathsep.join(p for p in sys.path if p)})
+    assert done.returncode == 0 and "PASSED" in done.stdout, (done.returncode, done.stderr[-4000:])
+    return done.stderr
+
+
+@pytest.mark.parametrize("name", ["no_losses_with_a_date_for_a_time", "hw_time_follows_a_rate_change",
+                                  "a_dead_transmit_thread_wakes_the_writer", "an_endless_timeout_waits",
+                                  "a_receive_error_is_reported", "stop_and_close_from_several_threads"])
+def test_scenario(built, name):
+    run(built, name)
+
+
+def test_close_waits_for_a_control_call(built):
+    assert "USE-AFTER-FREE" not in run(built, "close_waits_for_a_control_call")
+
+
+def test_a_partial_send_is_finished(built):
+    assert "TX samples=50000 wrong=0" in run(built, "a_partial_send_is_finished")

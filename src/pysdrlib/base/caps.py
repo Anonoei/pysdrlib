@@ -29,6 +29,10 @@ class GainStage:
     default: Optional[float] = None
     values: Optional[tuple] = None
 
+    def __post_init__(self):
+        if self.values is not None and not isinstance(self.values, tuple):   # hashable: a gain split is cached on it
+            object.__setattr__(self, "values", tuple(self.values))
+
 @dataclass(frozen=True)
 class Range:
     """A closed interval [lo, hi] (lo == hi: one value). step: spacing of the values in it (0: continuous)"""

@@ -9,7 +9,8 @@
   - Below half the ADC rate (32 MHz) the ADC samples the HF input directly; above it the VHF/UHF tuner is used
 - Sample rate (2, 4, 8, 16, 32 MHz): 64 MHz ADC, decimated by the driver's DDC. Other rates snap to the nearest
 - Samples (complex float32, from the ADC's 16 bit samples)
-- Gain (dB, in model/input dependent steps; the driver snaps to the nearest)
+- Gain (dB, in model/input dependent steps; the driver snaps to the nearest, and the gain returned and reported is the
+  one set, 0 for a stage the active input lacks)
   - RF: HF attenuator (-31.5 - 0) / tuner RF gain (0 - 49.6)
   - IF: HF VGA / tuner IF gain (-4.7 - 40.8). The original RX888 has no IF stage on HF
   - `set_rx_gain` puts what the IF stage can't supply on the RF stage

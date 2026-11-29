@@ -119,7 +119,7 @@ py::class_<Device> bind_device(py::module_& m, const char* name) {
 
         .def("start_rx", &Device::start_rx, nogil)
         .def("stop_rx", &Device::stop_rx, nogil)
-        .def("is_streaming", &Device::is_streaming)
+        .def("is_streaming", &Device::is_streaming, nogil)
         // (kind, significant bits, storage bits, packed): see pysdrlib.base.convert.SampleFormat
         .def("rx_sample_format", [](const Device& d) {
             SampleFormat f = d.rx_sample_format();
@@ -127,10 +127,13 @@ py::class_<Device> bind_device(py::module_& m, const char* name) {
         })
 
         // ---- buffered receive: the driver's thread converts to complex64 and queues, no Python involved ---- //
-        .def("set_rx_buffer", [](Device& d, size_t samples, size_t slots) { d.set_rx_buffer(samples, slots); },
-             py::arg("samples"), py::arg("slots") = 1,
+        .def("set_rx_buffer", [](Device& d, size_t samples, size_t slots) { return d.set_rx_buffer(samples, slots); },
+             py::arg("samples"), py::arg("slots") = 1, nogil,
              "Queue up to `samples` complex samples (the oldest are dropped past that) in each of `slots` queues (one per "
-             "channel of a multi-channel stream); discards pending ones.")
+             "channel of a multi-channel stream); discards pending ones. Returns the `total` of the first queue as it "
+             "was discarded.")
+        .def("flush_rx", [](Device& d, size_t slot) { return d.flush_rx(slot); }, py::arg("slot") = 0, nogil,
+             "Discard everything queued in a slot, gaps and all; returns how many samples.")
         .def_property_readonly("rx_slots", &Device::rx_slots)
         .def("reset_rx_stats", [](Device& d) { d.reset_rx_stats(); })
         .def("read_rx", [](Device& d, py::object count, size_t slot) {
@@ -230,7 +233,7 @@ void bind_tx(py::class_<Device>& cls) {
     cls.def("set_tx_buffer", &Device::set_tx_buffer, py::arg("samples"))
         .def("start_tx", &Device::start_tx, nogil)
         .def("stop_tx", &Device::stop_tx, nogil)
-        .def("is_transmitting", &Device::is_transmitting)
+        .def("is_transmitting", &Device::is_transmitting, nogil)
         .def("write_tx", [](Device& d, py::array_t<cfloat, py::array::c_style | py::array::forcecast> samples,
                             double timeout, size_t slot) {
             py::buffer_info info = samples.request();
@@ -251,7 +254,7 @@ void bind_tx(py::class_<Device>& cls) {
             out["async_errors"] = d.tx_async_errors();
             return out;
         }, py::arg("slot") = 0)
-        .def("tx_error", &Device::tx_error);
+        .def("tx_error", &Device::tx_error, nogil);
 }
 
 }  // namespace hw

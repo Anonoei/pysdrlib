@@ -40,6 +40,10 @@ namespace hw {
 
 using cfloat = std::complex<float>;
 
+// A timeout [s] to wait without limit: negative, or too long for a clock to count (infinity, 1e300: converting it to the
+// clock's duration overflows into the past). NaN is not: callers treat it as no wait at all
+inline bool unlimited(double timeout) { return timeout < 0 || timeout >= 1e8; }
+
 // What the ring has seen, read in one go so the numbers agree with each other
 struct RingStats {
     uint64_t samples = 0;      // written since reset_stats()
@@ -135,9 +139,9 @@ public:
     size_t wait(size_t n, double timeout) {
         std::unique_lock<std::mutex> lock(m_);
         auto ready = [&] { return pending_ >= std::min(n, cap_); };   // a ring never holds more than its capacity
-        if (timeout < 0) {
+        if (unlimited(timeout)) {
             cv_.wait(lock, ready);
-        } else {
+        } else if (timeout > 0) {
             cv_.wait_for(lock, std::chrono::duration<double>(timeout), ready);
         }
         return pending_;
@@ -243,6 +247,15 @@ public:
         std::lock_guard<std::mutex> lock(m_);
         copying_ = false;
         return take;
+    }
+
+    // Consumer: forget every pending sample, gaps between them included; returns how many samples
+    size_t discard() {
+        std::lock_guard<std::mutex> reading(read_m_);
+        std::lock_guard<std::mutex> lock(m_);
+        const size_t n = pending_;
+        pending_ = 0;   // the marks behind them are passed by the next read
+        return n;
     }
 
     RingStats stats() const {

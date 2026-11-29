@@ -19,6 +19,10 @@ class device:
         ...
     def close(self) -> None:
         ...
+    def flush_rx(self, slot: typing.SupportsInt | typing.SupportsIndex = 0) -> int:
+        """
+        Discard everything queued in a slot, gaps and all; returns how many samples.
+        """
     def is_streaming(self) -> bool:
         ...
     def read_rx(self, count: typing.Any = None, slot: typing.SupportsInt | typing.SupportsIndex = 0) -> numpy.typing.NDArray[numpy.complex64]:
@@ -33,9 +37,9 @@ class device:
         ...
     def rx_stats(self, slot: typing.SupportsInt | typing.SupportsIndex = 0) -> dict:
         ...
-    def set_rx_buffer(self, samples: typing.SupportsInt | typing.SupportsIndex, slots: typing.SupportsInt | typing.SupportsIndex = 1) -> None:
+    def set_rx_buffer(self, samples: typing.SupportsInt | typing.SupportsIndex, slots: typing.SupportsInt | typing.SupportsIndex = 1) -> int:
         """
-        Queue up to `samples` complex samples (the oldest are dropped past that) in each of `slots` queues (one per channel of a multi-channel stream); discards pending ones.
+        Queue up to `samples` complex samples (the oldest are dropped past that) in each of `slots` queues (one per channel of a multi-channel stream); discards pending ones. Returns the `total` of the first queue as it was discarded.
         """
     def stamp_rx(self, t: typing.SupportsFloat | typing.SupportsIndex, slot: typing.SupportsInt | typing.SupportsIndex = 0) -> None:
         ...
@@ -51,6 +55,9 @@ class device:
         """
     @property
     def connections(self) -> int:
+        ...
+    @property
+    def disconnected_for(self) -> float:
         ...
     @property
     def eof(self) -> bool:
@@ -69,9 +76,6 @@ class device:
         ...
     @property
     def rate_windows(self) -> int:
-        ...
-    @property
-    def disconnected_for(self) -> float:
         ...
     @property
     def replaced(self) -> int:
