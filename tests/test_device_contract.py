@@ -33,6 +33,19 @@ class TestOpenClose:
     def test_local_devices_answer_what_remote_ones_add(self, sdr):
         assert sdr.is_controller and sdr.id is None and sdr.granted is None
 
+    def test_the_radio_is_where_it_says_straight_after_open(self, sdr, spec):
+        """A radio's own power-on rate and frequency are not the ones reported: a stream started without tuning must get
+        what get_rx_* says"""
+        assert spec.rates(sdr) and spec.rates(sdr)[-1] == sdr.get_rx_sample_rate()
+        assert spec.freqs(sdr) and spec.freqs(sdr)[-1] == sdr.get_rx_freq()
+
+    def test_reopening_puts_the_radio_back_where_it_says(self, sdr, spec):
+        sdr.set_rx_sample_rate(spec.rate)
+        freq = sdr.set_rx_freq(spec.caps.default_freq + 1_000_000)
+        sdr.close()
+        sdr.open()
+        assert spec.rates(sdr)[-1] == sdr.get_rx_sample_rate() and spec.freqs(sdr)[-1] == sdr.get_rx_freq() == freq
+
     def test_close(self, sdr):
         sdr.close()
         assert not sdr.state["open"] and sdr.device.names()[-1] == "close"

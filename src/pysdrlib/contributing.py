@@ -60,7 +60,8 @@ Class attributes: `NAME`, `CAPS`, `CAN_TRANSMIT`, `DUPLEX` (separate receive and
 `SAMPLE_FORMAT` (the raw stream the extension delivers), `RETUNE_SAMPLES` and `RETUNE_SETTLE` (what a retune leaves in
 flight and how long it takes to settle: measure them, as the comments in the shipped drivers do), `SETTINGS` (anything else the radio
 has, as `caps.Setting`s a user reaches with `set_setting`), `GAIN_RESERVE` and `GAIN_BALANCE` (how a total gain is split
-across stages).
+across stages), `TUNE_AT_OPEN` (True for a radio: `open` sets the receive rate and frequency `get_rx_*` report, as the
+radio powers on with its own).
 
 **Two layers of API stay in step.** The generic calls (`set_rx_gain` as a fraction of the range, `set_rx_gain_db` in decibels, which split a total over the stages)
 work on every device. Each stage also has its own setter (`set_rx_amp_gain`) under the hardware's name. You provide only

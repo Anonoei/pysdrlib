@@ -108,6 +108,24 @@ class TestHardware:
         assert x.dtype == np.complex64 and len(x) == 2_000_000 and dev.rx_overflows() == 0
         assert not dev.is_streaming()
 
+    def test_two_channels_stream_after_one(self, dev):
+        """A B2xx's first stream of two channels after one of a single channel failed to line them up"""
+        if dev.num_rx_channels() < 2:
+            pytest.skip("one receive channel")
+        for ch in (0, 1):   # a stream's channels run at one rate
+            dev.set_rx_rate(5e6, ch)
+            dev.set_rx_freq(915_000_000, ch)
+        for channels in ([0], [0, 1], [0, 1], [0], [0, 1]):
+            dev.set_rx_channels(channels)
+            dev.set_rx_buffer(5_000_000, len(channels))
+            dev.start_rx()
+            try:
+                for slot in range(len(channels)):
+                    assert dev.wait_rx(1_000_000, 3.0, slot) >= 1_000_000, dev.rx_error()
+                assert not dev.rx_error()
+            finally:
+                dev.stop_rx()
+
     def test_transmit_counts_what_it_sends(self, dev):
         dev.set_sample_rate(2e6)
         dev.set_freq(915_000_000)

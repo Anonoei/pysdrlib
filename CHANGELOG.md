@@ -3,6 +3,22 @@
 What changed in each release, newest first. Each release is tagged `vX.Y.Z` on GitHub, and the same version is on
 PyPI.
 
+## 0.6.1 (2026-11-30)
+
+### Fixed
+
+- A remote client's `read(latest=True)` looked for the newest samples only among those it had already taken in, so it
+  could return old ones, and `wait_available(0)` didn't count what had just arrived. A viewer whose controller started
+  receiving after it attached got the oldest samples queued on its first such read.
+- Drivers written in Python alone: samples that had arrived but weren't read yet at a retune (or another change of a
+  setting) were taken to be from after it. `get_samples` now also returns what a `read` had taken in and not returned.
+- A `read` after `get_samples` no longer reports the samples `get_samples` returned as lost.
+- HackRF, RTL-SDR, bladeRF and USRP: a radio just opened is put on the receive rate and frequency it reports, as the
+  RX-888 already was. Streaming without tuning first got the radio's own power-on settings (a B210 ran at 1 MS/s while
+  reporting 10, so its sample times were wrong).
+- B210: receiving two channels after one channel failed with a multi-channel alignment error, every first time (UHD does
+  this by itself). After any receive error, `stop_rx()` and `start_rx()` now recover, where the next start could fail too.
+
 ## 0.6.0 (2026-11-28)
 
 ### Breaking

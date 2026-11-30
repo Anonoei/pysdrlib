@@ -142,6 +142,10 @@ void UHDDevice::start_rx() {
     }
     size_t max_samps = 0;
     uhd_check(ushim_rx_open(s, rx_channels_.data(), rx_channels_.size(), &max_samps), s, "rx stream");
+    // A B2xx's first stream of several channels after one of a single channel fails to line them up (UHD 4.9 does by
+    // itself), and the next is fine: let a short burst, thrown away, be that first one
+    if (rx_streamed_ == 1 && rx_channels_.size() > 1) rx_prime(max_samps);
+    rx_streamed_ = rx_channels_.size();
     int code = ushim_rx_start(s);
     if (code) {
         ushim_rx_close(s);
@@ -154,6 +158,22 @@ void UHDDevice::start_rx() {
     rx_stop_ = false;
     rx_running_ = true;
     rx_thread_ = std::thread([this, max_samps] { rx_loop(max_samps); });
+}
+
+void UHDDevice::rx_prime(size_t max_samps) {
+    ushim* s = handle_;
+    if (ushim_rx_burst(s, max_samps) != 0) return;   // (the start that follows says what is wrong)
+    std::vector<std::vector<int16_t>> bufs(rx_channels_.size(), std::vector<int16_t>(2 * max_samps));
+    std::vector<void*> ptrs;
+    for (auto& b : bufs) ptrs.push_back(b.data());
+    // until the radio has been quiet for a moment, whatever it says meanwhile
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+    int quiet = 0;
+    while (quiet < 3 && std::chrono::steady_clock::now() < until) {
+        size_t got = 0;
+        const int code = ushim_rx_recv(s, ptrs.data(), max_samps, 0.1, &got);
+        quiet = (code == USHIM_RX_TIMEOUT && !got) ? quiet + 1 : 0;
+    }
 }
 
 void UHDDevice::stop_rx() {
@@ -241,6 +261,14 @@ void UHDDevice::rx_loop(size_t max_samps) {
             std::lock_guard<std::mutex> lock(err_m_);
             rx_error_ = ushim_error(s);
             if (rx_error_.empty()) rx_error_ = "uhd_rx_streamer_recv failed (error " + std::to_string(code) + ")";
+            // The radio may be streaming still: stop it and read what is in flight, as `stop_rx` does, or it reaches
+            // the next stream (which then fails too)
+            ushim_rx_stop(s);
+            const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+            while (std::chrono::steady_clock::now() < until) {
+                size_t left = 0;
+                if (ushim_rx_recv(s, ptrs.data(), max_samps, 0.1, &left) != 0 && !left) break;
+            }
             break;
         }
     }

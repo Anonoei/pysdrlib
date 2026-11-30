@@ -77,6 +77,7 @@ from . import lib
 
 class @CLASS@(NativeDevice):
     """@CLASS@: TODO one line on the radio, then what a user needs to know that `caps` doesn't say"""
+    TUNE_AT_OPEN = True   # `open` puts the reported rate and frequency on the radio (False: nothing to tune)
     NAME = "@CLASS@"
     # TODO: the limits and defaults of the real radio, and one gain stage per entry, named as the radio calls it:
     # GainStage(step, min, max, default). A transmitter adds a "tx" dict and sets CAN_TRANSMIT.

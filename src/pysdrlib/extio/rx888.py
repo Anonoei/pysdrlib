@@ -6,6 +6,7 @@ from .. import err
 from . import lib
 
 class RX888(NativeDevice):
+    TUNE_AT_OPEN = True
     NAME = "RX-888"
     # The ADC runs at 64 MHz and the DDC decimates by powers of two.
     # Both gain stages are in dB and move in model- and input-dependent steps (HF: attenuator -31.5..0, VGA about
@@ -34,19 +35,11 @@ class RX888(NativeDevice):
         self._asked = {}   # {stage: dB asked for}: what each input is given when a retune switches to it
 
     def _open(self):
+        # (it comes up with no input selected and its ADC idle, streaming nothing until tuned: `TUNE_AT_OPEN`)
         try:
-            device = lib.extio.open()
+            return lib.extio.open()
         except lib.err.NOT_FOUND as exc:
             raise err.NoDevice("No RX888 found, or no permission to access it (check your udev rules)") from exc
-        # The radio comes up with no input selected and its ADC idle: until it is tuned it streams nothing at all. Put the
-        # rate and frequency it reports (get_rx_*) on it now, so a stream started without tuning first gets those.
-        try:
-            device.set_sample_rate(float(self.CAPS.default_rate))
-            device.set_freq(int(self.CAPS.default_freq))
-        except BaseException:
-            device.close()
-            raise
-        return device
 
     def _set_rx_sample_rate(self, Fs, channel=0):
         actual = self.device.set_sample_rate(Fs)

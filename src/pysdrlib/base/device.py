@@ -24,6 +24,7 @@ A device that lacks a control raises `err.NotSupported`. Values out of range are
 `err.InvalidValue` with `strict = True`.
 """
 import atexit
+import contextlib
 import dataclasses
 import functools
 import itertools
@@ -93,6 +94,7 @@ class Device:
     CAN_TRANSMIT = False
     DUPLEX = False
     SAMPLE_FORMAT = None # convert.SampleFormat of the raw stream the driver delivers (None: driver converts itself)
+    TUNE_AT_OPEN = False  # a hardware driver: `open` puts the reported rate and frequency on the radio
     RETUNE_SETTLE = 0.0  # seconds after a retune the hardware may still be settling
     RETUNE_SAMPLES = 0   # samples from before a retune that may still arrive after it (in-flight transfers)
     SETTINGS: dict = {}  # {name: caps.Setting}: the device's own controls, see `set_setting`
@@ -186,6 +188,18 @@ class Device:
         self.state["open"] = True
         self._caps = None
         _OPEN.add(self)
+        if type(self).TUNE_AT_OPEN:
+            try:
+                self._tune_as_reported()
+            except BaseException:
+                self.close()
+                raise
+    def _tune_as_reported(self):
+        """Put the receive rate and frequencies `get_rx_*` report on a radio just opened (`TUNE_AT_OPEN`): it powers on
+        with its own, and a stream started without tuning must get what is reported"""
+        self.set_rx_sample_rate(self.get_rx_sample_rate())
+        for ch in range(self.caps.channels.get("rx") or 1):
+            self.set_rx_freq(self.get_rx_freq(ch), channel=ch)
     def initialize(self, cf=None, Fs=None, rx_gain=None, tx_gain=None, rx_gain_db=None, tx_gain_db=None):
         """Tune the receiver (and the transmitter, where it has its own synthesizer) to `cf` and `Fs`, and set the gains.
         `rx_gain` and `tx_gain` are fractions of the device's range, as `set_rx_gain` takes; `rx_gain_db` and `tx_gain_db`
@@ -285,7 +299,10 @@ class Device:
         code wants `read` (an exact count, waiting for it, with the stream's metadata) or `stream` (blocks until you stop)"""
         # self.log.trace("get_samples()")
         self._ensure_open("get_samples")
-        return self._get_samples()
+        x, first = self._rx_take_all()
+        if len(x):   # handed out: the next `read` follows on, rather than reporting them lost
+            self._rx_next[self._rx_channels[0]] = first + len(x)
+        return x
 
     def start_tx(self, channels=None):
         """Start transmitting (then `write`). channels: which to transmit together (default: the last ones, at first 0)"""
@@ -854,7 +871,8 @@ class Device:
         latest=True: the newest `count` samples at the current settings, for a display: what is queued before them
         is skipped, and so is everything from before the last change of a setting (a retune, a new rate or gain...) and
         its settling (`caps.retune_settle`); if not enough has arrived since, wait for it. The skipped samples are
-        counted in `RxMeta.discarded`, not as gaps"""
+        counted in `RxMeta.discarded`, not as gaps. A remote viewer learns of its controller's changes from the stream,
+        so a read made as one is still on its way returns samples from before it, and `RxMeta.freq` says so"""
         _check_on_drop(on_drop)
         if latest:
             self._skip_to_latest(int(count), (channel,) if np.isscalar(channel) else tuple(channel))
@@ -1101,7 +1119,7 @@ class Device:
         setting (and its settling) of any of `channels`"""
         self._ensure_open("read")
         if not self.state["rx"]:
-            return   # (the read says why)
+            self._rx_not_started()   # raises, unless it is (a remote viewer's state can be older than the server's)
         slot = self._slot(channels[0])
         self._rx_wait(0, 0.0, slot=slot)   # (a remote device takes what has arrived, changes too)
         total, _ = self._rx_position(slot=slot)
@@ -1416,13 +1434,21 @@ class Device:
         x, idx = self._rx_read(len(out), slot=slot)
         out[:len(x)] = x
         return len(x), idx
+    def _rx_take_in(self):
+        """Queue here what has arrived (`_get_samples`)"""
+        x = self._get_samples()
+        if len(x):
+            self._rx_buf = np.concatenate((self._rx_buf, x)) if len(self._rx_buf) else x
+    def _rx_take_all(self):
+        """Take everything queued of the first channel (`get_samples`): (samples, index of the first)"""
+        self._rx_take_in()
+        return self._rx_read(len(self._rx_buf))
     def _rx_wait(self, count, timeout, slot=0):
-        """Wait up to `timeout` seconds for `count` samples; returns how many are ready"""
+        """Wait up to `timeout` seconds for `count` samples; returns how many are ready. What has already arrived
+        counts, even with a `timeout` of 0 (`wait_available` and `read(latest=True)` rely on it)"""
         deadline = time.monotonic() + timeout
         while True:
-            x = self._get_samples()
-            if len(x):
-                self._rx_buf = np.concatenate((self._rx_buf, x)) if len(self._rx_buf) else x
+            self._rx_take_in()
             if len(self._rx_buf) >= count or time.monotonic() >= deadline:
                 return len(self._rx_buf)
             time.sleep(0.001)
@@ -1433,7 +1459,10 @@ class Device:
         self._rx_buf_index += len(x)
         return x, idx
     def _rx_position(self, slot=0):
-        """(index the next sample to arrive gets, seconds since the device last delivered or None)"""
+        """(index the next sample to arrive gets, seconds since the device last delivered or None). Samples that have
+        arrived come before that index, read yet or not: a retune is marked there"""
+        with contextlib.suppress(err.Lost, err.StreamStalled):   # (the next read says so)
+            self._rx_take_in()
         return self._rx_buf_index + len(self._rx_buf), None
     def _rx_flush(self, slot=0):
         """Discard what is queued; returns how many"""

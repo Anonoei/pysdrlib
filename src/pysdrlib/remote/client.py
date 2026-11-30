@@ -36,6 +36,7 @@ from .. import shm
 
 DEFAULT_TIMEOUT = 5.0
 PULL_LIMIT = 256   # blocks taken from the socket per call (its receive high-water mark)
+QUEUE_SECONDS = 0.5   # [s] of samples waiting past which a read that needs no more takes nothing in
 STALE_LIMIT = 512     # blocks of the last stream that may still arrive after a new one is announced in a reply
 STALL_TIMEOUT = 2.0   # seconds without samples before `read` asks the server why (RemoteDevice.stall_timeout)
 PROBE_TIMEOUT = 2.0   # seconds to wait for its answer before the server counts as gone
@@ -797,6 +798,10 @@ class RemoteDevice(Device):
     def _rx_wait(self, count, timeout, slot=0):
         channel = self._rx_channels[slot]
         deadline = time.monotonic() + timeout
+        # What has arrived is queued here: `read(latest=True)` looks for the newest of it. Not once this much waits: for
+        # a reader slower than the radio the rest stays with the socket, which bounds it
+        if self._queued(channel) < QUEUE_SECONDS * (self._Fs or 0):
+            self._pull(0)
         while self._queued(channel) < count:
             self._check_closing()
             left = deadline - time.monotonic()
@@ -928,10 +933,14 @@ class RemoteDevice(Device):
             self._pull(timeout)
         self._pull(0)
         if self._shm_mode:
-            return self._take_all(channel)
+            x = self._take_all(channel)
+            if len(x):   # handed out: the next `read` follows on, rather than reporting them lost
+                self._rx_next[channel] = self._pos[channel]
+            return x
         blocks = self._bufs.pop(channel, ())
         if not blocks:
             return np.empty(0, dtype=np.complex64)
+        self._rx_next[channel] = blocks[-1][0] + len(blocks[-1][1])
         return blocks[0][1] if len(blocks) == 1 else np.concatenate([x for _, x in blocks])
 
     @_rx_synced

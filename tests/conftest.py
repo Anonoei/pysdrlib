@@ -26,6 +26,13 @@ def sdr(make_sdr):
     return dev
 
 
+@pytest.fixture(params=["zmq", "shm"])
+def transport(request):
+    """How a remote client gets its samples. Tests on one machine would only ever use shared memory (what "auto" picks
+    there), so a client's fixture takes this and its tests run both ways"""
+    return request.param
+
+
 @pytest.fixture
 def hardware(spec):
     """The extension's module for `spec`, if PYSDRLIB_HW=1 and one of its devices is attached"""

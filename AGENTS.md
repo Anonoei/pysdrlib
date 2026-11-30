@@ -56,7 +56,10 @@ public signatures in one file).
   `zensical.toml`'s nav.
 - **A generic feature** (anything every radio should do) goes in `base/device.py` or `base/native.py`, with tests in
   `tests/test_device_contract.py` / `tests/test_native_contract.py`. These run on every driver's fake.
-- **Remote/protocol** changes go in `remote/`; `remote/protocol.py` documents the sockets and framing.
+- **Remote/protocol** changes go in `remote/`; `remote/protocol.py` documents the sockets and framing. A client fixture
+  takes `transport`, so its tests run over the socket and over shared memory.
+- **Receive behaviour** (what `read`, `latest`, `flush` and `wait_available` promise) is tested in
+  `tests/test_receive_contract.py` on every way of receiving: a new override of the `_rx_*` hooks goes in its `RIGS`.
 - A vendor library update: `tools/vendor.py snapshot DRIVER` after bumping `ref` in `tools/vendor/DRIVER/vendor.toml`.
   Snapshots replace git submodules.
 
