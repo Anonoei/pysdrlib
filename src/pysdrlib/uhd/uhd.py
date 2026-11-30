@@ -14,6 +14,7 @@ class USRP(NativeDevice):
     (`B210`, `X310`, `X410`)."""
     DRIVER = "uhd"          # the driver name a unit of this class is listed under (DeviceInfo.driver)
     MODEL = "USRP"
+    TUNE_AT_OPEN = True
     CAN_TRANSMIT = True
     DUPLEX = True
     SAMPLE_FORMAT = convert.INT16   # UHD delivers sc16 (interleaved signed 16-bit I/Q)
@@ -44,6 +45,7 @@ class USRP(NativeDevice):
         parts = [f"serial={serial_number}" if serial_number is not None else "",
                  f"addr={addr}" if addr else "", args]
         args = ",".join(x for x in parts if x)
+        self._clock_given = "master_clock_rate" in args
         try:
             return lib.uhd.open(args)
         except lib.err.NOT_FOUND as exc:
@@ -52,6 +54,16 @@ class USRP(NativeDevice):
             if "image" in str(exc).lower():
                 raise err.NoDevice(f"{exc}. {images.HELP}") from exc
             raise
+
+    def _tune_as_reported(self):
+        pinned = getattr(self, "_mcr_pinned", False)
+        if self._clock_given:   # a master clock asked for at open stays: the rate is what it can give of the reported one
+            self._mcr_pinned = True
+        try:
+            super()._tune_as_reported()
+        finally:
+            if self._clock_given:
+                self._mcr_pinned = pinned
 
     def _channels(self, direction):
         return range(self.device.num_rx_channels() if direction == "rx" else self.device.num_tx_channels())

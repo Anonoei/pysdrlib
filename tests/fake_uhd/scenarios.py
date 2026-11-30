@@ -121,6 +121,16 @@ def a_receive_error_is_reported():
     sdr.close()
 
 
+def two_channels_stream_after_one():
+    sdr = radio(1e6)
+    for channels in ((0,), (0, 1), (0, 1), (0,), (0, 1)):
+        sdr.start_rx(channels=channels)
+        for ch in channels:
+            sdr.read(10_000, timeout=5, channel=ch)
+        sdr.stop_rx()
+    sdr.close()
+
+
 def stop_and_close_from_several_threads():
     for _ in range(30):
         sdr = radio(1e6)

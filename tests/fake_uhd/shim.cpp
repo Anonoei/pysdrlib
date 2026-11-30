@@ -1,6 +1,7 @@
 // A stand-in for _native/uhd/uhd_shim.c, so the real uhd_device.cpp and uhd_pybind.cpp run without UHD or a radio (see
 // test_uhd_native.py). The radio is lossless, and its clock is exact. FAKE_RXFAIL / FAKE_TXFAIL: the receive / transmit
-// calls that work before one fails. FAKE_TXPART: a send takes only this many samples, as one that timed out does
+// calls that work before one fails. FAKE_TXPART: a send takes only this many samples, as one that timed out does. As a
+// B2xx does, the first stream of several channels after one of a single channel fails to line them up
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -18,6 +19,8 @@ struct ushim {
     double base_frac = 0, last_frac = 0;
     unsigned long long samples = 0;   // since the base time
     int rx_calls = 0, tx_calls = 0;
+    size_t rx_channels = 0;   // of the last receive stream
+    bool unaligned = false, burst = false;
     long long tx_samples = 0, tx_wrong = 0;
 };
 
@@ -93,14 +96,26 @@ int ushim_antennas(ushim*, int, size_t, char* o, size_t c) { return text(o, c, "
 int ushim_set_dc_offset(ushim*, int, size_t) { return 0; }
 int ushim_set_iq_balance(ushim*, int, size_t) { return 0; }
 int ushim_channel_sensors(ushim*, int, size_t, char* o, size_t c) { return text(o, c, "a=1"); }
-int ushim_rx_open(ushim*, const size_t*, size_t, size_t* max) { *max = 2000; return 0; }
+int ushim_rx_open(ushim* s, const size_t*, size_t n, size_t* max) {
+    if (s->rx_channels == 1 && n > 1) s->unaligned = true;
+    s->rx_channels = n;
+    *max = 2000;
+    return 0;
+}
 void ushim_rx_close(ushim*) {}
-int ushim_rx_start(ushim* s) { s->streaming = true; return 0; }
+int ushim_rx_start(ushim* s) { s->burst = false; s->streaming = true; return 0; }
+int ushim_rx_burst(ushim* s, size_t) { s->burst = true; s->streaming = true; return 0; }
 int ushim_rx_stop(ushim* s) { s->streaming = false; return 0; }
 int ushim_rx_recv(ushim* s, void**, size_t max, double timeout, size_t* got) {
     *got = 0;
     if (!s->streaming) { nap(timeout); return USHIM_RX_TIMEOUT; }
     nap(0.0002);
+    if (s->burst) s->streaming = false;   // one packet, and done
+    if (s->unaligned) {
+        if (s->burst) s->unaligned = false;
+        return USHIM_RX_OTHER;
+    }
+    if (s->burst) return 0;
     if (setting("FAKE_RXFAIL") && ++s->rx_calls > setting("FAKE_RXFAIL")) return USHIM_RX_OTHER;
     at(s, s->rate[0], &s->last_full, &s->last_frac);
     s->samples += max;

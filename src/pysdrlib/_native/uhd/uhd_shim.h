@@ -72,6 +72,8 @@ int ushim_rx_open(ushim* s, const size_t* channels, size_t n, size_t* max_samps)
 void ushim_rx_close(ushim* s);
 int ushim_rx_start(ushim* s);
 int ushim_rx_stop(ushim* s);
+/* ask for `samps` samples per channel and no more, timed as `ushim_rx_start` times a stream */
+int ushim_rx_burst(ushim* s, size_t samps);
 /* one call; `bufs`: one int16 buffer (interleaved I/Q) per channel. Returns 0, USHIM_RX_TIMEOUT, USHIM_RX_OVERFLOW
    (samples were lost: the next call continues) or USHIM_RX_OTHER / a UHD error (message in ushim_error). */
 int ushim_rx_recv(ushim* s, void** bufs, size_t samps, double timeout, size_t* got);

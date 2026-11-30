@@ -14,6 +14,7 @@ BASEBAND_FILTERS = (
 )
 
 class HackRF(NativeDevice):
+    TUNE_AT_OPEN = True
     NAME = "HackRF"
     CAPS = Capabilities(
         driver="",

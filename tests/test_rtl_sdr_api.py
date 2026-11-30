@@ -1,7 +1,7 @@
 """RTL-SDR's own Python behaviour over a fake driver. What every device does is in test_device_contract.py."""
 import pytest
 
-from devices import BY_NAME
+from devices import BY_NAME, FakeDevice
 
 # A device whose vendor library cannot be built here (missing system packages) is skipped, not failed
 pytest.importorskip("pysdrlib.rtl_sdr", exc_type=ImportError)
@@ -24,6 +24,7 @@ def calls(sdr, name):
 class TestSampleRate:
     def test_rates_in_the_gap_snap_to_the_nearest_edge_with_a_warning(self, sdr):
         low, high = RTLSDR.SAMPLE_RATE_GAP
+        sdr.device.calls.clear()   # (what `open` asked for)
         with pytest.warns(Warning):
             assert sdr.set_rx_sample_rate(400_000) == low
         with pytest.warns(Warning):
@@ -82,8 +83,9 @@ class TestOpen:
     def test_by_index_or_serial(self, spec, monkeypatch):
         from types import SimpleNamespace
         opened = []
-        native = SimpleNamespace(open=lambda i: opened.append(("index", i)) or object(),
-                                 open_by_serial=lambda s: opened.append(("serial", s)) or object())
+        dongle = lambda: FakeDevice(spec.fake_returns, spec.device_class.SAMPLE_FORMAT)
+        native = SimpleNamespace(open=lambda i: opened.append(("index", i)) or dongle(),
+                                 open_by_serial=lambda s: opened.append(("serial", s)) or dongle())
         monkeypatch.setattr(spec.device_module, "lib", SimpleNamespace(rtl_sdr=native, err=spec.lib.err))
         spec.device_class().open(index=2)
         spec.device_class().open(serial_number="00000001")

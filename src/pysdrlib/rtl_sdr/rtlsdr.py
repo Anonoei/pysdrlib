@@ -8,6 +8,7 @@ from .. import err
 from . import lib
 
 class RTLSDR(NativeDevice):
+    TUNE_AT_OPEN = True
     NAME = "RTL-SDR"
     # The R820T/R820T2/R828D tuner on nearly every current dongle. The older E4000 (52 - 2200 MHz, with a gap) and
     # FC00xx tuners differ; the driver rejects what they can't tune.

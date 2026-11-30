@@ -103,6 +103,7 @@ protected:
 
 private:
     void rx_loop(size_t max_samps);
+    void rx_prime(size_t max_samps);
     void tx_loop(size_t max_samps);
 
     std::thread rx_thread_, tx_thread_;
@@ -113,6 +114,7 @@ private:
     mutable std::mutex err_m_;
     std::string rx_error_, tx_error_;
     std::vector<size_t> rx_channels_{0}, tx_channels_{0};
+    size_t rx_streamed_ = 0;   // channels of the last receive stream (0: none yet)
     // Serialises control calls with the streaming threads' use of the same handle during open/close
     mutable std::mutex ctl_;
 };

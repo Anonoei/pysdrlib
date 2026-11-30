@@ -21,6 +21,7 @@ class BladeRF(NativeDevice):
     negative), or the generic `set_rx_gain_db`/`set_tx_gain_db` (decibels) and `set_rx_gain`/`set_tx_gain` (a fraction of
     the range).
     """
+    TUNE_AT_OPEN = True
     NAME = "bladeRF"
     # The receive gain range depends on the frequency (libbladeRF clamps to it): 1 to 77 dB below 1.3 GHz, -4 to 71 up to
     # 4 GHz, -10 to 62 above. The transmit gain is the attenuator's: -89 (libbladeRF takes whole dB) to 0 dB

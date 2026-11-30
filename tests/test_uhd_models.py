@@ -77,6 +77,15 @@ class TestDrivers:
         assert [uhd_module.B210.DRIVER, uhd_module.X310.DRIVER, uhd_module.X410.DRIVER] == ["uhd", "x310", "x410"]
 
 
+def test_a_master_clock_asked_for_at_open_is_not_moved(opened):
+    opened.fake.update(channels=2)
+    opened(uhd_module.B210, args="master_clock_rate=16e6")
+    # (the reported rate is put on the radio at open, which would otherwise choose a clock for it)
+    sdr = opened(uhd_module.B210, args="master_clock_rate=16e6")
+    assert not sdr.device.of("set_master_clock_rate") and sdr.device.of("set_rx_rate")
+    assert not sdr._mcr_pinned   # later rates choose one again, as before
+
+
 # ---------------------------------------------------------------- finding them
 class TestFind:
     @pytest.fixture
@@ -188,12 +197,14 @@ class TestSeries:
 
     def test_each_channel_has_its_own_frequency(self, cls, opened):
         sdr = opened(cls, addr="a")
+        sdr.device.calls.clear()   # (what `open` asked for)
         sdr.set_rx_freq(2.4e9, channel=1)
         sdr.set_tx_freq(2.5e9, channel=0)
         assert sdr.device.of("set_rx_freq") == [(2.4e9, 1)] and sdr.device.of("set_tx_freq") == [(2.5e9, 0)]
 
     def test_a_stream_has_one_rate(self, cls, opened):
         sdr = opened(cls, addr="a")
+        sdr.device.calls.clear()
         sdr.set_rx_sample_rate(50e6)
         assert sdr.device.of("set_rx_rate") == [(50e6, 0), (50e6, 1)]
 
@@ -222,5 +233,6 @@ def test_x410_has_four_channels(opened):
     opened.fake.update(channels=4)
     sdr = opened(uhd_module.X410, addr="a")
     assert sdr.caps.channels == {"rx": 4, "tx": 4}
+    sdr.device.calls.clear()
     sdr.set_rx_sample_rate(100e6)
     assert [c for _, c in sdr.device.of("set_rx_rate")] == [0, 1, 2, 3]

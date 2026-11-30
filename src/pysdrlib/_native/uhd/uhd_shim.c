@@ -333,13 +333,14 @@ int ushim_tx_open(ushim* s, const size_t* ch, size_t n, size_t* m) { ushim_tx_cl
 void ushim_rx_close(ushim* s) { if (s->rx) uhd_rx_streamer_free(&s->rx); s->rx = NULL; }
 void ushim_tx_close(ushim* s) { if (s->tx) uhd_tx_streamer_free(&s->tx); s->tx = NULL; }
 
-static int stream_cmd(ushim* s, uhd_stream_mode_t mode) {
+static int stream_cmd(ushim* s, uhd_stream_mode_t mode, size_t samps) {
     if (!s->rx) return -1;
     uhd_stream_cmd_t cmd;
     memset(&cmd, 0, sizeof cmd);
     cmd.stream_mode = mode;
+    cmd.num_samps = samps;
     cmd.stream_now = true;
-    if (mode == UHD_STREAM_MODE_START_CONTINUOUS && s->rx_channels > 1) {
+    if (mode != UHD_STREAM_MODE_STOP_CONTINUOUS && s->rx_channels > 1) {
         /* Several channels in one streamer must start on the same sample: at a time on the device's clock, a little
            ahead so the command arrives first (UHD refuses "now" for them) */
         int64_t full = 0;
@@ -356,8 +357,9 @@ static int stream_cmd(ushim* s, uhd_stream_mode_t mode) {
     if (e) uhd_rx_streamer_last_error(s->rx, s->err, sizeof s->err);
     return (int)e;
 }
-int ushim_rx_start(ushim* s) { return stream_cmd(s, UHD_STREAM_MODE_START_CONTINUOUS); }
-int ushim_rx_stop(ushim* s) { return stream_cmd(s, UHD_STREAM_MODE_STOP_CONTINUOUS); }
+int ushim_rx_start(ushim* s) { return stream_cmd(s, UHD_STREAM_MODE_START_CONTINUOUS, 0); }
+int ushim_rx_stop(ushim* s) { return stream_cmd(s, UHD_STREAM_MODE_STOP_CONTINUOUS, 0); }
+int ushim_rx_burst(ushim* s, size_t samps) { return stream_cmd(s, UHD_STREAM_MODE_NUM_SAMPS_AND_DONE, samps); }
 
 int ushim_rx_recv(ushim* s, void** bufs, size_t samps, double timeout, size_t* got) {
     *got = 0;

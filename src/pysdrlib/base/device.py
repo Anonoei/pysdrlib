@@ -94,6 +94,7 @@ class Device:
     CAN_TRANSMIT = False
     DUPLEX = False
     SAMPLE_FORMAT = None # convert.SampleFormat of the raw stream the driver delivers (None: driver converts itself)
+    TUNE_AT_OPEN = False  # a hardware driver: `open` puts the reported rate and frequency on the radio
     RETUNE_SETTLE = 0.0  # seconds after a retune the hardware may still be settling
     RETUNE_SAMPLES = 0   # samples from before a retune that may still arrive after it (in-flight transfers)
     SETTINGS: dict = {}  # {name: caps.Setting}: the device's own controls, see `set_setting`
@@ -187,6 +188,18 @@ class Device:
         self.state["open"] = True
         self._caps = None
         _OPEN.add(self)
+        if type(self).TUNE_AT_OPEN:
+            try:
+                self._tune_as_reported()
+            except BaseException:
+                self.close()
+                raise
+    def _tune_as_reported(self):
+        """Put the receive rate and frequencies `get_rx_*` report on a radio just opened (`TUNE_AT_OPEN`): it powers on
+        with its own, and a stream started without tuning must get what is reported"""
+        self.set_rx_sample_rate(self.get_rx_sample_rate())
+        for ch in range(self.caps.channels.get("rx") or 1):
+            self.set_rx_freq(self.get_rx_freq(ch), channel=ch)
     def initialize(self, cf=None, Fs=None, rx_gain=None, tx_gain=None, rx_gain_db=None, tx_gain_db=None):
         """Tune the receiver (and the transmitter, where it has its own synthesizer) to `cf` and `Fs`, and set the gains.
         `rx_gain` and `tx_gain` are fractions of the device's range, as `set_rx_gain` takes; `rx_gain_db` and `tx_gain_db`
