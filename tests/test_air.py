@@ -3,6 +3,7 @@ sent, in one process exactly (sims that aren't realtime) and across processes in
 import subprocess
 import sys
 import textwrap
+import time
 
 import numpy as np
 import pytest
@@ -128,12 +129,16 @@ def test_across_processes_in_time(tmp_path):
     rx.initialize(cf=433.9e6, Fs=500e3)
     rx.start_rx()
     p = subprocess.Popen([sys.executable, "-c", code])
-    y = rx.read(int(1.6 * 500e3))
-    assert p.wait(timeout=30) == 0
+    blocks, deadline = [], time.monotonic() + 30
+    while p.poll() is None and time.monotonic() < deadline:   # however long the transmitter takes to start
+        blocks.append(rx.read(65536, timeout=5))
+    assert p.wait(timeout=5) == 0
+    blocks.append(rx.read(500_000, timeout=10))   # the end of it: the air is heard late
+    y = np.concatenate(blocks)
     rx.stop_rx()
     rx.close()
     on = np.abs(y) > 0.25
-    assert abs(on.sum() / 500e3 - 0.6) < 0.1   # (a block's start-up either side; more on a loaded machine)
+    assert abs(on.sum() / 500e3 - 0.6) < 0.1   # (a block's start-up either side)
     assert abs(peak(y[on][:65536], 500e3) - 40e3) < 100
 
 

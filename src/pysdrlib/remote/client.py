@@ -36,6 +36,7 @@ from .. import shm
 
 DEFAULT_TIMEOUT = 5.0
 PULL_LIMIT = 256   # blocks taken from the socket per call (its receive high-water mark)
+QUEUE_SECONDS = 0.5   # [s] of samples waiting past which a read that needs no more takes nothing in
 STALE_LIMIT = 512     # blocks of the last stream that may still arrive after a new one is announced in a reply
 STALL_TIMEOUT = 2.0   # seconds without samples before `read` asks the server why (RemoteDevice.stall_timeout)
 PROBE_TIMEOUT = 2.0   # seconds to wait for its answer before the server counts as gone
@@ -797,7 +798,10 @@ class RemoteDevice(Device):
     def _rx_wait(self, count, timeout, slot=0):
         channel = self._rx_channels[slot]
         deadline = time.monotonic() + timeout
-        self._pull(0)   # what has arrived is queued here: `read(latest=True)` looks for the newest of it
+        # What has arrived is queued here: `read(latest=True)` looks for the newest of it. Not once this much waits: for
+        # a reader slower than the radio the rest stays with the socket, which bounds it
+        if self._queued(channel) < QUEUE_SECONDS * (self._Fs or 0):
+            self._pull(0)
         while self._queued(channel) < count:
             self._check_closing()
             left = deadline - time.monotonic()

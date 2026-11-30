@@ -910,6 +910,17 @@ class TestLatestAndLost:
         assert m.discarded > 100_000
         dev.stop_rx()
 
+    def test_a_reader_slower_than_the_radio_does_not_queue_without_limit(self, server):
+        """Past a point nothing more is taken in: the rest stays with the socket, which bounds it"""
+        with pysdrlib.connect(server.endpoint, "sim", transport="zmq") as dev:
+            dev.initialize(Fs=2e6)
+            dev.start_rx()
+            until = time.monotonic() + 2.5
+            while time.monotonic() < until:
+                dev.read(4096, timeout=2.0)
+                time.sleep(0.02)   # 0.2 MS/s taken of 2 MS/s
+            assert dev._queued(0) < 3_000_000   # (what may wait, and one more look: without a limit, 4.5M by now)
+
     def test_radio_lost_on_the_server(self, server, dev):
         dev.initialize(Fs=1e6)
         dev.start_rx()
