@@ -260,6 +260,20 @@ def test_get_samples_returns_everything_across_a_retune_and_a_read(started):
     np.testing.assert_array_equal(started.reader.get_samples(), ramp(1100, 900))
 
 
+@pytest.mark.parametrize("read_first", [False, True])
+def test_what_get_samples_returned_is_not_reported_lost_by_the_next_read(started, read_first):
+    started.deliver(1000)
+    taken = 0
+    if read_first:
+        started.reader.read(100, timeout=2)
+        taken = 100
+    np.testing.assert_array_equal(started.reader.get_samples(), ramp(taken, 1000 - taken))
+    started.deliver(1000)
+    x, m = started.reader.read(1000, timeout=2, meta=True, on_drop="raise")
+    started.check(x, m, 1000)
+    assert not m.gaps and not m.discarded
+
+
 @pytest.mark.parametrize("latest", [False, True])
 def test_reading_a_radio_that_is_not_receiving_says_so(rig, latest):
     with pytest.raises(err.NotStreaming):

@@ -12,6 +12,7 @@ PyPI.
   receiving after it attached got the oldest samples queued on its first such read.
 - Drivers written in Python alone: samples that had arrived but weren't read yet at a retune (or another change of a
   setting) were taken to be from after it. `get_samples` now also returns what a `read` had taken in and not returned.
+- A `read` after `get_samples` no longer reports the samples `get_samples` returned as lost.
 
 ## 0.6.0 (2026-11-28)
 

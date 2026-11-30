@@ -286,11 +286,9 @@ class Device:
         code wants `read` (an exact count, waiting for it, with the stream's metadata) or `stream` (blocks until you stop)"""
         # self.log.trace("get_samples()")
         self._ensure_open("get_samples")
-        x = self._get_samples()
-        if len(self._rx_buf):   # taken in already (a read took only part, or a retune marked its place after them)
-            x = np.concatenate((self._rx_buf, x))
-            self._rx_buf_index += len(x)
-            self._rx_buf = np.empty(0, dtype=np.complex64)
+        x, first = self._rx_take_all()
+        if len(x):   # handed out: the next `read` follows on, rather than reporting them lost
+            self._rx_next[self._rx_channels[0]] = first + len(x)
         return x
 
     def start_tx(self, channels=None):
@@ -1428,6 +1426,10 @@ class Device:
         x = self._get_samples()
         if len(x):
             self._rx_buf = np.concatenate((self._rx_buf, x)) if len(self._rx_buf) else x
+    def _rx_take_all(self):
+        """Take everything queued of the first channel (`get_samples`): (samples, index of the first)"""
+        self._rx_take_in()
+        return self._rx_read(len(self._rx_buf))
     def _rx_wait(self, count, timeout, slot=0):
         """Wait up to `timeout` seconds for `count` samples; returns how many are ready. What has already arrived
         counts, even with a `timeout` of 0 (`wait_available` and `read(latest=True)` rely on it)"""

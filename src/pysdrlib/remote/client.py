@@ -933,10 +933,14 @@ class RemoteDevice(Device):
             self._pull(timeout)
         self._pull(0)
         if self._shm_mode:
-            return self._take_all(channel)
+            x = self._take_all(channel)
+            if len(x):   # handed out: the next `read` follows on, rather than reporting them lost
+                self._rx_next[channel] = self._pos[channel]
+            return x
         blocks = self._bufs.pop(channel, ())
         if not blocks:
             return np.empty(0, dtype=np.complex64)
+        self._rx_next[channel] = blocks[-1][0] + len(blocks[-1][1])
         return blocks[0][1] if len(blocks) == 1 else np.concatenate([x for _, x in blocks])
 
     @_rx_synced

@@ -111,6 +111,10 @@ class NativeDevice(Device):
         self._check_stream(have_samples=len(samples) > 0)
         return samples
 
+    def _rx_take_all(self):
+        # (all that is queued up to a gap, as `_get_samples`, with its place in the stream)
+        return self._rx_read(self.device.wait_rx(0, 0.0, 0))
+
     # --- the generic read path (Device.read) on the native queue --- #
     # slot: the k-th of rx_channels (all queues are fed together, so their indices line up)
     def _rx_wait(self, count, timeout, slot=0):
