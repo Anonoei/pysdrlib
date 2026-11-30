@@ -24,8 +24,8 @@ def server(request, tmp_path):
 
 
 @pytest.fixture
-def dev(server):
-    d = pysdrlib.device("remote", server.endpoint, "sim")
+def dev(server, transport):
+    d = pysdrlib.device("remote", server.endpoint, "sim", transport=transport)
     d.open()
     yield d
     if d.state["open"]:
@@ -702,9 +702,10 @@ class TestGenericControlsRemotely:
 
 
 @pytest.fixture
-def dual(server):
+def dual(server, transport):
     """A two-channel sim that can transmit, hosted by `server`; the client is its controller"""
-    d = pysdrlib.device("remote", server.endpoint, "sim", init_kwargs={"channels": 2, "transmit": True})
+    d = pysdrlib.device("remote", server.endpoint, "sim", transport=transport,
+                        init_kwargs={"channels": 2, "transmit": True})
     d.open()
     d.initialize(cf=100e6, Fs=1e6)
     yield d, server.workers[d.id].device

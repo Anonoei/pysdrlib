@@ -3,6 +3,16 @@
 What changed in each release, newest first. Each release is tagged `vX.Y.Z` on GitHub, and the same version is on
 PyPI.
 
+## 0.6.1 (unreleased)
+
+### Fixed
+
+- A remote client's `read(latest=True)` looked for the newest samples only among those it had already taken in, so it
+  could return old ones, and `wait_available(0)` didn't count what had just arrived. A viewer whose controller started
+  receiving after it attached got the oldest samples queued on its first such read.
+- Drivers written in Python alone: samples that had arrived but weren't read yet at a retune (or another change of a
+  setting) were taken to be from after it. `get_samples` now also returns what a `read` had taken in and not returned.
+
 ## 0.6.0 (2026-11-28)
 
 ### Breaking

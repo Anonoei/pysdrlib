@@ -797,6 +797,7 @@ class RemoteDevice(Device):
     def _rx_wait(self, count, timeout, slot=0):
         channel = self._rx_channels[slot]
         deadline = time.monotonic() + timeout
+        self._pull(0)   # what has arrived is queued here: `read(latest=True)` looks for the newest of it
         while self._queued(channel) < count:
             self._check_closing()
             left = deadline - time.monotonic()

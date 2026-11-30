@@ -94,10 +94,11 @@ class TestHosting:
 
 def catch_up(ctl, viewers, count=4096):
     """Viewers read from where they joined (their subscription takes a moment to reach the server), the controller from
-    the stream's start: bring the controller up to them, so all of them read the same stretch"""
+    the stream's start: bring all of them up to the last to join, so they read the same stretch"""
     start = max(v.read(count, timeout=5, meta=True)[1].index for v in viewers)
-    while ctl.read(count, timeout=5, meta=True)[1].index + count < start:
-        pass
+    for dev in (ctl, *viewers):
+        while dev.read(count, timeout=5, meta=True)[1].index + count < start:
+            pass
 
 
 class TestSharing:

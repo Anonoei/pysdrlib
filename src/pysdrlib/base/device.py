@@ -24,6 +24,7 @@ A device that lacks a control raises `err.NotSupported`. Values out of range are
 `err.InvalidValue` with `strict = True`.
 """
 import atexit
+import contextlib
 import dataclasses
 import functools
 import itertools
@@ -285,7 +286,12 @@ class Device:
         code wants `read` (an exact count, waiting for it, with the stream's metadata) or `stream` (blocks until you stop)"""
         # self.log.trace("get_samples()")
         self._ensure_open("get_samples")
-        return self._get_samples()
+        x = self._get_samples()
+        if len(self._rx_buf):   # taken in already (a read took only part, or a retune marked its place after them)
+            x = np.concatenate((self._rx_buf, x))
+            self._rx_buf_index += len(x)
+            self._rx_buf = np.empty(0, dtype=np.complex64)
+        return x
 
     def start_tx(self, channels=None):
         """Start transmitting (then `write`). channels: which to transmit together (default: the last ones, at first 0)"""
@@ -854,7 +860,8 @@ class Device:
         latest=True: the newest `count` samples at the current settings, for a display: what is queued before them
         is skipped, and so is everything from before the last change of a setting (a retune, a new rate or gain...) and
         its settling (`caps.retune_settle`); if not enough has arrived since, wait for it. The skipped samples are
-        counted in `RxMeta.discarded`, not as gaps"""
+        counted in `RxMeta.discarded`, not as gaps. A remote viewer learns of its controller's changes from the stream,
+        so a read made as one is still on its way returns samples from before it, and `RxMeta.freq` says so"""
         _check_on_drop(on_drop)
         if latest:
             self._skip_to_latest(int(count), (channel,) if np.isscalar(channel) else tuple(channel))
@@ -1101,7 +1108,7 @@ class Device:
         setting (and its settling) of any of `channels`"""
         self._ensure_open("read")
         if not self.state["rx"]:
-            return   # (the read says why)
+            self._rx_not_started()   # raises, unless it is (a remote viewer's state can be older than the server's)
         slot = self._slot(channels[0])
         self._rx_wait(0, 0.0, slot=slot)   # (a remote device takes what has arrived, changes too)
         total, _ = self._rx_position(slot=slot)
@@ -1416,13 +1423,17 @@ class Device:
         x, idx = self._rx_read(len(out), slot=slot)
         out[:len(x)] = x
         return len(x), idx
+    def _rx_take_in(self):
+        """Queue here what has arrived (`_get_samples`)"""
+        x = self._get_samples()
+        if len(x):
+            self._rx_buf = np.concatenate((self._rx_buf, x)) if len(self._rx_buf) else x
     def _rx_wait(self, count, timeout, slot=0):
-        """Wait up to `timeout` seconds for `count` samples; returns how many are ready"""
+        """Wait up to `timeout` seconds for `count` samples; returns how many are ready. What has already arrived
+        counts, even with a `timeout` of 0 (`wait_available` and `read(latest=True)` rely on it)"""
         deadline = time.monotonic() + timeout
         while True:
-            x = self._get_samples()
-            if len(x):
-                self._rx_buf = np.concatenate((self._rx_buf, x)) if len(self._rx_buf) else x
+            self._rx_take_in()
             if len(self._rx_buf) >= count or time.monotonic() >= deadline:
                 return len(self._rx_buf)
             time.sleep(0.001)
@@ -1433,7 +1444,10 @@ class Device:
         self._rx_buf_index += len(x)
         return x, idx
     def _rx_position(self, slot=0):
-        """(index the next sample to arrive gets, seconds since the device last delivered or None)"""
+        """(index the next sample to arrive gets, seconds since the device last delivered or None). Samples that have
+        arrived come before that index, read yet or not: a retune is marked there"""
+        with contextlib.suppress(err.Lost, err.StreamStalled):   # (the next read says so)
+            self._rx_take_in()
         return self._rx_buf_index + len(self._rx_buf), None
     def _rx_flush(self, slot=0):
         """Discard what is queued; returns how many"""

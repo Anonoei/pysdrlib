@@ -241,7 +241,9 @@ class TestFindAddresses:
         pysdrlib.register("boom", Boom)
         assert "boom" not in {i.driver for i in pysdrlib.find(addresses="1.2.3.4", virtual=True)}
 
-    def test_shipped_finders_take_no_arguments_and_still_work(self):
+    def test_shipped_finders_take_no_arguments_and_still_work(self, monkeypatch):
+        # (the sim also lists the airs open anywhere on this machine: a test running beside this one may have one)
+        monkeypatch.setattr("pysdrlib.air.airs", lambda: {})
         assert pysdrlib.find(addresses="192.168.10.2", timeout=1) is not None
         assert [i.driver for i in pysdrlib.find("sim", virtual=True, addresses="1.2.3.4")] == ["sim"]
 
