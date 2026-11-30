@@ -3,7 +3,7 @@
 What changed in each release, newest first. Each release is tagged `vX.Y.Z` on GitHub, and the same version is on
 PyPI.
 
-## 0.6.1 (unreleased)
+## 0.6.1 (2026-11-30)
 
 ### Fixed
 
