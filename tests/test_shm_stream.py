@@ -39,6 +39,13 @@ def read(sdr, n=1000):
     return sdr.read(n, timeout=5, meta=True)
 
 
+def test_a_streams_serial_is_its_name(d):
+    """As `find` lists it, so that what matches a radio by serial (a server's frontends file) matches it once open"""
+    with ShmStream("t.ch1", Fs=250e3, cf=433.92e6, directory=d):
+        with pysdrlib.open("shm", serial="ch1", directory=d) as sdr:
+            assert sdr.caps.info["serial"] == "t.ch1"
+
+
 class TestPublishing:
     def test_the_manifest_says_what_is_published(self, d):
         with ShmStream("t.ch1", Fs=250e3, cf=433.92e6, directory=d, bw=200e3) as out:

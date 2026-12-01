@@ -59,6 +59,11 @@ sdr = pysdrlib.connect(addr, label="RX-888", program="recorder")                
 `program` is shown next to the radio you control (`pysdrlib client ADDRESS list`), so someone who finds a radio busy can
 see who has it.
 
+## Antennas and converters
+
+`pysdrlib server --frontends FILE` says what sits between each radio and the air (an LNB, an upconverter and its power
+amplifier, the antenna), so clients ask for over-the-air frequencies: see [Antennas and converters](frontends.md).
+
 ## Finding servers
 
 ```

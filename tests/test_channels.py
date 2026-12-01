@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 
 from pysdrlib import err
+from pysdrlib.base.caps import Chain, Port
 
 from devices import BY_NAME, SAMPLES, fake_lib
 
@@ -148,6 +149,45 @@ class TestStreams:
         with pytest.warns(Warning):
             b210.start_rx(channels=(0, 1))
 
+class TestReceiveOrder:
+    """A radio whose streams of several channels come back in the wrong order: the driver is asked for them so"""
+
+    @staticmethod
+    def asked(d):
+        return calls(d, "set_rx_channels")[-1][0]
+
+    def test_two_channels_are_asked_for_in_the_corrected_order(self, b210):
+        b210.set_rx_order([1, 0])
+        b210.start_rx(channels=(0, 1))
+        assert self.asked(b210) == [1, 0] and b210.rx_channels == (0, 1) and b210.get_rx_order() == (1, 0)
+        b210.stop_rx()
+        b210.start_rx(channels=(1, 0))
+        assert self.asked(b210) == [0, 1] and b210.rx_channels == (1, 0)
+
+    def test_one_channel_is_not_reordered(self, b210):
+        b210.set_rx_order([1, 0])
+        b210.start_rx(channels=1)
+        assert self.asked(b210) == [1]
+
+    def test_channels_already_chosen_get_the_new_order(self, b210):
+        b210.start_rx(channels=(0, 1))
+        b210.stop_rx()
+        b210.set_rx_order([1, 0])
+        b210.start_rx()
+        assert self.asked(b210) == [1, 0]
+        b210.stop_rx()
+        b210.set_rx_order(None)
+        assert self.asked(b210) == [0, 1] and b210.get_rx_order() is None
+
+    def test_orders_that_are_refused(self, b210):
+        for order in ([0], [0, 0], [1, 2]):
+            with pytest.raises(err.InvalidValue):
+                b210.set_rx_order(order)
+        b210.start_rx()
+        with pytest.raises(err.InvalidValue):
+            b210.set_rx_order([1, 0])
+
+
 class TestTransmitChannels:
     def test_rows_go_to_their_channels_in_step(self, b210):
         queued = []
@@ -175,3 +215,96 @@ class TestTransmitChannels:
         d.open()
         with pytest.raises(err.NotSupported):
             d.start_tx()
+
+
+PORTS = {"RX1": Port(0, rx="RX2"), "RX2": Port(1, rx="RX2"),
+         "TRX1": Port(0, rx="TX/RX", tx="TX/RX"), "TRX2": Port(1, rx="TX/RX", tx="TX/RX")}
+
+
+class TestPorts:
+    """A B210's four connectors by the names printed on them"""
+
+    @pytest.fixture
+    def sdr(self, b210):
+        b210.set_ports(PORTS)
+        return b210
+
+    def test_two_ports_pick_channels_and_connectors(self, sdr):
+        sdr.start_rx(ports=("RX1", "TRX2"))
+        assert sdr.rx_channels == (0, 1) and sdr.rx_ports == ("RX1", "TRX2")
+        assert calls(sdr, "set_rx_antenna")[-2:] == [("RX2", 0), ("TX/RX", 1)]
+
+    def test_ports_in_reverse_order(self, sdr):
+        sdr.start_rx(ports=("TRX2", "RX1"))
+        assert sdr.rx_channels == (1, 0) and sdr.rx_ports == ("TRX2", "RX1")
+
+    def test_two_ports_of_one_channel(self, sdr):
+        with pytest.raises(err.InvalidValue):
+            sdr.start_rx(ports=("RX1", "TRX1"))
+
+    def test_a_refused_start_changes_no_antenna(self, sdr):
+        before = list(calls(sdr, "set_rx_antenna"))
+        with pytest.raises(err.InvalidValue):
+            sdr.start_rx(ports=("TRX1", "nope"))
+        assert calls(sdr, "set_rx_antenna") == before and sdr.get_rx_antenna() is None
+
+    def test_read_by_port(self, sdr, spec=BY_NAME["uhd"]):
+        sdr.start_rx(ports=("RX1", "TRX2"))
+        raw, _ = spec.raw()
+        for _ in range(8):
+            sdr.device.deliver(raw)
+        assert np.allclose(sdr.read(4, timeout=1, port="RX1"), np.tile(SAMPLES, 2), atol=spec.atol)
+        assert sdr.read(4, timeout=1, port=("RX1", "TRX2")).shape == (2, 4)
+        for kwargs in ({"port": "TRX1"}, {"port": "RX1", "channel": 0}, {"port": "nope"}):
+            with pytest.raises(err.InvalidValue):
+                sdr.read(4, timeout=0.1, **kwargs)
+
+    def test_port_chains_follow_the_antenna_selected(self, sdr):
+        """A file's port-named chain is one of the driver's antenna on that channel alone"""
+        from pysdrlib.remote import frontends
+        chains = frontends.parse({"radio": [{"driver": "uhd", "ports": {
+            "RX1": {"channel": 0, "rx": "RX2"}, "RX2": {"channel": 1, "rx": "RX2"}, "TRX1": {"channel": 0, "rx": "TX/RX"}},
+            "chain": [{"port": "RX1"}, {"port": "RX2"}, {"port": "TRX1", "lo": 1e9}]}]}).chains_for("uhd")
+        sdr.set_chains(chains)
+        sdr.set_rx_antenna("TX/RX", 0)
+        sdr.set_rx_antenna("RX2", 1)
+        assert sdr.get_rx_context(0).chain.name == "TRX1" and sdr.get_rx_context(1).chain.name == "RX2"
+        sdr.set_rx_antenna("RX2", 0)
+        assert sdr.get_rx_context(0).chain.name == "RX1"
+
+    def test_transmit_ports(self, sdr):
+        sdr.start_tx(ports=("TRX1", "TRX2"))
+        assert sdr.tx_channels == (0, 1) and sdr.tx_ports == ("TRX1", "TRX2")
+        sdr.stop_tx()
+        with pytest.raises(err.InvalidValue):
+            sdr.start_tx(ports="RX1")
+
+
+class TestReopening:
+    def test_a_reopened_radio_is_back_on_the_ports_it_says(self, b210):
+        """The new handle is switched to them, so `read(port=...)` can be believed"""
+        b210.set_ports(PORTS)
+        b210.set_rx_order([1, 0])
+        b210.start_rx(ports=("TRX1", "TRX2"))
+        b210.start_tx(ports=("TRX1", "TRX2"))
+        b210.stop_rx()
+        b210.stop_tx()
+        b210.close()
+        b210.open()
+        assert calls(b210, "set_rx_antenna") == [("TX/RX", 0), ("TX/RX", 1)]
+        assert calls(b210, "set_tx_antenna") == [("TX/RX", 0), ("TX/RX", 1)]
+        assert calls(b210, "set_rx_channels")[-1] == ([1, 0],) and calls(b210, "set_tx_channels")[-1] == ([0, 1],)
+        assert b210.rx_ports == ("TRX1", "TRX2")
+
+
+def test_a_radio_that_streams_two_channels_one_way_refuses_a_receive_order(monkeypatch):
+    spec = BY_NAME["bladerf"]
+    monkeypatch.setattr(spec.device_module, "lib", fake_lib(spec))
+    d = spec.device_class()
+    d.open()
+    with pytest.raises(err.NotSupported):
+        d.set_rx_order([1, 0])
+    d.set_rx_order([0, 1])
+    d.set_rx_order(None)
+    d.start_rx(channels=(0, 1))
+    assert calls(d, "set_rx_channels")[-1] == ([0, 1],)

@@ -55,6 +55,7 @@ sdr.close()
 - [Controls and channels](https://anonoei.github.io/pysdrlib/guide/controls/): capabilities, gain, settings, multi-channel, transmit
 - [Sample files](https://anonoei.github.io/pysdrlib/guide/files/): raw formats, SigMF, a recording played back as a radio
 - [Remote radios](https://anonoei.github.io/pysdrlib/guide/remote/): use a radio on another machine, or share one between programs
+- [Antennas and converters](https://anonoei.github.io/pysdrlib/guide/frontends/): LNBs, upconverters and antennas, in a server's frontends file
 - [Drivers of your own](https://anonoei.github.io/pysdrlib/guide/custom-drivers/): a new radio without changing pysdrlib
 - [Contributing](https://anonoei.github.io/pysdrlib/contributing/), [Roadmap](https://anonoei.github.io/pysdrlib/roadmap/), [Changelog](https://anonoei.github.io/pysdrlib/changelog/)
 

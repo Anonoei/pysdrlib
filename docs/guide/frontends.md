@@ -1,0 +1,133 @@
+# Antennas and converters
+
+A *frontend* is what sits between a radio and the air: an antenna, an LNB, a downconverter, an upconverter with its
+power amplifier. Describe each path as a chain, and programs ask for over-the-air frequencies while the radio tunes
+the intermediate frequency. A server reads the chains from a file; the format's reference is
+[`pysdrlib.remote.frontends`](../api/remote.md).
+
+## On a server
+
+```
+pysdrlib server --bind tcp://0.0.0.0:5555 --frontends frontends.json
+```
+
+The file is read when the server starts: restart it after a change. `pysdrlib client ADDRESS list` shows the chains of
+each radio the server hosts.
+
+```python
+--8<-- "examples/frontends.py:server"
+```
+
+```python
+--8<-- "examples/frontends.py:client"
+```
+
+## Examples
+
+This file describes a dual-polarization LNB with a transmit upconverter and HPA (on the simulated radio, which the
+script above runs on), a whip on each of a B210's four ports and on a HackRF's one, by the names printed on them, and
+an inverting C-band LNB on an RTL-SDR:
+
+```json
+--8<-- "examples/frontends.json"
+```
+
+The same in TOML, for one radio:
+
+```toml
+[[radio]]
+driver = "hackrf"
+
+[[radio.chain]]
+direction = "rx"
+lo = 9.75e9              # LNB LO [Hz]: the radio tunes RF - lo
+lo_accuracy = 25e3
+antenna = "ANT500"
+name = "LNB"
+
+[[radio.chain]]
+direction = "tx"
+lo = 1.968e9             # upconverter / HPA LO [Hz]
+name = "13 cm upconverter + HPA"
+```
+
+## Ports
+
+`ports` names a radio's connectors, so that each is described once and programs use the name printed on it.
+
+| Key | Meaning |
+| --- | --- |
+| `channel` | The radio's channel it is on (default 0) |
+| `rx` | The driver's antenna port it receives on, as `sdr.rx_antennas()` lists it; `true` on a radio with none to select; left out: it doesn't receive |
+| `tx` | The same for transmit |
+
+A chain whose `port` is one of these names goes with every direction the port has (give `direction` for one only), and
+takes the port's channel and name. Programs, on this machine or a server's client, then say:
+
+```python
+sdr.start_rx(ports=("RX1", "TRX2"))        # selects the antennas and streams their channels, in this order
+x = sdr.read(65536, port="RX1")            # or several: port=("RX1", "TRX2")
+sdr.rx_ports                               # ("RX1", "TRX2")
+```
+
+`start_tx(ports=...)` and `tx_ports` are the transmit side. Ports of one channel can't stream together: the channel
+receives on one connector at a time. Without a server, `sdr.set_ports({"RX1": Port(0, rx="RX2")})` names them
+(`pysdrlib.base.caps.Port`).
+
+## Receive order
+
+Some radios return the channels of a stream in the wrong order. `"rx_order": [1, 0]` on the radio's entry (or
+`sdr.set_rx_order([1, 0])`) corrects two swapped channels: entry `c` of the list is the channel the hardware is asked
+for to get channel `c`'s samples. Only streams of two or more channels change, and gains, antennas and labels stay
+with their channel. To see whether a radio needs it, receive both channels, lower one channel's gain and look at which
+row drops. Transmit order isn't affected. A bladeRF
+takes its channels in one order only, so it refuses one.
+
+## What a chain says
+
+| Key | Meaning |
+| --- | --- |
+| `direction` | `"rx"` (default) or `"tx"`. On a named port (see above): left out, each direction the port has |
+| `channel` | The radio's channel it is on, from 0 (left out: any). Not with a named port, which says it |
+| `port` | The port it is behind: one of the entry's `ports`, or where it has none, an antenna port as `sdr.rx_antennas()` / `sdr.tx_antennas()` list it (left out: any) |
+| `lo` | The external LO [Hz]: an LNB's or downconverter's on receive, an upconverter's or HPA's on transmit. The radio tunes `RF - lo`. Left out: no conversion |
+| `invert` | `true` when the LO is above the signal: the radio tunes `lo - RF` and the spectrum arrives mirrored |
+| `lo_accuracy` | How well `lo` is known [Hz, a standard error] |
+| `polarization` | `"H"`, `"V"`, `"RHCP"` or `"LHCP"` |
+| `antenna` | An antenna by name: `ANT500`, or one defined under `antenna` in the file |
+| `usable` | `[low, high]` pairs of over-the-air Hz it works at (left out: the antenna's) |
+| `optimal` | Where it is best (left out: the antenna's): of radios that fit a request, the better one is picked |
+| `name` | Text to show for it |
+
+A radio entry is picked by any of `driver`, `serial` and `label`, and the first entry that matches wins. Give a
+`label` as part of the driver's name for the radio when clients open it by type: the longer label `list` shows for an
+attached radio is only matched when a client picks it by `serial`, `label`, `need` or `want`.
+
+The file doesn't hold calibrations: set the reference correction (`set_freq_correction`) and level calibration
+(`set_level_calibration`) on the device. It has no key for a stage's gain either.
+
+## Limits
+
+- Driver names are not checked, nor are a chain's port and channel in an entry without `ports`: a misspelled one loads
+  without an error. With `ports`, an unknown name is refused when the file is read, and a channel or antenna the radio
+  lacks when the server opens it (the open fails, naming the entry).
+- A port with no chain of its own takes another port's chain, so give every port in use a chain once any port has one.
+  A port with nothing in front of it takes `{"port": "..."}` and no `lo` (without `ports`, add the `direction`).
+- Until a program selects a port (`set_rx_antenna`), the first matching chain is used, whatever port the radio
+  powers up on: list the default port's chain first.
+- Channels that share a synthesizer (`caps.shared["freq"]`, as a B210's two receive channels do) need the same `lo`.
+  With different ones, the frequency reported for the other channel is wrong. This applies to receive and transmit on a
+  radio with one synthesizer for both (a HackRF) too.
+
+## Without a server
+
+Chains, ports and the receive order are set on the device: `set_chains`, `set_ports`, `set_rx_order`.
+
+```python
+--8<-- "examples/frontends.py:local"
+```
+
+## In recordings
+
+`sdr.get_rx_context(channel)` carries the receive chain whole, and a SigMF recording keeps it
+(see [Sample files](files.md#sigmf)). Transmit chains are in `sdr.get_chains()`.

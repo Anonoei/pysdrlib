@@ -3,6 +3,26 @@
 What changed in each release, newest first. Each release is tagged `vX.Y.Z` on GitHub, and the same version is on
 PyPI.
 
+## Unreleased
+
+### Added
+
+- A guide to the frontends file, *Antennas and converters*: receive and transmit chains, with examples.
+- Named ports: a frontends entry's `ports` (or `set_ports`) names a radio's connectors; chains refer to them, and
+  `start_rx(ports=...)`, `start_tx(ports=...)`, `read(port=...)`, `rx_ports` and `tx_ports` use them, on a server's
+  clients too.
+- `set_rx_order` and a frontends entry's `rx_order` correct a radio whose streams of several channels come back in the
+  wrong order
+  (not on a bladeRF, which takes one order only).
+
+### Fixed
+
+- A device closed and opened again is switched back to the antennas and stream channels it had selected, which it went
+  on reporting without selecting them.
+- USRPs and `shm` streams give `caps.info["serial"]` once open, as other drivers do. A server's frontends entry keyed on
+  a USRP's serial is now applied when a client opens it by type (`connect(addr, "uhd")`), where it was silently skipped,
+  and `get_rx_context().hw` names the unit.
+
 ## 0.6.2 (2026-11-30)
 
 ### Added

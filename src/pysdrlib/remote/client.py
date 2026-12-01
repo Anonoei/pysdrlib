@@ -593,6 +593,17 @@ class RemoteDevice(Device):
         """A server's chains are the operator's: its frontends file (`pysdrlib server --frontends`)"""
         raise err.NotSupported("a server's chains are in its frontends file (pysdrlib server --frontends FILE)")
 
+    def get_ports(self):
+        """The hosted radio's named ports, from the server's frontends file (`caps.ports`)"""
+        return dict(self.caps.ports)
+    def set_ports(self, ports):
+        """A server's ports are the operator's: its frontends file (`pysdrlib server --frontends`)"""
+        raise err.NotSupported("a server's ports are in its frontends file (pysdrlib server --frontends FILE)")
+
+    def set_rx_order(self, order):
+        """A server's receive order is the operator's: its frontends file (`pysdrlib server --frontends`)"""
+        raise err.NotSupported("a server's receive order is in its frontends file (pysdrlib server --frontends FILE)")
+
     @property
     def caps(self):
         """The hosted device's capabilities (fetched once per connection)"""

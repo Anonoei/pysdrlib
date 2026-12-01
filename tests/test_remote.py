@@ -1024,3 +1024,45 @@ def test_how_well_the_reference_is_known_crosses_the_wire():
             assert (d.get_rx_context().level_offset, d.get_rx_context().level_accuracy) == (-55.0, 1.0)
             d.set_rx_freq(200e6)
             assert d.get_rx_context().level_offset is None
+
+
+def test_ports_over_the_server(transport):
+    from pysdrlib.base.caps import Port
+    ports = {"A": Port(0, rx=True), "B": Port(1, rx=True)}
+    with Server("tcp://127.0.0.1:0", devices=["sim"], lease=0) as s:
+        with RemoteDevice(s.endpoint, "sim", transport=transport, init_kwargs={"channels": 2}) as d:
+            s.workers[d.id].device.set_ports(ports)
+            assert d.caps.ports == ports and d.get_ports() == ports
+            with pytest.raises(err.NotSupported):
+                d.set_ports(None)
+            with pytest.raises(err.NotSupported):
+                d.set_rx_order([1, 0])
+            d.initialize(cf=100e6, Fs=1e6)
+            d.start_rx(ports=("A", "B"))
+            assert d.rx_ports == ("A", "B")
+            assert d.read(64, timeout=5, port="B").shape == (64,)
+
+
+def test_a_server_applies_ports_and_order(capsys):
+    from pysdrlib.remote import cli, frontends
+    fitted = frontends.parse({"radio": [{"driver": "sim", "rx_order": [1, 0],
+                                         "ports": {"A": {"rx": True}, "B": {"channel": 1, "rx": True}},
+                                         "chain": [{"port": "A", "antenna": "ANT500"}]}]})
+    with Server("tcp://127.0.0.1:0", devices=["sim"], lease=0, frontends=fitted) as s:
+        with RemoteDevice(s.endpoint, "sim", init_kwargs={"channels": 2}) as d:
+            assert sorted(d.caps.ports) == ["A", "B"]
+            assert s.workers[d.id].device.get_rx_order() == (1, 0)
+            chain = s.workers[d.id].status()["chains"][0]
+            assert chain["port_name"] == "A" and "rx A" in cli.format_chain(chain)
+
+
+def test_an_entry_the_radio_cant_take():
+    from pysdrlib.remote import frontends
+    fitted = frontends.parse({"radio": [{"driver": "sim", "ports": {"A": {"channel": 5, "rx": True}}}]})
+    with Server("tcp://127.0.0.1:0", devices=["sim"], lease=0, frontends=fitted) as s:
+        with pytest.raises(err.InvalidValue, match="radio"):
+            pysdrlib.connect(s.endpoint, "sim")
+        assert s.workers == {}
+        s.frontends = frontends.Frontends()
+        with pysdrlib.connect(s.endpoint, "sim") as d:
+            assert d.caps.ports == {}

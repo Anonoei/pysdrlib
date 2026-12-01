@@ -189,6 +189,30 @@ def chain_from_json(obj) -> Chain:
                  channel=obj.get("channel"), polarization=obj.get("polarization"), info=dict(obj.get("antenna_info") or {}))
 
 @dataclass(frozen=True)
+class Port:
+    """A connector of a radio by a name of its own (the one printed on it): the channel it is on, and for each direction it
+    serves the driver's antenna port there (`rx_antennas()`), or True for a radio with no antenna to select
+
+        {"RX1": Port(0, rx="RX2"), "TRX1": Port(0, rx="TX/RX", tx="TX/RX")}    # two of a B210's
+    """
+    channel: int = 0
+    rx: Any = None
+    tx: Any = None
+
+    def __post_init__(self):
+        if not (isinstance(self.channel, int) and not isinstance(self.channel, bool) and self.channel >= 0):
+            raise ValueError(f"a port's channel is a channel number (>= 0), not {self.channel!r}")
+        for d in DIRECTIONS:
+            value = getattr(self, d)
+            if not (value is None or value is True or (isinstance(value, str) and value)):
+                raise ValueError(f"a port's {d} is an antenna name or true, not {value!r}")
+        if self.rx is None and self.tx is None:
+            raise ValueError("a port needs rx or tx (or both)")
+
+    def json(self):
+        return {"channel": self.channel, "rx": self.rx, "tx": self.tx}
+
+@dataclass(frozen=True)
 class Setting:
     """A device-specific control. kind: bool, int, float or str; choices: allowed values (None: any of `kind`)
 
@@ -223,6 +247,7 @@ class Capabilities:
     clock_sources: list = field(default_factory=list)
     settings: dict = field(default_factory=dict)        # {name: Setting}
     chains: list = field(default_factory=list)          # [Chain] hardware between the radio and the air (both directions); empty: none
+    ports: dict = field(default_factory=dict)           # {name: Port} the connectors, where named (`Device.set_ports`)
     retune_settle: float = 0.0     # seconds of samples after a retune that may still be settling (see Device.set_rx_freq)
     retune_samples: int = 0        # ... plus samples already in flight from before it (the driver's USB transfers)
     info: dict = field(default_factory=dict)            # serial, hardware revision, firmware... as the driver knows them
@@ -257,6 +282,7 @@ class Capabilities:
                          "per_channel": s.per_channel}
                          for n, s in self.settings.items()},
             "chains": [c.json() for c in self.chains],
+            "ports": {n: p.json() for n, p in self.ports.items()},
             "retune_settle": self.retune_settle,
             "retune_samples": self.retune_samples,
             "info": dict(self.info),
@@ -287,6 +313,7 @@ def from_json(obj) -> Capabilities:
                              per_channel=s.get("per_channel", False))
                   for n, s in obj["settings"].items()},
         chains=[chain_from_json(c) for c in obj.get("chains", [])],
+        ports={n: Port(**p) for n, p in obj.get("ports", {}).items()},
         retune_settle=obj.get("retune_settle", 0.0),
         retune_samples=obj.get("retune_samples", 0),
         info=dict(obj.get("info", {})),
