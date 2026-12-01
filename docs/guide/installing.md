@@ -5,6 +5,10 @@ pip install pysdrlib
 pip install pysdrlib[remote]     # also use radios on another machine (ZeroMQ, and zeroconf to find servers)
 ```
 
+`pysdrlib update` (or `python -m pysdrlib update`) installs the latest release with that Python's pip, keeping the
+`remote` extra, or says you have it already. It leaves a copy installed from source alone. Afterwards it lists the vendor
+libraries, to rebuild any that are stale; restart whatever was running pysdrlib, such as a server.
+
 Samples come out as `complex64` from every radio. A radio also needs its vendor's library (libhackrf, libuhd,
 libbladeRF...): pysdrlib uses the one your system has, or builds the copy that ships with it.
 

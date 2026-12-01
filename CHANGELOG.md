@@ -5,6 +5,11 @@ PyPI.
 
 ## Unreleased
 
+### Added
+
+- `pysdrlib update` (also `python -m pysdrlib update`) installs the latest release with pip, keeping the `remote`
+  extra, or says that this is the latest. A copy installed from source is left alone.
+
 ### Fixed
 
 - Where USB hotplug events don't reach a program (an unprivileged container), a long-running one such as a server now
