@@ -8,21 +8,33 @@
 #include <mutex>
 
 namespace {
-std::mutex g_init_mutex;
+// Guards libhackrf's global state: its one libusb context, its count of open devices (not atomic) and ours of lists
+std::mutex g_usb_mutex;
 bool g_initialized = false;
-}
+int g_lists = 0;   // device lists alive: each holds devices of the context
 
-void hackrf_init_checked() {
-    std::lock_guard<std::mutex> lock(g_init_mutex);
+void init_locked() {
     if (g_initialized) return;
     hackrf_check(hackrf_init(), "hackrf_init");
     g_initialized = true;
 }
 
-void hackrf_ensure_init() { hackrf_init_checked(); }
+// libhackrf keeps the libusb context hackrf_init() makes, and a context only learns of radios that come or go afterwards
+// from udev events. Where those don't arrive (an unprivileged container) a radio that reconnected could not be opened, so
+// look with a new context whenever nothing is using the old one (hackrf_exit refuses while a device is open).
+void refresh_locked() {
+    if (g_initialized && g_lists == 0 && hackrf_exit() == HACKRF_SUCCESS) g_initialized = false;
+    init_locked();
+}
+}
+
+void hackrf_init_checked() {
+    std::lock_guard<std::mutex> lock(g_usb_mutex);
+    init_locked();
+}
 
 void hackrf_exit_checked() {
-    std::lock_guard<std::mutex> lock(g_init_mutex);
+    std::lock_guard<std::mutex> lock(g_usb_mutex);
     if (!g_initialized) return;
     g_initialized = false;
     hackrf_check(hackrf_exit(), "hackrf_exit");
@@ -46,21 +58,24 @@ HardwareError HackRFDevice::not_open_error() const {
 
 void HackRFDevice::open() {
     std::lock_guard<std::recursive_mutex> life(life_);
-    hackrf_ensure_init();
     close();
+    std::lock_guard<std::mutex> usb(g_usb_mutex);
+    refresh_locked();
     hackrf_check(hackrf_open(&handle_), "hackrf_open");
 }
 
 void HackRFDevice::open_by_serial(const std::string& serial) {
     std::lock_guard<std::recursive_mutex> life(life_);
-    hackrf_ensure_init();
     close();
+    std::lock_guard<std::mutex> usb(g_usb_mutex);
+    refresh_locked();
     hackrf_check(hackrf_open_by_serial(serial.c_str(), &handle_), "hackrf_open_by_serial");
 }
 
 void HackRFDevice::open_from_list(hackrf_device_list_t* list, int index) {
     std::lock_guard<std::recursive_mutex> life(life_);
     close();
+    std::lock_guard<std::mutex> usb(g_usb_mutex);
     hackrf_check(hackrf_device_list_open(list, index, &handle_), "hackrf_device_list_open");
 }
 
@@ -71,6 +86,7 @@ void HackRFDevice::close() {
     handle_ = nullptr;
     tx_[0].close();                    // wake blocked writers; the callback then sends silence
     tx_active_ = false;
+    std::lock_guard<std::mutex> usb(g_usb_mutex);
     int result = hackrf_close(h);   // joins the streaming thread
     hackrf_check(result, "hackrf_close");
 }
@@ -224,13 +240,17 @@ std::pair<std::string, std::string> HackRFDevice::board_partid_serialno_read() c
 // --- HackRFDeviceList ------------------------------------------------------ //
 
 HackRFDeviceList::HackRFDeviceList() {
-    hackrf_ensure_init();
+    std::lock_guard<std::mutex> usb(g_usb_mutex);
+    refresh_locked();
     list_ = hackrf_device_list();
+    if (list_) ++g_lists;
 }
 HackRFDeviceList::~HackRFDeviceList() { close(); }
 
 void HackRFDeviceList::close() {
+    std::lock_guard<std::mutex> usb(g_usb_mutex);
     if (list_) {
+        --g_lists;
         hackrf_device_list_free(list_);
         list_ = nullptr;
     }

@@ -3,6 +3,15 @@
 What changed in each release, newest first. Each release is tagged `vX.Y.Z` on GitHub, and the same version is on
 PyPI.
 
+## Unreleased
+
+### Fixed
+
+- Where USB hotplug events don't reach a program (an unprivileged container), a long-running one such as a server now
+  follows radios that reconnect: a HackRF that was replugged or reset is listed with its serial and opens again (while
+  another HackRF is open, not until it is closed), and the first open of an RX-888 after power-on, which loads its
+  firmware, no longer fails. `pysdrlib build extio` rebuilds the RX-888 library.
+
 ## 0.6.1 (2026-11-30)
 
 ### Fixed

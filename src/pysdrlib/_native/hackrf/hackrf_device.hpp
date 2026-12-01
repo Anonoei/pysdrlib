@@ -9,9 +9,8 @@
 #include "hackrf.h"
 #include "hardware_wrapper.hpp"
 
-// libhackrf crashes if used before hackrf_init(). These track init state so every
-// entry point can call ensure_init() and Python can't segfault the interpreter.
-void hackrf_ensure_init();
+// libhackrf crashes if used before hackrf_init(). These track init state, and every entry point that reaches USB
+// initializes it first, so Python can't segfault the interpreter.
 void hackrf_init_checked();
 void hackrf_exit_checked();
 
