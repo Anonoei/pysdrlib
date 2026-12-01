@@ -329,6 +329,19 @@ def test_other_ports_while_streaming_are_refused_not_ignored(b210):
     assert b210.rx_ports == ("TRX1",) and b210.tx_ports == ("TRX1",)
 
 
+def test_a_receive_order_for_another_channel_count_is_forgotten_at_reopen(caplog):
+    import pysdrlib
+    sdr = pysdrlib.device("sim", channels=2)
+    sdr.open()
+    sdr.set_rx_order([1, 0])
+    sdr.close()
+    sdr.open(channels=4)
+    with sdr:
+        assert "receive order" in caplog.text
+        assert sdr.get_rx_order() is None
+        sdr.start_rx(channels=(2, 3))
+
+
 def test_the_simulator_streams_what_it_is_asked_for():
     """So a receive order shows there as it does on a radio: its channels are each turned by 90 degrees more"""
     import pysdrlib

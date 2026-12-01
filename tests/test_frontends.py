@@ -5,6 +5,7 @@ Pure functions of capabilities (selection), the base Device on the simulator (tu
 import dataclasses
 from pathlib import Path
 import json
+import re
 
 import pytest
 
@@ -320,6 +321,19 @@ def test_a_frontends_file_can_say_all_of_a_chain():
     assert {f.name for f in dataclasses.fields(Chain)} - {"info"} == frontends._CHAIN_KEYS
 
 
+def test_the_module_example_loads_with_its_ports_uncommented():
+    text = frontends.__doc__.split("\n\n    {", 1)[1].split("\n    }\n", 1)[0]
+    lines = ("{" + text + "\n}").splitlines()
+    for i, line in enumerate(lines):
+        if line.strip().startswith(('// "ports"', '//   "', "// },", '// "rx_order"')):
+            lines[i] = line.replace("// ", "", 1)
+    body = json.loads("\n".join(re.sub(r"\s*//.*$", "", line) for line in lines))
+    try:
+        assert frontends.parse(body).entry_for("uhd", "0123ABCD")[1]
+    finally:
+        antennas.ANTENNAS.pop("MYLPDA", None)
+
+
 def test_the_example_file_loads_with_all_it_says():
     path = Path(__file__).parent.parent / "examples" / "frontends.json"
     try:
@@ -374,6 +388,8 @@ def test_a_port_of_a_radio_with_no_antennas_and_a_radio_with_no_ports():
     ({"ports": {"X": {"rx": True, "colour": "red"}}}, "colour"),
     ({"ports": {"X": {"rx": False}}}, "antenna name"),
     ({"rx_order": "10"}, "rx_order"),
+    ({"chain": [{"port": ["RX1"]}]}, "names port"),
+    ({"chain": [{"port": {"name": "RX1"}}]}, "names port"),
 ])
 def test_wrong_port_entries(entry, message):
     radio = {"driver": "uhd", "ports": {"RX1": {"rx": "RX2"}}, **entry}

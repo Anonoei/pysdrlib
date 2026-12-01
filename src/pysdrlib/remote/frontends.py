@@ -14,11 +14,12 @@ just ask for the over-the-air frequency they want (see `choose`, `pysdrlib.base.
         "serial": "0123ABCD",
         // "rx_order": [1, 0],               // a radio whose streams of two channels come back swapped (`Device.set_rx_order`)
         // "ports": {                        // name its connectors, and chains refer to them (`caps.Port`): channel (default 0),
-        //   "TRX1": {"channel": 0, "rx": "TX/RX", "tx": "TX/RX"}   // and the driver's antenna each way (true: none to pick)
+        //   "RX2": {"channel": 0, "rx": "RX2"},                      // and the driver's antenna each way (true: none to pick)
+        //   "TX/RX": {"channel": 0, "rx": "TX/RX", "tx": "TX/RX"}
         // },
         "chain": [{
           "direction": "rx",                    // rx or tx
-          "port": "RX2",                        // a name in `ports`, else the radio's antenna port it is behind (leave out: any port)
+          "port": "RX2",                        // a name in `ports`; without `ports`, the radio's antenna port (leave out: any port)
           // "channel": 1,                      // the radio's channel it is on (leave out: any): ports of one name on two channels
           // "polarization": "H",               // what the feed takes in: H, V, RHCP or LHCP (leave out: not said)
           "antenna": "ANT500",
@@ -180,7 +181,7 @@ def parse(data, path=None) -> Frontends:
                 _antennas.get(c["antenna"])    # raises, naming the known ones
             said = [c]
             if ports and c.get("port") is not None:
-                if c["port"] not in ports:
+                if not isinstance(c["port"], str) or c["port"] not in ports:
                     raise ValueError(f"{cwhere} names port {c['port']!r}: the radio's are {', '.join(ports)}")
                 said = _on_port(cwhere, c, ports[c["port"]])
             try:

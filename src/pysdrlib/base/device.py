@@ -201,7 +201,10 @@ class Device:
     def _select_as_reported(self):
         """Select on a radio just opened the antennas and stream channels this object had selected before it was closed
         (none, the first time), as `get_rx_antenna`, `rx_channels` and `rx_ports` go on saying. One this radio can't take
-        is forgotten, with a warning"""
+        is forgotten, with a warning, as is a receive order for another number of channels"""
+        if self._rx_order is not None and len(self._rx_order) != (self.caps.channels.get("rx") or 1):
+            self.log.warning("the receive order set before, %s, is for another number of channels", self._rx_order)
+            self._rx_order = None
         for (d, ch), name in list(self._antenna.items()):
             try:
                 self._direction(d, ch)
