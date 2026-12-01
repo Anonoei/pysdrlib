@@ -2,6 +2,7 @@
 test_native_contract.py. Needs the extension and libhackrf, but no device, except for the `hardware` tests.
 """
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
@@ -64,6 +65,22 @@ def test_device_list_matches_hardware():
     devs.close()
     devs.close()  # idempotent
     assert len(devs) == 0
+
+
+def test_listing_and_opening_from_several_threads():
+    # each remakes libhackrf's USB context when nothing uses it: never under a list or an open of another thread
+    def look(_):
+        for _ in range(20):
+            first, second = hackrf.device_list(), hackrf.device_list()
+            assert len(second.serial_numbers) == len(second)
+            with pytest.raises(lib_err.NOT_FOUND):
+                hackrf.open_by_serial("does-not-exist")
+            first.close()
+            assert len(second.usb_board_ids) == len(second)
+            second.close()
+
+    with ThreadPoolExecutor(4) as pool:
+        list(pool.map(look, range(4)))
 
 
 def test_closed_device_gain_setters_raise():

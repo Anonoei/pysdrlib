@@ -6,12 +6,14 @@
     pysdrlib client tcp://host:5555 list                 use the radios of a server                  (pysdrlib.remote.cli)
     pysdrlib discover --list                             find servers on this network (mDNS)         (pysdrlib.remote.cli)
     pysdrlib play capture.sigmf [--serve ENDPOINT]       look at, play or serve a recording          (pysdrlib.file.play)
+    pysdrlib update                                      install the latest release                  (pysdrlib._update)
 
-`build` and `play` need nothing beyond pysdrlib (`play --serve` does); the others need pyzmq (`pip install pysdrlib[remote]`).
+`build`, `play` and `update` need nothing beyond pysdrlib (`play --serve` does); the others need pyzmq (`pip install pysdrlib[remote]`).
 """
 import argparse
 import sys
 
+from . import _update
 from ._ext import build
 from .file import play
 
@@ -31,6 +33,7 @@ def build_parser():
     sub = parser.add_subparsers(dest="mode", required=True)
     build.add_arguments(sub)
     play.add_arguments(sub)
+    _update.add_arguments(sub)
     if remote is not None:
         remote.add_parsers(sub)
     else:
@@ -49,6 +52,8 @@ def main(argv=None):
         raise SystemExit(build.run(args))
     if args.mode == "play":
         raise SystemExit(play.run(args))
+    if args.mode == "update":
+        raise SystemExit(_update.run(args))
     remote.run(args)
 
 
