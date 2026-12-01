@@ -14,7 +14,7 @@ sdr = pysdrlib.open("uhd")                 # or pysdrlib.find("uhd")[0].open()
 sdr.set_rx_freq(915e6); sdr.set_rx_sample_rate(10e6); sdr.set_rx_gain_db(40)
 sdr.start_rx(); x = sdr.read(1_000_000)    # complex64
 
-sdr.start_tx(); sdr.write(tone)            # complex64, full scale is +-1; sdr.tx_stats
+sdr.start_tx(); sdr.write(tone)            # complex64, full scale is +-1; sdr.get_tx_stats()
 ```
 
 | | |
@@ -29,6 +29,33 @@ sdr.start_tx(); sdr.write(tone)            # complex64, full scale is +-1; sdr.t
 | Clock | `internal`, `external`, `gpsdo` (`set_clock_source`) |
 | Extras | `sensors()` (lo_locked, temp, rssi, ref_locked), `time()`/`set_time()`, `open(args="type=b200,...")` |
 
+## Setup
+Build libuhd if the system has none: `pysdrlib build uhd`. A B2xx loads an FPGA image each time it powers up:
+`uhd_images_downloader -t b2xx`, `apt install uhd-host`, or `UHD_IMAGES_DIR` (a third-party board may need its maker's
+image). The first open is slow: through a server, allow a longer `timeout`. On Linux, add a udev rule if you don't have
+permission to use it, and replug it:
+```text title="/etc/udev/rules.d/60-usrp-b2xx.rules"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="2500", MODE="0660", TAG+="uaccess"
+```
+
+## Connectors
+Names for a [frontends](../guide/frontends.md#ports) `ports` table, checked on one B210-compatible board:
+
+| Label | Channel | Receive antenna | Transmit antenna |
+|---|---|---|---|
+| RX1 | 0 | `RX2` | |
+| TRX1 | 0 | `TX/RX` | `TX/RX` |
+| RX2 | 1 | `RX2` | |
+| TRX2 | 1 | `TX/RX` | `TX/RX` |
+
+UHD refuses two receive channels with one transmit channel, and one with two. On the board checked, receiving on
+`TX/RX` while anything transmitted read the same as `RX2`.
+
+On that board a two-channel receive stream also returned the channels in each other's rows (in plain UHD too; one
+channel was correct; two-channel transmit wasn't checked). Correct it with `set_rx_order([1, 0])` or
+[`rx_order`](../guide/frontends.md#receive-order).
+
+## Clocks and rates
 The master clock is chosen from the sample rate (an even multiple of it in the AD9361's 25-61.44 MHz range) unless
 `master_clock_rate` is set; changing it pauses the streams. RX and TX run from the one clock, so it is chosen to give
 both rates where it can. Where it can't, the rate just set wins: the other direction's becomes what UHD makes of it

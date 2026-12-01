@@ -1,0 +1,52 @@
+{
+  "antenna": {
+    "DISH80": {"kind": "dish", "size": [0.8, 0.8], "impedance": 50, "doc": "80 cm offset dish",
+               "usable": [[2.3e9, 12.75e9]], "optimal": [[10.4e9, 12.75e9]]},
+    "HELIX13": {"kind": "helical", "impedance": 50, "optimal": [[2.3e9, 2.45e9]]}
+  },
+  "radio": [
+    {
+      "driver": "sim",
+      "chain": [
+        {"direction": "rx", "channel": 0, "antenna": "DISH80", "polarization": "V", "lo": 9.75e9, "lo_accuracy": 25e3,
+         "usable": [[10.45e9, 10.55e9]], "optimal": [[10.489e9, 10.5e9]], "name": "LNB, vertical"},
+        {"direction": "rx", "channel": 1, "antenna": "DISH80", "polarization": "H", "lo": 9.75e9, "lo_accuracy": 25e3,
+         "usable": [[10.45e9, 10.55e9]], "optimal": [[10.489e9, 10.5e9]], "name": "LNB, horizontal"},
+        {"direction": "tx", "channel": 0, "antenna": "HELIX13", "polarization": "RHCP", "lo": 1.968e9,
+         "usable": [[2.4e9, 2.41e9]], "name": "13 cm upconverter + HPA"}
+      ]
+    },
+    {
+      "driver": "uhd",
+      "serial": "0123ABC",
+      "rx_order": [1, 0],
+      "ports": {
+        "RX1": {"channel": 0, "rx": "RX2"},
+        "RX2": {"channel": 1, "rx": "RX2"},
+        "TRX1": {"channel": 0, "rx": "TX/RX", "tx": "TX/RX"},
+        "TRX2": {"channel": 1, "rx": "TX/RX", "tx": "TX/RX"}
+      },
+      "chain": [
+        {"port": "RX1", "antenna": "ANT500"},
+        {"port": "RX2", "antenna": "ANT500"},
+        {"port": "TRX1", "antenna": "ANT500"},
+        {"port": "TRX2", "antenna": "ANT500"}
+      ]
+    },
+    {
+      "driver": "hackrf",
+      "ports": {"ANT": {"rx": true, "tx": true}},
+      "chain": [
+        {"port": "ANT", "antenna": "ANT500"}
+      ]
+    },
+    {
+      "driver": "rtl_sdr",
+      "serial": "00000042",
+      "chain": [
+        {"direction": "rx", "antenna": "DISH80", "polarization": "H", "lo": 5.15e9, "invert": true,
+         "usable": [[3.4e9, 4.2e9]], "name": "C-band LNB"}
+      ]
+    }
+  ]
+}

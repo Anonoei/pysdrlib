@@ -2,13 +2,16 @@
 
 Pure functions of capabilities (selection), the base Device on the simulator (tuning) and the server's frontends file.
 """
+import dataclasses
+from pathlib import Path
 import json
+import re
 
 import pytest
 
 from pysdrlib.base import antennas
 from pysdrlib.base import caps as _caps
-from pysdrlib.base.caps import Capabilities, Chain, Range
+from pysdrlib.base.caps import Capabilities, Chain, Port, Range
 from pysdrlib.remote import choose, frontends
 
 
@@ -311,3 +314,90 @@ def test_list_shows_the_antenna_and_its_converter():
     assert antennas.format_antenna({"name": "ANT9"}) == "ANT9" and antennas.format_antenna(None) == "none"
     chain = {"direction": "rx", "port": "RX2", "lo": 9.75e9, "invert": False, "antenna": antennas.get("ANT500").describe()}
     assert cli.format_chain(chain) == "antenna rx RX2: ANT500 (Whip / monopole, length 20-88 cm, 50 ohm), LO 9750 MHz"
+
+
+def test_a_frontends_file_can_say_all_of_a_chain():
+    """Every field of a `Chain` is a key of the file (`info` is what a server told a client about the antenna)"""
+    assert {f.name for f in dataclasses.fields(Chain)} - {"info"} == frontends._CHAIN_KEYS
+
+
+def test_the_module_example_loads_with_its_ports_uncommented():
+    text = frontends.__doc__.split("\n\n    {", 1)[1].split("\n    }\n", 1)[0]
+    lines = ("{" + text + "\n}").splitlines()
+    for i, line in enumerate(lines):
+        if line.strip().startswith(('// "ports"', '//   "', "// },", '// "rx_order"')):
+            lines[i] = line.replace("// ", "", 1)
+    body = json.loads("\n".join(re.sub(r"\s*//.*$", "", line) for line in lines))
+    try:
+        assert frontends.parse(body).entry_for("uhd", "0123ABCD")[1]
+    finally:
+        antennas.ANTENNAS.pop("MYLPDA", None)
+
+
+def test_the_example_file_loads_with_all_it_says():
+    path = Path(__file__).parent.parent / "examples" / "frontends.json"
+    try:
+        body = json.loads(path.read_text())
+        loaded = frontends.load(path)
+        for radio in body["radio"]:
+            match = {k: radio[k] for k in ("driver", "serial", "label") if k in radio}
+            chains, ports, order, _ = loaded.entry_for(**{"driver": None, **match})
+            assert sorted(ports) == sorted(radio.get("ports", {})) and order == radio.get("rx_order")
+            for said in radio["chain"]:
+                got = [c.json() for c in chains if not ports or c.name == said.get("name", said["port"])]
+                assert got
+                for key in ("antenna", "lo", "polarization"):
+                    if key in said:
+                        assert any(c[key] == said[key] for c in got), (radio["driver"], said, key)
+        _, ports, order, _ = loaded.entry_for("uhd", "0123ABC")
+        assert sorted(ports) == ["RX1", "RX2", "TRX1", "TRX2"] and order == [1, 0]
+        assert list(loaded.entry_for("hackrf")[1]) == ["ANT"]
+    finally:
+        antennas.ANTENNAS.pop("DISH80", None)
+        antennas.ANTENNAS.pop("HELIX13", None)
+
+
+def test_a_chain_names_a_declared_port():
+    """One entry per connector: the chain goes each way the port serves, on its channel, behind the driver's antenna"""
+    radio = {"driver": "uhd", "rx_order": [1, 0],
+             "ports": {"RX2": {"channel": 1, "rx": "RX2"}, "TRX1": {"rx": "TX/RX", "tx": "TX/RX"}},
+             "chain": [{"port": "TRX1", "lo": 1e9}, {"port": "RX2", "name": "mine"}]}
+    chains, ports, order, where = frontends.parse({"radio": [radio]}).entry_for("uhd")
+    assert ports == {"RX2": Port(1, rx="RX2"), "TRX1": Port(0, rx="TX/RX", tx="TX/RX")} and order == [1, 0]
+    assert chains == [Chain(direction="rx", port="TX/RX", channel=0, lo=1e9, name="TRX1"),
+                      Chain(direction="tx", port="TX/RX", channel=0, lo=1e9, name="TRX1"),
+                      Chain(direction="rx", port="RX2", channel=1, name="mine")]
+    assert where == "[[radio]] #1"
+
+
+def test_a_port_of_a_radio_with_no_antennas_and_a_radio_with_no_ports():
+    fitted = frontends.parse({"radio": [
+        {"driver": "hackrf", "ports": {"ANT": {"rx": True, "tx": True}}, "chain": [{"port": "ANT", "direction": "tx"}]},
+        {"driver": "uhd", "chain": [{"port": "RX2"}]}]})
+    assert fitted.chains_for("hackrf") == [Chain(direction="tx", port=None, channel=0, name="ANT")]
+    assert fitted.entry_for("uhd")[:3] == ([Chain(port="RX2")], {}, None)
+    assert fitted.entry_for("other") == ([], {}, None, None)
+
+
+@pytest.mark.parametrize("entry, message", [
+    ({"chain": [{"port": "RX9"}]}, "RX9"),
+    ({"chain": [{"port": "RX1", "channel": 0}]}, "channel"),
+    ({"chain": [{"port": "RX1", "direction": "tx"}]}, "tx"),
+    ({"chain": [{"port": "RX1", "direction": "both"}]}, "rx or tx"),
+    ({"ports": {"X": {"channel": 0}}}, "rx or tx"),
+    ({"ports": {"X": {"rx": True, "colour": "red"}}}, "colour"),
+    ({"ports": {"X": {"rx": False}}}, "antenna name"),
+    ({"rx_order": "10"}, "rx_order"),
+    ({"chain": [{"port": ["RX1"]}]}, "names port"),
+    ({"chain": [{"port": {"name": "RX1"}}]}, "names port"),
+])
+def test_wrong_port_entries(entry, message):
+    radio = {"driver": "uhd", "ports": {"RX1": {"rx": "RX2"}}, **entry}
+    with pytest.raises(ValueError, match=message):
+        frontends.parse({"radio": [radio]})
+
+
+@pytest.mark.parametrize("ports", [[], "", 0, False])
+def test_ports_that_are_no_table_are_refused(ports):
+    with pytest.raises(ValueError, match="ports is a table"):
+        frontends.parse({"radio": [{"driver": "uhd", "ports": ports}]})

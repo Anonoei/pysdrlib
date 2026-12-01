@@ -7,14 +7,14 @@
 - Minimum sample rate [hackrf.readthedocs](https://hackrf.readthedocs.io/en/latest/sampling_rate.html)
 
 ## Specs
-- Frequency (1Mhz - 6 GHz)
-- Sample rate (2 MHz - 20 Mhz)
+- Frequency (1 MHz - 6 GHz)
+- Sample rate (2 MHz - 20 MHz)
 - Samples (complex int 8)
 - Amplifiers
   - Receive
     - RF [amp] (0 or 11, default=0)
-    - IF [lna] (0-40:8, default=30)
-    - baseband [vga] (0-62:2, default=50)
+    - IF [lna] (0-40:8, default=16)
+    - baseband [vga] (0-62:2, default=16)
   - Transmit
     - RF [amp] (0 or 11, default=0)
     - IF [txvga] (0-47:1, default=0)
@@ -25,10 +25,17 @@ direction being started is applied (`start_rx`, `start_tx`). While neither strea
 There is one baseband filter. libhackrf chooses its width at each sample rate change; once `set_rx_bandwidth` or
 `set_tx_bandwidth` has been called, the width chosen last is put back after a rate change.
 
+## Setup
+Build the library if the system has none: `pysdrlib build hackrf`. On Linux, add a udev rule if you don't have
+permission to use it, and replug it:
+```text title="/etc/udev/rules.d/60-hackrf.rules"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="1d50", ATTRS{idProduct}=="6089", MODE="0660", TAG+="uaccess"
+```
+
 ## Transmit
 HackRF is half-duplex: it receives or transmits, never both. `start_tx` raises `err.Busy` while receiving (and
 `start_rx` while transmitting). Samples are complex64 in [-1, 1]; the transmit callback converts to int8. If `write`
-falls behind, silence is sent and counted in `tx_stats["underruns"]`.
+falls behind, silence is sent and counted in `get_tx_stats()["underruns"]`.
 
 ```python
 sdr.initialize(cf=915e6, Fs=2e6, tx_gain=0)   # raise the TX gain gradually, into an antenna or load you intend

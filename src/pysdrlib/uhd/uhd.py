@@ -108,6 +108,8 @@ class USRP(NativeDevice):
         caps.antennas = {"rx": list(d.rx_antennas(0)), "tx": list(d.tx_antennas(0))}
         caps.clock_sources = list(d.clock_sources())
         caps.info.update({k: v for k, v in d.info().items() if v})
+        if "mboard_serial" in caps.info:
+            caps.info["serial"] = caps.info["mboard_serial"]   # the name every driver gives it (`find`'s too)
         return caps
 
     def _set_gain_mode(self, direction, mode, channel=0):

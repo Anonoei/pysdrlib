@@ -28,6 +28,39 @@ There are three ways to set gain, and they're meant for different code:
 - **`set_rx_gain_db(db, stage="...")`** sets one stage, by the device's own names (`rx_gain_stages()`). Each
   driver also keeps its own per-stage setters (`set_rx_lna_gain`, `set_rx_vga_gain`...) alongside the generic ones.
 
+`find_gain` sets the highest gain that doesn't clip. For a bursty signal, `count` has to span a burst:
+
+```python
+--8<-- "examples/controls.py:find-gain"
+```
+
+## Antennas
+
+```python
+--8<-- "examples/controls.py:antennas"
+```
+
+`set_rx_antenna(name)` selects one. For named connectors, LNBs and converters, see [Antennas and converters](frontends.md).
+
+## Clock, calibration and bias tee
+
+```python
+--8<-- "examples/controls.py:reference"
+```
+
+```python
+--8<-- "examples/controls.py:level"
+```
+
+`get_rx_context()` gathers frequency, rate, gains, port, corrections and frontend, for a
+[recording](files.md#sigmf) to keep.
+
+Bias tee (DC power on the antenna port; check your equipment takes it):
+
+```python
+--8<-- "examples/controls.py:power"
+```
+
 ## Everything else
 
 ```python
@@ -56,8 +89,6 @@ show as gaps on every channel alike, so the channels stay aligned.
 
 ## Transmitting
 
-Radios that transmit (`caps.channels["tx"] > 0`) take `complex64` at full scale ±1 through `start_tx()` and
-`write(samples)`. `write` blocks while the transmit queue is full, and `get_tx_stats()` counts underruns. Start at
-`tx_gain=0`, into a load or an antenna you are licensed to use. The HackRF is half-duplex; see each driver's page.
+See [Transmitting](transmitting.md).
 
 The method reference for all of this is [`pysdrlib.base.device`](../api/device.md).

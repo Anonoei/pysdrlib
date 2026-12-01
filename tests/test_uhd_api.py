@@ -34,6 +34,20 @@ def test_open_by_serial_goes_into_the_device_address(make_sdr, monkeypatch):
     assert opened == ["serial=31B92DD,type=b200"]
 
 
+def test_a_server_matches_a_frontends_serial_when_opened_by_type(make_sdr):
+    """No scan picked the unit, so the serial is what the opened radio says"""
+    pytest.importorskip("zmq")
+    from pysdrlib.base.caps import Chain
+    from pysdrlib.remote import Server, frontends
+    make_sdr()   # the driver over its fake, for the server too
+    lnb = Chain(lo=9.75e9, name="lnb")
+    fitted = frontends.Frontends([({"serial": "ABC123"}, [lnb])])
+    with Server("tcp://127.0.0.1:0", devices=["uhd"], lease=0, frontends=fitted) as server:
+        worker, _ = server.open_device("uhd")
+        assert worker.device.caps.chains == [lnb]
+        assert worker.serial() == "ABC123"
+
+
 def test_no_device_is_NoDevice(make_sdr):
     sdr = make_sdr(open_error=lib_err.NOT_FOUND("none"))
     with pytest.raises(err.NoDevice):
@@ -106,6 +120,8 @@ class TestControls:
 
     def test_caps_info_and_channels(self, sdr):
         assert sdr.caps.info["mboard_serial"] == "ABC123"
+        assert sdr.caps.info["serial"] == "ABC123"   # the name every driver gives it (UHD's own is mboard_serial)
+        assert sdr.get_rx_context().hw == "UHD B210 ABC123"
         assert sdr.caps.channels == {"rx": 2, "tx": 2}   # frontends A and B, each way
         assert sdr.caps.shared["freq"] == "direction"    # one synthesizer per direction
 

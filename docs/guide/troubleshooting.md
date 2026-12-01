@@ -1,0 +1,58 @@
+# Troubleshooting
+
+## A radio isn't found
+
+- `pysdrlib build` shows whether its library is there; `find()` skips drivers without one.
+- Works only as root: add the udev rule on its page ([RTL-SDR](../api/rtl_sdr.md), [HackRF](../api/hackrf.md),
+  [USRP](../api/uhd.md), [RX-888](../api/extio.md), [bladeRF](../api/bladerf.md)).
+- Only one program (a server included) can hold a USB radio.
+- Network radios need `find(addresses=[...])`.
+- Debug logging (below) says why a driver was skipped.
+
+## Lost samples
+
+`sdr.stats` says which kind:
+
+| Count | Meaning | Try |
+| --- | --- | --- |
+| `dropped` | Not read in time | Larger blocks, `read_into`, process on another thread |
+| `missing` | The radio didn't deliver at its rate | A lower rate, another port or cable, USB 3 |
+
+On a client, `dropped_blocks` is the network: try a narrower wire format (`--wire`, see [`pysdrlib.remote`](../api/remote.md)).
+
+## Errors (`pysdrlib.err`)
+
+| Error | Meaning | Do |
+| --- | --- | --- |
+| `NoDevice` | Nothing to open | See above; a server says why each radio was left out |
+| `NotSupported` | No such control | Check `sdr.caps` |
+| `InvalidValue` | Impossible value (or out of range with `strict`) | The message lists what is allowed |
+| `NotOpen`, `NotStreaming` | Called too early | `open()`, `start_rx()` |
+| `Timeout` | Not enough samples within `timeout` | Wait longer, check the rate |
+| `StreamStalled` | The radio stopped delivering | Restart the stream, or reopen |
+| `Lost` | The radio or server is gone | Reopen |
+| `Dropped` | Lost samples, with `on_drop="raise"` | The exception carries the block |
+| `Busy` | Controlled by another client, or half-duplex | Wait, or attach as a viewer |
+| `NotController` | A viewer tried to change something | `sdr.claim()` |
+| `UnknownFormat` | A file's format isn't known | `File(path, "ci16")` |
+| `ProtocolError`, `RemoteError` | Client/server mismatch or failure | Same version on both |
+
+## Warnings and logging
+
+```python
+import logging, warnings, pysdrlib
+logging.basicConfig(level=logging.DEBUG)                            # pysdrlib's log (server: -v)
+warnings.filterwarnings("error", category=pysdrlib.warn._Warning)   # its warnings as errors
+sdr.on_drop = "ignore"                                              # or "warn", "raise", a function
+```
+
+## Common surprises
+
+- A spike mid-spectrum is the radio's LO: tune off it, set `sdr.dc_correction = True`, or give `sweep` an `offset`.
+- A USRP's first open is slow: through a server, raise `timeout` (`--timeout`).
+- A frontends file change needs a server restart. A server that refuses a key may be older than these docs.
+- A mirrored spectrum: a converter with its LO above the signal (`get_rx_inverted()`).
+- Two channels swapped: see [receive order](frontends.md#receive-order).
+
+Report bugs on [GitHub](https://github.com/Anonoei/pysdrlib/issues) with the radio, `pip show pysdrlib`, the OS, a short
+script and the debug log.

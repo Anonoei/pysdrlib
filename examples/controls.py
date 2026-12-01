@@ -30,6 +30,37 @@ sdr.set_freq_correction(14.8)            # ppm error of the reference: tuning (a
 sdr.dc_correction = True                 # remove the DC offset from what read() returns
 # --8<-- [end:other]
 
+# --8<-- [start:antennas]
+print(sdr.rx_antennas())                 # the ports you can select ([]: there's only one)
+print(sdr.rx_antenna_info())             # each port, and what the radio has been told is on it
+# --8<-- [end:antennas]
+
+# --8<-- [start:reference]
+print(sdr.clock_sources())               # reference clocks to choose from ([]: no choice)
+try:
+    sdr.set_clock_source("external")
+except pysdrlib.err.NotSupported as e:   # the simulator has only its own
+    print("not supported:", e)
+sdr.set_freq_correction(2.5, accuracy=0.1)   # ppm, and how well you know it
+print(sdr.get_freq_correction())
+# --8<-- [end:reference]
+
+# --8<-- [start:power]
+if "bias_t" in sdr.settings():           # only some radios have one (the simulator doesn't)
+    sdr.set_bias_t(True)                 # DC power up the antenna cable, for an LNA or active antenna
+# --8<-- [end:power]
+
+# --8<-- [start:level]
+sdr.initialize(cf=100e6, Fs=2e6)
+sdr.set_rx_gain_db(30)
+sdr.set_level_calibration(-42.0, accuracy=1.0)   # you measured it: dBm = dBFS - 42 at this gain, around this frequency
+print(sdr.get_rx_context().level_offset)         # -42.0 while the gain and frequency still hold, otherwise None
+# --8<-- [end:level]
+
+# --8<-- [start:find-gain]
+print(sdr.find_gain())                   # the highest gain that doesn't clip, found and set (a fraction, 0-1)
+# --8<-- [end:find-gain]
+
 # --8<-- [start:strict]
 sdr.strict = True                        # out-of-range values raise instead of being clamped
 try:

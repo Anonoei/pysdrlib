@@ -12,12 +12,13 @@
 - Gain (dB, in model/input dependent steps; the driver snaps to the nearest, and the gain returned and reported is the
   one set, 0 for a stage the active input lacks)
   - RF: HF attenuator (-31.5 - 0) / tuner RF gain (0 - 49.6)
-  - IF: HF VGA / tuner IF gain (-4.7 - 40.8). The original RX888 has no IF stage on HF
+  - IF: HF VGA (about -25 - 33) / tuner IF gain (-4.7 - 40.8). The original RX888 has no IF stage on HF
   - `set_rx_gain` puts what the IF stage can't supply on the RF stage
 - Bias-T (active input), ADC dither, ADC randomizer, PGA
 
 ## Setup
-The first time `pysdrlib.extio` is imported it looks for `libsddc_core` on the system, then in the cache, and otherwise builds from `vendor/ExtIO_sddc` (needs `cmake`, a C++17 compiler and the libusb-1.0 and fftw3f development files).
+Build the library if the system has none: `pysdrlib build extio` (needs `cmake`, a C++17 compiler and the libusb-1.0
+and fftw3f development files).
 
 The RX888 boots as a bare USB bootloader and the driver uploads its firmware.
 On Linux, add a udev rule (before `70-uaccess.rules`), and replug the device:

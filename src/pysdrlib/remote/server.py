@@ -271,6 +271,11 @@ class DeviceWorker:
                 "wire": protocol.wire_name(self.wire), "rx_channels": [0], "tx_channels": [0], "chains": []}
             return {**last, **owner, "busy": True}
         try:
+            ports = self.device.caps.ports
+
+            def port_name(c):   # the named port the chain is on (None: none named for it)
+                return next((n for n, p in ports.items() if p.channel == c.channel and getattr(p, c.direction) is not None
+                             and getattr(p, c.direction) == (True if c.port is None else c.port)), None)
             self._last_status = {
                 "id": self.id, "type": self.type, "name": type(self.device).NAME,
                 "state": dict(self.device.state),
@@ -280,7 +285,7 @@ class DeviceWorker:
                 "wire": protocol.wire_name(self.wire),
                 "rx_channels": list(getattr(self.device, "rx_channels", (0,))),
                 "tx_channels": list(getattr(self.device, "tx_channels", (0,))),
-                "chains": [{"direction": c.direction, "port": c.port, "channel": c.channel, "name": c.name, "lo": c.lo,
+                "chains": [{"direction": c.direction, "port": c.port, "port_name": port_name(c), "channel": c.channel, "name": c.name, "lo": c.lo,
                             "invert": c.invert, "polarization": c.polarization, "antenna": c.describe()} for c in self.device.caps.chains],
             }
             return dict(self._last_status)
@@ -1059,9 +1064,18 @@ class Server:
         device = module.Device(*init_args, **(init_kwargs or {}))
         device.open(*args, **(kwargs or {}))
         serial = (unit.serial if unit is not None else None) or device.caps.info.get("serial")
-        fitted = self.frontends.apply(device.caps, dtype, serial, unit.label if unit is not None else module.Device.NAME)
-        if fitted is not device.caps:
-            device.set_chains(fitted.chains)
+        chains, ports, order, where = self.frontends.entry_for(dtype, serial,
+                                                               unit.label if unit is not None else module.Device.NAME)
+        try:
+            if ports:
+                device.set_ports(ports)
+            if chains:
+                device.set_chains(chains)
+            if order is not None:
+                device.set_rx_order(order)
+        except Exception as e:
+            device.close()
+            raise err.InvalidValue(f"{where}: {e}") from e
         n = self._counts[dtype] = self._counts.get(dtype, -1) + 1
         try:
             worker = DeviceWorker(self, f"{dtype}-{n}", dtype, device, wire or self.wire, self.shm, self.shm_samples)

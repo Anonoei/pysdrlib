@@ -365,7 +365,8 @@ def _relay(args):
 
 def format_chain(chain):
     """A chain as one line for `list`: its direction, port, the LO it has and the antenna on it"""
-    where = f"{chain['direction']}" + (f" {chain['port']}" if chain.get("port") else "") + \
+    port = chain.get("port_name") or chain.get("port")
+    where = f"{chain['direction']}" + (f" {port}" if port else "") + \
         (f" (channel {chain['channel']})" if chain.get("channel") is not None else "")
     lo = f", LO {chain['lo'] / 1e6:g} MHz{' (inverted)' if chain.get('invert') else ''}" if chain.get("lo") else ""
     pol = f", {chain['polarization']}" if chain.get("polarization") else ""

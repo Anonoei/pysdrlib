@@ -7,7 +7,7 @@ sdr = pysdrlib.open("bladerf")                # or pysdrlib.find("bladerf")[0].o
 sdr.set_rx_freq(915e6); sdr.set_rx_sample_rate(10e6); sdr.set_rx_gain_db(30)
 sdr.start_rx(); x = sdr.read(1_000_000)       # complex64
 
-sdr.start_tx(); sdr.write(tone)               # complex64, full scale is +-1; sdr.tx_stats
+sdr.start_tx(); sdr.write(tone)               # complex64, full scale is +-1; sdr.get_tx_stats()
 ```
 
 | | |
@@ -30,7 +30,7 @@ as the pair `(0, 1)`.
 
 Samples are carried over USB 3 (SuperSpeed); `caps.info["usb_speed"]` says which one the unit is on, and a USB 2 port cannot carry
 more than a few MS/s. Overruns are counted from the timestamps libbladeRF puts in the receive stream (`stats`, `err.Dropped`).
-The transmit stream carries none: if `write` falls behind, silence is sent and counted in `tx_stats["underruns"]`.
+The transmit stream carries none: if `write` falls behind, silence is sent and counted in `get_tx_stats()["underruns"]`.
 Those timestamps are also the received samples' hardware time: `read(..., meta=True)` gives `RxMeta.hw_time`, the
 stream's sample counter in seconds (it counts at the sample rate, and a rate change carries the time on from there).
 

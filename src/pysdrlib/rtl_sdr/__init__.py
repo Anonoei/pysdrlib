@@ -15,7 +15,8 @@
 - `open(serial_number=None, index=0)` picks a dongle when several are attached
 
 ## Setup
-The first time `pysdrlib.rtl_sdr` is imported it looks for `librtlsdr` on the system, then in the cache, and otherwise builds from `vendor/rtl-sdr` (needs `cmake`, a C compiler and the libusb-1.0 development files).
+Build the library if the system has none: `pysdrlib build rtl_sdr` (needs `cmake`, a C compiler and the libusb-1.0
+development files).
 
 The bundled build detaches the kernel's DVB driver (`dvb_usb_rtl28xxu`) while the dongle is in use, and reattaches it afterwards. A system `librtlsdr` built without that fails to open the dongle until you blacklist the module.
 On Linux, add a udev rule (before `70-uaccess.rules`) if you don't have permission to use the dongle, and replug it:

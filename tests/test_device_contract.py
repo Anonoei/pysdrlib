@@ -11,6 +11,7 @@ from pysdrlib.base import convert
 from pysdrlib.base.native import NativeDevice
 
 from devices import SAMPLES
+from pysdrlib.base.caps import Port
 
 
 def test_is_a_native_device(spec):
@@ -419,3 +420,37 @@ def test_hardware_rx_roundtrip(spec, hardware):
     assert samples.dtype == np.complex64 and len(samples) > 0
     assert np.isfinite(samples).all()
     assert max(np.abs(samples.real).max(), np.abs(samples.imag).max()) <= 1.0   # I and Q each, not the magnitude
+
+
+def test_a_named_port_picks_what_to_receive(sdr):
+    antennas = sdr.rx_antennas()
+    sdr.set_ports({"IN": Port(0, rx=antennas[-1] if antennas else True)})
+    sdr.start_rx(ports="IN")
+    assert sdr.rx_channels == (0,) and sdr.rx_ports == ("IN",)
+    assert sdr.get_rx_antenna() == (antennas[-1] if antennas else None)
+    sdr.stop_rx()
+
+
+def test_ports_that_cant_be_used_are_refused(sdr):
+    with pytest.raises(err.InvalidValue):
+        sdr.set_ports({"X": Port(7, rx=True)})
+    with pytest.raises(err.InvalidValue):
+        sdr.set_ports({"X": Port(0, rx="no such antenna")})
+    sdr.set_ports({"A": Port(0, rx=(sdr.rx_antennas() or [True])[0])})
+    for kwargs in ({"ports": "B"}, {"ports": ("A", "A")}, {"ports": "A", "channels": 0}):
+        with pytest.raises(err.InvalidValue):
+            sdr.start_rx(**kwargs)
+    assert not sdr.state["rx"]
+
+
+def test_a_radio_without_a_bias_tee_says_not_supported(sdr):
+    if "bias_t" in sdr.settings():
+        pytest.skip("has a bias tee")
+    with pytest.raises(err.NotSupported):
+        sdr.set_bias_t(True)
+
+
+def test_the_simulator_has_no_bias_tee_either():
+    import pysdrlib
+    with pysdrlib.open("sim") as sim, pytest.raises(err.NotSupported, match="no bias tee"):
+        sim.set_bias_t(True)

@@ -102,6 +102,8 @@ class ShmDevice(NativeDevice):
         if m is not None:
             caps.rates, caps.default_rate = [Range(m["Fs"], m["Fs"])], m["Fs"]
             caps.freq, caps.default_freq = [Range(m["cf"], m["cf"])], m["cf"]
+        if m is not None:
+            caps.info["serial"] = m["name"]   # what `find` gives as the stream's serial
         caps.channels = {"rx": 1, "tx": 0}
         return caps
 

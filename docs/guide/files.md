@@ -35,7 +35,7 @@ stored as `pysdrlib:rx`, an optional SigMF extension that other readers skip. `s
 ```
 
 The recording is delivered on a thread, paced to its sample rate (`realtime=False`: as fast as it is read), and each
-SigMF capture is a retune. A server hosts it like a radio:
+SigMF capture is a retune. Retuning it changes only the frequency reported, not the samples. A server hosts it like a radio:
 `pysdrlib server --open file:path=capture.sigmf,loop=true`.
 
 ## Transmitting into a file

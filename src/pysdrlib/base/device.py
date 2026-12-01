@@ -95,6 +95,7 @@ class Device:
     DUPLEX = False
     SAMPLE_FORMAT = None # convert.SampleFormat of the raw stream the driver delivers (None: driver converts itself)
     TUNE_AT_OPEN = False  # a hardware driver: `open` puts the reported rate and frequency on the radio
+    RX_ORDERABLE = True   # whether several channels can be asked for in any order (`set_rx_order`)
     RETUNE_SETTLE = 0.0  # seconds after a retune the hardware may still be settling
     RETUNE_SAMPLES = 0   # samples from before a retune that may still arrive after it (in-flight transfers)
     SETTINGS: dict = {}  # {name: caps.Setting}: the device's own controls, see `set_setting`
@@ -157,6 +158,8 @@ class Device:
         self._clock_source = None
         self._settings = {}         # (name, channel) -> value
         self._chains = None   # chains given with set_chains (None: the driver's own, or a server's frontends file)
+        self._ports = None   # {name: caps.Port} given with set_ports (None: none named)
+        self._rx_order = None   # the order the hardware is asked for several channels in (see set_rx_order)
         self._caps = None
         self._caps_open = False
         self._rx_channels = (0,)    # what the receive stream carries (slot k: the k-th of them)
@@ -188,12 +191,40 @@ class Device:
         self.state["open"] = True
         self._caps = None
         _OPEN.add(self)
-        if type(self).TUNE_AT_OPEN:
-            try:
+        try:
+            self._select_as_reported()
+            if type(self).TUNE_AT_OPEN:
                 self._tune_as_reported()
-            except BaseException:
-                self.close()
-                raise
+        except BaseException:
+            self.close()
+            raise
+    def _select_as_reported(self):
+        """Select on a radio just opened the antennas and stream channels this object had selected before it was closed
+        (none, the first time), as `get_rx_antenna`, `rx_channels` and `rx_ports` go on saying. One this radio can't take
+        is forgotten, with a warning, as is a receive order for another number of channels"""
+        if self._rx_order is not None and len(self._rx_order) != (self.caps.channels.get("rx") or 1):
+            self.log.warning("the receive order set before, %s, is for another number of channels", self._rx_order)
+            self._rx_order = None
+        for (d, ch), name in list(self._antenna.items()):
+            try:
+                self._direction(d, ch)
+                if name not in self.caps.antennas[d]:
+                    raise err.InvalidValue(f"no {d} antenna {name!r}")
+                self._set_antenna(d, name, channel=ch)
+            except Exception as exc:
+                del self._antenna[(d, ch)]
+                self.log.warning("the %s antenna %r selected before on channel %s can't be: %s", d, name, ch, exc)
+        for d in _caps.DIRECTIONS:
+            chs = self._rx_channels if d == "rx" else self._tx_channels
+            if chs == (0,):
+                continue
+            try:
+                self._channel_list(d, chs)
+                self._set_rx_channels(self._hardware_rx_channels(chs)) if d == "rx" else self._set_tx_channels(chs)
+            except Exception as exc:
+                setattr(self, f"_{d}_channels", (0,))
+                self.log.warning("the %s channels streamed before, %s, can't be: %s", d, chs, exc)
+
     def _tune_as_reported(self):
         """Put the receive rate and frequencies `get_rx_*` report on a radio just opened (`TUNE_AT_OPEN`): it powers on
         with its own, and a stream started without tuning must get what is reported"""
@@ -257,19 +288,28 @@ class Device:
     def __exit__(self, exc_type, exc_val, exc_tb):
         self.close()
 
-    def start_rx(self, channels=None):
+    def start_rx(self, channels=None, ports=None):
         """Start receiving. channels: which to stream together (default: the last ones, at first channel 0);
-        `read(..., channel=...)` reads them"""
+        `read(..., channel=...)` reads them. ports: or the named connectors to receive on (`set_ports`), a name or
+        several: their antennas are selected and their channels streamed in that order (`read(..., port=...)`). While
+        receiving it changes nothing (a warning); asking for other ports than the stream's then raises
+        `err.InvalidValue`: `stop_rx` first"""
         if self.state["rx"]:
+            self._refuse_other_ports("rx", ports, channels)
             self.log.warning("Device is already receiving!")
             return
-        self.log.trace("start_rx(%s)", channels)
+        self.log.trace("start_rx(%s, ports=%s)", channels, ports)
         self._ensure_open("start_rx")
+        found = []
+        if ports is not None:
+            found = self._resolve_ports("rx", ports, channels)
+            channels = tuple(p.channel for _, p in found)
         if channels is not None:
             chs = self._channel_list("rx", channels)
             if chs != (0,) or self._rx_channels != (0,):
-                self._set_rx_channels(chs)
+                self._set_rx_channels(self._hardware_rx_channels(chs))
             self._rx_channels = chs
+        self._select_antennas("rx", found)   # after the channels: a driver that refuses those has had nothing switched
         self._rx_reset()
         for ch in self._rx_channels:   # what the stream starts at: a block from before a later change keeps saying so
             d = self._direction("rx", ch)
@@ -304,20 +344,27 @@ class Device:
             self._rx_next[self._rx_channels[0]] = first + len(x)
         return x
 
-    def start_tx(self, channels=None):
-        """Start transmitting (then `write`). channels: which to transmit together (default: the last ones, at first 0)"""
+    def start_tx(self, channels=None, ports=None):
+        """Start transmitting (then `write`). channels: which to transmit together (default: the last ones, at first 0).
+        ports: or the named connectors to transmit on, as `start_rx` takes"""
         if self.state["tx"]:
+            self._refuse_other_ports("tx", ports, channels)
             self.log.warning("Device is already transmitting!")
             return
         self.log.trace("start_tx(%s)", channels)
         self._ensure_open("start_tx")
         if not self.caps.channels.get("tx"):
             raise err.NotSupported(f"{type(self).NAME} can't transmit")
+        found = []
+        if ports is not None:
+            found = self._resolve_ports("tx", ports, channels)
+            channels = tuple(p.channel for _, p in found)
         if channels is not None:
             chs = self._channel_list("tx", channels)
             if chs != (0,) or self._tx_channels != (0,):
                 self._set_tx_channels(chs)
             self._tx_channels = chs
+        self._select_antennas("tx", found)
         self._tx_epoch += 1
         self._tx_ahead = {}
         self._start_tx()
@@ -826,6 +873,8 @@ class Device:
                 c = self._capabilities(c) or c
             if self._chains is not None:
                 c.chains = list(self._chains)
+            if self._ports is not None:
+                c.ports = dict(self._ports)
             self._caps, self._caps_open = c, is_open
         return self._caps
     def set_chains(self, chains):
@@ -854,16 +903,130 @@ class Device:
     def get_chains(self):
         """The chains in use (`caps.chains`)"""
         return list(self.caps.chains)
+    def set_ports(self, ports):
+        """Name the radio's connectors, {name: `caps.Port`}, for `start_rx(ports=...)`, `read(port=...)` and their
+        transmit counterparts, for a radio on this machine (a server's are in its frontends file). The device has to be
+        open: raises `err.InvalidValue` for a channel or antenna it lacks, and for True where it has a choice of antennas.
+        {} or None: no names"""
+        self._ensure_open("set_ports")
+        for name, port in (ports or {}).items():
+            if not isinstance(port, _caps.Port):
+                raise TypeError(f"set_ports takes caps.Port, not {type(port).__name__}")
+            for d in _caps.DIRECTIONS:
+                value = getattr(port, d)
+                if value is None:
+                    continue
+                if port.channel >= (self.caps.channels.get(d) or 0):
+                    raise err.InvalidValue(f"port {name!r}: {type(self).NAME} has no {d} channel {port.channel}")
+                antennas = self.caps.antennas[d]
+                if value is True and len(antennas) > 1:
+                    raise err.InvalidValue(f"port {name!r}: say which {d} antenna it is, one of {antennas}")
+                if value is not True and value not in antennas:
+                    raise err.InvalidValue(f"port {name!r}: {type(self).NAME} has no {d} antenna {value!r} (it has {antennas})")
+        self._ports = dict(ports) if ports else None
+        self._caps = None
+    def get_ports(self):
+        """The named connectors (`caps.ports`)"""
+        return dict(self.caps.ports)
+    def set_rx_order(self, order):
+        """Correct a radio whose streams of several channels come back in the wrong order. order[c] is the channel the
+        hardware has to be asked for to get channel c's samples ([1, 0]: its two are swapped); None or [0, 1, ...]: no
+        correction. Only streams of two or more channels are affected, and only which the driver is asked for: labels,
+        metadata, gains and antennas stay with their channel. To find out whether a radio needs it, receive two channels,
+        lower one's gain and see which row drops. The device has to be open and not receiving"""
+        self._ensure_open("set_rx_order")
+        if self.state["rx"]:
+            raise err.InvalidValue("stop_rx() before changing the receive order")
+        if order is not None:
+            count = self.caps.channels.get("rx") or 1
+            try:
+                order = tuple(order)
+                if any(isinstance(c, bool) or int(c) != c for c in order) or sorted(order) != list(range(count)):
+                    raise ValueError
+            except (TypeError, ValueError):
+                raise err.InvalidValue(f"a receive order has each of the {count} receive channels once, not {order!r}") from None
+            order = None if order == tuple(range(count)) else tuple(int(c) for c in order)
+        if order is not None and not type(self).RX_ORDERABLE:
+            raise err.NotSupported(f"{type(self).NAME} streams its channels in one order only: it can't be given another")
+        self._rx_order = order
+        if len(self._rx_channels) > 1:   # chosen already: the next start_rx() keeps them
+            self._set_rx_channels(self._hardware_rx_channels(self._rx_channels))
+    def get_rx_order(self):
+        """The correction `set_rx_order` made (None: none)"""
+        return self._rx_order
+    def _hardware_rx_channels(self, channels):
+        """What `_set_rx_channels` is given for a stream of `channels`"""
+        if self._rx_order is None or len(channels) < 2:
+            return channels
+        return tuple(self._rx_order[c] for c in channels)
+    def get_rx_ports(self) -> tuple:
+        """The name of the port each receive channel streaming is on, in stream order (`rx_ports`): that of the antenna
+        selected on it (None: no port is named for that, or none was selected where there is a choice)"""
+        return self._streaming_ports("rx")
+    def get_tx_ports(self) -> tuple:
+        """The port of each transmit channel streaming: as `get_rx_ports`"""
+        return self._streaming_ports("tx")
+    @property
+    def rx_ports(self):
+        """The named ports the receive stream carries (`get_rx_ports`)"""
+        return tuple(self.get_rx_ports())   # (a list, from a server)
+    @property
+    def tx_ports(self):
+        """The named ports the transmit stream carries (`get_tx_ports`)"""
+        return tuple(self.get_tx_ports())
+    def _streaming_ports(self, d):
+        ports = self.caps.ports
+        out = []
+        for ch in (self._rx_channels if d == "rx" else self._tx_channels):
+            chosen = self._antenna.get((d, ch))
+            out.append(next((name for name, p in ports.items() if p.channel == ch
+                             and (getattr(p, d) is True or (chosen is not None and getattr(p, d) == chosen))), None))
+        return tuple(out)
+    def _resolve_ports(self, d, ports, channels):
+        """`ports` (a name, or several) as [(name, caps.Port)] that can stream together; raises err.InvalidValue"""
+        if channels is not None:
+            raise err.InvalidValue("give channels or ports, not both")
+        names = (ports,) if isinstance(ports, str) else tuple(ports)
+        known = self.caps.ports
+        out = []
+        for name in names:
+            port = known.get(name)
+            if port is None:
+                raise err.InvalidValue(f"no port {name!r} (named: {', '.join(known) or 'none'})")
+            if getattr(port, d) is None:
+                raise err.InvalidValue(f"port {name!r} has no {d}")
+            out.append((name, port))
+        for _, port in out:
+            self._check_channel(d, port.channel)
+        if not out or len({p.channel for _, p in out}) != len(out):
+            raise err.InvalidValue(f"{d} ports {names}: one or more, each on a channel of its own")
+        return out
+    def _select_antennas(self, d, found):
+        """Select the antennas of the ports `_resolve_ports` found"""
+        for _, port in found:
+            antenna = getattr(port, d)
+            if antenna is not True:
+                (self.set_rx_antenna if d == "rx" else self.set_tx_antenna)(antenna, channel=port.channel)
+    def _refuse_other_ports(self, d, ports, channels):
+        """`start_*(ports=...)` while that stream runs: raise unless they are the ports it is on"""
+        if ports is None:
+            return
+        names = tuple(name for name, _ in self._resolve_ports(d, ports, channels))
+        streaming = self.get_rx_ports() if d == "rx" else self.get_tx_ports()
+        if names != tuple(streaming):
+            raise err.InvalidValue(f"stop_{d}() before changing ports: the stream is on {tuple(streaming)}, not {names}")
+
     def get_caps(self):
         """`caps` as plain types (what a remote client receives)"""
         return self.caps.json()
 
     # ------------------------------------------------------------------ reading
-    def read(self, count, timeout=None, meta=False, channel=0, on_drop=None, latest=False):
+    def read(self, count, timeout=None, meta=False, channel=None, on_drop=None, latest=False, port=None):
         """Exactly `count` samples (complex64), waiting for them. Raises err.Timeout after `timeout` seconds
         (None: wait as long as the device delivers; a stalled device raises err.StreamStalled).
         meta=True returns (samples, RxMeta): the first sample's index, where samples were lost, retunes...
-        channel: one of `rx_channels`, or several (a sequence): then a (channels, count) array whose rows start at
+        port: in place of `channel`, a named port of `rx_ports`, or several.
+        channel: one of `rx_channels` (default 0), or several (a sequence): then a (channels, count) array whose rows start at
         the same sample index (the same instant), and a list of RxMeta. (Samples one channel alone lost inside the block
         move the rest of its row: see its `gaps`.)
         on_drop="raise": raise err.Dropped if samples were lost inside this block (`RxMeta.gaps`), for a capture that
@@ -874,6 +1037,10 @@ class Device:
         counted in `RxMeta.discarded`, not as gaps. A remote viewer learns of its controller's changes from the stream,
         so a read made as one is still on its way returns samples from before it, and `RxMeta.freq` says so"""
         _check_on_drop(on_drop)
+        if port is not None:
+            channel = self._port_channels(port, channel)
+        elif channel is None:
+            channel = 0
         if latest:
             self._skip_to_latest(int(count), (channel,) if np.isscalar(channel) else tuple(channel))
         if not np.isscalar(channel):
@@ -884,6 +1051,15 @@ class Device:
         m = self._read_into(out, timeout, channel)
         _gap_check(on_drop, out, m)
         return (out, m) if meta else out
+
+    def _port_channels(self, port, channel):
+        """The channel (or channels) `read(port=...)` reads: each port named must be the one its channel is receiving on"""
+        found = self._resolve_ports("rx", port, channel)
+        on = self.rx_ports
+        for name, p in found:
+            if name not in on and not (p.channel in self._rx_channels and self.get_rx_antenna(p.channel) == p.rx):
+                raise err.InvalidValue(f"port {name!r} isn't receiving (start_rx(ports=...) selects it; receiving: {on})")
+        return found[0][1].channel if isinstance(port, str) else tuple(p.channel for _, p in found)
 
     def _read_aligned(self, count, timeout, meta, channels):
         deadline = None if timeout is None else time.monotonic() + timeout
@@ -1546,7 +1722,7 @@ class Device:
         self._ensure_open(f"set_{direction.lower()}_{stage.lower()}_gain")
         spec = self.caps.stage(direction, stage)
         if spec is None:
-            raise NotImplementedError(f"{type(self).NAME} has no {label} gain stage")
+            raise err.NotSupported(f"{type(self).NAME} has no {label} gain stage")
         if gain is None:
             gain = spec.default
         gain = self._clamp_gain(gain, label, spec.step, spec.min, spec.max)
@@ -1647,7 +1823,7 @@ class Device:
         return dict(_split(tuple(stages.items()), reserve, type(self).GAIN_BALANCE == "db", total, type(self).NAME))
 
     def _set_bias_t(self, bias):
-        raise NotImplementedError()
+        raise err.NotSupported(f"{type(self).NAME} has no bias tee")
 
     def _capabilities(self, caps):
         """Refine `caps` (from CAPS) for the attached unit: return it, or a new one. Called once open"""

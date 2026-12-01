@@ -31,6 +31,9 @@ It compiles as many files at once as there are processors and memory for (1 GiB 
 Prebuilt `librtlsdr` / `libhackrf` / `libextio_sdcc` / `libuhd` / `libbladeRF` packages can be installed instead of
 building them.
 
+!!! warning
+    Don't rebuild a library a running program (a server included) has loaded: it can crash it.
+
 ## Build dependencies
 
 Building needs `cmake`, a C++17 compiler, `pkg-config` and `libusb`, plus **fftw** for the RX-888, **boost** for UHD or
@@ -55,6 +58,10 @@ Each driver's page says what the radio needs beyond its library:
   `UHD_IMAGES_DIR`). pysdrlib never downloads one itself. The X310 and X410 on a network need a system libuhd.
 - [HackRF](../api/hackrf.md), [bladeRF](../api/bladerf.md): the library only.
 - [TCP IQ](../api/tcpiq.md), [sim](../api/sim.md), [file](../api/file.md): nothing.
+
+USB access: the udev rules on those pages use `TAG+="uaccess"` (whoever is logged in at the machine). For a service or
+an SSH login, grant a group instead (`GROUP="plugdev", MODE="0660"`). Reload with `sudo udevadm control
+--reload-rules` and replug. In a container, the rules go on the host.
 
 ## Checking it
 

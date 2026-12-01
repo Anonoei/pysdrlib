@@ -23,6 +23,7 @@ class BladeRF(NativeDevice):
     """
     TUNE_AT_OPEN = True
     NAME = "bladeRF"
+    RX_ORDERABLE = False   # libbladeRF streams both channels as 0 then 1
     # The receive gain range depends on the frequency (libbladeRF clamps to it): 1 to 77 dB below 1.3 GHz, -4 to 71 up to
     # 4 GHz, -10 to 62 above. The transmit gain is the attenuator's: -89 (libbladeRF takes whole dB) to 0 dB
     CAPS = Capabilities(

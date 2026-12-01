@@ -81,7 +81,7 @@ A program can tell the server its name and let the server pick the radio, instea
   nearest above wins, and a faster one is picked only when nothing runs as fast. `granted["rate"]` is the rate it will really
   run at, so check it.
 - `freq` is always the frequency over the air. If the operator says (`pysdrlib server --frontends FILE`, JSON or TOML, see
-  `pysdrlib.remote.frontends`) that an LNB, converter or antenna sits on a radio, the server maps it to the radio's own
+  `pysdrlib.remote.frontends`, which also names a radio's ports and can correct its receive order) that an LNB, converter or antenna sits on a radio, the server maps it to the radio's own
   tuning, `set_rx_freq`/`set_tx_freq` take and `get_*_freq` return the over-the-air frequency, and `granted` adds `if_freq`,
   `antenna` and `inverted` (`get_rx_inverted()`: the spectrum comes mirrored). Among radios that do equally well, the one
   whose antenna (`ANT500`: a 20-88 cm 50 ohm whip, best 75 MHz to 1 GHz; add your own with a `kind` such as `lpda` or `dish`, a
