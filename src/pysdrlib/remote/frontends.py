@@ -168,7 +168,7 @@ def parse(data, path=None) -> Frontends:
         match = {k: str(radio[k]) for k in ("driver", "serial", "label") if k in radio}
         if not match:
             raise ValueError(f"{where} needs a driver, serial or label to say which radio it is")
-        ports = _ports(where, radio.get("ports") or {})
+        ports = _ports(where, {} if radio.get("ports") is None else radio["ports"])
         order = radio.get("rx_order")
         if order is not None and not (isinstance(order, list) and all(type(c) is int for c in order)):
             raise ValueError(f"{where} rx_order is a list of channel numbers, not {order!r}")

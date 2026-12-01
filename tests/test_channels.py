@@ -308,3 +308,38 @@ def test_a_radio_that_streams_two_channels_one_way_refuses_a_receive_order(monke
     d.set_rx_order(None)
     d.start_rx(channels=(0, 1))
     assert calls(d, "set_rx_channels")[-1] == ([0, 1],)
+
+
+def test_a_start_the_driver_refuses_changes_no_antenna(b210):
+    b210.set_ports(PORTS)
+    b210.strict = True
+    b210.set_rx_sample_rate(40e6)               # more than USB carries on two channels
+    with pytest.raises(err.InvalidValue):
+        b210.start_rx(ports=("RX1", "TRX2"))
+    assert not calls(b210, "set_rx_antenna") and b210.rx_channels == (0,) and not b210.state["rx"]
+
+
+def test_other_ports_while_streaming_are_refused_not_ignored(b210):
+    b210.set_ports(PORTS)
+    for start, streaming in ((b210.start_rx, ("TRX1",)), (b210.start_tx, ("TRX1",))):
+        start(ports=streaming)
+        with pytest.raises(err.InvalidValue):
+            start(ports="TRX2")
+        start(ports="TRX1")                     # what it is doing already: as `channels=`, nothing to do
+    assert b210.rx_ports == ("TRX1",) and b210.tx_ports == ("TRX1",)
+
+
+def test_the_simulator_streams_what_it_is_asked_for():
+    """So a receive order shows there as it does on a radio: its channels are each turned by 90 degrees more"""
+    import pysdrlib
+    with pysdrlib.open("sim", channels=2) as sdr:
+        rows = {}
+        for order in (None, [1, 0]):
+            sdr.set_rx_order(order)
+            sdr.start_rx(channels=(0, 1))
+            x = sdr.read(256, timeout=5, channel=(0, 1))
+            sdr.stop_rx()
+            rows[order is None] = x
+        turn = lambda x: np.mean(x[1] * np.conj(x[0]))
+        assert np.angle(turn(rows[True])) == pytest.approx(np.pi / 2, abs=0.05)
+        assert np.angle(turn(rows[False])) == pytest.approx(-np.pi / 2, abs=0.05)

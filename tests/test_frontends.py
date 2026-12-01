@@ -379,3 +379,9 @@ def test_wrong_port_entries(entry, message):
     radio = {"driver": "uhd", "ports": {"RX1": {"rx": "RX2"}}, **entry}
     with pytest.raises(ValueError, match=message):
         frontends.parse({"radio": [radio]})
+
+
+@pytest.mark.parametrize("ports", [[], "", 0, False])
+def test_ports_that_are_no_table_are_refused(ports):
+    with pytest.raises(ValueError, match="ports is a table"):
+        frontends.parse({"radio": [{"driver": "uhd", "ports": ports}]})

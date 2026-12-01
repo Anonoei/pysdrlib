@@ -136,6 +136,7 @@ class Sim(NativeDevice):
             self.channel_db = [0.0] * self.channels
             self._tx_written, self._tx_gain = {}, {}
             self._rx_channels = self._tx_channels = (0,)
+            self._asked = None
         self._make_block()
 
     def _default_gains(self):
@@ -277,6 +278,11 @@ class Sim(NativeDevice):
     def _gain(self):   # channel 0's stages
         return self._gains[0]
 
+    def _heard_channels(self):
+        """The channel whose signal each slot of the stream carries: as the driver was asked"""
+        asked = getattr(self, "_asked", None)
+        return asked if asked is not None and len(asked) == len(self._rx_channels) else self._rx_channels
+
     def _received(self, x, ch):
         """Channel `ch`'s samples of the built signal `x`: turned by ch*90 degrees, scaled by its gain, clipped as an ADC
         would"""
@@ -360,10 +366,10 @@ class Sim(NativeDevice):
             self._lose(sum(n for _, n in due))
         if self._synthetic:
             x = self._synth(self._produced, self.block_samples)
-            raws = {ch: self.SAMPLE_FORMAT.from_complex64(self._received(x, ch)) for ch in set(self._rx_channels)}
+            raws = {ch: self.SAMPLE_FORMAT.from_complex64(self._received(x, ch)) for ch in set(self._heard_channels())}
         else:
             raws = self._raws
-        for slot, ch in enumerate(self._rx_channels):
+        for slot, ch in enumerate(self._heard_channels()):
             self.device._dispatch_rx(raws[ch], None, slot)
         self._produced += self.block_samples
         self.blocks += 1
@@ -448,6 +454,7 @@ class Sim(NativeDevice):
     def _set_rx_channels(self, channels):
         if self.state["rx"]:
             raise RuntimeError("stop_rx() before changing the channels")
+        self._asked = tuple(channels)   # slot k carries what the k-th asked for hears (see `set_rx_order`)
     def _set_tx_channels(self, channels):
         pass
 

@@ -288,19 +288,25 @@ class Device:
     def start_rx(self, channels=None, ports=None):
         """Start receiving. channels: which to stream together (default: the last ones, at first channel 0);
         `read(..., channel=...)` reads them. ports: or the named connectors to receive on (`set_ports`), a name or
-        several: their antennas are selected and their channels streamed in that order (`read(..., port=...)`)"""
+        several: their antennas are selected and their channels streamed in that order (`read(..., port=...)`). While
+        receiving it changes nothing (a warning); asking for other ports than the stream's then raises
+        `err.InvalidValue`: `stop_rx` first"""
         if self.state["rx"]:
+            self._refuse_other_ports("rx", ports, channels)
             self.log.warning("Device is already receiving!")
             return
         self.log.trace("start_rx(%s, ports=%s)", channels, ports)
         self._ensure_open("start_rx")
+        found = []
         if ports is not None:
-            channels = self._select_ports("rx", ports, channels)
+            found = self._resolve_ports("rx", ports, channels)
+            channels = tuple(p.channel for _, p in found)
         if channels is not None:
             chs = self._channel_list("rx", channels)
             if chs != (0,) or self._rx_channels != (0,):
                 self._set_rx_channels(self._hardware_rx_channels(chs))
             self._rx_channels = chs
+        self._select_antennas("rx", found)   # after the channels: a driver that refuses those has had nothing switched
         self._rx_reset()
         for ch in self._rx_channels:   # what the stream starts at: a block from before a later change keeps saying so
             d = self._direction("rx", ch)
@@ -339,19 +345,23 @@ class Device:
         """Start transmitting (then `write`). channels: which to transmit together (default: the last ones, at first 0).
         ports: or the named connectors to transmit on, as `start_rx` takes"""
         if self.state["tx"]:
+            self._refuse_other_ports("tx", ports, channels)
             self.log.warning("Device is already transmitting!")
             return
         self.log.trace("start_tx(%s)", channels)
         self._ensure_open("start_tx")
         if not self.caps.channels.get("tx"):
             raise err.NotSupported(f"{type(self).NAME} can't transmit")
+        found = []
         if ports is not None:
-            channels = self._select_ports("tx", ports, channels)
+            found = self._resolve_ports("tx", ports, channels)
+            channels = tuple(p.channel for _, p in found)
         if channels is not None:
             chs = self._channel_list("tx", channels)
             if chs != (0,) or self._tx_channels != (0,):
                 self._set_tx_channels(chs)
             self._tx_channels = chs
+        self._select_antennas("tx", found)
         self._tx_epoch += 1
         self._tx_ahead = {}
         self._start_tx()
@@ -983,19 +993,26 @@ class Device:
             if getattr(port, d) is None:
                 raise err.InvalidValue(f"port {name!r} has no {d}")
             out.append((name, port))
+        for _, port in out:
+            self._check_channel(d, port.channel)
         if not out or len({p.channel for _, p in out}) != len(out):
             raise err.InvalidValue(f"{d} ports {names}: one or more, each on a channel of its own")
         return out
-    def _select_ports(self, d, ports, channels):
-        """Select the antennas of `ports` and return their channels (nothing is changed when it is refused)"""
-        found = self._resolve_ports(d, ports, channels)
-        for _, port in found:
-            self._check_channel(d, port.channel)
+    def _select_antennas(self, d, found):
+        """Select the antennas of the ports `_resolve_ports` found"""
         for _, port in found:
             antenna = getattr(port, d)
             if antenna is not True:
                 (self.set_rx_antenna if d == "rx" else self.set_tx_antenna)(antenna, channel=port.channel)
-        return tuple(p.channel for _, p in found)
+    def _refuse_other_ports(self, d, ports, channels):
+        """`start_*(ports=...)` while that stream runs: raise unless they are the ports it is on"""
+        if ports is None:
+            return
+        names = tuple(name for name, _ in self._resolve_ports(d, ports, channels))
+        streaming = self.get_rx_ports() if d == "rx" else self.get_tx_ports()
+        if names != tuple(streaming):
+            raise err.InvalidValue(f"stop_{d}() before changing ports: the stream is on {tuple(streaming)}, not {names}")
+
     def get_caps(self):
         """`caps` as plain types (what a remote client receives)"""
         return self.caps.json()

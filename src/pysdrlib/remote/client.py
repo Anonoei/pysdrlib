@@ -497,6 +497,8 @@ class RemoteDevice(Device):
         if method == "stop_tx" or (method == "start_tx" and not self.state["tx"]):
             self._tx_epoch += 1
             self._tx_ahead = {}
+        if not protocol.is_readonly(method):
+            self.__dict__.pop("_kept_ports", None)
         token = self.token
         try:
             reply = self._control().exchange("call", method=method, args=list(args), kwargs=kwargs, token=token, **extra)
@@ -600,6 +602,25 @@ class RemoteDevice(Device):
         """A server's ports are the operator's: its frontends file (`pysdrlib server --frontends`)"""
         raise err.NotSupported("a server's ports are in its frontends file (pysdrlib server --frontends FILE)")
 
+    def get_rx_ports(self) -> tuple:
+        """The named port of each receive channel streaming (`Device.get_rx_ports`). While in control it is asked for
+        once after each change made here, so `read(port=...)` costs no request"""
+        return self._asked_ports("get_rx_ports")
+    def get_tx_ports(self) -> tuple:
+        """The named port of each transmit channel streaming, as `get_rx_ports`"""
+        return self._asked_ports("get_tx_ports")
+    def _asked_ports(self, method):
+        token, kept = self.token, self.__dict__.setdefault("_kept_ports", {})
+        if token is not None and method in kept and kept[method][0] == token:   # nobody else can change them
+            return kept[method][1]
+        result = tuple(self._call(method))
+        if token is not None:
+            kept[method] = (token, result)
+        return result
+    def get_rx_order(self):
+        """The server's correction of the receive order (`Device.get_rx_order`; None: none)"""
+        order = self._call("get_rx_order")
+        return None if order is None else tuple(order)
     def set_rx_order(self, order):
         """A server's receive order is the operator's: its frontends file (`pysdrlib server --frontends`)"""
         raise err.NotSupported("a server's receive order is in its frontends file (pysdrlib server --frontends FILE)")
