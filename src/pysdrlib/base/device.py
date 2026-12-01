@@ -1820,7 +1820,7 @@ class Device:
         return dict(_split(tuple(stages.items()), reserve, type(self).GAIN_BALANCE == "db", total, type(self).NAME))
 
     def _set_bias_t(self, bias):
-        raise NotImplementedError()
+        raise err.NotSupported(f"{type(self).NAME} has no bias tee")
 
     def _capabilities(self, caps):
         """Refine `caps` (from CAPS) for the attached unit: return it, or a new one. Called once open"""

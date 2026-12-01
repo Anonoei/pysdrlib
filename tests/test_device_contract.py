@@ -441,3 +441,16 @@ def test_ports_that_cant_be_used_are_refused(sdr):
         with pytest.raises(err.InvalidValue):
             sdr.start_rx(**kwargs)
     assert not sdr.state["rx"]
+
+
+def test_a_radio_without_a_bias_tee_says_not_supported(sdr):
+    if "bias_t" in sdr.settings():
+        pytest.skip("has a bias tee")
+    with pytest.raises(err.NotSupported):
+        sdr.set_bias_t(True)
+
+
+def test_the_simulator_has_no_bias_tee_either():
+    import pysdrlib
+    with pysdrlib.open("sim") as sim, pytest.raises(err.NotSupported, match="no bias tee"):
+        sim.set_bias_t(True)

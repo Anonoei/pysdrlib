@@ -59,6 +59,10 @@ sdr = pysdrlib.connect(addr, label="RX-888", program="recorder")                
 `program` is shown next to the radio you control (`pysdrlib client ADDRESS list`), so someone who finds a radio busy can
 see who has it.
 
+## Running a server
+
+Options, a systemd service, monitoring and upgrading: [Running a server](server.md).
+
 ## Antennas and converters
 
 `pysdrlib server --frontends FILE` says what sits between each radio and the air (an LNB, an upconverter and its power
@@ -79,9 +83,12 @@ sdr = pysdrlib.connect(need={"freq": 433e6, "rate": 2e6})           # no address
 sdr = pysdrlib.connect(device="hackrf")                             # a server with a HackRF attached
 ```
 
+`PYSDRLIB_SERVERS` lists the servers `pysdrlib.discover()` asks by default.
+
 ## Sharing a radio between programs on one machine
 
-Run `pysdrlib server` next to the radio and let each program connect to it. One controls it; the others watch.
+Run `pysdrlib server --bind ipc:///tmp/pysdrlib` next to the radio and let each program connect to it. One controls it;
+the others watch.
 
 ```python
 sdr = pysdrlib.connect("ipc:///tmp/pysdrlib", "hackrf")                # the one that tunes and records

@@ -106,4 +106,4 @@ python examples/quickstart.py     # every example runs on the simulated radio
 | One radio's specs, setup and quirks | `pysdrlib.<driver>` package docstring |
 | Remote semantics: ownership, need/want, shm, relay, wire formats | `pysdrlib.remote` |
 | File formats, SigMF, replay | `pysdrlib.file`, `pysdrlib.base.formats` |
-| How to use it, with code | `docs/guide/` (receiving, controls, files, remote, frontends, custom-drivers, installing) |
+| How to use it, with code | `docs/guide/` (installing, receiving, controls, transmitting, files, remote, server, frontends, simulating, custom-drivers, troubleshooting, reference) |

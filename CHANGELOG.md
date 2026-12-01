@@ -7,6 +7,8 @@ PyPI.
 
 ### Added
 
+- Documentation: new guides on transmitting, running a server, troubleshooting, and the command line and
+  environment variables.
 - A guide to the frontends file, *Antennas and converters*: receive and transmit chains, with examples.
 - Named ports: a frontends entry's `ports` (or `set_ports`) names a radio's connectors; chains refer to them, and
   `start_rx(ports=...)`, `start_tx(ports=...)`, `read(port=...)`, `rx_ports` and `tx_ports` use them, on a server's
@@ -17,6 +19,7 @@ PyPI.
 
 ### Fixed
 
+- `set_bias_t` on a radio without a bias tee raises `err.NotSupported`, not a bare `NotImplementedError`.
 - A device closed and opened again is switched back to the antennas and stream channels it had selected, which it went
   on reporting without selecting them.
 - USRPs and `shm` streams give `caps.info["serial"]` once open, as other drivers do. A server's frontends entry keyed on

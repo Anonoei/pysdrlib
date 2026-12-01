@@ -52,11 +52,15 @@ sdr.close()
 
 - [Installing](https://anonoei.github.io/pysdrlib/guide/installing/): vendor libraries, build dependencies, udev rules
 - [Receiving](https://anonoei.github.io/pysdrlib/guide/receiving/): `read` and its metadata, streams, sweeps, retunes, lost samples
-- [Controls and channels](https://anonoei.github.io/pysdrlib/guide/controls/): capabilities, gain, settings, multi-channel, transmit
+- [Controls and channels](https://anonoei.github.io/pysdrlib/guide/controls/): capabilities, gain, antennas, calibration, multi-channel
+- [Transmitting](https://anonoei.github.io/pysdrlib/guide/transmitting/): `write`, underruns, half-duplex
 - [Sample files](https://anonoei.github.io/pysdrlib/guide/files/): raw formats, SigMF, a recording played back as a radio
 - [Remote radios](https://anonoei.github.io/pysdrlib/guide/remote/): use a radio on another machine, or share one between programs
+- [Running a server](https://anonoei.github.io/pysdrlib/guide/server/): options, a systemd service, upgrading
 - [Antennas and converters](https://anonoei.github.io/pysdrlib/guide/frontends/): LNBs, upconverters and antennas, in a server's frontends file
 - [Drivers of your own](https://anonoei.github.io/pysdrlib/guide/custom-drivers/): a new radio without changing pysdrlib
+- [Troubleshooting](https://anonoei.github.io/pysdrlib/guide/troubleshooting/): errors, lost samples, logging
+- [Command line and settings](https://anonoei.github.io/pysdrlib/guide/reference/): commands and environment variables
 - [Contributing](https://anonoei.github.io/pysdrlib/contributing/), [Roadmap](https://anonoei.github.io/pysdrlib/roadmap/), [Changelog](https://anonoei.github.io/pysdrlib/changelog/)
 
 ## License

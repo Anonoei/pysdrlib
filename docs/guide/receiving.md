@@ -20,6 +20,13 @@ Every radio has the same calls. The examples here run on the simulated radio (`"
 - `find()` never builds a vendor library (`find(build=True)` does), probes no network unless given
   `addresses=[...]`, and lists the simulated radio only with `virtual=True`.
 
+`discover()` lists radios here and on [servers](remote.md), each with a `target` string `open` takes:
+
+```python
+for r in pysdrlib.discover(servers=["radiohost"]):
+    print(r.label, r.target, r.state)
+```
+
 ## `read`: an exact count, and what happened
 
 `read` and `stream` are the way to get samples. `get_samples()` is the low-level call under them: whatever has
@@ -40,6 +47,11 @@ samples (`gaps`), retunes (`events`), and the radio's own timestamp where it has
 
 `flush=True` discards what was received before the change and the radio's settling time. Without it, a block can
 straddle the retune: `m.events` says where.
+
+## The newest samples
+
+`read(n, latest=True)` skips what is queued and returns the newest block at the current settings (for a display).
+`flush()` discards what is waiting. `read_into(buffer)` reads into your own array, without allocating.
 
 ## Lost samples and stalls
 

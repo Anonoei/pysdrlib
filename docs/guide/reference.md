@@ -1,0 +1,32 @@
+# Command line and settings
+
+## Commands
+
+`python -m pysdrlib` is the same as `pysdrlib`; `--help` lists each command's options. There is no `find` command
+(`python -c "import pysdrlib; print(pysdrlib.find())"`).
+
+| Command | |
+| --- | --- |
+| `pysdrlib build [DRIVER...] [--all] [--force]` | Show or build [vendor libraries](installing.md#vendor-libraries) |
+| `pysdrlib update` | Install the latest release |
+| `pysdrlib play FILE` | Describe, play or serve a [recording](files.md#pysdrlib-play) |
+| `pysdrlib server` | [Host this machine's radios](server.md) |
+| `pysdrlib client ADDRESS COMMAND` | [Use a server's radios](remote.md#command-line) |
+| `pysdrlib relay ADDRESS (DEVICE \| --open TYPE)` | [Share a far radio](remote.md#relaying-a-radio-on-another-machine) |
+| `pysdrlib discover [--list]` | [Find servers](remote.md#finding-servers) |
+
+`server`, `client`, `relay`, `discover` and `play --serve` need `pysdrlib[remote]`.
+
+## Environment variables
+
+| Variable | |
+| --- | --- |
+| `PYSDRLIB_BUILD=auto` | Build a missing library on first use |
+| `PYSDRLIB_CACHE=DIR` | Where libraries are built |
+| `PYSDRLIB_SERVERS` | Servers `discover()` asks, separated by commas or spaces |
+| `PYSDRLIB_NO_PLUGINS=1` | Ignore drivers from other packages |
+| `PYSDRLIB_SHM_DIR=DIR` | Where shared-memory streams are listed (default: `pysdrlib-shm` in the temporary directory) |
+| `PYSDRLIB_HW=1` | Run the hardware [tests](../contributing.md#tests) |
+| `CMAKE_BUILD_PARALLEL_LEVEL=N` | Build jobs |
+| `UHD_IMAGES_DIR=DIR` | USRP FPGA images |
+| `UHD_LOG_CONSOLE_LEVEL` | UHD's console log level |

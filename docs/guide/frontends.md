@@ -74,6 +74,17 @@ sdr.rx_ports                               # ("RX1", "TRX2")
 receives on one connector at a time. Without a server, `sdr.set_ports({"RX1": Port(0, rx="RX2")})` names them
 (`pysdrlib.base.caps.Port`).
 
+## Your own antennas
+
+`ANT500` is built in. Others go at the top of the file, and chains name them:
+
+```json
+"antenna": {"DISH80": {"kind": "dish", "size": [0.8, 0.8], "impedance": 50, "optimal": [[10.4e9, 12.75e9]]}}
+```
+
+`kind`: whip, dipole, biconical, lpda, yagi, dish, horn, discone, patch, helical, loop, or any text. `size` in metres,
+`impedance` in ohms, `usable` and `optimal` as in a chain.
+
 ## Receive order
 
 Some radios return the channels of a stream in the wrong order. `"rx_order": [1, 0]` on the radio's entry (or
