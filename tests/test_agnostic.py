@@ -124,7 +124,7 @@ class TestGenericDevice:
         assert odd.set_rx_preamp_gain() == 0
 
     def test_missing_stage(self, odd):
-        with pytest.raises(NotImplementedError, match="NOPE"):
+        with pytest.raises(err.NotSupported, match="NOPE"):
             odd.set_rx_nonexistent_gain(1)
 
     def test_stage_requires_open(self):

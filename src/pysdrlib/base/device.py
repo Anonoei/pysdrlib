@@ -1719,7 +1719,7 @@ class Device:
         self._ensure_open(f"set_{direction.lower()}_{stage.lower()}_gain")
         spec = self.caps.stage(direction, stage)
         if spec is None:
-            raise NotImplementedError(f"{type(self).NAME} has no {label} gain stage")
+            raise err.NotSupported(f"{type(self).NAME} has no {label} gain stage")
         if gain is None:
             gain = spec.default
         gain = self._clamp_gain(gain, label, spec.step, spec.min, spec.max)

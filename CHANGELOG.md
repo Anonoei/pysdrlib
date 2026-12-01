@@ -19,7 +19,8 @@ PyPI.
 
 ### Fixed
 
-- `set_bias_t` on a radio without a bias tee raises `err.NotSupported`, not a bare `NotImplementedError`.
+- `set_bias_t` on a radio without a bias tee, and a driver's setter for a gain stage the unit lacks, raise
+  `err.NotSupported`, not a bare `NotImplementedError`.
 - A device closed and opened again is switched back to the antennas and stream channels it had selected, which it went
   on reporting without selecting them.
 - USRPs and `shm` streams give `caps.info["serial"]` once open, as other drivers do. A server's frontends entry keyed on
