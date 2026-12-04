@@ -37,7 +37,7 @@ def test_records_raw_with_a_gain_and_a_setting(tmp_path, capsys):
 @pytest.mark.parametrize("args, message", [
     (("sim",), "stop condition"),
     (("sim", "-n", "10", "-f", "cx99"), "unknown format"),
-    (("sim", "-n", "10", "--rx-gain", "high"), "--rx-gain"),
+    (("sim", "--size", "1"), "holds no"),
     (("sim", "-n", "10", "--headroom", "3"), "--headroom"),
     (("sim", "-n", "10", "--rx-gain", "auto", "--headroom", "-3"), "--headroom"),
     (("sim", "-n", "10", "--rx-gain", "auto", "--set", "rx_if_gain=3"), "overwrite"),
@@ -58,3 +58,90 @@ def test_a_radio_chosen_by_label(tmp_path, monkeypatch):
     out = tmp_path / "a.cfile"
     assert record("--label", "bench", "--serial", "12", "-n", "100", "-o", str(out)) == 0
     assert out.stat().st_size == 800
+
+
+def test_the_options_take_units():
+    args = cli.build_parser().parse_args(["record", "sim", "--freq", "1200.36M", "--rate", "250k", "-n", "1M", "-t", "5min",
+                                          "--size", "2MB", "--rx-gain", "30dB", "-o", "x"])
+    assert (args.freq, args.rate, args.samples, args.time) == (1_200_360_000, 250_000, 1_000_000, 300)
+    assert args.size == 2_000_000 and args.rx_gain == ("db", 30.0)
+    from pysdrlib.file.record import _setting
+    assert _setting("rx_freq=2.4G") == ("rx_freq", 2.4e9) and _setting("name=100m") == ("name", "100m")
+    for bad in (["--freq", "100m"], ["-t", "5w"], ["-n", "1.5"], ["--rx-gain", "high"]):
+        with pytest.raises(SystemExit):
+            cli.build_parser().parse_args(["record", "sim", *bad, "-o", "x"])
+
+
+@pytest.mark.parametrize("extra, samples", [([], 12_500), (["-n", "100"], 100), (["-n", "1M"], 12_500)])
+def test_a_recording_stops_at_its_size(tmp_path, extra, samples):
+    out = tmp_path / "a.cfile"
+    assert record("sim", "--rate", "1M", "--size", "100.007kB", *extra, "-o", str(out)) == 0
+    assert out.stat().st_size == samples * 8
+
+
+def test_gain_in_decibels(tmp_path):
+    out = tmp_path / "a.sigmf"
+    assert record("sim", "--rx-gain", "30dB", "-n", "100", "-o", str(out)) == 0
+    assert sum(pysdrlib.File(out).meta.context.gains.values()) == 30
+
+
+def test_status_lines_where_asked_for(tmp_path, capsys):
+    out = str(tmp_path / "a.cfile")
+    assert record("sim", "--rate", "1M", "-n", "20000", "-o", out) == 0
+    assert capsys.readouterr().err == ""   # (not a terminal)
+    assert record("sim", "--rate", "1M", "-n", "20000", "--status", "-o", out) == 0
+    err = capsys.readouterr().err
+    assert "20 kS" in err and "160 kB" in err and "100%" in err and "dBFS" in err and "\x1b" not in err
+
+
+def test_a_status_line_is_redrawn_on_a_terminal_and_makes_way_for_warnings():
+    import io
+    import warnings
+    from pysdrlib.status import Status
+
+    class Terminal(io.StringIO):
+        def isatty(self):
+            return True
+
+    stream, seen = Terminal(), []
+    with warnings.catch_warnings():
+        warnings.simplefilter("always")
+        warnings.showwarning = lambda *a, **k: seen.append(stream.getvalue())
+        with Status(lambda: "working", stream=stream) as status:
+            status.draw()
+            warnings.warn("lost samples")
+            status.draw()
+            status.draw()
+    assert seen[0].endswith("\x1b[1F\x1b[J")             # cleared before the warning
+    assert stream.getvalue().count("\x1b[1F") == 3       # that clear, then one line over another (and at the end)
+
+
+def test_record_from_python(tmp_path):
+    seen = []
+    with pysdrlib.open("sim") as sdr:
+        sdr.initialize(cf=433e6, Fs=1e6)
+        done = pysdrlib.record(sdr, tmp_path / "a.sigmf", "ci8", samples=100_000, gain="auto", headroom_db=6,
+                               extra={"myapp:site": "roof"}, progress=lambda r: seen.append((r.samples, r.fraction)))
+        assert not sdr.state["rx"]
+    assert done.samples == 100_000 and done.bytes == 200_000 and done.gain is not None and not done.lost
+    assert seen == [(65536, 0.65536), (100_000, 1.0)]
+    f = pysdrlib.File(done.path)
+    assert f.meta.raw["global"]["myapp:site"] == "roof" and f.rate == 1e6 and f.freq == 433e6 and f.meta.context.gains
+
+
+def test_progress_can_stop_it_and_a_stream_already_running_keeps_running(tmp_path):
+    with pysdrlib.open("sim") as sdr:
+        sdr.initialize(Fs=1e6)
+        sdr.start_rx()
+        done = pysdrlib.record(sdr, tmp_path / "a.cfile", progress=lambda r: True)
+        assert sdr.state["rx"] and done.samples == 65536 and done.fraction is None
+
+
+@pytest.mark.parametrize("kwargs", [{}, {"samples": 1, "gain": 0.5, "gain_db": 3}, {"samples": 1, "headroom_db": 3},
+                                    {"size": 1}, {"samples": 1, "extra": {"myapp:a": 1}}])
+def test_record_refuses_before_touching_anything(tmp_path, kwargs):
+    path = tmp_path / "a.cfile"
+    path.write_bytes(b"kept")
+    with pysdrlib.open("sim") as sdr, pytest.raises(ValueError):
+        pysdrlib.record(sdr, path, **kwargs)
+    assert path.read_bytes() == b"kept"

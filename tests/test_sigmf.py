@@ -466,3 +466,23 @@ class TestNoRate:
         with FileSink(tmp_path / "raw.cfile", "cf32") as raw:
             raw.write(tone(10))
         assert "no sample rate" not in caplog.text
+
+
+class TestOwnMetadata:
+    def test_fields_and_annotations(self, tmp_path):
+        with FileSink(tmp_path / "r.sigmf", "cf32", rate=1e6, extra={"myapp:site": "roof"}) as out:
+            out.write(tone(10))
+            out.annotate("burst", count=5, label="x", **{"myapp:snr": 12})
+            out.annotate("start", start=0)
+        doc = meta_of(tmp_path / "r.sigmf")
+        assert doc["global"]["myapp:site"] == "roof"
+        assert doc["annotations"] == [
+            {"core:sample_start": 0, "core:comment": "start"},
+            {"core:sample_start": 10, "core:sample_count": 5, "core:label": "x", "core:comment": "burst", "myapp:snr": 12}]
+
+    @pytest.mark.parametrize("key", ["site", "core:hw", "pysdrlib:gain", ":x", "x:"])
+    def test_only_names_of_your_own(self, tmp_path, key):
+        with pytest.raises(ValueError, match="namespace"):
+            FileSink(tmp_path / "r.sigmf", "cf32", extra={key: 1})
+        with FileSink(tmp_path / "r.sigmf", "cf32", rate=1e6) as out, pytest.raises(ValueError, match="namespace"):
+            out.annotate(**{key: 1})

@@ -12,6 +12,9 @@ public signatures in one file).
 | --- | --- |
 | `pysdrlib/__init__.py` | Re-exports: `find`, `open`, `device`, `connect`, `register`, `discover`, `Device`, `Capabilities`, `Range`, `Setting`, `RxMeta`, `RxContext`, `Event`, `File`, `FileSink`, `Formats`, `err`, `warn` |
 | `devices.py` | The driver registry (`ls`, `get`; entry points `pysdrlib.drivers`), `find`, `open`, `device`, `connect`, `register`, `DeviceInfo` |
+| `units.py` | Frequencies, counts, times, sizes and dB as people write them (`Quantity`, `parse_*`, `format`), public for downstream |
+| `recording.py`, `status.py` | `pysdrlib.record` (what `pysdrlib record` runs); the progress line. Both public |
+| `__init__.py` imports | Lazy (`_EXPORTS`): a new export goes there, in the `TYPE_CHECKING` block and `__all__` |
 | `targets.py` | `discover()` and target strings (`"hackrf@SERIAL"`, `"host/hackrf-0"`) |
 | `base/device.py` | `Device`: the API every driver presents, and the generic logic (gain fractions and splitting, range checks, `read`/`stream`/`sweep`, drop and stall reporting) |
 | `base/native.py` | `NativeDevice`: a `Device` over a compiled extension that streams on its own thread without the GIL |

@@ -26,6 +26,9 @@ import sys
 import time
 
 from ..base.antennas import format_antenna
+from .. import units
+from ..recording import CHUNK_SAMPLES
+from ..status import Status, short
 from ..file import record as file_record
 from ..file.record import _apply, _number, _setting
 
@@ -51,15 +54,15 @@ def add_parsers(sub):
     s.add_argument("--max-devices", type=int, default=32, help="devices the server hosts at once (default %(default)s)")
     s.add_argument("--frontends", metavar="FILE", help="JSON (or TOML) file saying what sits between each radio and the air (LNB or converter LO, tx chain, antenna), so clients ask for over-the-air frequencies; see pysdrlib.remote.frontends")
     s.add_argument("--wire", "--rx-wire", dest="wire", default="native", help="default RX wire format: native (device's own sample layout, default), complex64, int8, int16, ...")
-    s.add_argument("--lease", type=float, default=15.0, help="seconds a silent controller keeps control, 0 = forever (default %(default)s)")
+    s.add_argument("--lease", type=units.parse_time, default=15.0, help="seconds a silent controller keeps control, 0 = forever (default %(default)s)")
     s.add_argument("--no-shm", dest="shm", action="store_false", help="don't offer clients on this machine the samples in shared memory")
     s.add_argument("--advertise", action="store_true", help="announce this server on the local network (mDNS) so `pysdrlib discover` finds it; needs a --bind others can reach")
     s.add_argument("--advertise-name", metavar="NAME", help="the name to announce (default: this machine's host name)")
-    s.add_argument("--scan-interval", type=float, default=10.0, help="seconds between looks at which radios are attached, logging ones that appear or vanish, 0 = only at startup (default %(default)s)")
+    s.add_argument("--scan-interval", type=units.parse_time, default=10.0, help="seconds between looks at which radios are attached, logging ones that appear or vanish, 0 = only at startup (default %(default)s)")
     s.add_argument("--uhd-log", metavar="LEVEL", help="how much of UHD's own console log to show: trace, debug, info, warning, error, fatal or off "
                    "(default: warning, or UHD_LOG_CONSOLE_LEVEL if set)")
     s.add_argument("--log-timestamps", action="store_true", help="prefix log lines with a time (default off: journald adds one)")
-    s.add_argument("--stats-interval", type=float, default=60.0, metavar="S",
+    s.add_argument("--stats-interval", type=units.parse_time, default=60.0, metavar="S",
                    help="seconds between log lines per streaming device: rate published, subscribers, drops; 0 = none (default %(default)s)")
     s.add_argument("-v", "--verbose", action="store_true", help="also log debug detail")
 
@@ -71,22 +74,22 @@ def add_parsers(sub):
                    help="take control of the far device: if it is free (auto, default), insist (yes), or only watch it (no)")
     y.add_argument("--name", help="the id the device has here (default: the far device's)")
     y.add_argument("--bind", default="tcp://127.0.0.1:5556", help="where local programs connect (default %(default)s)")
-    y.add_argument("--timeout", type=float, default=5.0, help="seconds the far server may take to answer")
-    y.add_argument("--stats-interval", type=float, default=60.0, metavar="S", help="seconds between stats log lines; 0 = none (default %(default)s)")
-    y.add_argument("--lease", type=float, default=15.0, help="seconds a silent local controller keeps control, 0 = forever (default %(default)s)")
+    y.add_argument("--timeout", type=units.parse_time, default=5.0, help="seconds the far server may take to answer")
+    y.add_argument("--stats-interval", type=units.parse_time, default=60.0, metavar="S", help="seconds between stats log lines; 0 = none (default %(default)s)")
+    y.add_argument("--lease", type=units.parse_time, default=15.0, help="seconds a silent local controller keeps control, 0 = forever (default %(default)s)")
     y.add_argument("--no-shm", dest="shm", action="store_false", help="don't offer programs on this machine the samples in shared memory")
     y.add_argument("-v", "--verbose", action="store_true")
     y.add_argument("--advertise", action="store_true", help="announce this relay on the local network (mDNS) so `pysdrlib discover` finds it; needs a --bind others can reach")
     y.add_argument("--advertise-name", metavar="NAME", help="the name to announce (default: this machine's host name)")
 
     d = sub.add_parser("discover", help="list the pysdrlib servers announcing themselves on the local network")
-    d.add_argument("--timeout", type=float, default=2.0, help="seconds to listen (default %(default)s)")
+    d.add_argument("--timeout", type=units.parse_time, default=2.0, help="seconds to listen (default %(default)s)")
     d.add_argument("--list", action="store_true", help="also ask each server what it has (as `client ADDRESS list`)")
     d.add_argument("--all-versions", action="store_true", help="also show servers speaking another protocol version")
 
     c = sub.add_parser("client", help="talk to a pysdrlib server")
     c.add_argument("address", help="server C2 endpoint, e.g. tcp://host:5555")
-    c.add_argument("--timeout", type=float, default=5.0)
+    c.add_argument("--timeout", type=units.parse_time, default=5.0)
     cmd = c.add_subparsers(dest="cmd", required=True)
 
     cmd.add_parser("list", help="device types and hosted devices")
@@ -117,9 +120,10 @@ def add_parsers(sub):
     _choose_args(t)
     t.add_argument("-i", "--input", required=True, help="file of raw complex64 to transmit")
     t.add_argument("--tx-wire", default="native", help="TX wire format: native (device's own sample layout, default), complex64, int8, int16, ...")
-    t.add_argument("--freq", type=_number)
-    t.add_argument("--rate", type=_number)
-    t.add_argument("--tx-gain", type=_number, help="total TX gain in dB (default: the device's)")
+    t.add_argument("--freq", type=units.parse_hz, help="Hz, e.g. 915M")
+    t.add_argument("--rate", type=units.parse_hz, help="samples/s, e.g. 2M")
+    t.add_argument("--tx-gain", type=units.parse_db, help="total TX gain in dB (default: the device's)")
+    file_record.add_status_arg(t)
     t.add_argument("--loop", action="store_true", help="repeat the file until Ctrl+C")
     t.add_argument("--set", action="append", default=[], metavar="KEY=VALUE", help="device specific setter, e.g. tx_if_gain=0 (repeatable)")
     t.add_argument("--init", action="append", default=[], metavar="KEY=VALUE", help="device constructor argument (repeatable)")
@@ -161,26 +165,35 @@ def _need(item):
         value = [_number(low), _number(high)]
     return key, value
 
-CHUNK_SAMPLES = file_record.CHUNK_SAMPLES
-
 def _transmit(dev, args):
     import numpy as np
     total = 0
+    rate = dev.get_tx_sample_rate()
+
+    def line():
+        sent = f"{short(total, 'S')} sent" + (f" ({total / rate:.1f} s)" if rate else "")
+        if args.loop:
+            return f"{sent}, pass {total // in_file + 1}"
+        return f"{sent}  {min(total / in_file, 1.0):4.0%}"
+
     try:
         with open(args.input, "rb") as f:
             if not f.seek(0, 2):
                 raise SystemExit(f"{args.input} is empty")
+            in_file = max(1, f.tell() // np.dtype(np.complex64).itemsize)
             f.seek(0)
             dev.start_tx()
             try:
-                while True:
-                    samples = np.fromfile(f, dtype=np.complex64, count=CHUNK_SAMPLES)
-                    if not samples.size:
-                        if not args.loop:
-                            break
-                        f.seek(0)
-                        continue
-                    total += dev.write(samples)
+                with Status(line, args.status) as status:
+                    while True:
+                        samples = np.fromfile(f, dtype=np.complex64, count=CHUNK_SAMPLES)
+                        if not samples.size:
+                            if not args.loop:
+                                break
+                            f.seek(0)
+                            continue
+                        total += dev.write(samples)
+                        status.update()
                 # write() returns once queued: let the device send what is still pending before stopping
                 deadline = time.monotonic() + 10
                 while time.monotonic() < deadline:
@@ -404,7 +417,7 @@ def run_client(args):
                            **_choice(args, freq=args.freq, rate=args.rate))
         dev.open(**dict(_setting(a) for a in args.arg))
         with dev:
-            dev.initialize(cf=args.freq, Fs=args.rate, tx_gain=args.tx_gain)
+            dev.initialize(cf=args.freq, Fs=args.rate, tx_gain_db=args.tx_gain)
             _apply(dev, [_setting(x) for x in args.set])
             print(f"{dev.id}: cf={dev.get_rx_freq():,.0f} Fs={dev.get_rx_sample_rate():,.0f} tx_wire={dev.tx_wire_name}")
             _transmit(dev, args)

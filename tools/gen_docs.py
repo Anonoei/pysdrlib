@@ -32,6 +32,8 @@ API_PAGES = {
     "caps": ["pysdrlib.base.caps", "pysdrlib.base.antennas"],
     "stream": ["pysdrlib.base.stream"],
     "formats": ["pysdrlib.base.formats", "pysdrlib.base.convert"],
+    "units": ["pysdrlib.units"],
+    "recording": ["pysdrlib.recording", "pysdrlib.status"],
     "errors": ["pysdrlib.err", "pysdrlib.warn"],
     "file": ["pysdrlib.file/"],
     "remote": ["pysdrlib.remote/"],

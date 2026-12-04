@@ -13,6 +13,12 @@ from . import sigmf as _sigmf
 
 _EPOCH_PLAUSIBLE = 946684800.0   # 2000-01-01: a radio's clock later than this was set to a date, not counting from 0
 
+def _own_field(key):
+    """A metadata name of the caller's own"""
+    namespace, colon, name = key.partition(":")
+    if not (namespace and colon and name) or namespace in ("core", "pysdrlib"):
+        raise ValueError(f"your own metadata is named namespace:name, not core: or pysdrlib:, so not {key!r}")
+
 class FileSink:
     """Counterpart of File: `FileSink(path, fmt)`, then `write(samples)`. `fmt` left out: the one the extension names
     (".cs16" -> ci16t...; see `Formats.from_extension`), else cf32.
@@ -35,10 +41,13 @@ class FileSink:
     `gain=k` (SigMF only) multiplies the samples by `k` before they are stored, so a weak signal uses more of an integer
     format's range. It is saved as `pysdrlib:gain`, and `File(..., scale=True)` divides it out again. Samples that `k`
     takes past full scale are out of range (see `clip`).
+
+    A project's own SigMF metadata: `extra={"myapp:site": "roof"}` adds global fields, each named in your namespace
+    ("namespace:name", not `core:` or `pysdrlib:`), and `annotate` marks a stretch of samples.
     """
     def __init__(self, path, fmt: str | None = None, append: bool = False, open: bool = False, clip: bool = False,
                  scale: bool = False, sigmf: bool | None = None, rate: float | None = None, freq: float | None = None, hw: str | None = None,
-                 context=None, gain: float | None = None):
+                 context=None, gain: float | None = None, extra: dict | None = None):
         self.log = logger.new("device.FileSink")
         self.sigmf = _sigmf.is_sigmf(path) if sigmf is None else bool(sigmf)
         self.path = _sigmf.paths(path)[0] if self.sigmf else Path(path)
@@ -53,16 +62,18 @@ class FileSink:
             if not self.sigmf:
                 raise ValueError("gain needs a SigMF recording: only its metadata can say the samples were multiplied")
         self.gain = None if gain is None else float(gain)
+        if extra and not self.sigmf:
+            raise ValueError("extra is SigMF metadata: this isn't a SigMF recording")
+        self.extra = {}
+        for key, value in (extra or {}).items():
+            _own_field(key)
+            self.extra[key] = value
         self.append = append
         self.clip = clip
         self.scale = scale   # samples come with full scale at +-1, like a device's (see Formats.unscale)
         self.count = 0    # samples written through this sink
         self.clipped = 0  # samples that were saturated (clip=True only)
-        self.context = context   # how the radio received (RxContext), for SigMF
-        if context is not None:
-            rate = context.rate if rate is None else rate
-            freq = context.freq if freq is None else freq
-            hw = context.hw if hw is None else hw
+        self.context = None   # how the radio received (RxContext), for SigMF
         self.rate = rate
         self._rate_from_meta = False  # `rate` came from an RxMeta, so it is this recording's alone
         self._opened = False
@@ -73,8 +84,35 @@ class FileSink:
         self._last_index = None       # the stream index after the last RxMeta written
         self._rate_warned = False
         self.f = None
+        if context is not None:
+            self.set_context(context)
         if open:
             self.open()
+
+    def set_context(self, context):
+        """How the radio received (`Device.get_rx_context()`), kept in SigMF metadata. Its rate, frequency and radio
+        fill in those not given. Before anything is written"""
+        self.context = context
+        if self.rate is None:
+            self.rate = context.rate
+        if self.hw is None:
+            self.hw = context.hw
+        if len(self.captures) == 1 and self.captures[0][1] is None:
+            self.captures = [(0, context.freq)]
+
+    def annotate(self, comment=None, start=None, count=None, label=None, **fields):
+        """Mark samples in the SigMF metadata: from `start` (default: the next one written), `count` of them (None: not
+        said). comment and label are `core:`'s; fields are your own, as {"myapp:snr": 12} given with `**`"""
+        if not self.sigmf:
+            raise ValueError("annotations are SigMF metadata: this isn't a SigMF recording")
+        note = {"core:sample_start": int(self.count if start is None else start)}
+        for key, value in (("core:sample_count", count), ("core:label", label), ("core:comment", comment)):
+            if value is not None:
+                note[key] = value
+        for key, value in fields.items():
+            _own_field(key)
+            note[key] = value
+        self.annotations.append(note)
 
     def __str__(self):
         return f"FileSink ({self.count},{self.fmt.name}): {self.path}"
@@ -236,5 +274,6 @@ class FileSink:
 
     def _write_meta(self):
         captures = [c for k, c in enumerate(self.captures) if k == 0 or c[0] < max(self.count, 1)]
-        _sigmf.write(self.path, self.fmt, self.rate, captures, self._datetime, self.annotations,
-                     {"core:hw": self.hw} if self.hw else None, self.context, self.gain)
+        extra = {**self.extra, **({"core:hw": self.hw} if self.hw else {})}
+        annotations = sorted(self.annotations, key=lambda a: a["core:sample_start"])   # (as SigMF wants them)
+        _sigmf.write(self.path, self.fmt, self.rate, captures, self._datetime, annotations, extra, self.context, self.gain)

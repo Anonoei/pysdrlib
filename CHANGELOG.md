@@ -7,6 +7,15 @@ PyPI.
 
 ### Added
 
+- `pysdrlib.units` parses and prints frequencies, counts, times, sizes and decibels (`parse_hz("433.92M")`,
+  `parse_time("5min")`, `parse_size("2GB")`), usable as argparse types, and extensible (`Quantity`, `.extend`).
+- The command line takes them: `--freq 433.92M --rate 250k -n 1M -t 5min`, and `--rx-gain 30dB` sets decibels.
+- `--size` (`record`, `client rx` and `watch`) stops a recording at a file size.
+- `record`, `client rx`, `watch` and `tx` show their progress on a terminal (`--status` / `--no-status`).
+- `pysdrlib.record(sdr, path, ...)` records from Python, with the stops, auto gain and progress of the command;
+  `pysdrlib.status.Status` is its progress line.
+- `FileSink(extra=...)` and `FileSink.annotate` add a project's own SigMF metadata.
+- `import pysdrlib` imports each part when first used, so `pysdrlib.units` and `pysdrlib.status` load without numpy.
 - `pysdrlib record` records from a radio attached here, with the options of `pysdrlib client ADDRESS rx`.
 - `--rx-gain auto` (`record` and `client rx`) sets the gain with `find_gain` before recording; `--headroom DB` backs off
   from what it finds.
@@ -16,6 +25,7 @@ PyPI.
 
 ### Fixed
 
+- `client tx --tx-gain` takes decibels, as documented: it was passed on as a fraction of the range.
 - `get_samples` takes `timeout` on every device, not only a server's, and a server's waits for samples: it returned
   early, empty, when something else arrived first.
 - A server's `find_gain` is given longer than other calls, so it no longer times out at low sample rates.
