@@ -58,6 +58,10 @@ file is ignored.
 - Datatypes: every format with a SigMF name (`Formats.cf32.sigmf == "cf32_le"`; `Formats.get("cu8")` works too).
   Not supported: big-endian, multi-channel recordings, and formats SigMF has no name for (4-bit, one's complement,
   float16). Appending to a SigMF recording isn't supported.
+- `FileSink(..., gain=k)` multiplies the samples by `k` before storing them, for a weak signal in an integer format. It
+  is saved as `pysdrlib:gain`; `File(..., scale=True)` and replay divide it out, `File` without `scale` and other SigMF
+  readers see the multiplied values.
+- A recording closed without a sample rate (none given, no `meta=`) logs a warning.
 - Reading, sample numbers count from the data file's first sample (`core:offset` is taken off), and `meta.datetime` is
   that sample's time.
 

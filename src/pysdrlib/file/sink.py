@@ -1,5 +1,6 @@
 """Write samples to a file in any of the Formats"""
 
+import math
 from pathlib import Path
 
 import numpy as np
@@ -29,11 +30,15 @@ class FileSink:
     of the radio) and `context` (how it received: `Device.get_rx_context()`, kept as `pysdrlib:rx`; its rate, frequency
     and radio fill in those not given). The meta file is written on open and kept up to date by `flush` and `close`. `write(samples, meta=m)`
     with a device's `RxMeta` fills in the rate and frequency, starts a new capture at each retune, and annotates where
-    samples were lost; `retune(freq)` starts a capture by hand.
+    samples were lost; `retune(freq)` starts a capture by hand. Closing one that was given no rate logs a warning.
+
+    `gain=k` (SigMF only) multiplies the samples by `k` before they are stored, so a weak signal uses more of an integer
+    format's range. It is saved as `pysdrlib:gain`, and `File(..., scale=True)` divides it out again. Samples that `k`
+    takes past full scale are out of range (see `clip`).
     """
     def __init__(self, path, fmt: str | None = None, append: bool = False, open: bool = False, clip: bool = False,
                  scale: bool = False, sigmf: bool | None = None, rate: float | None = None, freq: float | None = None, hw: str | None = None,
-                 context=None):
+                 context=None, gain: float | None = None):
         self.log = logger.new("device.FileSink")
         self.sigmf = _sigmf.is_sigmf(path) if sigmf is None else bool(sigmf)
         self.path = _sigmf.paths(path)[0] if self.sigmf else Path(path)
@@ -42,6 +47,12 @@ class FileSink:
             raise ValueError(f"SigMF has no datatype for {self.fmt.name}")
         if self.sigmf and append:
             raise ValueError("appending to a SigMF recording is not supported")
+        if gain is not None:
+            if not (math.isfinite(gain) and gain > 0):
+                raise ValueError(f"gain is a factor above 0, not {gain!r}")
+            if not self.sigmf:
+                raise ValueError("gain needs a SigMF recording: only its metadata can say the samples were multiplied")
+        self.gain = None if gain is None else float(gain)
         self.append = append
         self.clip = clip
         self.scale = scale   # samples come with full scale at +-1, like a device's (see Formats.unscale)
@@ -101,6 +112,9 @@ class FileSink:
             self.f = None
             if self.sigmf:
                 self._write_meta()
+                if self.rate is None:
+                    self.log.warning("%s has no sample rate: give FileSink rate= or context=, or write() the RxMeta (meta=)",
+                                     self.path)
             if self.clipped:
                 self.log.warning("%d samples clipped writing %s", self.clipped, self.path)
 
@@ -166,6 +180,13 @@ class FileSink:
         arr = np.asarray(samples)
         if arr.ndim != 1:
             raise ValueError(f"write() takes 1-D samples, got shape {arr.shape}; flatten or write per channel")
+        if self.gain is not None:
+            double = self.fmt.value.wide()
+            if arr.dtype.kind == "c":
+                kind = np.complex128 if double else np.complex64
+            else:
+                kind = np.float64 if double else np.float32
+            arr = arr.astype(kind, copy=False) * kind(self.gain)
         if self.scale:
             arr = self.fmt.unscale(arr)
         nclipped = 0
@@ -216,4 +237,4 @@ class FileSink:
     def _write_meta(self):
         captures = [c for k, c in enumerate(self.captures) if k == 0 or c[0] < max(self.count, 1)]
         _sigmf.write(self.path, self.fmt, self.rate, captures, self._datetime, self.annotations,
-                     {"core:hw": self.hw} if self.hw else None, self.context)
+                     {"core:hw": self.hw} if self.hw else None, self.context, self.gain)

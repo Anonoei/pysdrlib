@@ -12,7 +12,8 @@ class File:
     """Read samples from a file like a device: `File(path, fmt)`, then `next`, `forward`, `seek`...
 
     `fmt` names one of `pysdrlib.Formats` (e.g. `"cf32"`, `"ci8"`; see `pysdrlib.base.formats`). Samples are returned as stored,
-    unless `scale=True`: then complex64 (or float32) with full scale at +-1, like a device's (see `Formats.scale`).
+    unless `scale=True`: then complex64 (or float32) with full scale at +-1, like a device's (see `Formats.scale`), and
+    a SigMF recording's `pysdrlib:gain` (`FileSink(gain=...)`) divided out.
     Usable as a context manager, which opens and closes it:
 
         with File("capture.cfile", "cf32") as f:      # cf32: two float32 per sample
@@ -207,7 +208,11 @@ class File:
     def _read(self, count: int):
         """Read <count> samples at the current position (does not touch cur_samp)"""
         samples = self.fmt.read(self.f, count)
-        return self.fmt.scale(samples) if self.scale else samples
+        if not self.scale:
+            return samples
+        samples = self.fmt.scale(samples)
+        gain = self.meta.gain if self.meta is not None else None
+        return samples if gain is None else samples / samples.real.dtype.type(gain)
 
     def forward(self, count: int, partial: bool = False):
         """Yield blocks of <count> samples until EOF.

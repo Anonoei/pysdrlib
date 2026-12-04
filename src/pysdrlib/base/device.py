@@ -334,11 +334,14 @@ class Device:
         self._ensure_open("stop_rx")
         self._stop_rx()
         self.state["rx"] = False
-    def get_samples(self) -> np.ndarray:
-        """The low-level call: whatever has arrived since the last call (any number, possibly none, without waiting). Most
+    def get_samples(self, timeout=0.0) -> np.ndarray:
+        """The low-level call: whatever has arrived since the last call (any number, possibly none). Waits up to `timeout`
+        seconds for the first samples (default: not at all). Most
         code wants `read` (an exact count, waiting for it, with the stream's metadata) or `stream` (blocks until you stop)"""
         # self.log.trace("get_samples()")
         self._ensure_open("get_samples")
+        if timeout > 0:
+            self._rx_wait(1, timeout)
         x, first = self._rx_take_all()
         if len(x):   # handed out: the next `read` follows on, rather than reporting them lost
             self._rx_next[self._rx_channels[0]] = first + len(x)

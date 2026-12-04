@@ -45,6 +45,8 @@ def describe(f, rate):
             lines.append(f"  recorded {meta.datetime}" + (f" on {glob['core:hw']}" if glob.get("core:hw") else ""))
         lines.append(f"  {len(meta.captures)} capture(s): " + ", ".join(
             f"{_hz(fr)} from {start:,}" for start, fr in meta.captures[:8]) + (" ..." if len(meta.captures) > 8 else ""))
+        if meta.gain is not None:
+            lines.append(f"  samples stored multiplied by {meta.gain:g}")
         if meta.context is not None:
             lines.append("  received " + _received(meta.context))
         if meta.annotations:

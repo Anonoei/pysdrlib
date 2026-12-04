@@ -422,3 +422,47 @@ class TestReplaceOnWindows:
         with pytest.raises(PermissionError):
             sigmf.write(tmp_path / "w", "cf32", 1000)
         assert len(calls) == 1
+
+
+class TestGain:
+    def test_a_weak_signal_is_stored_larger_and_read_back_as_it_was(self, tmp_path):
+        x = tone(1000, scale=0.01)
+        with FileSink(tmp_path / "g.sigmf", "ci8", rate=1e6, scale=True, gain=50) as out:
+            out.write(x)
+        g = meta_of(tmp_path / "g.sigmf")["global"]
+        assert g["pysdrlib:gain"] == 50 and "pysdrlib:rx" not in g
+        assert {"name": "pysdrlib", "version": sigmf.EXTENSION_VERSION, "optional": True} in g["core:extensions"]
+        with File(tmp_path / "g.sigmf", scale=True) as f:
+            back = f.next(1000)
+        assert f.meta.gain == 50 and back.dtype == np.complex64
+        np.testing.assert_allclose(back, x, atol=1 / 128 / 50)   # (without the gain: 1/128, as large as the signal)
+        with File(tmp_path / "g.sigmf") as f:                    # as stored: 50 times larger
+            assert np.abs(f.next(1000)).max() == pytest.approx(0.5 * 128, abs=1)
+
+    def test_samples_it_takes_past_full_scale_clip(self, tmp_path):
+        with FileSink(tmp_path / "g.sigmf", "ci16", rate=1e6, scale=True, clip=True, gain=4) as out:
+            out.write(tone(100, scale=0.5))
+        assert out.clipped
+
+    @pytest.mark.parametrize("gain", [0, -1, float("inf"), float("nan")])
+    def test_a_gain_that_is_no_factor(self, tmp_path, gain):
+        with pytest.raises(ValueError, match="gain"):
+            FileSink(tmp_path / "g.sigmf", "ci8", gain=gain)
+
+    def test_a_raw_file_cannot_keep_it(self, tmp_path):
+        with pytest.raises(ValueError, match="SigMF"):
+            FileSink(tmp_path / "g.cs8", "ci8", gain=2)
+
+
+class TestNoRate:
+    def test_closing_without_a_rate_warns(self, tmp_path, caplog):
+        with FileSink(tmp_path / "r.sigmf", "cf32") as out:
+            out.write(tone(10))
+        assert "no sample rate" in caplog.text
+
+    def test_a_rate_from_the_samples_does_not(self, tmp_path, caplog):
+        with FileSink(tmp_path / "r.sigmf", "cf32") as out:
+            out.write(tone(10), meta=RxMeta(index=0, count=10, freq=1e8, rate=1e6))
+        with FileSink(tmp_path / "raw.cfile", "cf32") as raw:
+            raw.write(tone(10))
+        assert "no sample rate" not in caplog.text

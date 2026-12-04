@@ -5,6 +5,7 @@ sample on, and when the recording started), and annotations (pysdrlib marks samp
 How the radio received is its own extension, `pysdrlib:rx` in the global object (an `RxContext`: the chain between the
 radio and the air with its LO and whether it inverts the spectrum, the reference correction and clock source, gains,
 antenna port), declared in `core:extensions` as optional: other readers skip it, `Meta.context` gives it back.
+`pysdrlib:gain` is the factor the stored samples were multiplied by (`FileSink(gain=...)`), given back as `Meta.gain`.
 Sample numbers are counted from the first sample of the data file: `core:offset` (a recording split over files) is
 taken off the captures' and annotations' `core:sample_start`, in `Meta` (`Meta.raw` is the file as it is). When the
 first capture has no `core:datetime` but a later one does, the first sample's time is worked back from it at the sample
@@ -23,9 +24,10 @@ from ..base import Formats
 from ..base.io import retry_busy
 
 VERSION = "1.2.0"
-EXTENSION, EXTENSION_VERSION = "pysdrlib", "1.2.0" # Our namespace in a recording's global object (`pysdrlib:rx`);
+EXTENSION, EXTENSION_VERSION = "pysdrlib", "1.3.0" # Our namespace in a recording's global object (`pysdrlib:rx`);
                                                    # 1.1.0: ppm_accuracy, the chain's lo_accuracy; 1.2.0: level_offset,
-                                                   # level_accuracy, the chain's channel and polarization
+                                                   # level_accuracy, the chain's channel and polarization;
+                                                   # 1.3.0: pysdrlib:gain
 _SUFFIXES = (".sigmf-data", ".sigmf-meta", ".sigmf")
 
 def is_sigmf(path) -> bool:
@@ -67,6 +69,17 @@ class Meta:
             return _dt.datetime.fromisoformat(self.datetime.replace("Z", "+00:00")).timestamp()
         except ValueError:
             return None
+
+    @property
+    def gain(self):
+        """The factor the stored samples were multiplied by (`pysdrlib:gain`; None: as received). Raises ValueError for
+        one that isn't a number above 0"""
+        value = self.raw.get("global", {}).get(EXTENSION + ":gain")
+        if value is None:
+            return None
+        if not (isinstance(value, (int, float)) and 0 < value < float("inf")):
+            raise ValueError(f"{EXTENSION}:gain is a number above 0, not {value!r}")
+        return float(value)
 
     @property
     def context(self):
@@ -146,9 +159,10 @@ def _plain(obj):
         return item()
     raise TypeError(f"{type(obj).__name__} is not JSON serializable")
 
-def write(path, fmt, rate=None, captures=(), datetime=None, annotations=(), extra=None, context=None):
+def write(path, fmt, rate=None, captures=(), datetime=None, annotations=(), extra=None, context=None, gain=None):
     """Write the `.sigmf-meta` of the recording `path` names. captures: [(first sample, frequency)]; extra: more
-    global fields ({"core:hw": ...}); context: how the radio received (an `RxContext`, stored as `pysdrlib:rx`). Written
+    global fields ({"core:hw": ...}); context: how the radio received (an `RxContext`, stored as `pysdrlib:rx`); gain:
+    the factor the samples were multiplied by (`pysdrlib:gain`). Written
     to a temporary file and renamed, so a reader never sees half of it"""
     fmt = Formats.get(fmt)
     if fmt.sigmf is None:
@@ -160,10 +174,13 @@ def write(path, fmt, rate=None, captures=(), datetime=None, annotations=(), extr
     if rate is not None:
         glob["core:sample_rate"] = float(rate)
     glob.update(extra or {})
-    if context is not None:
+    if context is not None or gain is not None:
         glob["core:extensions"] = [*(e for e in glob.get("core:extensions", []) if e.get("name") != EXTENSION),
                                    {"name": EXTENSION, "version": EXTENSION_VERSION, "optional": True}]
+    if context is not None:
         glob[EXTENSION + ":rx"] = context.json()
+    if gain is not None:
+        glob[EXTENSION + ":gain"] = float(gain)
     caps = []
     for k, (start, freq) in enumerate(captures or [(0, None)]):
         c = {"core:sample_start": int(start)}

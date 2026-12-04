@@ -3,6 +3,23 @@
 What changed in each release, newest first. Each release is tagged `vX.Y.Z` on GitHub, and the same version is on
 PyPI.
 
+## 0.6.4 (unreleased)
+
+### Added
+
+- `pysdrlib record` records from a radio attached here, with the options of `pysdrlib client ADDRESS rx`.
+- `--rx-gain auto` (`record` and `client rx`) sets the gain with `find_gain` before recording; `--headroom DB` backs off
+  from what it finds.
+- `FileSink(gain=k)` stores a SigMF recording's samples multiplied by `k`, kept as `pysdrlib:gain` (SigMF extension
+  1.3.0); `File(..., scale=True)` and replay divide it out.
+- Closing a SigMF recording that was given no sample rate logs a warning.
+
+### Fixed
+
+- `get_samples` takes `timeout` on every device, not only a server's, and a server's waits for samples: it returned
+  early, empty, when something else arrived first.
+- A server's `find_gain` is given longer than other calls, so it no longer times out at low sample rates.
+
 ## 0.6.3 (2026-12-01)
 
 ### Added
