@@ -19,7 +19,7 @@ import argparse
 import numpy as np
 
 from .. import units
-from ..recording import record
+from ..recording import _gain_timeout, record
 from ..status import Status, short
 
 def _number(text):
@@ -54,19 +54,29 @@ def _value(text):
         return None
     return _number(text)
 
+# Arguments that are names, never quantities: "5G" is a stream's name, not 5e9
+_TEXT_KEYS = ("serial", "serial_number", "addr", "name", "path", "tx_path", "host", "args", "label", "air", "set_ports")
+
 def _setting(item):
     key, eq, value = item.partition("=")
     if not eq:
         raise SystemExit(f"expected KEY=VALUE, got {item!r}")
     key = key.strip()
-    if key in ("serial", "serial_number", "addr") and value.strip().lower() != "none":
+    if (key in _TEXT_KEYS or "antenna" in key or "port_name" in key) and value.strip().lower() != "none":
         return key, value.strip()   # text, even when it is all digits ("00000001")
     return key, _value(value)
 
 def _apply(dev, settings):
     for key, value in settings:
         name = key if key.startswith("set_") else f"set_{key}"
-        print(f"{name}({value}) -> {getattr(dev, name)(value)}")
+        setter = getattr(dev, name, None)
+        if setter is None:
+            raise SystemExit(f"error: {dev.NAME} has no setting {key!r} ({name})")
+        try:
+            result = setter(value)
+        except (TypeError, ValueError) as e:
+            raise SystemExit(f"error: {name}({value!r}): {e}")
+        print(f"{name}({value}) -> {result}")
 
 def add_status_arg(p):
     p.add_argument("--status", action=argparse.BooleanOptionalAction,
@@ -110,12 +120,19 @@ def _format(args):
     except KeyError as e:
         raise SystemExit(f"error: {e.args[0]}")
 
-def check(args):
-    """What is wrong with the options, found before a radio is opened"""
+def check_output(args):
+    """What is wrong with what to write and when to stop (`_record_args`)"""
+    from .sigmf import is_sigmf
     _check_stop(args)
     fmt = _format(args)
     if args.size is not None and args.size < fmt.bytes:
         raise SystemExit(f"error: --size {args.size} bytes holds no {fmt.name} sample ({fmt.bytes} bytes)")
+    if (args.sigmf or is_sigmf(args.output)) and fmt.sigmf is None:
+        raise SystemExit(f"error: SigMF has no datatype for {fmt.name}")
+
+def check(args):
+    """What is wrong with the options, found before a radio is opened"""
+    check_output(args)
     gain = args.rx_gain
     if args.headroom is not None:
         if gain != "auto":
@@ -140,7 +157,7 @@ def configure_and_record(dev, args):
           + (f" wire={wire}" if wire else ""))
     if auto:
         print("auto gain: measuring ...", flush=True)
-        fraction = dev.find_gain(headroom_db=args.headroom or 0.0)
+        fraction = dev.find_gain(headroom_db=args.headroom or 0.0, timeout=_gain_timeout(dev, 0, args.timeout))
         print(f"auto gain: {fraction:.2f} of the range ({dev.get_rx_gain_db():g} dB)")
     _record(dev, args)
 
@@ -216,9 +233,12 @@ def run(args):
     from .. import err
     check(args)
     try:
-        dev = _open(args)
+        try:
+            dev = _open(args)
+        except TypeError as e:   # an --init or --arg the driver doesn't take
+            raise SystemExit(f"error: {e}")
         with dev:
             configure_and_record(dev, args)
-    except (err._Error, OSError) as e:
+    except (err._Error, OSError, ValueError) as e:
         raise SystemExit(f"error: {e}")
     return 0

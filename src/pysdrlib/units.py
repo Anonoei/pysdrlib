@@ -86,7 +86,10 @@ class Quantity:
             factor = self._factor(match[2]) if match else None
             if factor is None:
                 raise error
-            number = float(Decimal(match[1]) * Decimal(str(factor)))   # (exact: "1200.36M" is 1200360000)
+            try:
+                number = float(Decimal(match[1]) * Decimal(str(factor)))   # (exact: "1200.36M" is 1200360000)
+            except ArithmeticError:   # an exponent past what Decimal holds
+                raise error from None
         elif isinstance(value, bool):
             raise error
         else:

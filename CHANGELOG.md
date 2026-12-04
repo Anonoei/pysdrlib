@@ -3,7 +3,12 @@
 What changed in each release, newest first. Each release is tagged `vX.Y.Z` on GitHub, and the same version is on
 PyPI.
 
-## 0.6.4 (unreleased)
+## 0.6.4 (2026-12-04)
+
+### Changed
+
+- On the command line a value with a prefix or unit is now a number: `--set`, `--arg`, `--init` and `server --open`
+  give `5G` as 5000000000. Names (`serial`, `name`, `path`, `host`, antennas...) stay text.
 
 ### Added
 

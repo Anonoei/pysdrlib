@@ -29,7 +29,7 @@ def test_parse(function, text, value):
     (units.parse_count, "1.5"), (units.parse_count, "-1"), (units.parse_count, "1MHz"),
     (units.parse_time, "-1"), (units.parse_time, "1day"),
     (units.parse_size, "5m"), (units.parse_size, "5MBps"), (units.parse_size, -1),
-    (units.parse_db, "20dBm"), (units.parse_db, "k"),
+    (units.parse_db, "20dBm"), (units.parse_db, "k"), (units.parse_hz, "1e1000000"), (units.parse_time, "1e1000000h"),
 ])
 def test_parse_refuses(function, text):
     with pytest.raises(ValueError, match="expected"):

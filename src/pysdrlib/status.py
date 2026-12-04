@@ -8,6 +8,7 @@
             status.update()
 """
 import contextlib
+import logging
 import os
 import shutil
 import sys
@@ -43,8 +44,8 @@ def short(value, unit):
 
 class Status:
     """`with Status(line, show) as status:` then `status.update()` as work goes; `line()` says what to show. show: None
-    only on a terminal, True also as plain lines elsewhere (every `every` seconds), False never. Warnings issued
-    meanwhile get lines of their own"""
+    only on a terminal, True also as plain lines elsewhere (every `every` seconds), False never. Warnings and log
+    messages meanwhile get lines of their own"""
     def __init__(self, line, show=None, stream=None, every=5.0):
         self.line = line
         self.stream = stream or sys.stderr
@@ -53,7 +54,7 @@ class Status:
         self.every = 0.2 if self.tty else every
         self.last = time.monotonic()
         self.drawn = False
-        self._warnings = None
+        self._warnings = self._records = None
 
     def __enter__(self):
         if self.show:
@@ -62,11 +63,18 @@ class Status:
                 self.clear()
                 previous(*args, **kwargs)
             warnings.showwarning = showwarning
+            # (the one place every log record passes through, whichever logger and handler it goes to)
+            self._records = make = logging.getLogRecordFactory()
+            def record(*args, **kwargs):
+                self.clear()
+                return make(*args, **kwargs)
+            logging.setLogRecordFactory(record)
         return self
 
     def __exit__(self, exc_type, exc_val, exc_tb):
         if self._warnings is not None:
             warnings.showwarning, self._warnings = self._warnings, None
+            logging.setLogRecordFactory(self._records)
             with contextlib.suppress(OSError, ValueError):
                 self.draw()   # how it ended stays
             self.drawn = False

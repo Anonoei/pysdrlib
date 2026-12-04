@@ -43,3 +43,6 @@ docs/api/
 docs/llms.txt
 docs/llms-full.txt
 
+
+# Measurements from tools/dev/antenna_compare.py
+antenna_runs/

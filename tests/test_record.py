@@ -145,3 +145,61 @@ def test_record_refuses_before_touching_anything(tmp_path, kwargs):
     with pysdrlib.open("sim") as sdr, pytest.raises(ValueError):
         pysdrlib.record(sdr, path, **kwargs)
     assert path.read_bytes() == b"kept"
+
+
+@pytest.mark.parametrize("name", ["played.cfile", "played.sigmf"])
+def test_a_replay_is_never_recorded_onto_itself(tmp_path, name):
+    path = tmp_path / name
+    with pysdrlib.FileSink(path, "cf32", rate=1e6) as out:
+        out.write(np.zeros(1000, np.complex64))
+    with pysdrlib.open("file", path=str(path), rate=1e6) as sdr, pytest.raises(ValueError, match="erase"):
+        pysdrlib.record(sdr, path, samples=10)
+    assert pysdrlib.File(path, "cf32").max_samp == 1000
+
+
+def test_auto_gain_gives_up_when_samples_stop(tmp_path):
+    path = tmp_path / "short.cfile"
+    np.zeros(1000, np.complex64).tofile(path)
+    assert "error" in str(record("file", "--arg", f"path={path}", "--arg", "rate=1e6", "--rx-gain", "auto", "--timeout",
+                                 "500ms", "-n", "10", "-o", str(tmp_path / "o.cfile")))
+
+
+def test_a_gain_given_to_a_running_stream_flushes_the_old_samples(tmp_path, monkeypatch):
+    with pysdrlib.open("sim") as sdr:
+        sdr.initialize(Fs=1e6)
+        sdr.start_rx()
+        flushed = []
+        real = sdr.set_rx_gain_db
+        monkeypatch.setattr(sdr, "set_rx_gain_db", lambda g, **kw: flushed.append(kw["flush"]) or real(g, **kw))
+        pysdrlib.record(sdr, tmp_path / "a.cfile", gain_db=30, samples=10)
+        assert flushed == [True]
+
+
+@pytest.mark.parametrize("args", [("--set", "foo=1"), ("--arg", "bad=1"), ("--init", "bad=1"), ("-f", "f16", "--sigmf")])
+def test_mistakes_are_messages(tmp_path, args):
+    assert "error" in str(record("sim", "-n", "10", *args, "-o", str(tmp_path / "a.cfile")))
+
+
+def test_names_stay_text():
+    from pysdrlib.file.record import _setting
+    for key in ("name", "path", "serial", "host", "rx_antenna"):
+        assert _setting(f"{key}=5G") == (key, "5G")
+    assert _setting("rate=5M") == ("rate", 5e6)
+
+
+def test_a_log_message_makes_way_too():
+    import io
+    import logging
+    from pysdrlib.status import Status
+
+    class Terminal(io.StringIO):
+        def isatty(self):
+            return True
+
+    stream = Terminal()
+    before = logging.getLogRecordFactory()
+    with Status(lambda: "working", stream=stream) as status:
+        status.draw()
+        logging.getLogger("pysdrlib.test").warning("clipped")
+        assert stream.getvalue().endswith("\x1b[1F\x1b[J")
+    assert logging.getLogRecordFactory() is before

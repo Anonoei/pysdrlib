@@ -23,6 +23,7 @@ from typing import Optional
 
 import numpy as np
 
+from .file.replay import _check_not_the_recording
 from .file.sigmf import is_sigmf
 from .file.sink import FileSink
 from .base.formats import Formats
@@ -30,6 +31,10 @@ from .base.formats import Formats
 __all__ = ["record", "Recording"]
 
 CHUNK_SAMPLES = 65536
+
+def _gain_timeout(sdr, channel, timeout):
+    """What each of `find_gain`'s reads may take: its longest (4 blocks) at the sample rate, and `timeout` more"""
+    return timeout + 4 * CHUNK_SAMPLES / (sdr.get_rx_sample_rate(channel) or 1e6)
 
 @dataclass
 class Recording:
@@ -70,6 +75,9 @@ def record(sdr, path, fmt=None, *, samples=None, seconds=None, size=None, gain=N
     if headroom_db and gain != "auto":
         raise ValueError("headroom_db goes with gain='auto'")
     sigmf = is_sigmf(path) if sigmf is None else bool(sigmf)
+    playing = getattr(sdr, "file", None)   # (the `file` driver: the recording it plays)
+    if playing is not None:
+        _check_not_the_recording(playing, path, name="path", doing="recording")
     # (not opened yet: what is wrong with the arguments is said before the radio is touched or a file truncated)
     sink = FileSink(path, fmt, clip=True, scale=True, sigmf=sigmf, hw=getattr(sdr, "id", None), extra=extra)
     limit = samples
@@ -80,11 +88,11 @@ def record(sdr, path, fmt=None, *, samples=None, seconds=None, size=None, gain=N
     out = Recording(sink.path, sigmf)
 
     if gain == "auto":
-        out.gain = sdr.find_gain(channel=channel, headroom_db=headroom_db)
-    elif gain is not None:
-        sdr.set_rx_gain(gain, channel=channel)
+        out.gain = sdr.find_gain(channel=channel, headroom_db=headroom_db, timeout=_gain_timeout(sdr, channel, timeout))
+    elif gain is not None:   # (flush: what a running stream has queued was received at the old gain)
+        sdr.set_rx_gain(gain, channel=channel, flush=True)
     elif gain_db is not None:
-        sdr.set_rx_gain_db(gain_db, channel=channel)
+        sdr.set_rx_gain_db(gain_db, channel=channel, flush=True)
     # (a server's device someone else controls: only they can start it, and `read` says so)
     started = not sdr.state["rx"] and getattr(sdr, "is_controller", True)
     if started:

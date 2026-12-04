@@ -25,12 +25,12 @@ def _same_file(a, b):
     except OSError:
         return os.path.normcase(os.path.realpath(a)) == os.path.normcase(os.path.realpath(b))
 
-def _check_not_the_recording(f, tx_path):
-    """ValueError if transmitting to `tx_path` would overwrite the recording `File` `f` plays (or its metadata)"""
+def _check_not_the_recording(f, tx_path, name="tx_path", doing="transmitting"):
+    """ValueError if writing to `tx_path` would overwrite the recording `File` `f` plays (or its metadata)"""
     reads = [f.path] + ([_sigmf.paths(f.path)[1]] if f.meta is not None else [])
     writes = _sigmf.paths(tx_path) if _sigmf.is_sigmf(tx_path) else (Path(tx_path),)
     if any(_same_file(r, w) for r in reads for w in writes):
-        raise ValueError(f"tx_path={str(tx_path)!r} is the recording being played ({f.path}): transmitting would erase it")
+        raise ValueError(f"{name}={str(tx_path)!r} is the recording being played ({f.path}): {doing} would erase it")
 
 class Replay(NativeDevice):
     """A recording, received like a radio: the same `read`, `stream`, `RxMeta` and drop reporting, from a thread that

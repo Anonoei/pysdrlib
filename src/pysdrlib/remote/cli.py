@@ -402,6 +402,7 @@ def run_client(args):
         with dev:
             file_record.configure_and_record(dev, args)
     elif args.cmd == "watch":
+        file_record.check_output(args)
         with RemoteDevice(args.address, id=args.device, timeout=args.timeout) as dev:
             file_record._record(dev, args)
     elif args.cmd == "set":
@@ -434,7 +435,7 @@ def run(args):
         raise SystemExit(f"error: {e}")
     except Exception as e:
         from .. import err
-        if isinstance(e, err._Error):
+        if isinstance(e, (err._Error, ValueError)):
             raise SystemExit(f"error: {e}")
         raise
 

@@ -124,8 +124,8 @@ pysdrlib discover [--timeout S] [--list] [--all-versions]
 | `list` | Device types the server allows and the devices it hosts |
 | `stats [DEVICE] [--json]` | What each hosted device has published, to how many subscribers, and what was lost |
 | `info DEVICE` | A hosted device's capabilities, as JSON |
-| `rx TYPE -o FILE [-f FORMAT] [--sigmf] (-n SAMPLES \| -t SECONDS)` | Open a device (`--arg KEY=VALUE` for its `open()`), configure it (`--freq`, `--rate`, `--rx-gain` (a fraction, or `auto` with `--headroom DB`), `--set KEY=VALUE`) and record |
-| `watch DEVICE -o FILE (-n \| -t)` | Record from an already hosted device without controlling it |
+| `rx TYPE -o FILE [-f FORMAT] [--sigmf] (-n SAMPLES \| -t TIME \| --size SIZE)` | Open a device (`--arg KEY=VALUE` for its `open()`), configure it (`--freq`, `--rate`, `--rx-gain` (a fraction, decibels like `30dB`, or `auto` with `--headroom DB`), `--set KEY=VALUE`) and record |
+| `watch DEVICE -o FILE (-n \| -t \| --size)` | Record from an already hosted device without controlling it |
 | `set DEVICE KEY=VALUE...` | Change settings on a hosted device (takes control briefly) |
 | `tx TYPE -i FILE` | Open a device, configure it (`--freq`, `--rate`, `--tx-gain`, `--set`) and transmit; `--loop` repeats |
 
