@@ -28,7 +28,7 @@ It compiles as many files at once as there are processors and memory for (1 GiB 
 `CMAKE_BUILD_PARALLEL_LEVEL=N` sets the number, if a build still runs out of memory.
 `find()` only asks the drivers whose library is there.
 
-Prebuilt `librtlsdr` / `libhackrf` / `libextio_sdcc` / `libuhd` / `libbladeRF` packages can be installed instead of
+Prebuilt `librtlsdr` / `libhackrf` / `libsddc_core` / `libuhd` / `libbladeRF` packages can be installed instead of
 building them.
 
 !!! warning
@@ -37,7 +37,7 @@ building them.
 ## Build dependencies
 
 Building needs `cmake`, a C++17 compiler, `pkg-config` and `libusb`, plus **fftw** for the RX-888, **boost** for UHD or
-`patch` for the bladeRF:
+`patch` for the bladeRF (part of the compiler packages below on most systems; install `patch` where it isn't):
 
 | System | Command |
 | --- | --- |

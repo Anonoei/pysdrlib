@@ -1,4 +1,4 @@
-"""Where UHD finds the FPGA images a B2xx loads when it is opened.
+"""Where UHD finds the images a B2xx loads: its USB firmware (to be found at all) and an FPGA image (when opened).
 
 libuhd looks in `UHD_IMAGES_DIR`, then its own install prefix (`/usr/share/uhd/images`). A libuhd that pysdrlib built has no
 images, so `configure()` points `UHD_IMAGES_DIR` at the first of these that has some:
@@ -21,8 +21,9 @@ def cache_dir() -> Path:
     return utils.user_cache("uhd") / "images"
 
 def has_images(path) -> bool:
+    """`path` holds what a B2xx needs: the USB controller's firmware and an FPGA image"""
     path = Path(path)
-    return path.is_dir() and any(path.glob("usrp_b2*_fpga*.bin"))
+    return path.is_dir() and (path / "usrp_b200_fw.hex").is_file() and any(path.glob("usrp_b2*_fpga*.bin"))
 
 def find():
     """Directory holding B2xx FPGA images, or None"""

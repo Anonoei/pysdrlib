@@ -473,3 +473,14 @@ class TestAtomicCache:
         monkeypatch.setattr(utils.os, "replace", locked)
         with pytest.raises(RuntimeError, match="close any program"):
             lib.build()
+
+
+class TestBrokenCopy:
+    def test_a_copy_that_will_not_load_says_why(self, lib, cache, no_system_library, monkeypatch):
+        monkeypatch.delenv("PYSDRLIB_BUILD", raising=False)
+        cached_copy(lib, lib.cache_dirs()[0])
+        def refuse(path):
+            raise OSError("libboost_thread.so.1.83: cannot open shared object file")
+        monkeypatch.setattr(utils, "load_global", refuse)
+        with pytest.raises(RuntimeError, match=r"could not be loaded.*libboost_thread.*--force"):
+            lib.load()

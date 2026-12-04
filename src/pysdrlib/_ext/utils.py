@@ -289,13 +289,14 @@ class VendorLibrary:
         """Make the library's symbols available to the extension; returns a description of what was loaded. Builds the
         bundled copy only if neither a system nor a cached library can be loaded, and only when `build` is true (None:
         when PYSDRLIB_BUILD is "auto"); otherwise a missing library is a RuntimeError saying how to build it."""
+        broken = []   # copies that are there but don't load (a host library they need was upgraded, say)
         system = ctypes.util.find_library(self.name)
         if system:
             try:
                 load_global(system)
                 return f"system library {system}"
-            except OSError:
-                pass
+            except OSError as exc:
+                broken.append(f"{system}: {exc}")
         if build is None:
             build = os.environ.get("PYSDRLIB_BUILD", "").lower() in ("auto", "1", "yes", "true")
         cached = self.find_cached()
@@ -309,9 +310,12 @@ class VendorLibrary:
                                   f"`pysdrlib build {driver} --force` (or set PYSDRLIB_BUILD=auto) to rebuild it", _StaleLibrary,
                                   skip_file_prefixes=(os.path.dirname(os.path.dirname(os.path.abspath(__file__))) + os.sep,))
                 return f"{'stale' if stale else 'cached'} {cached}"
-            except OSError:
-                pass
+            except OSError as exc:
+                broken.append(f"{cached}: {exc}")
         if not build:
+            if broken:
+                raise RuntimeError(f"{self.name} is there but could not be loaded ({'; '.join(broken)}). Run "
+                                   f"`pysdrlib build {self.driver or self.name} --force` to build it again. {self.help}")
             raise RuntimeError(self.not_built())
         built = self.build()
         try:

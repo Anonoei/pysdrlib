@@ -3,6 +3,14 @@
 What changed in each release, newest first. Each release is tagged `vX.Y.Z` on GitHub, and the same version is on
 PyPI.
 
+## Unreleased
+
+### Fixed
+
+- The RX-888 library builds on 64-bit ARM Linux.
+- A vendor library that is there but won't load says why, instead of "not installed and has not been built".
+- A UHD images directory without the B2xx firmware is no longer taken for a complete one.
+
 ## 0.6.4 (2026-12-04)
 
 ### Changed

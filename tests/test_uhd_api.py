@@ -201,9 +201,15 @@ class TestTransmit:
 class TestImages:
     def test_an_existing_image_is_used_as_is(self, tmp_path, monkeypatch):
         (tmp_path / "usrp_b210_fpga.bin").write_bytes(b"custom")
+        (tmp_path / "usrp_b200_fw.hex").write_bytes(b"custom")
         monkeypatch.setenv("UHD_IMAGES_DIR", str(tmp_path))
         monkeypatch.setattr(images, "SYSTEM_DIRS", ())
         assert images.configure() == tmp_path
+
+    @pytest.mark.parametrize("only", ["usrp_b210_fpga.bin", "usrp_b200_fw.hex"])
+    def test_it_takes_both_the_firmware_and_an_fpga_image(self, tmp_path, only):
+        (tmp_path / only).write_bytes(b"x")
+        assert not images.has_images(tmp_path)
 
     def test_nothing_is_downloaded_on_its_own(self, tmp_path, monkeypatch):
         monkeypatch.delenv("UHD_IMAGES_DIR", raising=False)
