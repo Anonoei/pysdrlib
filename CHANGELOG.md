@@ -5,6 +5,12 @@ PyPI.
 
 ## Unreleased
 
+### Changed
+
+- Linux wheels carry every vendor library, built with libusb, FFTW and Boost inside, so using a radio needs no compiler
+  and no vendor package. The bundled copy is used even where the system has one: `PYSDRLIB_SYSTEM_LIBS=1` (or names,
+  `uhd,hackrf`) loads the system's, as a USRP X310/X410 needs (the bundled UHD is B2xx only).
+
 ### Fixed
 
 - The RX-888 library builds on 64-bit ARM Linux.

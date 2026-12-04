@@ -14,6 +14,7 @@ from pathlib import Path
 
 PATH_MOD = Path(__file__).parent.parent
 PATH_LIB = PATH_MOD / "_ext" / "cache"
+PATH_BUNDLED = PATH_MOD / "_libs"   # the libraries a wheel carries (tools/bundle.py builds them)
 
 class _StaleLibrary(UserWarning):
     """A cached vendor library was built from older sources than the installed pysdrlib's"""
@@ -34,8 +35,16 @@ def is_installed(lib_name):
 
 
 # ------------------------------------------------------------------ vendor libraries, found or built on the host
-# A device's compiled extension leaves the vendor library's symbols undefined (packaging never builds or
-# links it). `VendorLibrary.load` makes them available when the device package is first imported:
+# A device's compiled extension leaves the vendor library's symbols undefined (it is never linked in).
+# `VendorLibrary.load` makes them available when the device package is first imported. A wheel carries a copy
+# (bundled), tried in this order:
+#
+#     1. a copy the user built from the vendored sources since (`pysdrlib build <driver> --force`)
+#     2. the bundled one
+#     3. the system library
+#
+# PYSDRLIB_SYSTEM_LIBS puts the system library first ("1" or "all", or names: "uhd,hackrf"). Without a bundled copy (an
+# install from source):
 #
 #     1. the system library, if installed
 #     2. a copy previously built from the vendored sources
@@ -214,16 +223,37 @@ class VendorLibrary:
         """True if the library can be loaded without building it (installed, or built before, even if stale)"""
         return self.locate() is not None
 
-    def locate(self):
-        """("system", name) if installed, ("cached", path) if built from these sources, ("stale", path) if built from
-        older ones, else None"""
+    def find_bundled(self):
+        """The copy the installed wheel carries, or None (also for one left over from other sources)"""
+        directory = PATH_BUNDLED / self.name
+        found = next((directory / f for f in self.files if (directory / f).exists()), None)
+        return None if found is None or self.is_stale(found) else found
+
+    def prefers_system(self) -> bool:
+        """PYSDRLIB_SYSTEM_LIBS asks for the host's copy before the bundled one"""
+        asked = {a.strip().lower() for a in os.environ.get("PYSDRLIB_SYSTEM_LIBS", "").split(",") if a.strip()}
+        return bool(asked & {"1", "all", "yes", "true", self.name.lower(), (self.driver or self.name).lower()})
+
+    def candidates(self) -> list:
+        """The copies there are, as (kind, path or system name), in the order they are tried: kind is "system",
+        "bundled", "cached" (built from these sources) or "stale" (built from older ones)"""
         system = ctypes.util.find_library(self.name)
-        if system:
-            return "system", system
+        system = [("system", system)] if system else []
         cached = self.find_cached()
-        if cached is None:
-            return None
-        return ("stale" if self.is_stale(cached) else "cached"), str(cached)
+        stale = cached is not None and self.is_stale(cached)
+        fresh = [("cached", str(cached))] if cached is not None and not stale else []
+        old = [("stale", str(cached))] if stale else []
+        bundled = self.find_bundled()
+        if bundled is None:
+            return system + fresh + old
+        bundled = [("bundled", str(bundled))]
+        if self.prefers_system():
+            return system + fresh + bundled + old
+        return fresh + bundled + system + old
+
+    def locate(self):
+        """The copy `load` would take, as (kind, path) (see `candidates`), else None"""
+        return next(iter(self.candidates()), None)
 
     def not_built(self) -> str:
         """What to tell a user whose driver needs this library and it is not there"""
@@ -286,32 +316,26 @@ class VendorLibrary:
         _replace(stamp, lambda temp: temp.write_text(text))
 
     def load(self, build=None) -> str:
-        """Make the library's symbols available to the extension; returns a description of what was loaded. Builds the
-        bundled copy only if neither a system nor a cached library can be loaded, and only when `build` is true (None:
+        """Make the library's symbols available to the extension; returns a description of what was loaded: the first
+        of `candidates` that loads. Builds the vendored sources only if none does, and only when `build` is true (None:
         when PYSDRLIB_BUILD is "auto"); otherwise a missing library is a RuntimeError saying how to build it."""
-        broken = []   # copies that are there but don't load (a host library they need was upgraded, say)
-        system = ctypes.util.find_library(self.name)
-        if system:
-            try:
-                load_global(system)
-                return f"system library {system}"
-            except OSError as exc:
-                broken.append(f"{system}: {exc}")
         if build is None:
             build = os.environ.get("PYSDRLIB_BUILD", "").lower() in ("auto", "1", "yes", "true")
-        cached = self.find_cached()
-        stale = cached is not None and self.is_stale(cached)
-        if cached is not None and not (stale and build):   # a stale copy is rebuilt when allowed, else used with a warning
+        broken = []   # copies that are there but don't load (a host library they need was upgraded, say)
+        for kind, found in self.candidates():
+            if kind == "stale" and build:   # rebuilt when allowed, else used with a warning
+                continue
             try:
-                load_global(cached)
-                if stale:
-                    driver = self.driver or self.name
-                    warnings.warn(f"{cached} was built from older sources than this pysdrlib's: run "
-                                  f"`pysdrlib build {driver} --force` (or set PYSDRLIB_BUILD=auto) to rebuild it", _StaleLibrary,
-                                  skip_file_prefixes=(os.path.dirname(os.path.dirname(os.path.abspath(__file__))) + os.sep,))
-                return f"{'stale' if stale else 'cached'} {cached}"
+                load_global(found)
             except OSError as exc:
-                broken.append(f"{cached}: {exc}")
+                broken.append(f"{found}: {exc}")
+                continue
+            if kind == "stale":
+                driver = self.driver or self.name
+                warnings.warn(f"{found} was built from older sources than this pysdrlib's: run "
+                              f"`pysdrlib build {driver} --force` (or set PYSDRLIB_BUILD=auto) to rebuild it", _StaleLibrary,
+                              skip_file_prefixes=(os.path.dirname(os.path.dirname(os.path.abspath(__file__))) + os.sep,))
+            return f"system library {found}" if kind == "system" else f"{kind} {found}"
         if not build:
             if broken:
                 raise RuntimeError(f"{self.name} is there but could not be loaded ({'; '.join(broken)}). Run "

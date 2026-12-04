@@ -22,5 +22,7 @@ ext_modules = [
 setup(
     name="pysdrlib",
     include_package_data=True,
+    # The vendor libraries tools/bundle.py built, when it has: a Linux wheel carries them (an sdist never does)
+    package_data={"pysdrlib": ["_libs/**/*"]},
     ext_modules=ext_modules,
 )

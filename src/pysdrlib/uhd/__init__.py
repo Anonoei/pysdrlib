@@ -87,6 +87,9 @@ and reopen the device. Single-channel streams were not affected.
 
 ## X310 and X410
 
+**They need the system's libuhd.** A Linux wheel's bundled UHD is for the B2xx only and is loaded first, so set
+`PYSDRLIB_SYSTEM_LIBS=uhd` to use an X310 or X410.
+
 **Experimental.** These classes were written from UHD's documentation and tested on a fake driver, not on a radio: expect
 to find things wrong (the first `open` says so). Reports are welcome.
 
@@ -117,8 +120,8 @@ for info in pysdrlib.find(addresses=["192.168.10.2"]):     # network radios are 
 
 ## Libraries
 `pysdrlib/_native/uhd/uhd_shim.c` is a plain-C face on UHD's C API: `<uhd/uhd.h>` pulls in UHD's C++ headers and Boost when
-included from C++, so only the shim sees UHD and the extension builds without Boost. libuhd itself is the system one if
-installed, else built (`pysdrlib build uhd`) from a trimmed snapshot of UHD's sources in `uhd/vendor/` (B200 family only: the X series needs a system libuhd, which would about double the snapshot; no network
+included from C++, so only the shim sees UHD and the extension builds without Boost. libuhd itself is the wheel's bundled copy, or in an install from
+source the system one if installed, else built (`pysdrlib build uhd`) from a trimmed snapshot of UHD's sources in `uhd/vendor/` (B200 family only: the X series needs a system libuhd, which would about double the snapshot; no network
 or Python needed, just cmake, a C++17 compiler, Boost and libusb). `tools/vendor.py` regenerates the snapshot from upstream.
 
 - How-to [pysdr USRP](https://pysdr.org/content/usrp.html)

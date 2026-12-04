@@ -1,0 +1,177 @@
+#!/usr/bin/env python
+"""Build the vendor libraries a Linux wheel carries, into src/pysdrlib/_libs/ (a release tool, never shipped)
+
+    python tools/bundle.py                 # every library
+    python tools/bundle.py hackrf extio    # some drivers'
+    python tools/bundle.py --work DIR      # where to download and build (kept, and reused)
+
+cibuildwheel runs it before building the wheels. Each library is built by the recipe `pysdrlib build` uses, from the
+vendored sources, with libusb, FFTW and Boost built here from the pinned sources below and linked in statically, their
+symbols hidden: a bundled library needs only what every Linux has (checked), and cannot clash with the host's libusb.
+
+Needs a C and C++ compiler, make, cmake >= 3.24, pkg-config and patch. libusb is built without libudev (it finds
+hotplugged radios through netlink).
+"""
+import argparse
+import hashlib
+import os
+import platform
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+OUT = ROOT / "src" / "pysdrlib" / "_libs"
+
+SOURCES = {   # name: (URL, sha256, licence files in it)
+    "libusb": ("https://github.com/libusb/libusb/releases/download/v1.0.27/libusb-1.0.27.tar.bz2",
+               "ffaa41d741a8a3bee244ac8e54a72ea05bf2879663c098c82fc5757853441575", ("COPYING",)),
+    "fftw": ("https://www.fftw.org/fftw-3.3.10.tar.gz",
+             "56c932549852cddcfafdab3820b0200c7742675be92179e59e6215b340e26467", ("COPYING", "COPYRIGHT")),
+    "boost": ("https://archives.boost.io/release/1.86.0/source/boost_1_86_0.tar.bz2",
+              "1bed88e40401b2cb7a1f76d4bab499e352fa4d0c5f31c0dbae64e24d34d7513b", ("LICENSE_1_0.txt",)),
+}
+NEEDS = {"uhd": ("libusb", "boost"), "extio": ("libusb", "fftw")}   # the rest: libusb
+# The dependencies' archives, whose symbols a bundled library keeps to itself. Not ALL: the RX-888's own driver is a
+# static library inside its shared one, and the extension links against it
+HIDDEN = ("libusb-1.0.a", "libfftw3f.a", "libboost_chrono.a", "libboost_filesystem.a", "libboost_thread.a",
+          "libboost_atomic.a", "libboost_system.a")
+# What a bundled library may still ask of the host: glibc and the C++ runtime
+ALLOWED = ("libc.so", "libm.so", "libdl.so", "librt.so", "libpthread.so", "libstdc++.so", "libgcc_s.so", "ld-linux")
+
+
+def run(*cmd, **kw):
+    print("+", " ".join(map(str, cmd)), flush=True)
+    subprocess.run([str(c) for c in cmd], check=True, **kw)
+
+
+def source(name: str, work: Path) -> Path:
+    """The unpacked, hash-checked source of a dependency"""
+    url, sha256, _ = SOURCES[name]
+    archive = work / url.rsplit("/", 1)[1]
+    if not archive.is_file():
+        print(f"downloading {url}", flush=True)
+        part = archive.with_name(archive.name + ".part")
+        urllib.request.urlretrieve(url, part)
+        part.rename(archive)
+    with open(archive, "rb") as f:
+        digest = hashlib.file_digest(f, "sha256").hexdigest()
+    if digest != sha256:
+        sys.exit(f"error: {archive} has sha256 {digest}, not {sha256}")
+    folder = work / archive.name.split(".tar")[0]
+    if not folder.is_dir():
+        with tempfile.TemporaryDirectory(dir=work) as tmp:
+            with tarfile.open(archive) as tar:
+                tar.extractall(tmp, filter="data")
+            (Path(tmp) / folder.name).rename(folder)
+    return folder
+
+
+def build_dependency(name: str, work: Path, prefix: Path, jobs: int):
+    done = prefix / f".{name}"
+    if done.is_file() and done.read_text() == SOURCES[name][1]:
+        return
+    src = source(name, work)
+    if name == "boost":
+        run("./bootstrap.sh", f"--prefix={prefix}", "--with-libraries=chrono,filesystem,thread", cwd=src)
+        run("./b2", f"-j{jobs}", "link=static", "variant=release", "threading=multi", "cxxflags=-fPIC", "cflags=-fPIC",
+            "-d0", "install", cwd=src)
+    else:
+        flags = ["--disable-shared", "--enable-static", "--with-pic", f"--prefix={prefix}", f"--libdir={prefix / 'lib'}"]
+        if name == "libusb":
+            flags.append("--disable-udev")
+        else:
+            simd = {"x86_64": ["--enable-sse2", "--enable-avx", "--enable-avx2"], "aarch64": ["--enable-neon"]}
+            flags += ["--enable-float", "--disable-fortran", "--disable-doc", *simd.get(platform.machine(), [])]
+        with tempfile.TemporaryDirectory(dir=work) as build:
+            run(src / "configure", *flags, cwd=build)
+            run("make", f"-j{jobs}", cwd=build)
+            run("make", "install", cwd=build)
+    done.write_text(SOURCES[name][1])
+
+
+def needed(library: Path) -> list:
+    out = subprocess.run(["readelf", "-d", str(library)], check=True, capture_output=True, text=True).stdout
+    return [line.split("[", 1)[1].rstrip("]") for line in out.splitlines() if "(NEEDED)" in line]
+
+
+def bundle(driver: str, lib, work: Path, prefix: Path):
+    """Build `lib` against the static dependencies and put it, its stamp and the licences in OUT"""
+    env = {"PYSDRLIB_CACHE": str(work / "vendor"),
+           "PKG_CONFIG_LIBDIR": str(prefix / "lib" / "pkgconfig"), "PKG_CONFIG_PATH": "",   # ours only, not the host's
+           "CMAKE_PREFIX_PATH": str(prefix), "Boost_ROOT": str(prefix),
+           "CFLAGS": f"-I{prefix}/include -ffunction-sections -fdata-sections",
+           "CXXFLAGS": f"-I{prefix}/include -ffunction-sections -fdata-sections",
+           "LDFLAGS": f"-L{prefix}/lib -Wl,--exclude-libs,{':'.join(HIDDEN)} -Wl,--gc-sections -pthread"}
+    old = {k: os.environ.get(k) for k in env}
+    os.environ.update(env)
+    try:
+        built = lib.build()
+    finally:
+        for key, value in old.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+    extra = [n for n in needed(built) if not n.startswith(ALLOWED)]
+    if extra:
+        sys.exit(f"error: {built} still needs {', '.join(extra)} from the host")
+    target = OUT / lib.name
+    shutil.rmtree(target, ignore_errors=True)
+    target.mkdir(parents=True)
+    shutil.copy2(built, target / built.name)
+    run("strip", "--strip-unneeded", target / built.name)
+    shutil.copy2(lib.stamp_path(built.parent), lib.stamp_path(target))
+
+
+def licences(drivers, libs, work: Path):
+    """Each licence of what the bundled libraries hold, under OUT/licenses/"""
+    target = OUT / "licenses"
+    for driver in drivers:
+        vendor = ROOT / "src" / "pysdrlib" / driver / "vendor"
+        for path in vendor.rglob("*"):
+            if path.is_file() and path.name.upper().startswith(("COPYING", "LICENSE", "AUTHORS")):
+                to = target / driver / path.relative_to(vendor)
+                to.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(path, to)
+    for name in sorted({n for d in drivers for n in NEEDS.get(d, ("libusb",))}):
+        (target / name).mkdir(parents=True, exist_ok=True)
+        folder = source(name, work)
+        for file in SOURCES[name][2]:
+            shutil.copy2(folder / file, target / name / file)
+        (target / name / "SOURCE").write_text(f"{SOURCES[name][0]}\nsha256 {SOURCES[name][1]}\n")
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("drivers", nargs="*", help="whose libraries (default: all)")
+    parser.add_argument("--work", type=Path, default=ROOT / "build" / "bundle")
+    args = parser.parse_args(argv)
+    if not sys.platform.startswith("linux"):
+        sys.exit("error: bundling is for Linux wheels")
+    sys.path.insert(0, str(ROOT / "src"))
+    from pysdrlib._ext import build, utils
+    libs = build.libraries()
+    drivers = args.drivers or list(libs)
+    if unknown := [d for d in drivers if d not in libs]:
+        sys.exit(f"error: no library for {', '.join(unknown)} (have: {', '.join(libs)})")
+    work = args.work.resolve()
+    prefix = work / "prefix"
+    prefix.mkdir(parents=True, exist_ok=True)
+    jobs = utils.build_jobs()
+    for name in dict.fromkeys(n for d in drivers for n in NEEDS.get(d, ("libusb",))):
+        build_dependency(name, work, prefix, jobs)
+    for driver in drivers:
+        bundle(driver, libs[driver], work, prefix)
+    licences(drivers, libs, work)
+    for path in sorted(OUT.glob("*/lib*.so*")):
+        print(f"{path.stat().st_size / 1e6:6.2f} MB  {path.relative_to(ROOT)}  needs {', '.join(needed(path))}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -91,6 +91,27 @@ jobs:
           # each one is in the cache that was named, complete (the stamp is written last)
           for name in rtlsdr hackrf uhd bladeRF sddc_core; do test -s "/tmp/vendor-libs/$name/$name.stamp"; done
 
+  # The Linux wheel as it is released, on an image with no vendor, -dev or libusb package: it needs nothing from them
+  bundled:
+    name: Bundled libraries (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pypa/cibuildwheel@v3.3.1
+        env:
+          CIBW_BUILD: cp312-manylinux*
+        with:
+          output-dir: wheelhouse
+      - name: Install on a bare image and load every library
+        run: |
+          docker run --rm -v "$PWD:/src:ro" python:3.12-slim sh -c \
+            'pip install -q /src/wheelhouse/*.whl && cd /tmp && python /src/tools/check_bundled.py'
+
   docs:
     # Same build as deploy-docs (strict), so a broken docstring cross-reference or snippet path fails the pull request
     name: Docs build
