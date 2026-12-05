@@ -3,6 +3,16 @@
 What changed in each release, newest first. Each release is tagged `vX.Y.Z` on GitHub, and the same version is on
 PyPI.
 
+## 0.8.0 (unreleased)
+
+### Changed
+
+- The base of pysdrlib's exceptions is public: `err.Error` (was `err._Error`).
+
+### Added
+
+- `pysdrlib.clip_fraction(samples)`: the share clipping, by the rule `find_gain` goes by.
+
 ## 0.7.3 (2026-12-05)
 
 ### Changed

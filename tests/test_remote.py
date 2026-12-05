@@ -963,7 +963,7 @@ class TestLatestAndLost:
         assert time.monotonic() - t < 5.0
         try:
             d.close()
-        except (TimeoutError, err._Error):
+        except (TimeoutError, err.Error):
             pass
 
     def test_hosted_status_has_health(self, server, dev):

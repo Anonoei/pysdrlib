@@ -43,7 +43,7 @@ def opened():
             if dev.state["open"]:
                 try:
                     dev.close()
-                except (err._Error, TimeoutError):
+                except (err.Error, TimeoutError):
                     pass
     make.close_all = close_all
     yield make

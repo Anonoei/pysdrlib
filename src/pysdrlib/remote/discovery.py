@@ -199,7 +199,7 @@ def rank(servers, device=None, serial=None, label=None, need=None, want=None, ti
         except err.NoDevice as e:
             reasons.append(f"{where}: {e}")
             continue
-        except (err._Error, TimeoutError, OSError) as e:
+        except (err.Error, TimeoutError, OSError) as e:
             reasons.append(f"{where}: {type(e).__name__}: {e}")
             continue
         local = _is_local(server["address"])

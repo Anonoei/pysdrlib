@@ -39,6 +39,7 @@ _EXPORTS = {name: module for module, names in (
     (".base.caps", ("Capabilities", "Range", "Setting")),
     (".base.stream", ("RxMeta", "RxContext", "Event")),
     (".recording", ("record", "Recording")),
+    (".base.device", ("clip_fraction",)),
 ) for name in names}
 
 if TYPE_CHECKING:
@@ -51,6 +52,7 @@ if TYPE_CHECKING:
     from .base.caps import Capabilities, Range, Setting
     from .base.stream import RxMeta, RxContext, Event
     from .recording import record, Recording
+    from .base.device import clip_fraction
 
 def __getattr__(name):
     if name in _EXPORTS:
@@ -72,7 +74,7 @@ def __dir__():
 
 __all__ = [
     "err", "warn", "devices", "options",
-    "Device", "Formats", "File", "FileSink", "units", "status", "images", "record", "Recording",
+    "Device", "Formats", "File", "FileSink", "units", "status", "images", "record", "Recording", "clip_fraction",
     "device", "find", "open", "connect", "register", "DeviceInfo", "discover", "Radio",
     "Capabilities", "Range", "Setting", "RxMeta", "RxContext", "Event",
 ]

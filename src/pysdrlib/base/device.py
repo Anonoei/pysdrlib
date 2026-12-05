@@ -113,6 +113,17 @@ def _stage_setter(cls, direction, stage, spec, name):
     setter._generated = True   # type: ignore[attr-defined]
     return setter
 
+def clip_fraction(samples, level: float = 0.98):
+    """The share of `samples` (full scale +-1, as a device gives them) with I or Q at `level` of full scale or beyond:
+    the rule `Device.find_gain` goes by. A float for 1-D samples; for (channels, n), an array with each channel's.
+    0 for no samples.
+
+    (What `record` and `FileSink` count as `clipped` is another thing: samples the file's format could not hold.)"""
+    x = np.asarray(samples)
+    over = (np.abs(x.real) >= level) | (np.abs(x.imag) >= level)
+    share = over.mean(axis=-1) if x.shape[-1] else np.zeros(x.shape[:-1])
+    return float(share) if x.ndim == 1 else share
+
 class Device:
     """The interface every driver implements. Use `pysdrlib.open` or `pysdrlib.device` to get one; see the module
     docs (`pysdrlib.base.device`) for an overview.
@@ -1216,7 +1227,7 @@ class Device:
 
         At each step the gain is set (skipping its settling, `flush=True`), `skip` more samples are discarded, and
         `count` are read; a block clips when more than `max_clip` of its samples have I or Q at `clip_level` of full
-        scale or beyond. For a bursty signal (TDMA, WiFi, BLE...) `count` must span a burst: a window that misses
+        scale or beyond (`clip_fraction`). For a bursty signal (TDMA, WiFi, BLE...) `count` must span a burst: a window that misses
         them reads as clean. confirm: then read this many samples (default 4 * count) at the gain found, and step down
         while that clips. headroom_db: back off this much below the gain found.
         Channels whose gain is one setting (`caps.shared["gain"]`) get the gain at which none clips.
@@ -1245,7 +1256,7 @@ class Device:
             if skip:
                 self.read(int(skip), timeout=timeout, channel=target)
             x = np.atleast_2d(self.read(int(n), timeout=timeout, channel=target))
-            over = ((np.abs(x.real) >= clip_level) | (np.abs(x.imag) >= clip_level)).mean(axis=1).tolist()
+            over = clip_fraction(x, clip_level).tolist()
             share = dict(zip(channels, [max(over)] * len(over) if joint else over))
             if cache:
                 for ch in channels:

@@ -357,7 +357,7 @@ def _connect_anywhere(device, claim, reuse, discover_timeout=2.0, **kwargs) -> D
         pick = {"pick": best["key"]} if best is not None and best.get("key") else {}
         try:
             dev = connect(server["address"], device, claim=claim, reuse=reuse, **kwargs, **pick)
-        except (err._Error, TimeoutError, OSError) as e:
+        except (err.Error, TimeoutError, OSError) as e:
             what = f"{best['label']} " if best is not None else ""
             reasons.append(f"{server['address']} ({server['name']}): {what}{type(e).__name__}: {e}")
             continue

@@ -436,7 +436,7 @@ def run(args):
         raise SystemExit(f"error: {e}")
     except Exception as e:
         from .. import err
-        if isinstance(e, (err._Error, ValueError)):
+        if isinstance(e, (err.Error, ValueError)):
             raise SystemExit(f"error: {e}")
         raise
 

@@ -372,7 +372,7 @@ class DeviceWorker:
                     result = self._handle(msg)
                     reply = protocol.ok(req_id, result, self._reply_stream)
                 except Exception as e:
-                    if not isinstance(e, (err._Error, ValueError, TypeError, AttributeError, NotImplementedError)):
+                    if not isinstance(e, (err.Error, ValueError, TypeError, AttributeError, NotImplementedError)):
                         self.log.exception("control request failed")
                     self.counters["errors"] += 1
                     reply = protocol.fail(req_id, e)
@@ -947,7 +947,7 @@ class Server:
                         req_id = msg.get("id")
                         reply = protocol.ok(req_id, self._dispatch(msg))
                     except Exception as e:
-                        if not isinstance(e, (err._Error, ValueError, TypeError, KeyError, AttributeError)):
+                        if not isinstance(e, (err.Error, ValueError, TypeError, KeyError, AttributeError)):
                             self.log.exception("request failed")
                         reply = protocol.fail(req_id, e)
                     self._c2.send_multipart([ident, reply])
