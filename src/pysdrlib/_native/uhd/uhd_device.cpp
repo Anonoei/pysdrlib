@@ -142,9 +142,13 @@ void UHDDevice::start_rx() {
     }
     size_t max_samps = 0;
     uhd_check(ushim_rx_open(s, rx_channels_.data(), rx_channels_.size(), &max_samps), s, "rx stream");
-    // A B2xx's first stream of several channels after one of a single channel fails to line them up (UHD 4.9 does by
-    // itself), and the next is fine: let a short burst, thrown away, be that first one
-    if (rx_streamed_ == 1 && rx_channels_.size() > 1) rx_prime(max_samps);
+    // A B2xx's first stream of several channels after one of a single channel, or at another rate than the last of
+    // several, can fail to line them up (UHD 4.9 does by itself), and the next is fine: let a short burst, thrown away,
+    // be that first one
+    if (rx_channels_.size() > 1) {
+        if (rx_streamed_ == 1 || (rx_streamed_ > 1 && rx_rate_ != rx_multi_rate_)) rx_prime(max_samps);
+        rx_multi_rate_ = rx_rate_;
+    }
     rx_streamed_ = rx_channels_.size();
     int code = ushim_rx_start(s);
     if (code) {

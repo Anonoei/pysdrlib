@@ -131,6 +131,17 @@ def two_channels_stream_after_one():
     sdr.close()
 
 
+def two_channels_stream_after_a_rate_change():
+    sdr = radio(1e6)
+    for rate in (1e6, 4e6, 4e6, 2e6):
+        sdr.set_rx_sample_rate(rate)
+        sdr.start_rx(channels=(0, 1))
+        for ch in (0, 1):
+            sdr.read(10_000, timeout=5, channel=ch)
+        sdr.stop_rx()
+    sdr.close()
+
+
 def stop_and_close_from_several_threads():
     for _ in range(30):
         sdr = radio(1e6)
