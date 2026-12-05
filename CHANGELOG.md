@@ -8,10 +8,14 @@ PyPI.
 ### Changed
 
 - `pysdrlib.shm.stream.stream_dir()` and `manifest_path()`, and `ShmStream.path` and `.directory`, are `pathlib.Path`s,
-  not strings.
+  not strings. `pysdrlib.scaffold.files()` is keyed by `Path`s too.
+- `pysdrlib.uhd.images.download()` is gone: use `pysdrlib images uhd` (or `pysdrlib.images.fetch`).
 - Linux wheels carry every vendor library, built with libusb, FFTW and Boost inside, so using a radio needs no compiler
   and no vendor package. The bundled copy is used even where the system has one: `PYSDRLIB_SYSTEM_LIBS=1` (or names,
-  `uhd,hackrf`) loads the system's, as a USRP X310/X410 needs (the bundled UHD is B2xx only).
+  `uhd,hackrf`) loads the system's instead.
+- The bundled and `pysdrlib build` UHD drives the USRP X300/X310 and X410 too, not only the B2xx, so they need no system
+  UHD (their drivers are still experimental, untried on a radio). It is built for size except where samples pass, and
+  building it from source now also needs Boost.Serialization.
 - On the command line a value with a prefix or unit is now a number: `--set`, `--arg`, `--init` and `server --open`
   give `5G` as 5000000000. Names (`serial`, `name`, `path`, `host`, antennas...) stay text.
 

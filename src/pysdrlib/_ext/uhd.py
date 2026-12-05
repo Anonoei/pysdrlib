@@ -4,7 +4,7 @@ The extension uses UHD's C API and is compiled WITHOUT linking libuhd (only the 
 packaging never builds or needs the library and wheels build anywhere. libuhd is found or built on the user's
 machine when `pysdrlib build uhd` is run (or, with PYSDRLIB_BUILD=auto, the first time
 `pysdrlib.uhd` is imported); see `utils.VendorLibrary`. The bundled copy is a trimmed snapshot of
-UHD's sources (see tools/vendor.py), built for the B2xx family only (B200/B210/B200mini). Building it takes a minute or
+UHD's sources (see tools/vendor.py), built for the B2xx family, the X300/X310 and the X410. Building it takes a minute or
 more and needs cmake, a C++17 compiler, Boost and libusb; it needs no network and no Python.
 """
 import os

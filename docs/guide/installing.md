@@ -30,9 +30,11 @@ It compiles as many files at once as there are processors and memory for (1 GiB 
 
 A Linux wheel from PyPI (x86_64 and aarch64) carries every one of these libraries built, so there is nothing to build
 or install: `pysdrlib build` shows them as `bundled`. A Windows wheel carries them too, for every radio but the RX-888
-(on Windows, only the HackRF's receive has been tried on a radio); a radio there needs the WinUSB driver bound to it,
+(on Windows, only the HackRF's receive has been tried on a radio). Windows needs Microsoft's
+[Visual C++ Redistributable](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist), which most PCs have;
+a radio there needs the WinUSB driver bound to it,
 with [Zadig](https://zadig.akeo.ie/) where Windows doesn't do it by itself. The bundled copy is used even where the system has its own;
-`PYSDRLIB_SYSTEM_LIBS=1` (or names, `uhd,hackrf`) loads the system's first, which a USRP X310 or X410 needs. The rest of
+`PYSDRLIB_SYSTEM_LIBS=1` (or names, `uhd,hackrf`) loads the system's first. The rest of
 this section is for an install from source, and for macOS.
 
 Prebuilt `librtlsdr` / `libhackrf` / `libsddc_core` / `libuhd` / `libbladeRF` packages can be installed instead of
@@ -63,7 +65,7 @@ Each driver's page says what the radio needs beyond its library:
 - [RX-888](../api/extio.md): a udev rule; the driver uploads the firmware.
 - [USRP B2xx](../api/uhd.md): UHD's firmware and FPGA images. `pysdrlib images` fetches the ones the attached radio
   needs ([`pysdrlib.images`](../api/images.md)); `PYSDRLIB_IMAGES=auto` lets opening it do that. The X310 and X410 on a
-  network need a system libuhd.
+  network need an FPGA image on the radio that matches the libuhd.
 - [bladeRF](../api/bladerf.md): an FPGA image, only if none is in the radio's flash (`pysdrlib images bladerf`).
 - [HackRF](../api/hackrf.md): nothing more.
 - [TCP IQ](../api/tcpiq.md), [sim](../api/sim.md), [file](../api/file.md): nothing.

@@ -40,11 +40,12 @@ SOURCES = {   # name: (URL, sha256, licence files in it)
     "boost": ("https://archives.boost.io/release/1.86.0/source/boost_1_86_0.tar.bz2",
               "1bed88e40401b2cb7a1f76d4bab499e352fa4d0c5f31c0dbae64e24d34d7513b", ("LICENSE_1_0.txt",)),
 }
+BOOST_LIBRARIES = "chrono,filesystem,serialization,thread"
 NEEDS = {"uhd": ("libusb", "boost"), "extio": ("libusb", "fftw")}   # the rest: libusb
 # The dependencies' archives, whose symbols a bundled library keeps to itself. Not ALL: the RX-888's own driver is a
 # static library inside its shared one, and the extension links against it
 HIDDEN = ("libusb-1.0.a", "libfftw3f.a", "libboost_chrono.a", "libboost_filesystem.a", "libboost_thread.a",
-          "libboost_atomic.a", "libboost_system.a")
+          "libboost_atomic.a", "libboost_system.a", "libboost_serialization.a")
 # Smaller libraries, per driver. libuhd exports 2000 C++ symbols the extension never uses: hiding all but its C API
 # (uhd_*) lets the linker drop what only they reached, and LTO takes more. A fifth smaller, and a B210 streams the same
 # (measured to 32 MS/s). driver: (compile flags, link flags, version script)
@@ -105,12 +106,13 @@ def prune_fftw(src: Path) -> int:
 
 def build_dependency(name: str, work: Path, prefix: Path, jobs: int):
     done = prefix / f".{name}"
-    stamp = SOURCES[name][1] + (f" {FFTW_RECIPE}" if name == "fftw" else "")
+    recipe = {"fftw": FFTW_RECIPE, "boost": BOOST_LIBRARIES}.get(name)
+    stamp = SOURCES[name][1] + (f" {recipe}" if recipe else "")
     if done.is_file() and done.read_text() == stamp:
         return
     src = source(name, work)
     if name == "boost":
-        run("./bootstrap.sh", f"--prefix={prefix}", "--with-libraries=chrono,filesystem,thread", cwd=src)
+        run("./bootstrap.sh", f"--prefix={prefix}", f"--with-libraries={BOOST_LIBRARIES}", cwd=src)
         run("./b2", f"-j{jobs}", "link=static", "variant=release", "threading=multi", "cxxflags=-fPIC", "cflags=-fPIC",
             "-d0", "install", cwd=src)
     else:
@@ -207,7 +209,7 @@ WINDOWS = {   # driver: the vcpkg packages its library needs (those left out are
     "uhd": ("libusb", *(f"boost-{n}" for n in (
         "algorithm", "asio", "assign", "bind", "chrono", "circular-buffer", "container", "crc", "date-time", "dll",
         "dynamic-bitset", "endian", "filesystem", "format", "function", "graph", "heap", "icl", "interprocess",
-        "lexical-cast", "lockfree", "math", "numeric-conversion", "optional", "property-tree", "signals2", "smart-ptr",
+        "lexical-cast", "lockfree", "math", "numeric-conversion", "optional", "property-tree", "serialization", "signals2", "smart-ptr",
         "thread", "tokenizer", "units", "uuid", "variant"))),
 }
 

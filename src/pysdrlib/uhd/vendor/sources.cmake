@@ -3,6 +3,8 @@ set(VENDOR_VERSION "4.9.0.0")
 set(UHD_SOURCES
     ${CMAKE_CURRENT_BINARY_DIR}/lib/build_info.cpp
     ${UHD_SNAPSHOT}/generated/lib/convert/convert_general.cpp
+    ${UHD_SNAPSHOT}/generated/lib/transport/nirio/lvbitx/x300_lvbitx.cpp
+    ${UHD_SNAPSHOT}/generated/lib/transport/nirio/lvbitx/x310_lvbitx.cpp
     ${UHD_SNAPSHOT}/generated/lib/transport/vrt_if_packet.cpp
     ${UHD_SNAPSHOT}/generated/lib/version.cpp
     ${UHD_SNAPSHOT}/src/host/lib/cal/database.cpp
@@ -84,6 +86,17 @@ set(UHD_SOURCES
     ${UHD_SNAPSHOT}/src/host/lib/transport/libusb1_base.cpp
     ${UHD_SNAPSHOT}/src/host/lib/transport/libusb1_control.cpp
     ${UHD_SNAPSHOT}/src/host/lib/transport/libusb1_zero_copy.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/transport/nirio/nifpga_lvbitx.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/transport/nirio/nirio_driver_iface_linux.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/transport/nirio/nirio_resource_manager.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/transport/nirio/niriok_proxy.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/transport/nirio/niriok_proxy_impl_v1.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/transport/nirio/niriok_proxy_impl_v2.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/transport/nirio/niusrprio_session.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/transport/nirio/rpc/rpc_client.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/transport/nirio/rpc/usrprio_rpc_client.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/transport/nirio/status.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/transport/nirio_link.cpp
     ${UHD_SNAPSHOT}/src/host/lib/transport/offload_io_service.cpp
     ${UHD_SNAPSHOT}/src/host/lib/transport/udp_boost_asio_link.cpp
     ${UHD_SNAPSHOT}/src/host/lib/transport/udp_simple.cpp
@@ -144,6 +157,42 @@ set(UHD_SOURCES
     ${UHD_SNAPSHOT}/src/host/lib/usrp/cores/tx_frontend_core_200.cpp
     ${UHD_SNAPSHOT}/src/host/lib/usrp/cores/tx_vita_core_3000.cpp
     ${UHD_SNAPSHOT}/src/host/lib/usrp/cores/user_settings_core_3000.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/usrp/cores/xport_adapter_ctrl.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/usrp/dboard/db_basic_and_lf.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/usrp/dboard/db_cbx.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/usrp/dboard/db_dbsrx.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/usrp/dboard/db_dbsrx2.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/usrp/dboard/db_obx.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/usrp/dboard/db_rfx.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/usrp/dboard/db_sbx_common.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/usrp/dboard/db_sbx_version3.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/usrp/dboard/db_sbx_version4.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/usrp/dboard/db_tvrx.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/usrp/dboard/db_tvrx2.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/usrp/dboard/db_twinrx.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/usrp/dboard/db_ubx.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/usrp/dboard/db_unknown.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/usrp/dboard/db_wbx_common.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/usrp/dboard/db_wbx_simple.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/usrp/dboard/db_wbx_version2.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/usrp/dboard/db_wbx_version3.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/usrp/dboard/db_wbx_version4.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/usrp/dboard/db_xcvr2450.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/usrp/dboard/fbx/fbx_ctrl.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/usrp/dboard/fbx/fbx_dboard.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/usrp/dboard/fbx/fbx_dboard_init.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/usrp/dboard/fbx/fbx_expert.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/usrp/dboard/obx/obx_cpld_ctrl.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/usrp/dboard/obx/obx_expert.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/usrp/dboard/obx/obx_gpio_ctrl.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/usrp/dboard/twinrx/twinrx_ctrl.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/usrp/dboard/twinrx/twinrx_experts.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/usrp/dboard/twinrx/twinrx_gain_tables.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/usrp/dboard/zbx/zbx_cpld_ctrl.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/usrp/dboard/zbx/zbx_dboard.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/usrp/dboard/zbx/zbx_dboard_init.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/usrp/dboard/zbx/zbx_expert.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/usrp/dboard/zbx/zbx_lo_ctrl.cpp
     ${UHD_SNAPSHOT}/src/host/lib/usrp/dboard_base.cpp
     ${UHD_SNAPSHOT}/src/host/lib/usrp/dboard_eeprom.cpp
     ${UHD_SNAPSHOT}/src/host/lib/usrp/dboard_eeprom_c.cpp
@@ -153,11 +202,43 @@ set(UHD_SOURCES
     ${UHD_SNAPSHOT}/src/host/lib/usrp/fe_connection.cpp
     ${UHD_SNAPSHOT}/src/host/lib/usrp/gps_ctrl.cpp
     ${UHD_SNAPSHOT}/src/host/lib/usrp/mboard_eeprom_c.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/usrp/mpmd/mpmd_find.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/usrp/mpmd/mpmd_image_loader.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/usrp/mpmd/mpmd_impl.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/usrp/mpmd/mpmd_link_if_ctrl_udp.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/usrp/mpmd/mpmd_link_if_mgr.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/usrp/mpmd/mpmd_mb_controller.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/usrp/mpmd/mpmd_mb_iface.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/usrp/mpmd/mpmd_mboard_impl.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/usrp/mpmd/mpmd_prop_tree.cpp
     ${UHD_SNAPSHOT}/src/host/lib/usrp/multi_usrp.cpp
     ${UHD_SNAPSHOT}/src/host/lib/usrp/multi_usrp_rfnoc.cpp
     ${UHD_SNAPSHOT}/src/host/lib/usrp/subdev_spec.cpp
     ${UHD_SNAPSHOT}/src/host/lib/usrp/subdev_spec_c.cpp
     ${UHD_SNAPSHOT}/src/host/lib/usrp/usrp_c.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/usrp/x300/x300_adc_ctrl.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/usrp/x300/x300_claim.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/usrp/x300/x300_clock_ctrl.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/usrp/x300/x300_dac_ctrl.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/usrp/x300/x300_dboard_iface.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/usrp/x300/x300_eth_mgr.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/usrp/x300/x300_fw_ctrl.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/usrp/x300/x300_fw_uart.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/usrp/x300/x300_image_loader.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/usrp/x300/x300_impl.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/usrp/x300/x300_mb_controller.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/usrp/x300/x300_mb_eeprom.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/usrp/x300/x300_mb_eeprom_iface.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/usrp/x300/x300_mb_iface.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/usrp/x300/x300_mboard_type.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/usrp/x300/x300_pcie_mgr.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/usrp/x300/x300_prop_tree.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/usrp/x300/x300_radio_control.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/usrp/x400/adc_self_calibration.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/usrp/x400/x400_gpio_control.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/usrp/x400/x400_internal_sync.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/usrp/x400/x400_radio_control.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/usrp/x400/x400_rfdc_control.cpp
     ${UHD_SNAPSHOT}/src/host/lib/usrp_clock/multi_usrp_clock.cpp
     ${UHD_SNAPSHOT}/src/host/lib/usrp_clock/usrp_clock_c.cpp
     ${UHD_SNAPSHOT}/src/host/lib/utils/cast.cpp
@@ -195,10 +276,14 @@ set(UHD_MSSE2_SOURCES
     ${UHD_SNAPSHOT}/src/host/lib/convert/sse2_sc8_to_fc32.cpp
     ${UHD_SNAPSHOT}/src/host/lib/convert/sse2_sc8_to_fc64.cpp
 )
+set(UHD_O3DNDEBUGFPICWALLWEXTRAWSIGNCOMPARE_SOURCES
+    ${UHD_SNAPSHOT}/src/host/lib/usrp/x300/cdecode.c
+)
 set(UHD_INCLUDE_DIRS
     ${CMAKE_CURRENT_BINARY_DIR}/include
     ${UHD_SNAPSHOT}/src/host/include
     ${UHD_SNAPSHOT}/src/host/lib/include
+    ${UHD_SNAPSHOT}/generated/lib/include
     ${UHD_SNAPSHOT}/src/host/lib/deps/flatbuffers/include
     ${UHD_SNAPSHOT}/generated/lib/ic_reg_maps
     ${UHD_SNAPSHOT}/src/host/lib/convert
@@ -206,4 +291,6 @@ set(UHD_INCLUDE_DIRS
     ${UHD_SNAPSHOT}/src/host/lib/usrp
     ${UHD_SNAPSHOT}/src/host/lib/usrp/common/ad9361_driver
     ${UHD_SNAPSHOT}/src/host/lib/usrp/common
+    ${UHD_SNAPSHOT}/generated/lib/transport/nirio/lvbitx
+    ${UHD_SNAPSHOT}/src/host/lib/deps/rpclib/include
 )

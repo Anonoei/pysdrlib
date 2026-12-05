@@ -88,8 +88,7 @@ and reopen the device. Single-channel streams were not affected.
 
 ## X310 and X410
 
-**They need the system's libuhd.** A Linux wheel's bundled UHD is for the B2xx only and is loaded first, so set
-`PYSDRLIB_SYSTEM_LIBS=uhd` to use an X310 or X410.
+The libuhd pysdrlib carries and builds drives these as well as the B2xx.
 
 **Experimental.** These classes were written from UHD's documentation and tested on a fake driver, not on a radio: expect
 to find things wrong (the first `open` says so). Reports are welcome.
@@ -104,9 +103,9 @@ for info in pysdrlib.find(addresses=["192.168.10.2"]):     # network radios are 
     print(info.driver, info.label)                          # "x310 UHD X310 3125A1F"
 ```
 
-- **Needs a libuhd that has these radios.** Install your system's UHD (`apt install libuhd-dev uhd-host`, `pacman -S
-  libuhd`...); the copy `pysdrlib build uhd` makes is B2xx only. pysdrlib finds the system library first. The FPGA image
-  on the radio must match your UHD (`uhd_image_loader`, `uhd_images_downloader`): UHD says so when it doesn't.
+- **The FPGA image on the radio must match the libuhd** (4.9.0.0 for pysdrlib's copy): UHD says so when it doesn't.
+  `pysdrlib images` doesn't fetch or flash these; use UHD's `uhd_images_downloader` and `uhd_image_loader`, or load your
+  system's libuhd instead to match the image on the radio (`PYSDRLIB_SYSTEM_LIBS=uhd`).
 - **Finding.** `pysdrlib.find()` never touches a network: it lists B2xx on USB. Give `addresses=` to also ask those
   hosts. `pysdrlib.open("x310", addr=...)` and `open_args` (`serial`, `addr`, `args="master_clock_rate=184.32e6"`) go into
   UHD's device address.
@@ -122,7 +121,7 @@ for info in pysdrlib.find(addresses=["192.168.10.2"]):     # network radios are 
 ## Libraries
 `pysdrlib/_native/uhd/uhd_shim.c` is a plain-C face on UHD's C API: `<uhd/uhd.h>` pulls in UHD's C++ headers and Boost when
 included from C++, so only the shim sees UHD and the extension builds without Boost. libuhd itself is the wheel's bundled copy, or in an install from
-source the system one if installed, else built (`pysdrlib build uhd`) from a trimmed snapshot of UHD's sources in `uhd/vendor/` (B200 family only: the X series needs a system libuhd, which would about double the snapshot; no network
+source the system one if installed, else built (`pysdrlib build uhd`) from a trimmed snapshot of UHD's sources in `uhd/vendor/` (the B2xx, X300/X310 and X410; no network
 or Python needed, just cmake, a C++17 compiler, Boost and libusb). `tools/vendor.py` regenerates the snapshot from upstream.
 
 - How-to [pysdr USRP](https://pysdr.org/content/usrp.html)

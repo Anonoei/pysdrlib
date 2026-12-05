@@ -70,12 +70,14 @@ def prepare(lib, args: str):
         if firmware_missing():
             images.fetch("fw")
         point_at_firmware()
+    # Which model: to fetch its image, or to pick the directory that has it when more than one holds images
+    if images.auto() or len({p for p in _search_dirs() if has_images(p)}) > 1:
         wanted = dict(p.split("=", 1) for p in args.split(",") if "=" in p)
         for d in lib.uhd.find("type=b200"):
             if wanted.get("serial") in (None, d.get("serial")):
                 model = images.uhd_model(d.get("product") or "")
                 break
-        if model and find(model) is None:
+        if images.auto() and model and find(model) is None:
             images.fetch("fw")   # (a directory is used whole: the firmware goes beside the FPGA image)
             images.fetch(model)
     return configure(model)

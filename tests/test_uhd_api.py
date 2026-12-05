@@ -2,7 +2,7 @@
 import numpy as np
 import pytest
 
-from devices import BY_NAME, UHD_FAKE, FakeDevice
+from devices import BY_NAME, UHD_FAKE, FakeDevice, fake_lib
 
 pytest.importorskip("pysdrlib.uhd", exc_type=ImportError)
 
@@ -307,3 +307,16 @@ class TestSharedMasterClock:
         sdr.set_tx_sample_rate(5e6)
         sdr.set_rx_sample_rate(1e6)   # moves the clock: the corrected TX rate must be asked for again, and fits
         assert sdr.get_tx_sample_rate() == pytest.approx(5e6)
+
+
+@pytest.mark.parametrize("kwargs, asked", [({}, "type=b200"), ({"serial": "A1"}, "type=b200,serial=A1"),
+                                           ({"args": "type=b200,name=x"}, "type=b200,name=x")])
+def test_a_b2xx_is_opened_as_one(monkeypatch, kwargs, asked):
+    """Without a type, UHD asks every driver it has, the network's included"""
+    spec = BY_NAME["uhd"]
+    lib, seen = fake_lib(spec, None), []
+    opened = lib.uhd.open
+    lib.uhd.open = lambda args: seen.append(args) or opened(args)
+    monkeypatch.setattr(spec.device_module, "lib", lib)
+    spec.device_class().open(**kwargs)
+    assert seen == [asked]
