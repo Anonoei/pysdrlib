@@ -26,10 +26,15 @@ PyPI.
   server's device status (were `cf` and `Fs`). Positional order is unchanged. A driver's hooks take `rate` too.
   The remote protocol (5) and the shared-memory stream format (2) changed: upgrade servers, clients and publishers
   together.
+- **Breaking:** `pysdrlib client tx --tx-gain` reads a gain as `--rx-gain` does: a fraction, or decibels written
+  `30dB`. A bare number above 1, which meant dB, is refused.
 - The base of pysdrlib's exceptions is public: `err.Error` (was `err._Error`).
 
 ### Added
 
+- `record(channel=(0, 1))` writes a file per channel (cap-ch0.sigmf...), each with its lost samples; `pysdrlib record`
+  and `client rx`/`watch` take `-c 0,1`.
+- `FileSink.missing(count)` records missing samples without an `RxMeta`.
 - `sweep(gain=)`, with "auto" finding the gain at each step, and `RxMeta.gain_db`.
 - `find_gain(capture=n)` returns the gain and `n` samples received at it, stepping down if they clip.
 - `stream(stop=event)` ends its loop when the event is set. A stream of a replayed file now ends at the end of the

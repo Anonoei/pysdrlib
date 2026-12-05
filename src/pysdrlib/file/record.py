@@ -8,6 +8,7 @@
     pysdrlib record tcpiq://host:1234 --rate 2e6 -o out.cfile -t 5
     pysdrlib record <driver> --set rx_lna_gain=16 -o out.cfile -t 5
     pysdrlib record <driver> --freq 100e6 --rate 2e6 -o out.cfile         # until Ctrl-C
+    pysdrlib record <driver> --freq 2.4e9 -c 0,1 -o out.sigmf -t 5        # two channels: out-ch0, out-ch1
 
 Recordings are raw complex64 (GNU Radio `.cfile`) by default; `-f` picks another format (ci16, ci8, cu8...), and an
 output ending in `.sigmf` (or `--sigmf`) records SigMF, with the rate, frequency, retunes and lost samples in its
@@ -15,6 +16,9 @@ metadata. Numbers take units (`pysdrlib.units`): `--freq 433.92M --rate 250k -n 
 first of `-n`, `-t` and `--size` (the sample file's size) when given. `--rx-gain` is a fraction of the gain range, decibels (`30dB`), or `auto`: `Device.find_gain` measures the signal there is before
 recording starts and sets the highest gain that doesn't clip, less `--headroom` dB. A burst that misses the measurement
 isn't seen, so leave headroom for one.
+
+`-c 0,1` records several channels together, a file each. `--freq` and `--rx-gain` apply to each (`auto` is found for
+each); `--set` calls its setter without a channel, so it changes channel 0.
 
 `pysdrlib client ADDRESS rx` (see `pysdrlib.remote.cli`) takes the same options for a radio of a server.
 """
@@ -46,6 +50,16 @@ def add_status_arg(p):
     p.add_argument("--status", action=argparse.BooleanOptionalAction,
                    help="show progress on stderr (default: when it is a terminal; --status elsewhere writes a line every 5 s)")
 
+def _channels(text):
+    """"0" or "0,1" -> a tuple of channel numbers"""
+    try:
+        out = tuple(int(c) for c in text.split(","))
+    except ValueError:
+        out = ()
+    if not out or min(out) < 0 or len(set(out)) != len(out):
+        raise argparse.ArgumentTypeError(f"expected a channel or several, such as 0 or 0,1, not {text!r}")
+    return out
+
 def _record_args(p):
     """What to write, and when to stop"""
     p.add_argument("-o", "--output", required=True,
@@ -55,6 +69,9 @@ def _record_args(p):
                         "GNU Radio .cfile): see pysdrlib.Formats, e.g. ci16, ci8, cu8; integer formats saturate at full scale")
     p.add_argument("--sigmf", action="store_true", help="record SigMF whatever the output's name")
     p.add_argument("--description", help="what the recording is (SigMF only)")
+    p.add_argument("-c", "--channel", type=_channels, default=(0,), metavar="N[,N...]",
+                   help="receive channel, or several, each into its own file: out.sigmf becomes out-ch0.sigmf, out-ch1.sigmf "
+                        "(default 0)")
     add_status_arg(p)
     p.add_argument("-n", "--samples", type=units.parse_count, help="stop after this many samples")
     p.add_argument("-t", "--time", type=units.parse_time, help="stop after this long: seconds, or 500ms, 5m, 2h")
@@ -112,32 +129,57 @@ def check(args):
 def _configure_hosted(dev, args, gain):
     """A radio a server already had open: change only what the options give (`initialize` would put the gain back to
     its default), controlling it only for that, or to start it"""
+    if dev.state["rx"] and not set(args.channel) <= set(dev.rx_channels):
+        raise SystemExit(f"error: {dev.id} is receiving channel(s) {','.join(map(str, dev.rx_channels))}, not "
+                         f"{','.join(map(str, args.channel))}")
     changes = args.freq is not None or args.rate is not None or args.rx_gain is not None or args.set
     if changes or not dev.state["rx"]:
         dev.claim()
-    if args.freq is not None:
-        dev.set_rx_freq(args.freq)
-    if args.rate is not None:
-        dev.set_rx_sample_rate(args.rate)
-    if gain is not None:
-        dev.set_rx_gain(gain)
+    for ch in args.channel:
+        if args.freq is not None:
+            dev.set_rx_freq(args.freq, channel=ch)
+        if args.rate is not None:
+            dev.set_rx_sample_rate(args.rate, channel=ch)
+        if gain is not None:
+            dev.set_rx_gain(gain, channel=ch)
+
+def _configure(dev, args, gain):
+    """A radio opened for this: `initialize`, which sets up channel 0, and the other channels asked for the same way"""
+    dev.initialize(freq=args.freq, rate=args.rate, rx_gain=gain)
+    for ch in args.channel:
+        if ch:
+            dev.set_rx_freq(dev.get_rx_freq() if args.freq is None else args.freq, channel=ch)
+            if dev.caps.shared.get("rate") != "device":
+                dev.set_rx_sample_rate(dev.get_rx_sample_rate(), channel=ch)
+            dev.set_rx_gain(gain, channel=ch)
 
 def configure_and_record(dev, args):
     """Configure the opened radio as the options say, then record it"""
+    missing = [ch for ch in args.channel if ch >= dev.caps.channels.get("rx", 1)]
+    if missing:
+        raise SystemExit(f"error: {dev.NAME} has {dev.caps.channels.get('rx', 1)} receive channel(s): "
+                         f"no channel {missing[0]}")
     auto = args.rx_gain == "auto"
     gain = None if auto else args.rx_gain
     if getattr(dev, "_target", (None, None))[1] is not None:   # (a server's, attached to by its id)
         _configure_hosted(dev, args, gain)
     else:
-        dev.initialize(freq=args.freq, rate=args.rate, rx_gain=gain)
+        _configure(dev, args, gain)
     _apply(dev, [parse_setting(s) for s in args.set])
     wire = getattr(dev, "wire", None)   # (a server's radio)
-    print(f"{getattr(dev, "id", None) or dev.NAME}: freq={dev.get_rx_freq():,.0f} rate={dev.get_rx_sample_rate():,.0f}"
-          + (f" wire={wire}" if wire else ""))
+    for ch in args.channel:
+        which = f" channel {ch}:" if args.channel != (0,) else ":"
+        print(f"{getattr(dev, "id", None) or dev.NAME}{which} freq={dev.get_rx_freq(ch):,.0f} "
+              f"rate={dev.get_rx_sample_rate(ch):,.0f}" + (f" wire={wire}" if wire else ""))
     if auto:
         print("auto gain: measuring ...", flush=True)
-        fraction = dev.find_gain(headroom_db=args.headroom or 0.0, timeout=_gain_timeout(dev, 0, args.timeout))
-        print(f"auto gain: {fraction:.2f} of the range ({dev.get_rx_gain_db():g} dB)")
+        chans = args.channel if len(args.channel) > 1 else args.channel[0]
+        found = dev.find_gain(channel=chans, headroom_db=args.headroom or 0.0,
+                              timeout=_gain_timeout(dev, args.channel[0], args.timeout))
+        for ch in args.channel:
+            fraction = found[ch] if len(args.channel) > 1 else found
+            which = f" channel {ch}" if args.channel != (0,) else ""
+            print(f"auto gain{which}: {fraction:.2f} of the range ({dev.get_rx_gain_db(channel=ch):g} dB)")
     _record(dev, args)
 
 @contextlib.contextmanager
@@ -179,7 +221,8 @@ def _record(dev, args):
             last[:] = [r]
             status.update()
         try:
-            record(dev, args.output, fmt.name, samples=args.samples, seconds=args.time, size=args.size,
+            record(dev, args.output, fmt.name,
+                   channel=args.channel if len(args.channel) > 1 else args.channel[0], samples=args.samples, seconds=args.time, size=args.size,
                    timeout=args.timeout, sigmf=bool(args.sigmf) or None,
                    description=getattr(args, "description", None), progress=progress)
         except KeyboardInterrupt:
@@ -191,7 +234,9 @@ def _record(dev, args):
     dropped = getattr(dev, "dropped_blocks", 0)   # (blocks a server's stream lost on the way)
     lost = f" ({dropped} blocks dropped)" if dropped else ""
     clipped = f", {r.clipped:,} clipped" if r.clipped else ""
-    print(f"wrote {r.samples:,} samples to {r.path}{' (SigMF)' if r.sigmf else ''}{clipped}{lost}")
+    wrote = ", ".join(str(part.path) for part in r.channels) or r.path
+    each = " each" if r.channels else ""
+    print(f"wrote {r.samples:,} samples{each} to {wrote}{' (SigMF)' if r.sigmf else ''}{clipped}{lost}")
 
 def add_arguments(sub):
     """Add the `record` command to the `pysdrlib` command's subparsers"""

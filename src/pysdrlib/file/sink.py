@@ -241,6 +241,19 @@ class FileSink:
         # meta.index, already counted above)
         self._last_index = meta.index + meta.count + sum(n for offset, n in meta.gaps if offset)
 
+    def missing(self, count):
+        """Record that `count` samples are missing here, before what is written next: counted in `lost` and, in a SigMF
+        recording, annotated. For a writer without the `RxMeta` that says so (`write(meta=)` does it from that)"""
+        count = int(count)
+        if count < 0:
+            raise ValueError(f"missing() takes a count of samples, not {count}")
+        if not count:
+            return
+        self.lost += count
+        self.annotations.append({"core:sample_start": self.count, "core:comment": f"{count} samples missing before"})
+        if self._last_index is not None:   # (a later `meta` that jumps over them doesn't count them again)
+            self._last_index += count
+
     def _events(self, meta, base):
         for e in meta.events:
             if e.kind == "freq":

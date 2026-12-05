@@ -123,12 +123,20 @@ def add_parsers(sub):
     t.add_argument("--tx-wire", default="native", help="TX wire format: native (device's own sample layout, default), complex64, int8, int16, ...")
     t.add_argument("--freq", type=units.parse_hz, help="Hz, e.g. 915M")
     t.add_argument("--rate", type=units.parse_hz, help="samples/s, e.g. 2M")
-    t.add_argument("--tx-gain", type=units.parse_db, help="total TX gain in dB (default: the device's)")
+    t.add_argument("--tx-gain", type=_tx_gain, help="total TX gain: a fraction of the range (0 to 1) or decibels (30dB) "
+                   "(default: the device's)")
     file_record.add_status_arg(t)
     t.add_argument("--loop", action="store_true", help="repeat the file until Ctrl+C")
     t.add_argument("--set", action="append", default=[], metavar="KEY=VALUE", help="device specific setter, e.g. tx_if_gain=0 (repeatable)")
     t.add_argument("--init", action="append", default=[], metavar="KEY=VALUE", help="device constructor argument (repeatable)")
     t.add_argument("--arg", action="append", default=[], metavar="KEY=VALUE", help="argument to the device's open() (repeatable)")
+
+def _tx_gain(text):
+    """As `--rx-gain` takes it, without "auto" """
+    gain = units.parse_gain(text)
+    if gain == "auto":
+        raise units.UnitError("there is no auto gain to transmit: a fraction (0 to 1) or decibels such as 30dB")
+    return gain
 
 def build_parser():
     """A parser of just the remote commands, for `main` here"""
@@ -419,7 +427,7 @@ def run_client(args):
                            **_choice(args, freq=args.freq, rate=args.rate))
         dev.open(**dict(parse_setting(a) for a in args.arg))
         with dev:
-            dev.initialize(freq=args.freq, rate=args.rate, tx_gain=None if args.tx_gain is None else units.dB(args.tx_gain))
+            dev.initialize(freq=args.freq, rate=args.rate, tx_gain=args.tx_gain)
             _apply(dev, [parse_setting(x) for x in args.set])
             print(f"{dev.id}: freq={dev.get_rx_freq():,.0f} rate={dev.get_rx_sample_rate():,.0f} tx_wire={dev.tx_wire_name}")
             _transmit(dev, args)

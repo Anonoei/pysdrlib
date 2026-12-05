@@ -97,7 +97,7 @@ A device a server already hosts (`radiohost/hackrf-0`) is recorded as it is set,
 receiving. `--freq`, `--rate`, `--rx-gain` and `--set` take control to change what they name (refused if someone else has
 it), and the device stays hosted afterwards. A type (`radiohost/hackrf`) is opened for the recording and closed after it.
 
-`--rx-gain` is a fraction of the gain range, decibels (`30dB`), or `auto`: [`find_gain`](controls.md) measures the
+`-c 0,1` records several channels, a file each. `--rx-gain` is a fraction of the gain range, decibels (`30dB`), or `auto`: [`find_gain`](controls.md) measures the
 signal present before recording starts and sets the highest gain that doesn't clip, less `--headroom` dB. A burst that
 misses that measurement isn't seen.
 
