@@ -106,6 +106,8 @@ set(UHD_VERSION ${UHD_VERSION_ADDED})
 set(UHD_USER_CONF_FILE "uhd.conf")
 if(UNIX)
     set(UHD_SYS_CONF_FILE "/etc/uhd/uhd.conf")
+else()
+    set(UHD_SYS_CONF_FILE "C:/ProgramData/uhd/uhd.conf")
 endif()
 configure_file(${H}/include/config.h.in ${CMAKE_CURRENT_BINARY_DIR}/include/config.h)
 

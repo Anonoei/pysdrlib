@@ -71,7 +71,7 @@ push = false
 
 
 [tool.cibuildwheel]
-# glibc Linux and 64-bit Windows only. A Linux wheel carries every vendor library (tools/bundle.py); a Windows one none
+# glibc Linux and 64-bit Windows only. A wheel carries the vendor libraries (tools/bundle.py; no RX-888 on Windows)
 build = "cp312-* cp313-* cp314-*"
 skip = "*-musllinux_* *-win32"
 test-command = 'python -c "import pysdrlib; from pysdrlib.base.lib import _samples"'
@@ -79,6 +79,10 @@ test-command = 'python -c "import pysdrlib; from pysdrlib.base.lib import _sampl
 [tool.cibuildwheel.linux]
 before-all = "yum install -y patch pkgconfig && /opt/python/cp312-cp312/bin/python {project}/tools/bundle.py --work /tmp/bundle"
 test-command = 'python -c "from pysdrlib.base.lib import _samples" && python {project}/tools/check_bundled.py'
+
+[tool.cibuildwheel.windows]
+before-all = 'python {project}\tools\bundle.py'
+test-command = 'python -c "from pysdrlib.base.lib import _samples" && python {project}\tools\check_bundled.py'
 
 
 [tool.pytest.ini_options]

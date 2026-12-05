@@ -22,7 +22,8 @@ ext_modules = [
 setup(
     name="pysdrlib",
     include_package_data=True,
-    # The vendor libraries tools/bundle.py built, when it has: a Linux wheel carries them (an sdist never does)
+    # The vendor libraries tools/bundle.py built, when it has: a wheel carries them (an sdist never does)
     package_data={"pysdrlib": ["_libs/**/*"]},
+    exclude_package_data={"pysdrlib": ["_libs/*/*.lib"]},   # Windows import libraries: only the build needs them
     ext_modules=ext_modules,
 )

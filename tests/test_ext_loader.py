@@ -93,6 +93,17 @@ class TestExtensionBuild:
         monkeypatch.setattr(utils.sys, "platform", "win32")
         assert ext.get().optional is True
 
+    def test_links_the_bundled_import_library_on_windows(self, ext, monkeypatch, tmp_path):
+        driver = ext.__name__.rsplit(".", 1)[1]
+        name = ext.LIB.name
+        (tmp_path / name).mkdir()
+        (tmp_path / name / f"{name}.lib").touch()
+        monkeypatch.setattr(utils, "PATH_BUNDLED", tmp_path)
+        monkeypatch.setattr(utils.sys, "platform", "win32")
+        extension = utils.import_library(driver) and ext.get()
+        assert extension.extra_link_args == [str(tmp_path / name / f"{name}.lib")]
+        assert extension.optional is False
+
     def test_macos_resolves_symbols_at_load_time(self, ext, monkeypatch):
         monkeypatch.setattr(utils.sys, "platform", "darwin")
         assert ext.get().extra_link_args == ["-undefined", "dynamic_lookup"]

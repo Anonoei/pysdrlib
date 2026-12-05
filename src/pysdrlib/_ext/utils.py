@@ -35,7 +35,8 @@ def is_installed(lib_name):
 
 
 # ------------------------------------------------------------------ vendor libraries, found or built on the host
-# A device's compiled extension leaves the vendor library's symbols undefined (it is never linked in).
+# A device's compiled extension leaves the vendor library's symbols undefined (it is never linked in; on Windows it
+# names the DLL, which loading it first satisfies).
 # `VendorLibrary.load` makes them available when the device package is first imported. A wheel carries a copy
 # (bundled), tried in this order:
 #
@@ -268,9 +269,10 @@ class VendorLibrary:
         msg = str(exc).lower()
         return any(s in msg for s in ("undefined symbol", "symbol not found", "dll load failed", *self.missing_hints))
 
-    def build(self) -> Path:
+    def build(self, cmake_args=(), also=()) -> Path:
         """Build from the vendored sources out of tree (the package is never modified) and cache the
-        result. Returns the library's path. Raises RuntimeError with instructions."""
+        result. Returns the library's path. Raises RuntimeError with instructions.
+        cmake_args: more arguments for CMake's configure step. also: more of its output to keep (globs)"""
         if shutil.which("cmake") is None:
             raise RuntimeError(f"{self.name} was not found and building it needs `cmake`, which is not on PATH. {self.help}")
         if not (self.source / "CMakeLists.txt").exists():
@@ -286,11 +288,11 @@ class VendorLibrary:
         print(f"{self.name}: compiling with {jobs} job(s) (CMAKE_BUILD_PARALLEL_LEVEL sets it)", flush=True)
         with tempfile.TemporaryDirectory(prefix=f"pysdrlib-{self.name}-") as tmp:
             try:
-                subprocess.check_call(["cmake", "-S", str(self.source), "-B", tmp, "-DCMAKE_BUILD_TYPE=Release"])
+                subprocess.check_call(["cmake", "-S", str(self.source), "-B", tmp, "-DCMAKE_BUILD_TYPE=Release", *cmake_args])
                 subprocess.check_call(["cmake", "--build", tmp, "--config", "Release", "--parallel", str(jobs)])
             except (subprocess.CalledProcessError, OSError) as exc:
                 raise RuntimeError(f"Building {self.name} failed ({exc}). {self.help}") from exc
-            built = [p for glob in (self.build_globs or self.files) for p in Path(tmp).rglob(glob)]
+            built = [p for glob in (*(self.build_globs or self.files), *also) for p in Path(tmp).rglob(glob)]
             if not built:
                 raise RuntimeError(f"The {self.name} build produced no library. {self.help}")
             try:
@@ -378,10 +380,19 @@ NATIVE = "src/pysdrlib/_native"
 # FP traps, which nothing uses and which stop the encoder's clamps from being vectorised.
 FP_FLAGS = [] if sys.platform == "win32" else ["-ffp-contract=off", "-fno-trapping-math"]
 
+def import_library(device: str):
+    """The import library of the DLL tools/bundle.py built for a driver, which its extension links against on Windows,
+    or None (not built: the extension can't be)"""
+    name = importlib.import_module(f"pysdrlib._ext.{device}").LIB.name
+    path = PATH_BUNDLED / name / f"{name}.lib"
+    return path if path.is_file() else None
+
+
 def pybind_extension(device: str, header_dir, header, extra_sources=(), include_dirs=(), libraries=()):
     """The pybind11 Extension for `pysdrlib.<device>.lib._<device>` (setup.py). Does no building and
     does not link the vendor library: its symbols stay undefined and are resolved when the library is
-    loaded at import time. `extra_sources`: more files in the device's folder (a C shim). `include_dirs`: more header directories
+    loaded at import time. Windows can't leave them so: there it links against the DLL's import library
+    (`import_library`), and the DLL is loaded first all the same. `extra_sources`: more files in the device's folder (a C shim). `include_dirs`: more header directories
     (generated headers). Sources are `<device>_pybind.cpp` and `<device>_device.{cpp,hpp}` in
     `src/pysdrlib/_native/<device>`, compiled against the vendor's `header` in `header_dir` (repo-relative).
     A device with no vendor library (tcpiq) passes None for both: nothing is left undefined, so it builds everywhere.
@@ -390,6 +401,8 @@ def pybind_extension(device: str, header_dir, header, extra_sources=(), include_
 
     src, shared = f"{NATIVE}/{device}", f"{NATIVE}/include"
     vendor = header_dir is not None
+    windows = sys.platform == "win32"
+    link = import_library(device) if vendor and windows else None
     return Pybind11Extension(
         name=f"pysdrlib.{device}.lib._{device}",
         sources=[f"{src}/{device}_pybind.cpp", f"{src}/{device}_device.cpp", *(f"{src}/{f}" for f in extra_sources)],
@@ -400,13 +413,14 @@ def pybind_extension(device: str, header_dir, header, extra_sources=(), include_
                  f"{shared}/hardware_ring.hpp", f"{shared}/hardware_tx.hpp"],
         libraries=list(libraries),
         # windows.h defines min and max as macros, which std::min and std::max then trip over
-        define_macros=[("NOMINMAX", None)] if sys.platform == "win32" else [],
-        # macOS leaves them undefined with a flag; Windows can't at all: skip the extension there rather
-        # than fail the whole build (importing the device then explains it). Elsewhere errors are fatal.
-        extra_link_args=["-undefined", "dynamic_lookup"] if vendor and sys.platform == "darwin" else [],
+        define_macros=[("NOMINMAX", None)] if windows else [],
+        # macOS leaves them undefined with a flag. Windows without the import library can't link: skip the extension
+        # there rather than fail the whole build (importing the device then explains it). Elsewhere errors are fatal.
+        extra_link_args=[str(link)] if link else
+                        ["-undefined", "dynamic_lookup"] if vendor and sys.platform == "darwin" else [],
         extra_compile_args=FP_FLAGS,
         cxx_std=17,
-        optional=vendor and sys.platform == "win32",
+        optional=vendor and windows and link is None,
     )
 
 
