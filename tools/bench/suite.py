@@ -307,7 +307,7 @@ def _sim(rate=20e6, realtime=False, **kw):
     from pysdrlib.sim import Sim
     dev = Sim(realtime=realtime, **kw)
     dev.open()
-    dev.initialize(freq=100e6, rate=Fs)
+    dev.initialize(freq=100e6, rate=rate)
     return dev
 
 
@@ -412,14 +412,14 @@ for _name in _FORMATS_WRITE:
 
 @bench("file.next_8192", "file")
 def _(quick):
-    """File.next vs reading the same chunk straight from the format"""
+    """File.read vs reading the same chunk straight from the format"""
     import tempfile
     from pysdrlib.base import Formats
     from pysdrlib.file import File
     tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".bin")
     Formats.i16t.write(tmp, np.arange(M) % 30000)
     tmp.close()
-    f = File()
+    f = File(scale=False)   # (against a floor that reads the stored values)
     f.set_path(tmp.name)
     f.set_fmt("i16t")
     f.open()
@@ -427,7 +427,7 @@ def _(quick):
     def fn():
         if f.cur_samp + 8192 > f.max_samp:
             f.reset()
-        return f.next(8192)
+        return f.read(8192)
     def floor():
         raw.seek(0)
         return Formats.i16t.read(raw, 8192)

@@ -49,7 +49,7 @@ class TestWrite:
 
     def test_recording_and_its_metadata(self, tmp_path):
         x = tone(1000)
-        with FileSink(tmp_path / "rec.sigmf", "ci16", rate=2e6, freq=100e6, hw="HackRF One", clip=True) as out:
+        with FileSink(tmp_path / "rec.sigmf", "ci16", rate=2e6, freq=100e6, hw="HackRF One", clip=True, scale=False) as out:
             out.write(x * 32767)
         assert (tmp_path / "rec.sigmf-data").stat().st_size == 1000 * 4
         doc = meta_of(tmp_path / "rec.sigmf")
@@ -61,12 +61,12 @@ class TestWrite:
         assert doc["annotations"] == []
 
     def test_sigmf_true_with_another_name(self, tmp_path):
-        with FileSink(tmp_path / "rec", "cf32", sigmf=True, rate=1e6) as out:
+        with FileSink(tmp_path / "rec", "cf32", sigmf=True, rate=1e6, scale=False) as out:
             out.write(tone(10))
         assert (tmp_path / "rec.sigmf-data").is_file() and (tmp_path / "rec.sigmf-meta").is_file()
 
     def test_the_metadata_is_there_while_recording(self, tmp_path):
-        out = FileSink(tmp_path / "rec.sigmf", "cf32", rate=1e6, open=True)
+        out = FileSink(tmp_path / "rec.sigmf", "cf32", rate=1e6, open=True, scale=False)
         assert meta_of(tmp_path / "rec.sigmf")["global"]["core:datatype"] == "cf32_le"
         out.write(tone(10))
         out.retune(5e6)
@@ -76,7 +76,7 @@ class TestWrite:
         out.close()
 
     def test_retunes_are_captures(self, tmp_path):
-        with FileSink(tmp_path / "rec.sigmf", "cf32", rate=1e6, freq=100e6) as out:
+        with FileSink(tmp_path / "rec.sigmf", "cf32", rate=1e6, freq=100e6, scale=False) as out:
             out.write(tone(100))
             out.retune(100e6)   # the same frequency: no new capture
             out.retune(101e6)
@@ -94,7 +94,7 @@ class TestWrite:
             RxMeta(index=250, count=100, freq=101e6, rate=2e6),                 # 50 lost (or flushed) between
             RxMeta(index=350, count=100, freq=101e6, rate=2e6, gaps=((30, 7),)),   # 7 lost inside
         ]
-        with FileSink(tmp_path / "rec.sigmf", "cf32") as out:
+        with FileSink(tmp_path / "rec.sigmf", "cf32", scale=False) as out:
             for m in blocks:
                 out.write(tone(100), meta=m)
         doc = meta_of(tmp_path / "rec.sigmf")
@@ -106,31 +106,31 @@ class TestWrite:
     def test_a_real_device(self, tmp_path):
         sdr = pysdrlib.open("sim")
         sdr.initialize(freq=100e6, rate=1e6)
-        with sdr.stream(4096, meta=True, timeout=2) as s, FileSink(tmp_path / "rec.sigmf", "cf32", hw=sdr.NAME) as out:
+        with sdr.stream(4096, meta=True, timeout=2) as s, FileSink(tmp_path / "rec.sigmf", "cf32", hw=sdr.NAME, scale=False) as out:
             for k, (x, m) in zip(range(4), s):
                 out.write(x, meta=m)
                 if k == 1:
                     sdr.set_rx_freq(105e6, flush=True)
         sdr.close()
-        f = File(tmp_path / "rec")
+        f = File(tmp_path / "rec", scale=False)
         assert f.rate == 1e6 and f.freq == 100e6 and f.max_samp == 4 * 4096
         assert f.meta.freq_at(4 * 4096 - 1) == 105e6
 
     def test_formats_sigmf_cannot_describe(self, tmp_path):
         with pytest.raises(ValueError, match="no datatype"):
-            FileSink(tmp_path / "x.sigmf", "ci4")
+            FileSink(tmp_path / "x.sigmf", "ci4", scale=False)
         with pytest.raises(ValueError, match="append"):
-            FileSink(tmp_path / "x.sigmf", "cf32", append=True)
+            FileSink(tmp_path / "x.sigmf", "cf32", append=True, scale=False)
 
 class TestRead:
     def test_round_trip(self, tmp_path):
         x = (tone(500) * 127).round()
-        with FileSink(tmp_path / "rec.sigmf", "ci8", rate=1e6, freq=433.92e6) as out:
+        with FileSink(tmp_path / "rec.sigmf", "ci8", rate=1e6, freq=433.92e6, scale=False) as out:
             out.write(x)
         for name in ("rec", "rec.sigmf", "rec.sigmf-meta", "rec.sigmf-data"):
-            with File(tmp_path / name) as f:
+            with File(tmp_path / name, scale=False) as f:
                 assert f.fmt is Formats.ci8t and f.rate == 1e6 and f.freq == 433.92e6
-                assert np.array_equal(f.next(500), x)
+                assert np.array_equal(f.read(500), x)
 
     def test_written_by_another_program(self, tmp_path):
         """cu8 (rtl_sdr), captures out of order, extra fields"""
@@ -147,38 +147,38 @@ class TestRead:
         assert f.meta.freq_at(9) == 1e6 and f.meta.freq_at(10) == 2e6
         assert f.meta.annotations[0]["core:label"] == "burst" and f.meta.raw["global"]["x:other"] == 1
         with f:
-            assert np.allclose(f.next(2), [-0.5 / 127.5 + 0.5j / 127.5, 1 - 1j], atol=1e-6)
+            assert np.allclose(f.read(2), [-0.5 / 127.5 + 0.5j / 127.5, 1 - 1j], atol=1e-6)
 
     def test_a_format_given_wins(self, tmp_path):
-        with FileSink(tmp_path / "rec.sigmf", "ci16", rate=1e6) as out:
+        with FileSink(tmp_path / "rec.sigmf", "ci16", rate=1e6, scale=False) as out:
             out.write(np.zeros(8, np.complex64))
-        assert File(tmp_path / "rec.sigmf", "ci8").max_samp == 16
+        assert File(tmp_path / "rec.sigmf", "ci8", scale=False).max_samp == 16
 
     def test_unreadable_recordings(self, tmp_path):
         (tmp_path / "a.sigmf-data").write_bytes(b"")
         (tmp_path / "a.sigmf-meta").write_text(json.dumps({"global": {"core:datatype": "ci64_le"}}))
         with pytest.raises(ValueError, match="not supported"):
-            File(tmp_path / "a.sigmf")
+            File(tmp_path / "a.sigmf", scale=False)
         (tmp_path / "a.sigmf-meta").write_text(json.dumps({"global": {"core:datatype": "cf32_le", "core:num_channels": 2}}))
         with pytest.raises(ValueError, match="channels"):
-            File(tmp_path / "a.sigmf")
+            File(tmp_path / "a.sigmf", scale=False)
 
     def test_a_raw_file_still_needs_its_format(self, tmp_path):
         (tmp_path / "x.bin").write_bytes(b"\0" * 8)
-        assert File(tmp_path / "x.bin", "cf32").meta is None
+        assert File(tmp_path / "x.bin", "cf32", scale=False).meta is None
         with pytest.raises(ValueError, match="fmt"):
-            File(tmp_path / "x.bin")   # (".cfile" would name its format)
+            File(tmp_path / "x.bin", scale=False)   # (".cfile" would name its format)
 
 
 def test_big_endian_recordings(tmp_path):
     x = (tone(300) * 30000).round()
-    with FileSink(tmp_path / "be.sigmf", "ci16_be", rate=1e6) as out:
+    with FileSink(tmp_path / "be.sigmf", "ci16_be", rate=1e6, scale=False) as out:
         out.write(x)
     assert meta_of(tmp_path / "be.sigmf")["global"]["core:datatype"] == "ci16_be"
     raw = np.fromfile(tmp_path / "be.sigmf-data", ">i2")
     assert np.array_equal(raw[0::2], x.real) and np.array_equal(raw[1::2], x.imag)
-    with File(tmp_path / "be") as f:
-        assert f.fmt is Formats.ci16t_be and np.array_equal(f.next(300), x)
+    with File(tmp_path / "be", scale=False) as f:
+        assert f.fmt is Formats.ci16t_be and np.array_equal(f.read(300), x)
 
 
 class TestRxContext:
@@ -207,16 +207,16 @@ class TestRxContext:
     def test_the_context_travels_with_the_recording(self, tmp_path):
         ctx = pysdrlib.RxContext(freq=3.9e9, rate=1e6, chain=self.lnb(), ppm=14.8, clock_source="external",
                                  gains={"LNA": 20}, port="RX2", hw="X310 31BE973")
-        with FileSink(tmp_path / "rec.sigmf", "cf32", context=ctx) as s:
+        with FileSink(tmp_path / "rec.sigmf", "cf32", context=ctx, scale=False) as s:
             s.write(tone(100))
         m = sigmf.read(tmp_path / "rec.sigmf")
         assert m.context == ctx and m.rate == 1e6 and m.freq == 3.9e9 # (rate and freq from the context)
         g = meta_of(tmp_path / "rec.sigmf")["global"]
         assert {"name": "pysdrlib", "version": sigmf.EXTENSION_VERSION, "optional": True} in g["core:extensions"]
         assert g["core:hw"] == "X310 31BE973"
-        assert File(tmp_path / "rec.sigmf").meta.context.inverted
+        assert File(tmp_path / "rec.sigmf", scale=False).meta.context.inverted
         from pysdrlib.file.play import describe
-        with File(tmp_path / "rec.sigmf") as f:
+        with File(tmp_path / "rec.sigmf", scale=False) as f:
             line = next(l for l in describe(f, 1e6) if "received" in l)
         assert "C-band LNB (LO 5.15 GHz, inverted)" in line and "port RX2" in line and "+14.8 ppm" in line
 
@@ -224,7 +224,7 @@ class TestRxContext:
         # (a gain split across stages, or a frequency given as numpy, is a numpy scalar)
         ctx = pysdrlib.RxContext(freq=np.float32(1e9), rate=np.float64(1e6), ppm=np.float32(1.5),
                                  ppm_accuracy=np.float32(0.25), gains={"LNA": np.float32(10.0), "VGA": np.int64(20)})
-        with FileSink(tmp_path / "rec.sigmf", "cf32", context=ctx) as s:
+        with FileSink(tmp_path / "rec.sigmf", "cf32", context=ctx, scale=False) as s:
             s.write(tone(10))
         c = sigmf.read(tmp_path / "rec.sigmf").context
         assert c.freq == 1e9 and c.gains == {"LNA": 10.0, "VGA": 20.0} and c.ppm_accuracy == 0.25
@@ -252,10 +252,10 @@ class TestRxContext:
         assert [c.chain.polarization for c in ctx] == ["H", "V"]
         assert (ctx[0].level_offset, ctx[0].level_accuracy, ctx[1].level_offset, ctx[1].level_accuracy) == (-72.5, 0.3, -71.0, None)
         for k in (0, 1):
-            with FileSink(tmp_path / f"ch{k}.sigmf", "cf32", context=ctx[k]) as s:
+            with FileSink(tmp_path / f"ch{k}.sigmf", "cf32", context=ctx[k], scale=False) as s:
                 s.write(x[k])
             assert sigmf.read(tmp_path / f"ch{k}.sigmf").context == ctx[k]
-        with File(tmp_path / "ch0.sigmf") as f:
+        with File(tmp_path / "ch0.sigmf", scale=False) as f:
             line = next(l for l in describe(f, 1e6) if "received" in l)
         assert "LNB H (LO 9.75 GHz, H)" in line and "level dBm = dBFS -72.5 +-0.3 dB" in line
         old = pysdrlib.RxContext.from_json({"freq": 1.0, "chain": {"lo": 9.75e9}})   # (a 1.1.0 recording: not said)
@@ -269,13 +269,13 @@ class TestRxContext:
         assert sorted(names) == ["other", "pysdrlib"]
 
     def test_a_recording_without_it_says_none(self, tmp_path):
-        with FileSink(tmp_path / "plain.sigmf", "cf32", rate=1e6, freq=1e9) as s:
+        with FileSink(tmp_path / "plain.sigmf", "cf32", rate=1e6, freq=1e9, scale=False) as s:
             s.write(tone(10))
         assert sigmf.read(tmp_path / "plain.sigmf").context is None
 
     def test_a_replay_gives_the_recordings_context(self, tmp_path):
         ctx = pysdrlib.RxContext(freq=3.9e9, rate=1e6, chain=self.lnb())
-        with FileSink(tmp_path / "rec.sigmf", "cf32", context=ctx) as s:
+        with FileSink(tmp_path / "rec.sigmf", "cf32", context=ctx, scale=False) as s:
             s.write(tone(4096))
         d = pysdrlib.open("file", path=str(tmp_path / "rec.sigmf"), realtime=False)
         try:
@@ -306,7 +306,7 @@ class TestRxContext:
         finally:
             d.close()
         assert ctx.ppm == -14.2 and ctx.ppm_accuracy == 0.3 and ctx.chain.lo_accuracy == 2e3
-        with FileSink(tmp_path / "cal.sigmf", "cf32", context=ctx) as s:
+        with FileSink(tmp_path / "cal.sigmf", "cf32", context=ctx, scale=False) as s:
             s.write(tone(10))
         back = sigmf.read(tmp_path / "cal.sigmf").context
         assert back == ctx and meta_of(tmp_path / "cal.sigmf")["global"]["core:extensions"][0]["version"] == sigmf.EXTENSION_VERSION
@@ -315,7 +315,7 @@ class TestRxContext:
 
 class TestSinkAgain:
     def test_reopening_starts_the_recording_over(self, tmp_path):
-        out = FileSink(tmp_path / "r.sigmf", clip=True, freq=1e6)
+        out = FileSink(tmp_path / "r.sigmf", clip=True, freq=1e6, scale=False)
         with out:
             out.write(tone(10), meta=RxMeta(index=0, count=10, freq=1e6, rate=1e3, gaps=((5, 3),)))
             out.retune(2e6)
@@ -327,17 +327,17 @@ class TestSinkAgain:
         doc = meta_of(tmp_path / "r.sigmf")
         assert out.count == 3 and doc["annotations"] == [] and doc["global"]["core:sample_rate"] == 5e3
         assert [(c["core:sample_start"], c["core:frequency"]) for c in doc["captures"]] == [(0, 2e6)]
-        assert File(tmp_path / "r.sigmf").max_samp == 3
+        assert File(tmp_path / "r.sigmf", scale=False).max_samp == 3
 
     def test_appending_keeps_the_count(self, tmp_path):
-        out = FileSink(tmp_path / "r.cf32", append=True)
+        out = FileSink(tmp_path / "r.cf32", append=True, scale=False)
         for _ in range(2):
             with out:
                 out.write(tone(3))
         assert out.count == 6
 
     def test_one_capture_for_one_retune(self, tmp_path):
-        with FileSink(tmp_path / "c.sigmf") as out:
+        with FileSink(tmp_path / "c.sigmf", scale=False) as out:
             out.write(tone(100), meta=RxMeta(index=0, count=100, freq=1e8, rate=1e6, events=(Event(0, "freq", 1e8),)))
             out.write(tone(100), meta=RxMeta(index=100, count=100, freq=1e8, rate=1e6, events=(Event(50, "freq", 2e8),)))
             out.write(tone(100), meta=RxMeta(index=200, count=100, freq=2e8, rate=1e6, events=(Event(0, "freq", 2e8),)))
@@ -434,11 +434,11 @@ class TestGain:
         assert g["pysdrlib:gain"] == 50 and "pysdrlib:rx" not in g
         assert {"name": "pysdrlib", "version": sigmf.EXTENSION_VERSION, "optional": True} in g["core:extensions"]
         with File(tmp_path / "g.sigmf", scale=True) as f:
-            back = f.next(1000)
+            back = f.read(1000)
         assert f.meta.gain == 50 and back.dtype == np.complex64
         np.testing.assert_allclose(back, x, atol=1 / 128 / 50)   # (without the gain: 1/128, as large as the signal)
-        with File(tmp_path / "g.sigmf") as f:                    # as stored: 50 times larger
-            assert np.abs(f.next(1000)).max() == pytest.approx(0.5 * 128, abs=1)
+        with File(tmp_path / "g.sigmf", scale=False) as f:                    # as stored: 50 times larger
+            assert np.abs(f.read(1000)).max() == pytest.approx(0.5 * 128, abs=1)
 
     def test_samples_it_takes_past_full_scale_clip(self, tmp_path):
         with FileSink(tmp_path / "g.sigmf", "ci16", rate=1e6, scale=True, clip=True, digital_gain=4) as out:
@@ -448,30 +448,30 @@ class TestGain:
     @pytest.mark.parametrize("gain", [0, -1, float("inf"), float("nan")])
     def test_a_gain_that_is_no_factor(self, tmp_path, gain):
         with pytest.raises(ValueError, match="gain"):
-            FileSink(tmp_path / "g.sigmf", "ci8", digital_gain=gain)
+            FileSink(tmp_path / "g.sigmf", "ci8", digital_gain=gain, scale=False)
 
     def test_a_raw_file_cannot_keep_it(self, tmp_path):
         with pytest.raises(ValueError, match="SigMF"):
-            FileSink(tmp_path / "g.cs8", "ci8", digital_gain=2)
+            FileSink(tmp_path / "g.cs8", "ci8", digital_gain=2, scale=False)
 
 
 class TestNoRate:
     def test_closing_without_a_rate_warns(self, tmp_path, caplog):
-        with FileSink(tmp_path / "r.sigmf", "cf32") as out:
+        with FileSink(tmp_path / "r.sigmf", "cf32", scale=False) as out:
             out.write(tone(10))
         assert "no sample rate" in caplog.text
 
     def test_a_rate_from_the_samples_does_not(self, tmp_path, caplog):
-        with FileSink(tmp_path / "r.sigmf", "cf32") as out:
+        with FileSink(tmp_path / "r.sigmf", "cf32", scale=False) as out:
             out.write(tone(10), meta=RxMeta(index=0, count=10, freq=1e8, rate=1e6))
-        with FileSink(tmp_path / "raw.cfile", "cf32") as raw:
+        with FileSink(tmp_path / "raw.cfile", "cf32", scale=False) as raw:
             raw.write(tone(10))
         assert "no sample rate" not in caplog.text
 
 
 class TestOwnMetadata:
     def test_fields_and_annotations(self, tmp_path):
-        with FileSink(tmp_path / "r.sigmf", "cf32", rate=1e6, extra={"myapp:site": "roof"}) as out:
+        with FileSink(tmp_path / "r.sigmf", "cf32", rate=1e6, extra={"myapp:site": "roof"}, scale=False) as out:
             out.write(tone(10))
             out.annotate("burst", count=5, label="x", **{"myapp:snr": 12})
             out.annotate("start", start=0)
@@ -484,12 +484,12 @@ class TestOwnMetadata:
     @pytest.mark.parametrize("key", ["site", "pysdrlib:gain", ":x", "x:"])
     def test_only_names_of_your_own(self, tmp_path, key):
         with pytest.raises(ValueError, match="namespace"):
-            FileSink(tmp_path / "r.sigmf", "cf32", extra={key: 1})
-        with FileSink(tmp_path / "r.sigmf", "cf32", rate=1e6) as out, pytest.raises(ValueError, match="namespace"):
+            FileSink(tmp_path / "r.sigmf", "cf32", extra={key: 1}, scale=False)
+        with FileSink(tmp_path / "r.sigmf", "cf32", rate=1e6, scale=False) as out, pytest.raises(ValueError, match="namespace"):
             out.annotate(**{key: 1})
 
     def test_core_fields_and_frequency_edges(self, tmp_path):
-        with FileSink(tmp_path / "c.sigmf", "cf32", rate=1e6, extra={"core:author": "me"}) as out:
+        with FileSink(tmp_path / "c.sigmf", "cf32", rate=1e6, extra={"core:author": "me"}, scale=False) as out:
             out.write(tone(10))
             out.annotate(start=0, count=5, freq=(99e6, 101e6))
             for bad in ((2, 1), (0, float("nan"))):
@@ -503,42 +503,42 @@ class TestOwnMetadata:
     @pytest.mark.parametrize("key", ["core:datatype", "core:hw", "core:description", "core:offset", "core:", "core:frequency", "core:label"])
     def test_core_fields_the_sink_writes(self, tmp_path, key):
         with pytest.raises(ValueError):
-            FileSink(tmp_path / "r.sigmf", "cf32", extra={key: 1})
+            FileSink(tmp_path / "r.sigmf", "cf32", extra={key: 1}, scale=False)
 
     def test_opened_then_used_as_a_context(self, tmp_path, caplog):
-        with FileSink(tmp_path / "w.cf32", open=True) as out:
+        with FileSink(tmp_path / "w.cf32", open=True, scale=False) as out:
             out.write(tone(10))
         assert "already open" not in caplog.text and not out.is_open
 
     def test_description_is_text(self, tmp_path):
         with pytest.raises(TypeError, match="text"):
-            FileSink(tmp_path / "d.sigmf", description=5)
+            FileSink(tmp_path / "d.sigmf", description=5, scale=False)
 
     def test_is_open(self, tmp_path):
-        out = FileSink(tmp_path / "o.cf32")
+        out = FileSink(tmp_path / "o.cf32", scale=False)
         assert not out.is_open
         with out:
             assert out.is_open
         assert not out.is_open
 
     def test_description(self, tmp_path):
-        out = FileSink(tmp_path / "r.sigmf", "cf32", rate=1e6, description="roof antenna")
+        out = FileSink(tmp_path / "r.sigmf", "cf32", rate=1e6, description="roof antenna", scale=False)
         for _ in range(2):   # (it stands when the sink starts the file over)
             with out:
                 out.write(tone(10))
             assert sigmf.read(tmp_path / "r.sigmf").description == "roof antenna"
-        with FileSink(tmp_path / "n.sigmf", "cf32", rate=1e6) as out:
+        with FileSink(tmp_path / "n.sigmf", "cf32", rate=1e6, scale=False) as out:
             out.write(tone(10))
         assert sigmf.read(tmp_path / "n.sigmf").description is None
 
     def test_description_is_sigmf_only(self, tmp_path):
         with pytest.raises(ValueError, match="SigMF"):
-            FileSink(tmp_path / "r.cf32", description="x")
+            FileSink(tmp_path / "r.cf32", description="x", scale=False)
 
 
 def test_digital_gain_keeps_the_middle_of_an_unsigned_format(tmp_path):
-    with FileSink(tmp_path / "u.sigmf", "cu8", rate=1e6, digital_gain=2) as out:
+    with FileSink(tmp_path / "u.sigmf", "cu8", rate=1e6, digital_gain=2, scale=False) as out:
         out.write(np.array([128 + 127j, 130 + 128j], np.complex64))
     with File(tmp_path / "u.sigmf", scale=True) as f:
         stored = Formats.cui8.scale(np.array([128 + 127j, 130 + 128j], np.complex64))
-        np.testing.assert_allclose(f.next(2), stored, atol=1 / 128)
+        np.testing.assert_allclose(f.read(2), stored, atol=1 / 128)

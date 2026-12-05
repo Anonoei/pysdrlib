@@ -7,6 +7,10 @@ PyPI.
 
 ### Changed
 
+- **Breaking:** `File` and `FileSink` scale by default: samples are as a device's, full scale ±1. `scale=False`
+  reads and writes them as stored, which was the default.
+- **Breaking:** `File.next(count, partial=)` is now `File.read(count, start=None)`: at the end of the file it returns
+  what is left, then an empty array, instead of raising `err.Overflow`.
 - **Breaking:** one gain value, accepted by `set_rx_gain`, `set_tx_gain`, `initialize` and `record`: a fraction,
   `units.dB(30)` or (to receive) `"auto"`. `set_rx_gain_db`/`set_tx_gain_db` set one stage only (`stage` is needed);
   `initialize`'s `rx_gain_db`/`tx_gain_db` and `record`'s `gain_db` are gone. `set_rx_gain` returns the gain in

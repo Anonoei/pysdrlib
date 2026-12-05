@@ -27,7 +27,7 @@ def make_file(tmp_path, fmt="i16t", values=None):
 @pytest.fixture
 def f(tmp_path):
     """File of int16 samples 0..99, opened."""
-    file = File()
+    file = File(scale=False)
     file.set_path(make_file(tmp_path))
     file.set_fmt("i16t")
     file.open()
@@ -42,26 +42,26 @@ def ints(arr):
 
 class TestSetup:
     def test_max_samp_from_size_and_format(self, tmp_path):
-        file = File()
+        file = File(scale=False)
         file.set_path(make_file(tmp_path, "i16t"))
         file.set_fmt("i16t")
         assert file.max_samp == N
 
     def test_set_fmt_before_set_path(self, tmp_path):
-        file = File()
+        file = File(scale=False)
         file.set_fmt("f32")
         file.set_path(make_file(tmp_path, "f32"))
         assert file.max_samp == N
 
     def test_max_samp_follows_format_changes(self, tmp_path):
-        file = File()
+        file = File(scale=False)
         file.set_path(make_file(tmp_path, "i16t"))
         file.set_fmt("i16t")
         file.set_fmt("i8t")
         assert file.max_samp == 2 * N
 
     def test_complex_and_4bit_use_whole_bytes(self, tmp_path):
-        file = File()
+        file = File(scale=False)
         file.set_path(make_file(tmp_path, "ci4t", [1 + 2j] * 10))
         file.set_fmt("ci4t")
         assert file.max_samp == 10  # one byte per I/Q pair
@@ -69,22 +69,22 @@ class TestSetup:
         assert file.max_samp == 10
 
     def test_percent_without_path(self):
-        assert File().percent() == 0.0
+        assert File(scale=False).percent() == 0.0
 
 
 class TestForward:
     def test_next_reads_in_order(self, f):
-        assert ints(f.next(10)) == list(range(10))
-        assert ints(f.next(5)) == list(range(10, 15))
+        assert ints(f.read(10)) == list(range(10))
+        assert ints(f.read(5)) == list(range(10, 15))
 
     def test_cur_samp_counts_each_sample_once(self, f):
-        f.next(10)
+        f.read(10)
         assert f.cur_samp == 10
-        f.next(5)
+        f.read(5)
         assert f.cur_samp == 15
 
     def test_percent(self, f):
-        f.next(25)
+        f.read(25)
         assert f.percent() == 0.25
 
     def test_get_samples_uses_count(self, f):
@@ -93,25 +93,30 @@ class TestForward:
         assert ints(f.get_samples()) == list(range(7, 14))
 
     def test_read_exactly_to_end(self, f):
-        f.next(N)
+        f.read(N)
         assert f.cur_samp == N
         assert f.percent() == 1.0
 
-    def test_overflow(self, f):
-        f.next(95)
+    def test_a_read_past_the_end_returns_what_is_left(self, f):
+        f.read(95)
+        assert ints(f.read(6)) == list(range(95, N))
+        assert len(f.read(6)) == 0 and f.cur_samp == N
+
+    def test_read_from_a_start(self, f):
+        assert ints(f.read(3, start=50)) == [50, 51, 52] and f.cur_samp == 53
         with pytest.raises(file_err.Overflow):
-            f.next(6)
-        assert f.cur_samp == 95  # a failed read doesn't move
+            f.read(3, start=N + 1)
+        assert f.cur_samp == 53
 
     def test_underflow_on_truncated_file(self, tmp_path):
         path = make_file(tmp_path, "i8t", list(range(10)))
-        file = File()
+        file = File(scale=False)
         file.set_path(path)
         file.set_fmt("i8t")
         file.max_samp = 20  # lie about the size
         file.open()
         with pytest.raises(file_err.Underflow):
-            file.next(15)
+            file.read(15)
         file.close()
 
     def test_forward_yields_full_chunks(self, f):
@@ -125,29 +130,29 @@ class TestForward:
 
 class TestBackward:
     def test_prev_returns_samples_before_position(self, f):
-        f.next(20)
+        f.read(20)
         assert ints(f.prev(5)) == list(range(15, 20))
         assert f.cur_samp == 15
 
     def test_prev_then_next_is_consistent(self, f):
-        f.next(20)
+        f.read(20)
         f.prev(5)                       # now at 15
-        assert ints(f.next(5)) == list(range(15, 20))
+        assert ints(f.read(5)) == list(range(15, 20))
         assert f.cur_samp == 20
 
     def test_prev_leaves_file_position_at_cur_samp(self, f):
-        f.next(30)
+        f.read(30)
         f.prev(10)
         assert f.f.tell() == f.cur_samp * f.fmt.bytes
 
     def test_prev_before_start(self, f):
-        f.next(5)
+        f.read(5)
         with pytest.raises(file_err.Overflow):
             f.prev(6)
         assert f.cur_samp == 5
 
     def test_reverse_walks_back_to_start(self, f):
-        f.next(N)
+        f.read(N)
         chunks = list(f.reverse(40))
         assert [ints(c) for c in chunks] == [list(range(60, 100)), list(range(20, 60))]
         assert f.cur_samp == 20
@@ -160,15 +165,15 @@ class TestBackward:
 
 class TestPosition:
     def test_reset(self, f):
-        f.next(40)
+        f.read(40)
         f.reset()
         assert f.cur_samp == 0
-        assert ints(f.next(3)) == [0, 1, 2]
+        assert ints(f.read(3)) == [0, 1, 2]
 
     def test_seek(self, f):
         f.seek(50)
         assert f.cur_samp == 50
-        assert ints(f.next(3)) == [50, 51, 52]
+        assert ints(f.read(3)) == [50, 51, 52]
 
     def test_seek_out_of_range(self, f):
         for bad in (-1, N + 1):
@@ -187,12 +192,12 @@ class TestPosition:
     ])
     def test_open_resumes_at_cur_samp_for_any_format(self, tmp_path, fmt, values):
         """Opening at a non-zero sample seeks to sample * bytes, not sample / bytes."""
-        file = File()
+        file = File(scale=False)
         file.set_path(make_file(tmp_path, fmt, values))
         file.set_fmt(fmt)
         file.cur_samp = 40
         file.open()
-        out = file.next(4)
+        out = file.read(4)
         file.close()
         np.testing.assert_allclose(out, np.array(values[40:44]))
         assert file.cur_samp == 44
@@ -200,11 +205,11 @@ class TestPosition:
     @pytest.mark.parametrize("fmt", ["i16t", "cf32", "ci4t"])
     def test_position_invariant(self, tmp_path, fmt):
         values = [complex(i % 8, 1) if fmt == "ci4t" else (i if fmt == "i16t" else complex(i, 1)) for i in range(N)]
-        file = File()
+        file = File(scale=False)
         file.set_path(make_file(tmp_path, fmt, values))
         file.set_fmt(fmt)
         file.open()
-        for step in (file.next, file.next, file.prev, file.next):
+        for step in (file.read, file.read, file.prev, file.read):
             step(7)
             assert file.f.tell() == file.cur_samp * file.fmt.bytes
         file.close()
@@ -212,12 +217,12 @@ class TestPosition:
 
 class TestOpenClose:
     def test_close_then_reopen(self, f):
-        f.next(10)
+        f.read(10)
         assert f.is_open
         f.close()
         assert not f.is_open
         f.open()
-        assert ints(f.next(5)) == list(range(10, 15))  # resumes where it left off
+        assert ints(f.read(5)) == list(range(10, 15))  # resumes where it left off
 
     def test_double_open_and_close_do_not_break(self, f):
         f.open()   # warns, keeps the handle
@@ -226,32 +231,32 @@ class TestOpenClose:
         assert f.f is None
 
     def test_context_manager(self, tmp_path):
-        file = File()
+        file = File(scale=False)
         file.set_path(make_file(tmp_path))
         file.set_fmt("i16t")
         with file as opened:
-            assert ints(opened.next(3)) == [0, 1, 2]
+            assert ints(opened.read(3)) == [0, 1, 2]
         assert file.f is None
 
     def test_reading_opens_the_file(self, tmp_path):
-        file = File()
+        file = File(scale=False)
         file.set_path(make_file(tmp_path))
         file.set_fmt("i16t")
-        assert ints(file.next(3)) == [0, 1, 2] and file.f is not None
+        assert ints(file.read(3)) == [0, 1, 2] and file.f is not None
         assert ints(file.prev(1)) == [2]
         file.close()
-        assert ints(file.next(1)) == [2]   # where it was
+        assert ints(file.read(1)) == [2]   # where it was
         file.close()
 
     def test_reading_without_a_path_raises_not_open(self):
         with pytest.raises(err.NotOpen):
-            File().next(1)
+            File(scale=False).read(1)
 
     def test_a_format_nothing_names_is_unknown_format(self, tmp_path):
         path = tmp_path / "capture.bin"
         path.write_bytes(bytes(16))
         with pytest.raises(err.UnknownFormat, match="give the sample format"):
-            File(path)
+            File(path, scale=False)
         assert issubclass(err.UnknownFormat, ValueError)
 
 
@@ -262,44 +267,50 @@ class TestExtensions:
         from pysdrlib import Formats
         path = tmp_path / name
         path.write_bytes(bytes(64))
-        assert File(path).fmt is Formats[fmt]
-        assert File(path, "ci8t").fmt is Formats.ci8t   # a given format wins
+        assert File(path, scale=False).fmt is Formats[fmt]
+        assert File(path, "ci8t", scale=False).fmt is Formats.ci8t   # a given format wins
 
     def test_unknown_extension_needs_a_format(self, tmp_path):
         path = tmp_path / "a.bin"
         path.write_bytes(bytes(8))
         with pytest.raises(ValueError, match="fmt"):
-            File(path)
+            File(path, scale=False)
 
     def test_sink_guesses_too(self, tmp_path):
         from pysdrlib.file import FileSink
         from pysdrlib import Formats
-        assert FileSink(tmp_path / "x.cs16").fmt is Formats.ci16t
-        assert FileSink(tmp_path / "x.bin").fmt is Formats.cf32
+        assert FileSink(tmp_path / "x.cs16", scale=False).fmt is Formats.ci16t
+        assert FileSink(tmp_path / "x.bin", scale=False).fmt is Formats.cf32
 
     def test_errors_live_in_pysdrlib_err(self, tmp_path):
         assert file_err.Overflow is err.Overflow and file_err.Underflow is err.Underflow
         path = tmp_path / "a.cf32"
         path.write_bytes(bytes(16))   # two samples
-        with File(path) as f:
+        with File(path, scale=False) as f:
             with pytest.raises(err.Overflow):
-                f.next(3)
+                f.seek(3)
             with pytest.raises(EOFError):
-                f.next(3)
-            assert len(f.next(3, partial=True)) == 2
+                f.prev(3)
+            assert len(f.read(3)) == 2
+
+
+def test_scaled_by_default(tmp_path):
+    path = tmp_path / "x.cs16"
+    with FileSink(path) as out:
+        out.write(np.full(4, 0.5 - 0.25j, np.complex64))
+    np.testing.assert_allclose(File(path).read(4), 0.5 - 0.25j, atol=1e-4)
+    assert File(path, scale=False).read(1)[0] == pytest.approx(16384 - 8192j, abs=1)
 
 
 class TestConvenience:
     def test_constructor_args(self, tmp_path):
-        file = File(make_file(tmp_path), "i16t")
+        file = File(make_file(tmp_path), "i16t", scale=False)
         assert file.max_samp == N and file.fmt is Formats.i16t
 
-    def test_next_partial_returns_short_last_block(self, f):
+    def test_the_last_block_is_short(self, f):
         f.seek(N - 3)
-        assert ints(f.next(10, partial=True)) == [N - 3, N - 2, N - 1]
-        assert len(f.next(10, partial=True)) == 0
-        with pytest.raises(file_err.Overflow):
-            f.next(10)
+        assert ints(f.read(10)) == [N - 3, N - 2, N - 1]
+        assert len(f.read(10)) == 0
 
     def test_forward_partial_yields_tail(self, f):
         sizes = [len(b) for b in f.forward(30, partial=True)]
@@ -313,48 +324,48 @@ class TestFileSink:
     def test_round_trip(self, tmp_path):
         from pysdrlib.file import FileSink
         path = tmp_path / "out.bin"
-        with FileSink(path, "i16t") as s:
+        with FileSink(path, "i16t", scale=False) as s:
             s.write(np.arange(10))
             s.write(np.arange(10, 20))
             assert s.count == 20
-        with File(path, "i16t") as r:
-            assert ints(r.next(20)) == list(range(20))
+        with File(path, "i16t", scale=False) as r:
+            assert ints(r.read(20)) == list(range(20))
 
     def test_complex_round_trip(self, tmp_path):
         from pysdrlib.file import FileSink
         path = tmp_path / "out.cf16"
         x = (np.arange(8) + 1j * np.arange(8)).astype(np.complex64)
-        with FileSink(path, "cf16") as s:
+        with FileSink(path, "cf16", scale=False) as s:
             s.write(x)
-        with File(path, "cf16") as r:
-            assert np.array_equal(r.next(8), x)
+        with File(path, "cf16", scale=False) as r:
+            assert np.array_equal(r.read(8), x)
 
     def test_truncates_unless_append(self, tmp_path):
         from pysdrlib.file import FileSink
         path = tmp_path / "out.bin"
         for append, expect in ((False, 5), (True, 10), (False, 5)):
-            with FileSink(path, "i16t", append=append) as s:
+            with FileSink(path, "i16t", append=append, scale=False) as s:
                 s.write(np.arange(5))
-            assert File(path, "i16t").max_samp == expect
+            assert File(path, "i16t", scale=False).max_samp == expect
 
     def test_write_requires_open(self, tmp_path):
         from pysdrlib.file import FileSink
         with pytest.raises(err.NotOpen):
-            FileSink(tmp_path / "x.bin", "i16t").write([1])
+            FileSink(tmp_path / "x.bin", "i16t", scale=False).write([1])
 
 
 def test_percent_as_0_100(f):
-    f.next(25)
+    f.read(25)
     assert f.percent() == 0.25
     assert f.percent(fraction=False) == 25.0
 
 
 def test_sink_open_on_construction_and_top_level_export(tmp_path):
     import pysdrlib
-    s = pysdrlib.FileSink(tmp_path / "o.bin", "i16t", open=True)
+    s = pysdrlib.FileSink(tmp_path / "o.bin", "i16t", open=True, scale=False)
     s.write([1, 2, 3])
     s.close()
-    assert File(tmp_path / "o.bin", "i16t").max_samp == 3
+    assert File(tmp_path / "o.bin", "i16t", scale=False).max_samp == 3
 
 
 class TestClip:
@@ -363,7 +374,7 @@ class TestClip:
         from pysdrlib.file import FileSink
         path = tmp_path / "c.bin"
         x = np.array([1 + 2j, 40000 - 50000j, -3 + 0j, 0 + 33000j], dtype=np.complex64)
-        s = FileSink(path, "ci16t", clip=True, open=True)
+        s = FileSink(path, "ci16t", clip=True, open=True, scale=False)
         records = []  # pysdrlib loggers are detached from the root logger, so listen on the sink's own
         class Grab(logging.Handler):
             def emit(self, record):
@@ -376,19 +387,19 @@ class TestClip:
         assert s.clipped == 2
         assert [r.getMessage() for r in records if "clipped" in r.getMessage()] == \
             [f"2 samples clipped writing {path}"]
-        with File(path, "ci16t") as r:
-            out = r.next(5)
+        with File(path, "ci16t", scale=False) as r:
+            out = r.read(5)
         assert out.dtype == np.complex64
         assert out[1] == 32767 - 32768j and out[3] == 0 + 32767j and out[0] == 1 + 2j
 
     def test_real_integer_and_float_formats(self, tmp_path):
         from pysdrlib.file import FileSink
-        with FileSink(tmp_path / "a.bin", "i8t", clip=True) as s:
+        with FileSink(tmp_path / "a.bin", "i8t", clip=True, scale=False) as s:
             s.write([-500, 0, 500])
             assert s.clipped == 2
-        with File(tmp_path / "a.bin", "i8t") as r:
-            assert ints(r.next(3)) == [-128, 0, 127]
-        with FileSink(tmp_path / "b.bin", "f32", clip=True) as s:
+        with File(tmp_path / "a.bin", "i8t", scale=False) as r:
+            assert ints(r.read(3)) == [-128, 0, 127]
+        with FileSink(tmp_path / "b.bin", "f32", clip=True, scale=False) as s:
             s.write([1e30])
             assert s.clipped == 0
 
@@ -398,32 +409,32 @@ class TestRangeChecks:
         from pysdrlib.file import FileSink
         for fmt, bad in (("i16t", [40000]), ("ci16t", np.array([40000 + 0j], dtype=np.complex64)),
                          ("ui8", [300]), ("i16t", [np.nan]), ("i16t", [np.inf])):
-            with FileSink(tmp_path / "w.bin", fmt) as s:
+            with FileSink(tmp_path / "w.bin", fmt, scale=False) as s:
                 with pytest.raises(ValueError):
                     s.write(bad)
 
     def test_in_range_and_float_formats_unchanged(self, tmp_path):
         from pysdrlib.file import FileSink
-        with FileSink(tmp_path / "w.bin", "i16t") as s:
+        with FileSink(tmp_path / "w.bin", "i16t", scale=False) as s:
             s.write([-32768, 32767, 3.4])
-        with FileSink(tmp_path / "f.bin", "f32") as s:
+        with FileSink(tmp_path / "f.bin", "f32", scale=False) as s:
             s.write([np.nan, np.inf, 1e30])
-        with FileSink(tmp_path / "h.bin", "f16") as s:
+        with FileSink(tmp_path / "h.bin", "f16", scale=False) as s:
             s.write([np.nan, np.inf, 1.0])
             with pytest.raises(ValueError):
                 s.write([70000.0])
 
     def test_clip_counts_nonfinite_and_stores_zero(self, tmp_path):
         from pysdrlib.file import FileSink
-        with FileSink(tmp_path / "n.bin", "i16t", clip=True) as s:
+        with FileSink(tmp_path / "n.bin", "i16t", clip=True, scale=False) as s:
             s.write(np.array([np.nan, np.inf, -np.inf, 3], dtype=np.float32))
             assert s.clipped == 3
-        with File(tmp_path / "n.bin", "i16t") as r:
-            assert ints(r.next(4)) == [0, 32767, -32768, 3]
+        with File(tmp_path / "n.bin", "i16t", scale=False) as r:
+            assert ints(r.read(4)) == [0, 32767, -32768, 3]
 
     def test_rejects_non_1d(self, tmp_path):
         from pysdrlib.file import FileSink
-        with FileSink(tmp_path / "m.bin", "i16t") as s:
+        with FileSink(tmp_path / "m.bin", "i16t", scale=False) as s:
             with pytest.raises(ValueError):
                 s.write(np.zeros((2, 2)))
             assert s.count == 0
@@ -432,7 +443,7 @@ class TestRangeChecks:
 class TestNits:
     def test_failed_write_leaves_counters(self, tmp_path):
         from pysdrlib.file import FileSink
-        with FileSink(tmp_path / "o.bin", "i4o", clip=True) as s:
+        with FileSink(tmp_path / "o.bin", "i4o", clip=True, scale=False) as s:
             with pytest.raises(ValueError):
                 s.write([100, 0, 1])  # odd count: nibble packer raises
             assert s.clipped == 0 and s.count == 0
@@ -441,7 +452,7 @@ class TestNits:
         from pysdrlib.file import FileSink
         with pytest.raises(ValueError, match=r"^i16t: values must be within \[-32768, 32767\]$"):
             Formats.i16t.write(open(tmp_path / "a", "wb"), [40000])
-        with FileSink(tmp_path / "b", "i16t") as s:
+        with FileSink(tmp_path / "b", "i16t", scale=False) as s:
             with pytest.raises(ValueError, match=r"^i16t: .*clip=True"):
                 s.write([40000])
 
@@ -451,21 +462,21 @@ class TestScale:
         path = tmp_path / "cap.ci8t"
         with Path(path).open("wb") as f:
             Formats.ci8t.write(f, [127 - 128j, 64 + 0j, 0 + 0j, -64 + 32j])
-        with File(path, "ci8t") as raw:
-            assert raw.next(4).tolist() == [127 - 128j, 64 + 0j, 0 + 0j, -64 + 32j]
+        with File(path, "ci8t", scale=False) as raw:
+            assert raw.read(4).tolist() == [127 - 128j, 64 + 0j, 0 + 0j, -64 + 32j]
         with File(path, "ci8t", scale=True) as scaled:
-            x = scaled.next(4)
+            x = scaled.read(4)
         assert x.dtype == np.complex64
         np.testing.assert_allclose(x, [127 / 128 - 1j, 0.5, 0, -0.5 + 0.25j])
 
     def test_it_can_be_switched_on_later(self, tmp_path):
         path = tmp_path / "cap.i8t"
         path.write_bytes(bytes([64, 64]))
-        f = File(path, "i8t")
+        f = File(path, "i8t", scale=False)
         f.open()
-        assert f.next(1).tolist() == [64]
+        assert f.read(1).tolist() == [64]
         f.scale = True
-        assert f.next(1).tolist() == [0.5]
+        assert f.read(1).tolist() == [0.5]
         f.close()
 
 
@@ -483,53 +494,53 @@ class TestPickle:
 
     @pytest.mark.parametrize("protocol", range(pickle.HIGHEST_PROTOCOL + 1))
     def test_a_file_loads_closed_at_its_position(self, path, protocol):
-        with File(path, "cf32") as f:
-            f.next(10)
+        with File(path, "cf32", scale=False) as f:
+            f.read(10)
             g = pickle.loads(pickle.dumps(f, protocol))
             assert g.fmt is Formats.cf32 and g.cur_samp == 10 and not g.is_open
-            assert g.next(4).tolist() == f.next(4).tolist() == [10, 11, 12, 13]
+            assert g.read(4).tolist() == f.read(4).tolist() == [10, 11, 12, 13]
             assert g.is_open
             g.close()
 
     def test_sigmf(self, tmp_path):
-        with FileSink(tmp_path / "cap.sigmf", "cf32", rate=1e6, freq=100e6) as s:
+        with FileSink(tmp_path / "cap.sigmf", "cf32", rate=1e6, freq=100e6, scale=False) as s:
             s.write(np.arange(8, dtype=np.complex64))
-        f = File(tmp_path / "cap.sigmf")
+        f = File(tmp_path / "cap.sigmf", scale=False)
         f.seek(2)
         g = pickle.loads(pickle.dumps(f))
         assert (g.rate, g.freq, g.meta) == (1e6, 100e6, f.meta)
-        assert g.next(2).tolist() == [2, 3]
+        assert g.read(2).tolist() == [2, 3]
         g.close()
 
     @pytest.mark.parametrize("copier", [copy.copy, copy.deepcopy])
     def test_a_copy_has_its_own_handle_and_position(self, path, copier):
-        with File(path, "cf32") as f:
-            f.next(10)
+        with File(path, "cf32", scale=False) as f:
+            f.read(10)
             g = copier(f)
-            assert g.next(4).tolist() == [10, 11, 12, 13]
+            assert g.read(4).tolist() == [10, 11, 12, 13]
             assert g.f is not f.f
             g.close()
-            assert f.next(2).tolist() == [10, 11]
+            assert f.read(2).tolist() == [10, 11]
 
     def test_a_missing_file_raises_at_the_first_read(self, path):
-        with File(path, "cf32") as f:
+        with File(path, "cf32", scale=False) as f:
             data = pickle.dumps(f)
         path.unlink()
         g = pickle.loads(data)
         with pytest.raises(FileNotFoundError):
-            g.next(1)
+            g.read(1)
 
     def test_in_a_spawned_process(self, path, tmp_path):
-        with File(path, "cf32") as f:
-            f.next(10)
+        with File(path, "cf32", scale=False) as f:
+            f.read(10)
             with ProcessPoolExecutor(1, mp_context=multiprocessing.get_context("spawn")) as pool:
-                assert pool.submit(File.next, f, 4).result(timeout=60).tolist() == [10, 11, 12, 13]
-                gone = File(path, "cf32")
+                assert pool.submit(File.read, f, 4).result(timeout=60).tolist() == [10, 11, 12, 13]
+                gone = File(path, "cf32", scale=False)
                 gone.path = tmp_path / "gone.cfile"
                 # The task's own error, and the pool survives it
                 with pytest.raises(FileNotFoundError):
-                    pool.submit(File.next, gone, 1).result(timeout=60)
-                assert pool.submit(File.next, f, 1).result(timeout=60).tolist() == [10]
+                    pool.submit(File.read, gone, 1).result(timeout=60)
+                assert pool.submit(File.read, f, 1).result(timeout=60).tolist() == [10]
 
 
 @pytest.mark.parametrize("fmt, data, stored", [
@@ -557,43 +568,43 @@ class TestSetPathAgain:
     @pytest.mark.parametrize("opened", [False, True])
     def test_the_new_file_is_read_in_its_own_format_from_its_start(self, tmp_path, opened):
         one, two = self.files(tmp_path)
-        file = File(one)
+        file = File(one, scale=False)
         if opened:
             file.open()
         file.seek(3)
         file.set_path(two)
         assert (file.fmt, file.cur_samp, file.max_samp, file.is_open) == (Formats.ci16t, 0, 5, opened)
-        assert file.next(2).tolist() == [5 + 5j, 5 + 5j]
+        assert file.read(2).tolist() == [5 + 5j, 5 + 5j]
 
     def test_a_format_given_stays(self, tmp_path):
         one, two = self.files(tmp_path)
-        file = File(one, "i16t")
+        file = File(one, "i16t", scale=False)
         file.set_path(two)
         assert file.fmt is Formats.i16t and file.max_samp == 10
 
     def test_a_sigmf_recording_after_another(self, tmp_path):
         for name, fmt in (("m1", "cf32"), ("m2", "ci16t")):
-            with FileSink(tmp_path / f"{name}.sigmf", fmt, rate=1) as out:
+            with FileSink(tmp_path / f"{name}.sigmf", fmt, rate=1, scale=False) as out:
                 out.write(np.full(8, 100, np.complex64))
-        file = File(tmp_path / "m1.sigmf")
+        file = File(tmp_path / "m1.sigmf", scale=False)
         file.set_path(tmp_path / "m2.sigmf")
-        assert file.fmt is Formats.ci16t and file.max_samp == 8 and file.next(8)[0] == 100
+        assert file.fmt is Formats.ci16t and file.max_samp == 8 and file.read(8)[0] == 100
 
     def test_a_missing_file_leaves_the_old_one(self, tmp_path):
         one, _ = self.files(tmp_path)
-        with File(one) as file:
+        with File(one, scale=False) as file:
             with pytest.raises(FileNotFoundError):
                 file.set_path(tmp_path / "none.cs16")
-            assert file.path == one and file.fmt is Formats.cf32 and file.next(1)[0] == 1 + 1j
+            assert file.path == one and file.fmt is Formats.cf32 and file.read(1)[0] == 1 + 1j
 
     def test_an_unknown_format_is_asked_for(self, tmp_path):
         one, _ = self.files(tmp_path)
         other = tmp_path / "other.bin"
         other.write_bytes(bytes(16))
-        with File(one) as file:
+        with File(one, scale=False) as file:
             file.set_path(other)
             assert file.fmt is None and file.max_samp == 0
             with pytest.raises(err.UnknownFormat):
-                file.next(1)
+                file.read(1)
             file.set_fmt("cf32")
-            assert file.next(2).tolist() == [0j, 0j]
+            assert file.read(2).tolist() == [0j, 0j]

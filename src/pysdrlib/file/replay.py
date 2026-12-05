@@ -92,7 +92,7 @@ class Replay(NativeDevice):
             raise ValueError("open('file', path=...): the recording to play (and/or tx_path=...: a file to transmit to)")
         f = None
         if path is not None:
-            f = File(path, fmt, scale=True)
+            f = File(path, fmt)
             if not f.fmt.is_complex:
                 raise ValueError(f"{f.fmt.name} is a real format: only complex (I/Q) recordings can be played")
             rate = rate if rate is not None else f.rate
@@ -111,7 +111,7 @@ class Replay(NativeDevice):
         if self._freq is not None:   # get_rx_freq says the recording's before it plays
             self._cf = self._freq
         if tx_path is not None:
-            self.sink = FileSink(tx_path, tx_format, clip=True, scale=True, freq=freq,
+            self.sink = FileSink(tx_path, tx_format, clip=True, freq=freq,
                                  rate=self._rate, hw=type(self).NAME)
             self._tx = {"written": 0, "underruns": 0, "t0": None, "sent0": 0}
         if f is not None:
@@ -245,7 +245,7 @@ class Replay(NativeDevice):
             if t0 is not None:
                 self.device.stamp_rx(t0 + f.cur_samp / self._rate, 0)
         with self._lock:
-            x = f.next(n)
+            x = f.read(n)
         self._next_samp = f.cur_samp
         return np.ascontiguousarray(x, dtype=np.complex64)
 

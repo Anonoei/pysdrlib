@@ -356,7 +356,7 @@ def test_unscale_is_the_inverse_of_scale(tmp_path):
         with FileSink(tmp_path / name, name, scale=True) as out:
             out.write(x)
         with File(tmp_path / name, name, scale=True) as f:
-            assert np.allclose(f.next(256), x, atol=1.5 / fmt.full_scale + 1e-3), name
+            assert np.allclose(f.read(256), x, atol=1.5 / fmt.full_scale + 1e-3), name
 
 
 def test_big_endian_formats_round_trip_and_match_numpy(tmp_path):

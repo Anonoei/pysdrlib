@@ -16,19 +16,19 @@ Format names follow SigMF: the number is the bits of one value (I or Q), so a GN
 sample (`cf64` was two float32): check old code.
 
 `File` has `get_samples()`, so code that processes a device's samples can be pointed at a recording (for the whole
-`Device` interface, replay it). Neither class scales: integer formats are read and written as stored, not divided by
-full scale.
+`Device` interface, replay it). Both scale: samples are as a device's, full scale at +-1, whatever the format stores
+(`scale=False`: as stored, in the format's own units).
 
 ## Reading
 
 | Call | |
 | --- | --- |
-| `next(count, partial=False)` | The next `count` samples. Past the end it raises `err.Overflow`, unless `partial=True`, which returns what is left (an empty array at EOF) |
+| `read(count, start=None)` | The next `count` samples (from sample `start`). At the end, what is left, then an empty array |
 | `forward(count, partial=False)` | Yield blocks until EOF. `File(...)(count)` is the same |
 | `prev(count)`, `reverse(count)` | Step back, returning the samples just passed (`reverse` yields block after block to the start) |
 | `seek(sample)`, `reset()` | Move to a sample index / the start. `seek` outside the file raises `err.Overflow` |
 | `percent(fraction=True)` | How much of the file has been read |
-| `get_samples()` | `next(count)` with `count` from `set_sample_count` (default 8192) |
+| `get_samples()` | `read(count)` with `count` from `set_sample_count` (default 8192) |
 
 Positions and lengths are in **samples**, not bytes (`f.cur_samp`, `f.max_samp`). A trailing partial sample in the
 file is ignored.
@@ -59,7 +59,7 @@ file is ignored.
   Not supported: big-endian, multi-channel recordings, and formats SigMF has no name for (4-bit, one's complement,
   float16). Appending to a SigMF recording isn't supported.
 - `FileSink(..., digital_gain=k)` multiplies the samples by `k` before storing them, for a weak signal in an integer format. It
-  is saved as `pysdrlib:gain`; `File(..., scale=True)` and replay divide it out, `File` without `scale` and other SigMF
+  is saved as `pysdrlib:gain`; `File` and replay divide it out, `File(..., scale=False)` and other SigMF
   readers see the multiplied values.
 - A recording closed without a sample rate (none given, no `meta=`) logs a warning.
 - Reading, sample numbers count from the data file's first sample (`core:offset` is taken off), and `meta.datetime` is

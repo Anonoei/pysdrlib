@@ -79,7 +79,7 @@ def record(sdr, path, fmt=None, *, samples=None, seconds=None, size=None, gain=N
         written = _sigmf_paths(path)[0] if sigmf else path   # (sigmf=True: "cap" writes cap.sigmf-data)
         _check_not_the_recording(playing, written, name="path", doing="recording")
     # (not opened yet: what is wrong with the arguments is said before the radio is touched or a file truncated)
-    sink = FileSink(path, fmt, clip=True, scale=True, sigmf=sigmf, hw=getattr(sdr, "id", None), extra=extra,
+    sink = FileSink(path, fmt, clip=True, sigmf=sigmf, hw=getattr(sdr, "id", None), extra=extra,
                     description=description)
     limit = samples
     if size is not None:

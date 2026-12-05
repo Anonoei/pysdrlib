@@ -243,7 +243,7 @@ class TestFourBitAndHalf:
         path = tmp_path / "x.bin"
         raw.tofile(path)
         with File(path, "ci4t", scale=True) as f:
-            np.testing.assert_array_equal(f.next(len(iq)), iq)
+            np.testing.assert_array_equal(f.read(len(iq)), iq)
 
     def test_cf16(self):
         fmt = convert.sample_format("cf16")

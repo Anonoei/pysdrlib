@@ -9,11 +9,11 @@ from ..base import Formats
 from . import sigmf as _sigmf
 
 class File:
-    """Read samples from a file like a device: `File(path, fmt)`, then `next`, `forward`, `seek`...
+    """Read samples from a file like a device: `File(path, fmt)`, then `read`, `forward`, `seek`...
 
-    `fmt` names one of `pysdrlib.Formats` (e.g. `"cf32"`, `"ci8"`; see `pysdrlib.base.formats`). Samples are returned as stored,
-    unless `scale=True`: then complex64 (or float32) with full scale at +-1, like a device's (see `Formats.scale`), and
-    a SigMF recording's `pysdrlib:gain` (`FileSink(digital_gain=...)`) divided out.
+    `fmt` names one of `pysdrlib.Formats` (e.g. `"cf32"`, `"ci8"`; see `pysdrlib.base.formats`). Samples are complex64 (or
+    float32) with full scale at +-1, like a device's (see `Formats.scale`), with a SigMF recording's `pysdrlib:gain`
+    (`FileSink(digital_gain=...)`) divided out. `scale=False` returns them as stored.
     Usable as a context manager, which opens and closes it:
 
         with File("capture.cfile", "cf32") as f:      # cf32: two float32 per sample
@@ -22,16 +22,15 @@ class File:
 
     A SigMF recording ("x.sigmf-meta", "x.sigmf-data", "x.sigmf", or just "x") needs no `fmt`: it comes from the metadata, with `rate`, `freq` and the rest in `meta`.
     Nor does a file whose extension names its format (".cfile", ".cf32", ".cs16", ".cu8"...; see `Formats.from_extension`).
-    Reading past the end raises `pysdrlib.err.Overflow` (or, with `partial=True`, returns what is left). Reading opens the
-    file if it isn't open yet.
+    At the end `read` returns what is left, then nothing (an empty array). Reading opens the file if it isn't open yet.
 
     A `File` can be pickled (to hand to a worker process) and copied. The new one has the same position and its own
     handle, and starts closed: it opens at its first read, which is where a missing file raises. A relative path is
     relative to the reader's working directory.
     """
-    def __init__(self, path=None, fmt: str | None = None, scale: bool = False):
+    def __init__(self, path=None, fmt: str | None = None, scale: bool = True):
         self.log = logger.new("device.File")
-        self.scale = scale   # return samples scaled to +-1, like a device (otherwise as stored)
+        self.scale = scale   # return samples scaled to +-1, like a device (False: as stored)
         self.fmt: Formats = None # type: ignore
         self.path: Path = None # type: ignore
         self.meta: _sigmf.Meta | None = None   # a SigMF recording's metadata
@@ -102,7 +101,7 @@ class File:
 
     def get_samples(self):
         """The next `count` samples (see `set_sample_count`), as a device's `get_samples` would"""
-        return self.next(self.count)
+        return self.read(self.count)
 
     # File specific interface
     def set_sample_count(self, count: int):
@@ -159,19 +158,15 @@ class File:
         self.cur_samp = samp
         if self.f is not None:
             self._seek(samp)
-    def next(self, count: int, partial: bool = False):
-        """Return the next <count> samples and move forward.
-
-        With `partial=True`, a request running past EOF returns the remaining
-        samples (possibly an empty array) instead of raising Overflow.
-        """
-        self.log.trace("next()")
-        self._ensure_open("next")
+    def read(self, count: int, start: int | None = None):
+        """The next `count` samples, from sample `start` if given, moving past them. At the end of the file, what is left
+        (an empty array once there is none). A `start` outside the file raises `err.Overflow`"""
+        self.log.trace("read(%s, start=%s)", count, start)
+        self._ensure_open("read")
         self._need_fmt()
-        if partial:
-            count = max(0, min(count, self.max_samp - self.cur_samp))
-        if self.cur_samp + count > self.max_samp:
-            raise err.Overflow(f"{self.cur_samp}+{count} > {self.max_samp}")
+        if start is not None:
+            self.seek(start)
+        count = max(0, min(count, self.max_samp - self.cur_samp))
         samps = self._read(count)
         if len(samps) < count:
             raise err.Underflow(f"self._read({count}) at idx {self.cur_samp}, got {len(samps)}")
@@ -220,9 +215,9 @@ class File:
         With `partial=True`, a short final block is yielded too.
         """
         while self.cur_samp + count <= self.max_samp:
-            yield self.next(count)
+            yield self.read(count)
         if partial and self.cur_samp < self.max_samp:
-            yield self.next(count, partial=True)
+            yield self.read(count)
     def reverse(self, count: int):
         """Yield blocks of `count` samples from the current position back toward the start, each one before the last"""
         while self.cur_samp - count >= 0:

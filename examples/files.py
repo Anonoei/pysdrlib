@@ -20,7 +20,7 @@ with File("out.cs16", "ci16") as f:                        # the format of a raw
     for block in f.forward(8192, partial=True):            # blocks until EOF; partial=True yields the short last one
         pass
     f.seek(0)                                              # positions are in samples
-    head = f.next(8192)
+    head = f.read(8192)
     back = f.prev(4096)                                    # step back over the samples just read
     print(f.cur_samp, f.max_samp, f.percent())
 # --8<-- [end:raw]

@@ -462,7 +462,7 @@ class TestCli:
         assert f.fmt is pysdrlib.Formats.ci8t and f.max_samp == 100_000
         assert f.rate == 1e6 and f.freq == 433e6 and f.meta.raw["global"]["core:hw"].startswith("sim")
         with f:
-            x = f.next(4096)
+            x = f.read(4096)
         assert 0.4 < np.abs(x).mean() < 0.6   # sim's tone, at half scale, survived the trip through int8
 
         raw = tmp_path / "cap.cu8"

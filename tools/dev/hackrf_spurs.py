@@ -46,13 +46,13 @@ def spectrum(sdr, seconds, block=None):
     return np.fft.fftshift(np.fft.fftfreq(nfft, 1 / Fs)), p, floor
 
 def capture(sdr, args, lo, rate=RATES[1], if_gain=IF_GAINS[0], bb_gain=BB_GAINS[0]):
-    if sdr.get_rx_sample_rate() != Fs:
-        sdr.set_rx_sample_rate(Fs, flush=True)
+    if sdr.get_rx_sample_rate() != rate:
+        sdr.set_rx_sample_rate(rate, flush=True)
     sdr.set_rx_gain_db(if_gain, stage="IF", flush=True)
     sdr.set_rx_gain_db(bb_gain, stage="BB", flush=True)
     lo = sdr.set_rx_freq(lo, flush=True)
     offsets, p, floor = spectrum(sdr, args.seconds)
-    return {"lo": lo, "rate": Fs, "offsets": offsets, "p": p, "floor": floor}
+    return {"lo": lo, "rate": rate, "offsets": offsets, "p": p, "floor": floor}
 
 def peaks(run, threshold):
     """Baseband offsets of the peaks `threshold` dB over the floor, the centre's and the edges' left out"""

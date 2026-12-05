@@ -15,7 +15,7 @@ N = 30_000
 def rec(tmp_path):
     """A SigMF recording: N samples of 1 at 100 MHz, then N of 2 at 101 MHz (as ci16)"""
     path = tmp_path / "rec.sigmf"
-    with FileSink(path, "ci16", rate=1e6, freq=100e6) as out:
+    with FileSink(path, "ci16", rate=1e6, freq=100e6, scale=False) as out:
         out.write(np.full(N, 1000, np.complex64))
         out.retune(101e6)
         out.write(np.full(N, 2000, np.complex64))
@@ -158,7 +158,7 @@ class TestTransmit:
         f = pysdrlib.File(tmp_path / "sent", scale=True)
         assert f.fmt is pysdrlib.Formats.ci16t and f.rate == 2e6 and f.meta.captures == [(0, 915e6), (20_000, 916e6)]
         with f:
-            assert np.allclose(f.next(40_000), x, atol=1e-4)
+            assert np.allclose(f.read(40_000), x, atol=1e-4)
 
     def test_realtime_paces_writes_and_counts_underruns(self, tmp_path):
         with pysdrlib.open("file", tx_path=tmp_path / "sent.cfile", rate=1e6) as sdr:
@@ -205,7 +205,7 @@ class TestHardwareTime:
         sdr = pysdrlib.open("sim")
         sdr.initialize(freq=1e6, rate=1e6)
         t = time.time()
-        with sdr.stream(10_000, meta=True, timeout=2) as s, FileSink(tmp_path / "r.sigmf", "cf32") as out:
+        with sdr.stream(10_000, meta=True, timeout=2) as s, FileSink(tmp_path / "r.sigmf", "cf32", scale=False) as out:
             for i, (x, m) in zip(range(3), s):
                 assert abs(m.hw_time - t) < 1.0
                 out.write(x, meta=m)
@@ -258,7 +258,7 @@ def test_transmitting_into_the_recording_is_refused(tmp_path, path, tx):
     (tmp_path / "sub").mkdir()
     np.ones(100, np.complex64).tofile(tmp_path / "same.cf32")
     (tmp_path / "link.cf32").hardlink_to(tmp_path / "same.cf32")
-    with FileSink(tmp_path / "rec.sigmf", rate=1e6) as out:
+    with FileSink(tmp_path / "rec.sigmf", rate=1e6, scale=False) as out:
         out.write(np.ones(100, np.complex64))
     before = {p.name: p.read_bytes() for p in tmp_path.iterdir() if p.is_file()}
     with pytest.raises(ValueError, match="tx_path"):

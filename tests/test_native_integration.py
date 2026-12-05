@@ -56,12 +56,12 @@ class TestFile:
         path = tmp_path / "capture.cf32"
         with Path(path).open("wb") as f:
             Formats.cf32.write(f, captured)
-        capture = File()
+        capture = File(scale=False)
         capture.set_path(path)
         capture.set_fmt("cf32")
         capture.open()
         try:
-            np.testing.assert_array_equal(capture.next(len(captured)), captured)
+            np.testing.assert_array_equal(capture.read(len(captured)), captured)
         finally:
             capture.close()
 
@@ -72,7 +72,7 @@ class TestFile:
         path = tmp_path / "capture.cf32"
         with Path(path).open("wb") as f:
             Formats.cf32.write(f, captured)
-        capture = File()
+        capture = File(scale=False)
         capture.set_path(path)
         capture.set_fmt("cf32")
         capture.open()
