@@ -91,4 +91,4 @@ markers = [
     "hardware: needs a physical device (set PYSDRLIB_HW=1)",
     "benchmark: performance checks, slow and timing sensitive (run with `pytest -m benchmark`)",
 ]
-addopts = "--strict-markers --strict-config --dist=loadgroup -m 'not benchmark'"
+addopts = "--strict-markers --strict-config --dist=worksteal -m 'not benchmark'"

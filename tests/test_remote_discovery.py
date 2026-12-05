@@ -1,5 +1,7 @@
 """Finding servers with mDNS (pysdrlib.remote.discovery): needs no radio, only a network interface besides loopback"""
+import socket
 import sys
+import time
 
 import pytest
 
@@ -10,10 +12,25 @@ from pysdrlib import err
 from pysdrlib.remote import Client, Server, discover, discovery, protocol
 from pysdrlib.remote.cli import main as cli
 
-# One worker runs these (`--dist=loadgroup`): several processes on a machine answering mDNS at once miss each other
-pytestmark = pytest.mark.xdist_group("mdns")
 
 LISTEN = 1.5    # seconds discover() listens
+LOCK_PORT = 47653
+
+
+@pytest.fixture(autouse=True)
+def one_at_a_time():
+    """Of these, one test runs at a time on a machine: several processes answering mDNS at once miss each other, as under
+    `pytest -n`. The lock is a bound localhost port, which a process that dies lets go of"""
+    deadline = time.monotonic() + 300
+    with socket.socket() as lock:
+        while True:
+            try:
+                lock.bind(("127.0.0.1", LOCK_PORT))
+                break
+            except OSError:
+                assert time.monotonic() < deadline, f"port {LOCK_PORT} stayed taken"
+                time.sleep(0.1)
+        yield
 
 
 def _lan_address():
