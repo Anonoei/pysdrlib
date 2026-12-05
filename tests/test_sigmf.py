@@ -500,10 +500,19 @@ class TestOwnMetadata:
         assert doc["annotations"] == [{"core:sample_start": 0, "core:sample_count": 5,
                                        "core:freq_lower_edge": 99e6, "core:freq_upper_edge": 101e6}]
 
-    @pytest.mark.parametrize("key", ["core:datatype", "core:hw", "core:description", "core:offset", "core:"])
+    @pytest.mark.parametrize("key", ["core:datatype", "core:hw", "core:description", "core:offset", "core:", "core:frequency", "core:label"])
     def test_core_fields_the_sink_writes(self, tmp_path, key):
         with pytest.raises(ValueError):
             FileSink(tmp_path / "r.sigmf", "cf32", extra={key: 1})
+
+    def test_opened_then_used_as_a_context(self, tmp_path, caplog):
+        with FileSink(tmp_path / "w.cf32", open=True) as out:
+            out.write(tone(10))
+        assert "already open" not in caplog.text and not out.is_open
+
+    def test_description_is_text(self, tmp_path):
+        with pytest.raises(TypeError, match="text"):
+            FileSink(tmp_path / "d.sigmf", description=5)
 
     def test_is_open(self, tmp_path):
         out = FileSink(tmp_path / "o.cf32")

@@ -21,7 +21,8 @@ The prefixes are `k` (or `K`), `M` and `G` (sizes: also `T`). A unit is optional
 a prefix is not: `m` is milli, never mega. In a time, `m` is minutes (as is `min`) and `ms` milliseconds.
 
 The small prefixes `format` prints (`m`, `u` or `µ`, `n`) are read when the unit follows, written as it is: "500 mHz",
-"25 us". Alone they are refused ("100m" is not a frequency), as is "100mhz".
+"25 us". Alone they are refused ("100m" is not a frequency), as is "100mhz". With it, they mean what
+they say: "100mHz" is a tenth of a hertz, and megahertz is always "MHz".
 
 ## Bytes and bits
 
@@ -98,7 +99,7 @@ class Quantity:
         for prefix, factor in sorted(self.prefixes.items(), key=lambda p: -len(p[0])):   # (the empty one last)
             if suffix.startswith(prefix) and suffix[len(prefix):].lstrip().lower() in ("", self.unit.lower()):
                 return factor
-        # what `format` prints below 1: only with the unit, exactly, so a slip for M isn't read as a thousandth
+        # what `format` prints below 1: only with the unit, exactly, so a bare "100m" is not read as a thousandth
         if len(self.prefixes) > 1 and _takes_small(self.unit):
             for prefix, power in _SMALL.items():
                 if suffix.startswith(prefix) and suffix[len(prefix):].lstrip() == self.unit:
@@ -194,6 +195,8 @@ def format(value: float, unit: str = "", precision: int | None = None, prefix: s
     the base unit. None: chosen from the value (as rounded to `precision`).
     sign: "+" before a value that isn't negative, for offsets: "+12.5 kHz".
     compact: for axis labels and narrow places: no space, and no zeros at the end: "100M", "1.235MHz" (precision=3)"""
+    if value == 0:
+        value = 0.0   # (-0.0 isn't below 0: no "-")
     if prefix is None:
         prefix = _pick(value, unit, precision)
     elif prefix not in PREFIXES and prefix not in _SMALL:

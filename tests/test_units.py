@@ -77,6 +77,7 @@ def test_format_without_a_unit_or_with_an_unknown_prefix():
     (0.9999999999999999, "s", {}, "1 s"), (999999999.9999999, "Hz", {}, "1 GHz"),
     (0, "s", {}, "0 s"), (0.5, "", {}, "0.5"), (0.5, "dB", {}, "0.5 dB"), (0.5, "B/s", {}, "0.5 B/s"),
     (0.5, "ppm", {}, "0.5 ppm"), (2.5e-5, "s", {"prefix": "m"}, "0.025 ms"), (2.5e-5, "s", {"prefix": "u"}, "25 µs"),
+    (-0.0, "Hz", {"sign": True}, "+0 Hz"), (-0.0, "Hz", {}, "0 Hz"),
     (12500, "Hz", {"sign": True}, "+12.5 kHz"), (-12500, "Hz", {"sign": True}, "-12.5 kHz"),
     (100e6, "", {"compact": True, "precision": 3}, "100M"), (1234567, "Hz", {"compact": True, "precision": 3}, "1.235MHz"),
     (100, "", {"compact": True}, "100"), (0, "", {"compact": True, "precision": 3}, "0"),
@@ -91,7 +92,7 @@ def test_small_times_read_back():
 
 
 @pytest.mark.parametrize("function, text, value", [
-    (units.parse_hz, "500 mHz", 0.5), (units.parse_hz, "25 uHz", 25e-6), (units.parse_hz, "25µHz", 25e-6),
+    (units.parse_hz, "500 mHz", 0.5), (units.parse_hz, "100mHz", 0.1), (units.parse_hz, "25 uHz", 25e-6), (units.parse_hz, "25µHz", 25e-6),
     (units.parse_hz, "-3 nHz", -3e-9), (units.parse_hz, "100 MHz", 100e6),
     (units.parse_time, "25 us", 25e-6), (units.parse_time, "25 µs", 25e-6), (units.parse_time, "25 μs", 25e-6),
 ])

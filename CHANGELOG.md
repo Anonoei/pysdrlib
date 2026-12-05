@@ -21,7 +21,7 @@ PyPI.
 - Complex unsigned 32-bit samples: `cui32` and `cui32_be` (SigMF `cu32`).
 - The unit parsers read small prefixes when the unit follows ("500 mHz", "25 uHz"), so what `format` prints reads back.
 - `units.parse_rate`: a data rate in bytes per second, from "MB/s", "MBps", "Mbps" (bits) or "MiB/s".
-- `FileSink.is_open`.
+- `FileSink.is_open`. A sink made with `open=True` can be used in a `with` block without a warning.
 
 ## 0.7.1 (2026-12-04)
 

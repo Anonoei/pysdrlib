@@ -19,8 +19,16 @@ _SINK_FIELDS = {"core:" + name: why for names, why in (
     (("version", "recorder", "offset", "num_channels", "dataset", "metadata_only", "trailing_bytes", "sha512"),
      "pysdrlib's to say")) for name in names}
 
+# `core:` fields that SigMF puts in captures or annotations
+_ELSEWHERE = {"core:" + name: where for names, where in (
+    (("frequency", "datetime", "global_index", "header_bytes"), "captures"),
+    (("sample_start", "sample_count", "freq_lower_edge", "freq_upper_edge", "label", "comment"), "annotations"))
+    for name in names}
+
 def _global_field(key):
     """A global field the caller may set: one of their own, or a `core:` one FileSink doesn't write"""
+    if key in _ELSEWHERE:
+        raise ValueError(f"{key!r} isn't a global field: SigMF has it in {_ELSEWHERE[key]}")
     if key in _SINK_FIELDS:
         raise ValueError(f"{key!r} isn't for extra: {_SINK_FIELDS[key]}")
     if not (key.startswith("core:") and len(key) > len("core:")):
@@ -84,6 +92,8 @@ class FileSink:
             _global_field(key)
         if description is not None and not self.sigmf:
             raise ValueError("description is SigMF metadata: this isn't a SigMF recording")
+        if description is not None and not isinstance(description, str):
+            raise TypeError(f"description is text, not {description!r}")
         self.description = description
         self.append = append
         self.clip = clip
@@ -179,7 +189,8 @@ class FileSink:
                 self.log.warning("%d samples clipped writing %s", self.clipped, self.path)
 
     def __enter__(self):
-        self.open()
+        if not self.is_open:   # (made with open=True, or opened by hand)
+            self.open()
         return self
     def __exit__(self, exc_type, exc_val, exc_tb):
         self.close()
