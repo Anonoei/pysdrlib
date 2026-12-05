@@ -1115,7 +1115,10 @@ class Server:
         except Exception as e:
             device.close()
             raise err.InvalidValue(f"{where}: {e}") from e
-        n = self._counts[dtype] = self._counts.get(dtype, -1) + 1
+        n = self._counts.get(dtype, -1) + 1
+        while f"{dtype}-{n}" in self.workers:   # (a relay takes the far server's id for its device)
+            n += 1
+        self._counts[dtype] = n
         try:
             worker = DeviceWorker(self, f"{dtype}-{n}", dtype, device, wire or self.wire, self.shm, self.shm_samples)
         except BaseException:

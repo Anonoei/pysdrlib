@@ -610,3 +610,42 @@ def test_a_heartbeat_answered_during_close_is_not_control_lost(server, monkeypat
     monkeypatch.setattr(sdr.log, "warning", lambda *args: lost.append(args))
     sdr.close()
     assert not lost and not server.workers
+
+
+def test_a_device_opened_beside_a_relay_does_not_take_its_id():
+    with Server("tcp://127.0.0.1:0", devices=["sim"], lease=0, shm=False) as far:
+        with Server("tcp://127.0.0.1:0", lease=0) as near:
+            relay = near.relay(far.endpoint, open="sim", timeout=1.0)
+            own, _ = near.open_device("sim", init_kwargs=SIM)
+            assert own.id != relay.id and near.workers[relay.id] is relay and len(near.workers) == 2
+
+
+THREADED = """
+import sys, threading, time, pysdrlib
+sdr = pysdrlib.open("sim")
+sdr.start_rx()
+real = sdr._close
+sdr._close = lambda: (real(), print("closed", flush=True))
+def read():
+    while True:
+        try:
+            sdr.read(4096, timeout=5)
+        except Exception:
+            time.sleep(0.05)
+threading.Thread(target=read, daemon=False).start()
+print("ready", flush=True)
+time.sleep(60)
+"""
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+@pytest.mark.parametrize("name", ["SIGTERM", "SIGHUP"])
+def test_a_signal_ends_a_process_with_other_threads_after_closing(name):
+    p = subprocess.Popen([sys.executable, "-c", THREADED], stdout=subprocess.PIPE, text=True)
+    try:
+        assert p.stdout.readline() == "ready\n"
+        p.send_signal(getattr(signal, name))
+        out, _ = p.communicate(timeout=20)
+        assert "closed" in out and p.returncode == -getattr(signal, name)
+    finally:
+        p.kill()

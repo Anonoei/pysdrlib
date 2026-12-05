@@ -61,10 +61,13 @@ class USRP(NativeDevice):
             return self._open_unheld(serial_number, args)
 
     def _close(self):
-        super()._close()
-        for serial, owner in list(_HELD.items()):
-            if owner is self:
-                del _HELD[serial]
+        try:
+            super()._close()
+        finally:
+            with _HELD_LOCK:
+                for serial, owner in list(_HELD.items()):
+                    if owner is self:
+                        del _HELD[serial]
 
     def _open_unheld(self, serial_number, args):
         """The device for the address `args`, of a unit this process hasn't open already: `err.Busy` otherwise"""

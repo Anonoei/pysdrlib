@@ -47,6 +47,8 @@ _OPEN = weakref.WeakKeyDictionary()    # open device -> the process that opened 
 # signals that end a process without running its exit handlers (Ctrl+C raises `KeyboardInterrupt`, which does)
 _SIGNALS = tuple(getattr(signal, name) for name in ("SIGTERM", "SIGHUP", "SIGBREAK") if hasattr(signal, name))
 
+CLOSE_ON_SIGNAL = 10.0   # seconds closing may take after a signal, before the process ends anyway
+
 def _close_open_devices():
     """At exit: close the devices still open. A script that dies mid-stream otherwise leaves a radio streaming (some, as a
     USRP B210, then refuse to start again until reset), or a server holding one for it"""
@@ -63,7 +65,19 @@ def _exit_on_signal(signum, frame):
     if os.getpid() not in list(_OPEN.values()):   # nothing of this process's to close (it is all closed, or a forked
         signal.raise_signal(signum)               # child's parent's): as if there were no handler
         return
-    raise SystemExit(128 + signum)
+    here = threading.current_thread()
+    if not any(t is not here and not t.daemon and t.is_alive() for t in threading.enumerate()):
+        raise SystemExit(128 + signum)      # unwinds, and the exit handler closes
+    # `SystemExit` would leave the process waiting for those threads, which no signal told to stop: close from another
+    # thread (this one may hold a lock closing needs), then end as the signal would have
+    threading.Thread(target=_close_and_end, args=(signum,), name="pysdrlib-exit", daemon=True).start()
+
+def _close_and_end(signum):
+    guard = threading.Timer(CLOSE_ON_SIGNAL, os.kill, (os.getpid(), signum))    # a radio slow to close holds up no more
+    guard.daemon = True
+    guard.start()
+    _close_open_devices()
+    os.kill(os.getpid(), signum)    # (its handler is the default again)
 
 def _opened(dev):
     """Note a device as open, so that it is closed however the process ends (short of SIGKILL, which nothing can catch)"""

@@ -1,4 +1,6 @@
 """`pysdrlib record`: a radio attached here to a file, on the simulated one"""
+import sys
+import subprocess
 import numpy as np
 import pytest
 
@@ -217,3 +219,11 @@ def test_recording_a_replay_over_itself_is_refused_without_a_suffix(tmp_path):
         with pytest.raises(ValueError, match="would erase it"):
             pysdrlib.record(sdr, tmp_path / "cap", samples=100, sigmf=True)
     assert (tmp_path / "cap.sigmf-data").stat().st_size == 8000
+
+
+@pytest.mark.parametrize("name, size", [("a.cs16", 4000), ("a.cu8", 2000), ("a.cfile", 8000), ("a.raw", 8000)])
+def test_the_command_writes_the_format_the_extension_names(tmp_path, name, size):
+    out = tmp_path / name
+    subprocess.run([sys.executable, "-m", "pysdrlib.cli", "record", "sim", "--rate", "1M", "-o", str(out), "-n", "1000"],
+                   check=True, capture_output=True, timeout=60)
+    assert out.stat().st_size == size

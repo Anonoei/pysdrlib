@@ -9,6 +9,10 @@ PyPI.
 
 - A USRP already open in this process is refused (`err.Busy`). UHD handed it out again, so two owners, such as two
   clients of one server, changed each other's stream without knowing.
+- `pysdrlib record`, `client rx` and `client watch` write the format the output's extension names (`.cs16`, `.cu8`...)
+  when `-f` is not given. They wrote cf32 into it, which then read back as noise.
+- SIGTERM and SIGHUP end a program that has a device open and other threads running (0.7.0 left it waiting for them).
+- A server no longer gives a device it opens the id of one it relays, which orphaned the relay.
 - Closing a remote device no longer logs "no longer the controller" when a heartbeat arrives during the close.
 
 ## 0.7.0 (2026-12-04)
