@@ -54,13 +54,15 @@ class Recording:
     gain: Optional[float] = None
 
 def record(sdr, path, fmt=None, *, samples=None, seconds=None, size=None, gain=None, gain_db=None, headroom_db=0.0,
-           channel=0, timeout=5.0, sigmf=None, extra=None, progress=None) -> Recording:
+           channel=0, timeout=5.0, sigmf=None, extra=None, description=None,
+           progress=None) -> Recording:
     """Record `channel` of an opened, configured device to `path`, until the first of `samples`, `seconds` or `size` (the
     sample file's, in bytes), or `progress` returns True. At least one of those four must be given.
 
     fmt: a `Formats` name (None: what the extension names, else cf32). Samples are scaled to it and saturate.
     sigmf: write SigMF (None: when the name says so), with the rate, frequency, retunes, lost samples and how the radio
-    received. extra: your own SigMF global fields, as `FileSink`'s.
+    received. extra: more SigMF global fields, and description: what the recording is, both as
+    `FileSink`'s.
     gain: a fraction of the gain range, or "auto": `find_gain` on the signal there is now, less `headroom_db`. gain_db:
     decibels instead. Neither: the gain stays.
     timeout: seconds the radio may be late with samples.
@@ -79,7 +81,8 @@ def record(sdr, path, fmt=None, *, samples=None, seconds=None, size=None, gain=N
         written = _sigmf_paths(path)[0] if sigmf else path   # (sigmf=True: "cap" writes cap.sigmf-data)
         _check_not_the_recording(playing, written, name="path", doing="recording")
     # (not opened yet: what is wrong with the arguments is said before the radio is touched or a file truncated)
-    sink = FileSink(path, fmt, clip=True, scale=True, sigmf=sigmf, hw=getattr(sdr, "id", None), extra=extra)
+    sink = FileSink(path, fmt, clip=True, scale=True, sigmf=sigmf, hw=getattr(sdr, "id", None), extra=extra,
+                    description=description)
     limit = samples
     if size is not None:
         if size < sink.fmt.bytes:

@@ -43,6 +43,7 @@ little-endian, except the `_be` formats: each format wider than a byte (not one'
 | `ci32t` | 8 | I, Q: `int32_t` | `struct { int32_t i, q; }` | -2^31 to 2^31 - 1 (read as float32) |
 | `cui8` | 2 | I, Q: `uint8_t` | `struct { uint8_t i, q; }` | 0 to 255 |
 | `cui16` | 4 | I, Q: `uint16_t` | `struct { uint16_t i, q; }` | 0 to 65535 |
+| `cui32` | 8 | I, Q: `uint32_t` | `struct { uint32_t i, q; }` | 0 to 2^32 - 1 (read as float32) |
 | `cf16` | 4 | I, Q: `_Float16` | `struct { _Float16 i, q; }` | +-65504 |
 | `cf32` | 8 | I, Q: `float` | `float _Complex` (C++ `std::complex<float>`) | unbounded |
 | `cf64` | 16 | I, Q: `double` | `double _Complex` (C++ `std::complex<double>`) | unbounded |
@@ -96,6 +97,7 @@ has no complex type to match, so the on-disk layout is `<dtype>` pairs (`np.from
 | `ci32t` | `ci32_le` | `struct { int32_t i, q; }` | - | `int32` pairs |
 | `cui8` | `cu8` | `struct { uint8_t i, q; }` | - | `uint8` pairs |
 | `cui16` | `cu16_le` | `struct { uint16_t i, q; }` | - | `uint16` pairs |
+| `cui32` | `cu32_le` | `struct { uint32_t i, q; }` | - | `uint32` pairs |
 | `cf16` | - | `struct { _Float16 i, q; }` | - | `float16` pairs |
 | `cf32` | `cf32_le` | `float _Complex` (C++ `std::complex<float>`) | complex float (`gr_complex`, a `.cfile`) | `complex64` |
 | `cf64` | `cf64_le` | `double _Complex` (C++ `std::complex<double>`) | - | `complex128` |
@@ -144,6 +146,7 @@ class Formats(Enum):
     ci32t = IO.Layout("i", 32, cplx=True)
     cui8 = IO.Layout("u", 8, cplx=True)
     cui16 = IO.Layout("u", 16, cplx=True)
+    cui32 = IO.Layout("u", 32, cplx=True)
 
     cf16 = IO.Layout("f", 16, cplx=True)
     cf32 = IO.Layout("f", 32, cplx=True)
@@ -160,6 +163,7 @@ class Formats(Enum):
     ci16t_be = IO.Layout("i", 16, cplx=True, big=True)
     ci32t_be = IO.Layout("i", 32, cplx=True, big=True)
     cui16_be = IO.Layout("u", 16, cplx=True, big=True)
+    cui32_be = IO.Layout("u", 32, cplx=True, big=True)
     cf16_be = IO.Layout("f", 16, cplx=True, big=True)
     cf32_be = IO.Layout("f", 32, cplx=True, big=True)
     cf64_be = IO.Layout("f", 64, cplx=True, big=True)
@@ -275,16 +279,16 @@ EXTENSIONS = {
     "cs32": "ci32t", "ci32": "ci32t", "sc32": "ci32t",
     "cs16": "ci16t", "ci16": "ci16t", "sc16": "ci16t",
     "cs8": "ci8t", "ci8": "ci8t", "sc8": "ci8t",
-    "cu8": "cui8", "cu16": "cui16",
+    "cu8": "cui8", "cu16": "cui16", "cu32": "cui32",
 }
 
 # SigMF `core:datatype` of each format SigMF can describe (8-bit types have no byte order)
 _TO_SIGMF = {
     "cf32": "cf32_le", "cf64": "cf64_le", "ci8t": "ci8", "ci16t": "ci16_le", "ci32t": "ci32_le",
-    "cui8": "cu8", "cui16": "cu16_le",
+    "cui8": "cu8", "cui16": "cu16_le", "cui32": "cu32_le",
     "f32": "rf32_le", "f64": "rf64_le", "i8t": "ri8", "i16t": "ri16_le", "i32t": "ri32_le",
     "ui8": "ru8", "ui16": "ru16_le", "ui32": "ru32_le",
 }
 _TO_SIGMF |= {f"{name}_be": _TO_SIGMF[name].replace("_le", "_be")
-              for name in ("cf32", "cf64", "ci16t", "ci32t", "cui16", "f32", "f64", "i16t", "i32t", "ui16", "ui32")}
-_FROM_SIGMF = {v: k for k, v in _TO_SIGMF.items()} | {"cu16": "cui16", "cu16_be": "cui16_be"}
+              for name in ("cf32", "cf64", "ci16t", "ci32t", "cui16", "cui32", "f32", "f64", "i16t", "i32t", "ui16", "ui32")}
+_FROM_SIGMF = {v: k for k, v in _TO_SIGMF.items()} | {"cu16": "cui16", "cu16_be": "cui16_be", "cu32": "cui32", "cu32_be": "cui32_be"}

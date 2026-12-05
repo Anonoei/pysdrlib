@@ -90,6 +90,7 @@ def _record_args(p):
                    help="sample format of the file (default: what its extension names, e.g. .cs16, else cf32: two float32, a "
                         "GNU Radio .cfile): see pysdrlib.Formats, e.g. ci16, ci8, cu8; integer formats saturate at full scale")
     p.add_argument("--sigmf", action="store_true", help="record SigMF whatever the output's name")
+    p.add_argument("--description", help="what the recording is (SigMF only)")
     add_status_arg(p)
     p.add_argument("-n", "--samples", type=units.parse_count, help="stop after this many samples")
     p.add_argument("-t", "--time", type=units.parse_time, help="stop after this long: seconds, or 500ms, 5m, 2h")
@@ -131,6 +132,8 @@ def check_output(args):
         raise SystemExit(f"error: --size {args.size} bytes holds no {fmt.name} sample ({fmt.bytes} bytes)")
     if (args.sigmf or is_sigmf(args.output)) and fmt.sigmf is None:
         raise SystemExit(f"error: SigMF has no datatype for {fmt.name}")
+    if getattr(args, "description", None) is not None and not (args.sigmf or is_sigmf(args.output)):
+        raise SystemExit("error: --description is SigMF metadata: name the output .sigmf, or give --sigmf")
 
 def check(args):
     """What is wrong with the options, found before a radio is opened"""
@@ -184,7 +187,8 @@ def _record(dev, args):
             status.update()
         try:
             record(dev, args.output, fmt.name, samples=args.samples, seconds=args.time, size=args.size,
-                   timeout=args.timeout, sigmf=bool(args.sigmf) or None, progress=progress)
+                   timeout=args.timeout, sigmf=bool(args.sigmf) or None,
+                   description=getattr(args, "description", None), progress=progress)
         except KeyboardInterrupt:
             pass
     if not last:

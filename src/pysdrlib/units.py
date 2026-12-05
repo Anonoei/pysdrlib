@@ -6,8 +6,10 @@
     units.parse_count("1.5M")       # 1500000
     units.parse_time("5min")        # 300.0 seconds ("500ms", "2h", 1.5)
     units.parse_size("2GB")         # 2000000000 bytes ("512MiB")
+    units.parse_rate("10 MB/s")     # 10000000.0 bytes/s ("80 Mbps" too)
     units.parse_db("-3 dB")         # -3.0
     units.format(433.92e6, "Hz")    # "433.92 MHz"
+    units.format(3672.123e6, "Hz", precision=3, prefix="M")   # "3672.123 MHz"
 
 Every `parse_*` takes a string or a number (given back, checked the same way) and raises `ValueError` for anything else,
 including what is left over after a number: nothing is guessed. They work as argparse types, whose message then says what
@@ -17,6 +19,16 @@ was expected:
 
 The prefixes are `k` (or `K`), `M` and `G` (sizes: also `T`). A unit is optional and in any case ("MHz", "Mhz"), but
 a prefix is not: `m` is milli, never mega. In a time, `m` is minutes (as is `min`) and `ms` milliseconds.
+
+The small prefixes `format` prints (`m`, `u` or `µ`, `n`) are read when the unit follows, written as it is: "500 mHz",
+"25 us". Alone they are refused ("100m" is not a frequency), as is "100mhz". With it, they mean what
+they say: "100mHz" is a tenth of a hertz, and megahertz is always "MHz".
+
+## Bytes and bits
+
+`MB` is 10^6 bytes and `MiB` 2^20. A `b` is a bit: `parse_rate` takes "MB/s" and "MBps" as bytes per second, "Mb/s"
+and "Mbps" as bits (an eighth of that), and `parse_size` refuses "Mb" rather than read bits as bytes. All lowercase
+("500mb") is read as bytes by `parse_size`; `parse_rate` goes by the case of the `B`.
 
 ## Extending them
 
@@ -32,13 +44,23 @@ import math
 import re
 from decimal import Decimal
 
-__all__ = ["UnitError", "Quantity", "PREFIXES", "parse_hz", "parse_count", "parse_time", "parse_size",
+__all__ = ["UnitError", "Quantity", "PREFIXES", "parse_hz", "parse_count", "parse_time", "parse_size", "parse_rate",
            "parse_db", "format"]
 
 PREFIXES = {"": 1, "k": 10**3, "K": 10**3, "M": 10**6, "G": 10**9}
 
 class UnitError(ValueError, argparse.ArgumentTypeError):
     """Text that isn't the quantity asked for (a ValueError; argparse shows its message)"""
+
+_SMALL = {"m": -3, "u": -6, "µ": -6, "μ": -6, "n": -9}   # (the micro sign, and the Greek letter)
+
+def _takes_small(unit):
+    """Whether values in `unit` take m, µ and n: not dB, bytes, bits, % or ppm, nor a value without a unit"""
+    return bool(unit) and not (unit.lower().startswith(("db", "%", "ppm")) or _DATA.fullmatch(unit))
+
+_DATA = re.compile(r"i?[Bb](/.*|ps)?|i?bit.*")   # bytes and bits, and their rates (not "Bd")
+_BITS = re.compile(r"[KMGT]i?b")                 # "Mb": bits, where bytes are asked for
+_RATE = re.compile(r"(?:([kKMGT])(i?))?\s*(B/s|Bps|b/s|bps|bit/s)?")
 
 _NUMBER = re.compile(r"\s*([+-]?(?:\d+(?:_\d+)*(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*(.*?)\s*", re.DOTALL)
 
@@ -68,7 +90,7 @@ class Quantity:
 
     def extend(self, expected=None, prefixes=None, suffixes=None):
         """A new Quantity that also takes these prefixes and suffixes (replacing those of the same name)"""
-        return Quantity(self.expected if expected is None else expected, self.unit, {**self.prefixes, **(prefixes or {})},
+        return type(self)(self.expected if expected is None else expected, self.unit, {**self.prefixes, **(prefixes or {})},
                         {**self.suffixes, **(suffixes or {})}, self.minimum, self.kind, self.whole)
 
     def _factor(self, suffix):
@@ -77,6 +99,11 @@ class Quantity:
         for prefix, factor in sorted(self.prefixes.items(), key=lambda p: -len(p[0])):   # (the empty one last)
             if suffix.startswith(prefix) and suffix[len(prefix):].lstrip().lower() in ("", self.unit.lower()):
                 return factor
+        # what `format` prints below 1: only with the unit, exactly, so a bare "100m" is not read as a thousandth
+        if len(self.prefixes) > 1 and _takes_small(self.unit):
+            for prefix, power in _SMALL.items():
+                if suffix.startswith(prefix) and suffix[len(prefix):].lstrip() == self.unit:
+                    return Decimal(1).scaleb(power)
         return None
 
     def __call__(self, value):
@@ -102,24 +129,83 @@ class Quantity:
             raise error
         return self.kind(number)
 
+class _Size(Quantity):
+    def _factor(self, suffix):
+        return None if _BITS.fullmatch(suffix) else super()._factor(suffix)
+
+class _Rate(Quantity):
+    """In bytes per second. The case of the B says bytes or bits, so the unit isn't taken in any case"""
+    def _factor(self, suffix):
+        if suffix.lower() in self.suffixes:
+            return self.suffixes[suffix.lower()]
+        match = _RATE.fullmatch(suffix)
+        if match is None or (match[2] and not match[3]):
+            return None
+        prefix, binary, unit = match.groups()
+        factor = Decimal(1024 if binary else 1000) ** ("KMGT".index(prefix.upper()) + 1 if prefix else 0)
+        return factor / 8 if unit and unit.startswith("b") else factor
+
 #: A frequency, bandwidth or sample rate in Hz: "433.92M", "2.4 GHz", 100e6
 parse_hz = Quantity("a number such as 2.4e6 or 2.4M Hz", "Hz")
 #: A whole number, 0 or more: "1M", "1e6", "1.5k"
 parse_count = Quantity("a whole number, 0 or more", minimum=0, kind=int, whole=True)
 #: A duration in seconds, 0 or more: "10", "500ms", "30s", "5m" or "5min", "2h", and us, µs, ns
 parse_time = Quantity("a time such as 10, 500ms, 30s, 5m or 2h", prefixes={}, minimum=0,
-                      suffixes={"s": 1, "ms": "0.001", "us": "0.000001", "µs": "0.000001", "ns": "0.000000001",
+                      suffixes={"s": 1, "ms": "0.001", "us": "0.000001", "µs": "0.000001", "μs": "0.000001", "ns": "0.000000001",
                                 "m": 60, "min": 60, "h": 3600})
 #: A size in bytes, 0 or more: "4096", "500MB", "2G" (powers of 1000), "512MiB" (of 1024). A fraction of a byte is dropped
-parse_size = Quantity("a size such as 500MB, 2GB or 512MiB", "B", prefixes={**PREFIXES, "T": 10**12}, minimum=0, kind=int,
+parse_size = _Size("a size such as 500MB, 2GB or 512MiB", "B", prefixes={**PREFIXES, "T": 10**12}, minimum=0, kind=int,
                       suffixes={"kb": 10**3, "mb": 10**6, "gb": 10**9, "tb": 10**12,
                                 "kib": 2**10, "mib": 2**20, "gib": 2**30, "tib": 2**40})
+#: A data rate in bytes per second, 0 or more: "10 MB/s", "10MBps", "80 Mbps" or "80 Mb/s" (bits), "1.5 GiB/s", "10M"
+parse_rate = _Rate("a data rate such as 10 MB/s or 80 Mbps", prefixes={}, minimum=0)
 #: Decibels: "20", "-3 dB"
 parse_db = Quantity("decibels such as 20 or 20dB", "dB", prefixes={})
 
-def format(value: float, unit: str = "") -> str:
-    """`value` with the largest prefix that leaves at least 1 before the point: "433.92 MHz", "250 k" without a unit"""
-    for power, prefix in ((9, "G"), (6, "M"), (3, "k")):
-        if abs(value) >= 10 ** power:
-            return f"{value / 10 ** power:.12g} {prefix}{unit}"
-    return f"{value:.12g} {unit}".rstrip()
+_POWERS = {"G": 9, "M": 6, "k": 3, "": 0, "m": -3, "µ": -6, "n": -9}   # (largest first)
+
+def _scaled(value, power):
+    return value / 10 ** power if power >= 0 else value * 10 ** -power
+
+def _pick(value, unit, precision):
+    """The prefix for `value`, chosen from what will be printed: 999999.9 at 0 places is 1 MHz, not 1000 kHz"""
+    def rounded(power):
+        shown = abs(_scaled(value, power))
+        # (as `.12g` prints it: 0.9999999999999999 s is 1 s, not 1000 ms)
+        return float(f"{shown:.12g}") if precision is None else round(shown, precision)
+    names = list(_POWERS)
+    for name, below in zip(names, names[1:4]):   # (G, M, k)
+        if rounded(_POWERS[below]) >= 1000:
+            return name
+    small = _takes_small(unit) and value != 0 and math.isfinite(value)
+    if not small or rounded(0) >= 1:
+        return ""
+    return next((name for name in ("m", "µ") if rounded(_POWERS[name]) >= 1), "n")
+
+def format(value: float, unit: str = "", precision: int | None = None, prefix: str | None = None,
+           sign: bool = False, compact: bool = False) -> str:
+    """`value` with the largest prefix that leaves at least 1 before the point: "433.92 MHz", "250 k" without a unit
+
+    Below 1, a value with a unit takes m, µ or n: "12.5 ms", "25 µs". Not zero, nor dB, bytes, bits, % or ppm. The parsers
+    read these back.
+
+    precision: decimal places after the prefix, zeros kept, for measured values and columns: 3 gives "751.123 MHz".
+    None: as many as the value has, up to 12 significant digits.
+    prefix: use this one whatever the size (one of `PREFIXES`, or "m", "u" or "µ", "n"): "M" gives "3672.123 MHz", ""
+    the base unit. None: chosen from the value (as rounded to `precision`).
+    sign: "+" before a value that isn't negative, for offsets: "+12.5 kHz".
+    compact: for axis labels and narrow places: no space, and no zeros at the end: "100M", "1.235MHz" (precision=3)"""
+    if value == 0:
+        value = 0.0   # (-0.0 isn't below 0: no "-")
+    if prefix is None:
+        prefix = _pick(value, unit, precision)
+    elif prefix not in PREFIXES and prefix not in _SMALL:
+        raise ValueError(f"prefix is one of {', '.join(map(repr, [*PREFIXES, *_SMALL]))}, not {prefix!r}")
+    prefix = {"K": "k", "u": "µ", "μ": "µ"}.get(prefix, prefix)
+    spec = ("+" if sign else "") + (".12g" if precision is None else f".{precision}f")
+    number = f"{_scaled(value, _POWERS[prefix]):{spec}}"
+    if compact:
+        if "." in number and "e" not in number:
+            number = number.rstrip("0").rstrip(".")
+        return f"{number}{prefix}{unit}"
+    return f"{number} {prefix}{unit}".rstrip()

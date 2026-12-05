@@ -74,7 +74,9 @@ done = pysdrlib.record(sdr, "capture.sigmf", "ci8", seconds=10, gain="auto", hea
 ```
 
 See [`pysdrlib.recording`](../api/recording.md) for its stops and progress. `FileSink.annotate` marks samples with a
-project's own notes.
+project's own notes, and
+`description="..."` (on `record` and `FileSink`) says what the recording is, as SigMF's `core:description`
+(`--description` on the command line).
 
 ## Recording from the command line
 

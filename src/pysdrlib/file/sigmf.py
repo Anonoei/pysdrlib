@@ -81,6 +81,11 @@ class Meta:
         return float(value)
 
     @property
+    def description(self):
+        """What the recording is (`core:description`; None: not said)"""
+        return self.raw.get("global", {}).get("core:description")
+
+    @property
     def context(self):
         """How the radio received (`RxContext`), when the recording says (`pysdrlib:rx`); None otherwise"""
         obj = self.raw.get("global", {}).get(EXTENSION + ":rx")
