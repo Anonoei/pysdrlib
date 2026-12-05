@@ -5,14 +5,15 @@ import time
 
 import numpy as np
 
+from . import settings
+
 _WINDOWS = os.name == "nt"
-BUSY_SECONDS = 1.0    # how long `retry_busy` waits for another process to let go of a file
 
 def retry_busy(call, *args, **kwargs):
-    """`call(*args, **kwargs)`, trying again for up to BUSY_SECONDS while Windows refuses it with PermissionError: it
+    """`call(*args, **kwargs)`, trying again for up to `settings.io.BUSY_SECONDS` while Windows refuses it with PermissionError: it
     does that to replacing, removing or opening a file at the moment another process has it open, or is replacing it.
     Elsewhere a PermissionError is about permissions, and raised at once"""
-    deadline, wait = time.monotonic() + BUSY_SECONDS, 0.001
+    deadline, wait = time.monotonic() + settings.io.BUSY_SECONDS, 0.001
     while True:
         try:
             return call(*args, **kwargs)

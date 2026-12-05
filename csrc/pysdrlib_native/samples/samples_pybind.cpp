@@ -20,15 +20,6 @@ using namespace hw;
 
 namespace {
 
-SampleFormat make_format(const std::string& kind, int bits, int storage, bool packed, bool big_endian) {
-    if (kind != "int" && kind != "uint" && kind != "float")
-        throw py::value_error("kind must be int, uint or float, not '" + kind + "'");
-    SampleKind k = kind == "int" ? SampleKind::Int : kind == "uint" ? SampleKind::UInt : SampleKind::Float;
-    SampleFormat f{k, bits, storage, packed, big_endian};
-    check_format(f);   // std::invalid_argument -> ValueError
-    return f;
-}
-
 // The bytes of a C-contiguous buffer (any dtype), as the memory a driver would hand over
 std::pair<const unsigned char*, size_t> contiguous_bytes(const py::buffer_info& info) {
     py::ssize_t expected = info.itemsize;
@@ -76,7 +67,7 @@ private:
 };
 
 // A device with no hardware: everything a native driver has (the receive queues, conversion and counters of
-// HardwareDevice) and nothing else. Whatever owns it feeds it with `_dispatch_rx`, as a driver's streaming thread does:
+// HardwareDevice) and nothing else. Whatever owns it feeds it with `dispatch_rx`, as a driver's streaming thread does:
 // pysdrlib.sim, so the simulated radio runs on the same receive path as a real one.
 class NullDevice : public HardwareDevice<void*> {
 public:
@@ -105,10 +96,14 @@ private:
 PYBIND11_MODULE(_samples, m) {
     m.doc() = "Sample conversion and ring buffer (pybind11)";
 
+    // The queues (channels of one stream) a device has in each direction (HardwareDevice)
+    m.attr("MAX_RX_SLOTS") = NullDevice::MAX_RX_SLOTS;
+    m.attr("MAX_TX_SLOTS") = NullDevice::MAX_TX_SLOTS;
+
     hw::bind_device<NullDevice>(m, "NullDevice")
         .def("set_format", [](NullDevice& d, const std::string& kind, int bits, int storage, bool packed) {
             d.set_format(make_format(kind, bits, storage, packed, false));
-        }, "The layout of the raw samples `_dispatch_rx` is given (default int8), before the first set_rx_buffer");
+        }, "The layout of the raw samples `dispatch_rx` is given (default int8), before the first set_rx_buffer");
 
     // raw bytes in `kind/bits/storage/packed/big_endian` layout -> complex64 in [-1, 1]. `valid` is how many
     // bytes of `raw` count (default all); a trailing partial sample is ignored.

@@ -11,8 +11,8 @@
 
 #include "libbladeRF.h"
 
+#include "hardware_threaded.hpp"
 #include "hardware_tx.hpp"
-#include "hardware_wrapper.hpp"
 
 // Error codes beyond libbladeRF's own (those are negative: BLADERF_ERR_*)
 constexpr int BRF_PY_NOT_FOUND = 2000;
@@ -30,7 +30,7 @@ std::vector<BladeRFInfo> bladerf_find();
 
 enum class Dir : int { RX = 0, TX = 1 };
 
-class BladeRFDevice : public HardwareDevice<bladerf*> {
+class BladeRFDevice : public ThreadedDevice<bladerf*> {
 public:
     BladeRFDevice() = default;
     ~BladeRFDevice() override;
@@ -38,30 +38,9 @@ public:
     // identifier: a libbladeRF device string ("" the first one; "*:serial=ABC123"). Only the bladeRF 2.0 micro (AD9361) is
     // supported: another board is closed again and refused (BRF_PY_UNSUPPORTED_BOARD)
     void open(const std::string& identifier);
-    void close() override;
 
     // SC16 Q11: interleaved signed 16-bit I/Q, 12 significant bits (+-2048 is full scale)
     SampleFormat rx_sample_format() const override { return {SampleKind::Int, 12, 16, false}; }
-
-    // Receive: the stream carries `rx_channels` (default channel 0): one, or both (they are sampled together: their
-    // indices line up). Channel k of the list goes to queue slot k (set_rx_buffer(samples, slots) first)
-    void set_rx_channels(const std::vector<size_t>& channels);
-    std::vector<size_t> rx_channels() const { return rx_channels_; }
-    void start_rx() override;
-    void stop_rx() override;
-    bool is_streaming() const override { return rx_running_.load(); }
-    uint64_t rx_overflows() const { return rx_overflows_.load(); }
-    uint64_t rx_lost() const { return rx_lost_.load(); }   // samples the overflows lost (from the stream's timestamps)
-    std::string rx_error() const;
-
-    // Transmit: write complex64 per channel slot, the transmit thread encodes it. Both channels go out sample for
-    // sample together: the thread sends only what every channel's queue has (silence for all when none has any)
-    void set_tx_channels(const std::vector<size_t>& channels);
-    std::vector<size_t> tx_channels() const { return tx_channels_; }
-    void start_tx() override;
-    void stop_tx() override;
-    bool is_transmitting() const override { return tx_running_.load(); }
-    std::string tx_error() const override;
 
     // Tuning and gain, per channel. The AD9361 has one synthesizer per direction, so a frequency is shared by a
     // direction's channels
@@ -97,21 +76,20 @@ public:
 
 protected:
     HardwareError not_open_error() const override;
+    HardwareError invalid(const std::string& what) const override;
+    void check_channels(bool tx, const std::vector<size_t>& channels) const override;
+    void open_rx() override;
+    void open_tx() override;
+    void rx_loop() override;
+    void tx_loop() override;
+    void close_rx() override;
+    void close_tx() override;
+    void close_handle(bladerf* dev) override;
 
 private:
-    void rx_loop(size_t per_channel);
-    void tx_loop(size_t per_channel);
     void sync_setup(Dir d, const std::vector<size_t>& channels);
     void module_off(Dir d, const std::vector<size_t>& channels);
 
-    std::thread rx_thread_, tx_thread_;
-    std::atomic<bool> rx_running_{false}, rx_stop_{false}, tx_running_{false}, tx_stop_{false};
-    std::atomic<uint64_t> rx_overflows_{0}, rx_lost_{0};
     std::atomic<double> rx_rate_{0.0};        // what the stream's sample counter counts in (Hz)
     std::atomic<bool> rx_clock_moved_{false}; // the rate changed: the counter's seconds start again from here
-    mutable std::mutex err_m_;
-    std::string rx_error_, tx_error_;
-    std::vector<size_t> rx_channels_{0}, tx_channels_{0};
-    // Serialises control calls with close()
-    mutable std::mutex ctl_;
 };

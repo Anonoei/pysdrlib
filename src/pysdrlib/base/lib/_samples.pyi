@@ -6,15 +6,15 @@ import collections.abc
 import numpy
 import numpy.typing
 import typing
-__all__: list[str] = ['NullDevice', 'Ring', 'ShmRing', 'decode', 'encode', 'shm_segment_size']
+__all__: list[str] = ['MAX_RX_SLOTS', 'MAX_TX_SLOTS', 'NullDevice', 'Ring', 'ShmRing', 'decode', 'encode', 'shm_segment_size']
 class NullDevice:
     def __init__(self) -> None:
         """
         A closed device; use the module's open() to get an open one.
         """
-    def _dispatch_rx(self, data: collections.abc.Buffer, valid: typing.Any = None, slot: typing.SupportsInt | typing.SupportsIndex = 0) -> int:
+    def dispatch_rx(self, data: collections.abc.Buffer, valid: typing.Any = None, slot: typing.SupportsInt | typing.SupportsIndex = 0) -> int:
         ...
-    def _skip_rx(self, samples: typing.SupportsInt | typing.SupportsIndex, slot: typing.SupportsInt | typing.SupportsIndex = 0) -> None:
+    def skip_rx(self, samples: typing.SupportsInt | typing.SupportsIndex, slot: typing.SupportsInt | typing.SupportsIndex = 0) -> None:
         ...
     def close(self) -> None:
         ...
@@ -38,7 +38,7 @@ class NullDevice:
         ...
     def set_format(self, arg0: str, arg1: typing.SupportsInt | typing.SupportsIndex, arg2: typing.SupportsInt | typing.SupportsIndex, arg3: bool) -> None:
         """
-        The layout of the raw samples `_dispatch_rx` is given (default int8), before the first set_rx_buffer
+        The layout of the raw samples `dispatch_rx` is given (default int8), before the first set_rx_buffer
         """
     def set_rx_buffer(self, samples: typing.SupportsInt | typing.SupportsIndex, slots: typing.SupportsInt | typing.SupportsIndex = 1) -> int:
         """
@@ -161,3 +161,5 @@ def shm_segment_size(capacity: typing.SupportsInt | typing.SupportsIndex) -> int
     """
     Bytes of memory a ShmRing of `capacity` samples needs.
     """
+MAX_RX_SLOTS: int = 8
+MAX_TX_SLOTS: int = 4

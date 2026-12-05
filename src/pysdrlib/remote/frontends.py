@@ -10,7 +10,7 @@ just ask for the over-the-air frequency they want (see `choose`, `pysdrlib.base.
                    "size": [0.5, 0.9],            // metres: what the kind measures (boom length for lpda, diameter for dish)
                    "impedance": 50}               // ohms
       },
-      "radio": [{                               // picked by any of driver, serial and label (a part of it, case ignored); first match wins
+      "radio": [{                               // picked by any of driver (or family: "uhd"), serial and label (a part of it, case ignored); first match wins
         "serial": "0123ABCD",
         // "rx_order": [1, 0],               // a radio whose streams of two channels come back swapped (`Device.set_rx_order`)
         // "ports": {                        // name its connectors, and chains refer to them (`caps.Port`): channel (default 0),
@@ -48,6 +48,7 @@ import json
 import tomllib
 from pathlib import Path
 
+from .. import devices
 from ..base import antennas as _antennas
 from ..base import caps as _caps
 
@@ -87,7 +88,7 @@ class Frontends:
         """(chains, ports, rx_order, where it is said) of the first radio entry that matches this radio
         (([], {}, None, None) when none does)"""
         for i, (match, chains, *extra) in enumerate(self.radios):
-            if "driver" in match and match["driver"] != driver:
+            if "driver" in match and not devices.is_a(driver, match["driver"]):
                 continue
             if "serial" in match and str(serial) != str(match["serial"]):
                 continue

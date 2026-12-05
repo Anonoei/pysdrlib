@@ -17,10 +17,11 @@ from pathlib import Path
 
 from ..base.io import retry_busy
 from . import ring
+from . import settings
+from .. import _env
 
 FORMAT = 2                    # the manifest's "format": a reader refuses a later one
 DIR_ENV = "PYSDRLIB_SHM_DIR"
-ANCHORS = 8                   # earlier generations whose time anchor the manifest keeps
 NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*")
 _WINDOWS = os.name == "nt"
 _open_streams = weakref.WeakValueDictionary()   # manifest path -> this process's ShmStream publishing it
@@ -29,7 +30,7 @@ _open_lock = threading.RLock()
 
 def stream_dir(directory=None) -> Path:
     """Where the manifests are: `directory`, else $PYSDRLIB_SHM_DIR, else `pysdrlib-shm` in the temporary directory"""
-    return Path(directory or os.environ.get(DIR_ENV) or Path(tempfile.gettempdir()) / "pysdrlib-shm")
+    return Path(directory or _env.get(DIR_ENV) or Path(tempfile.gettempdir()) / "pysdrlib-shm")
 
 
 def _trusted(directory) -> bool:
@@ -59,7 +60,7 @@ def _secure(directory) -> None:
         directory.chmod(st.st_mode & ~0o022)
 
 
-def _alive(pid) -> bool:
+def alive(pid) -> bool:
     """The process `pid` is still running (True where that can't be asked)"""
     if not isinstance(pid, int) or pid <= 0:
         return False
@@ -87,7 +88,7 @@ def _kernel32():
 
 
 def _alive_windows(pid) -> bool:
-    """`_alive` on Windows, where `os.kill(pid, 0)` would not ask but signal"""
+    """`alive` on Windows, where `os.kill(pid, 0)` would not ask but signal"""
     QUERY_LIMITED_INFORMATION, STILL_ACTIVE, ACCESS_DENIED = 0x1000, 259, 5
     kernel32, last_error = _kernel32()
     handle = kernel32.OpenProcess(QUERY_LIMITED_INFORMATION, False, pid)
@@ -129,7 +130,7 @@ def streams(directory=None, live=True, prefix="") -> list:
     found = []
     for f in files:
         m = read_manifest(f)
-        if m is not None and (not live or _alive(m.get("pid"))):
+        if m is not None and (not live or alive(m.get("pid"))):
             found.append(m)
     return found
 
@@ -138,7 +139,7 @@ class ShmStream:
     """Publish a stream of samples under `name`, for any process on this machine to receive (`pysdrlib.open("shm@NAME")`)
 
     name: letters, digits, `_`, `.` and `-` (a `.` makes a namespace: "rpps.ch3"). rate, freq: the sample rate and centre
-    frequency. capacity: samples the ring holds (default one second, at least `ring.MIN_CAPACITY`; held to what
+    frequency. capacity: samples the ring holds (default one second, at least `settings.ring.MIN_CAPACITY`; held to what
     `/dev/shm` has room for). directory: where the manifest goes (see `stream_dir`). Every other keyword is written to
     the manifest's "info" (JSON values: a bandwidth, a label...) for readers to show.
 
@@ -168,7 +169,7 @@ class ShmStream:
     def _start(self, rate, freq, capacity, info):
         name = self.name
         taken = read_manifest(self.path)
-        if taken is not None and taken.get("pid") != os.getpid() and _alive(taken.get("pid")):
+        if taken is not None and taken.get("pid") != os.getpid() and alive(taken.get("pid")):
             raise FileExistsError(f"the stream {name!r} is published already (by process {taken['pid']})")
         self.gen = taken["gen"] + 1 if taken is not None and isinstance(taken.get("gen"), int) else 0
         self.rate, self.freq, self.info = float(rate), float(freq), dict(info)
@@ -179,10 +180,10 @@ class ShmStream:
         self._write_manifest()
 
     def _new_ring(self):
-        wanted = self._capacity if self._capacity is not None else max(ring.MIN_CAPACITY, int(self.rate))
+        wanted = self._capacity if self._capacity is not None else max(settings.ring.MIN_CAPACITY, int(self.rate))
         capacity = ring.fit_capacity(wanted)
         if not capacity:
-            raise OSError(f"/dev/shm has no room for a ring of {ring.MIN_CAPACITY} samples")
+            raise OSError(f"/dev/shm has no room for a ring of {settings.ring.MIN_CAPACITY} samples")
         return ring.ShmWriter(capacity, self.gen)
 
     @property
@@ -244,7 +245,7 @@ class ShmStream:
                 self.info[k] = v
         if self._anchor is not None:   # a reader that hasn't reached this generation's samples yet needs its anchor
             self._anchors[old.name] = list(self._anchor)
-            while len(self._anchors) > ANCHORS:
+            while len(self._anchors) > settings.stream.ANCHORS:
                 del self._anchors[next(iter(self._anchors))]
         self._anchor = None
         self.writer = self._new_ring()

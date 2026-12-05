@@ -27,6 +27,7 @@ import math
 
 from .base import caps as _caps
 from . import units
+from . import settings
 
 FIELDS = ("freq", "rate", "bandwidth", "channels", "tx")
 
@@ -258,7 +259,6 @@ def granted(caps, spec) -> dict:
     return out
 
 
-OVER = 0.1     # cost of a radio that can only do more rate than wanted (it has to run faster than the program asked)
 
 
 def score(caps, spec) -> tuple:
@@ -280,7 +280,7 @@ def score(caps, spec) -> tuple:
         else:
             cost = min(1.0, abs(a[0] - b[0]) / max(abs(a[0]), 1.0))
             if key == "rate" and b[0] > a[0]:
-                total += cost * OVER
+                total += cost * settings.choose.OVER
                 continue
         missed += 1
         total += cost

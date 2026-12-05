@@ -21,10 +21,8 @@ LIB = utils.VendorLibrary(
     help=("Install librtlsdr from your package manager (e.g. `apt install librtlsdr0`), or install "
           "cmake and the libusb-1.0 development files (e.g. `apt install cmake libusb-1.0-0-dev`) "
           "so pysdrlib can build its bundled copy."),
+    bundle=utils.Bundle(windows=("libusb",)),
 )
-
-mk_lib = LIB.build
-load_library = LIB.load
 
 def get():
     return utils.pybind_extension("rtl_sdr", Path("src/pysdrlib/rtl_sdr/vendor/librtlsdr/include"), "rtl-sdr.h")

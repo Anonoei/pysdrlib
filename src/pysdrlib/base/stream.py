@@ -13,6 +13,8 @@ from typing import Optional
 
 import numpy as np
 
+from .. import err
+
 @dataclass(frozen=True)
 class Event:
     """A setting that changed while receiving. offset: first sample of the block it applies to (it may still
@@ -141,6 +143,30 @@ class RxMeta:
             return time.time() - (time.monotonic() - self.time)
         return None
 
+@dataclass
+class StreamChanges:
+    """What `Device.take_stream_changes` gives: events [(index, kind, value, channel)], the settings changed along the
+    stream; stamps [(index, seconds, channel)], the radio's clock; discard, the index before which to skip"""
+    events: list
+    stamps: list
+    discard: int
+
+def check_on_drop(on_drop):
+    if on_drop not in (None, "raise"):
+        raise ValueError(f"on_drop is None or 'raise', not {on_drop!r}")
+
+def gap_check(on_drop, samples, meta):
+    """err.Dropped (carrying the block) when on_drop is "raise" and samples were lost inside it"""
+    if on_drop != "raise":
+        return
+    metas = meta if isinstance(meta, list) else [meta]
+    lost = sum(n for m in metas for at, n in m.gaps if at > 0)   # (one before the first sample isn't inside it)
+    if lost:
+        e = err.Dropped(f"{lost:,} samples lost inside a block of {metas[0].count:,}"
+                        + (f" (channels {[m.channel for m in metas if any(at for at, _ in m.gaps)]})" if len(metas) > 1 else ""))
+        e.samples, e.meta, e.lost = samples, meta, lost
+        raise e
+
 class ShortRead(Exception):
     """A read given up on part way (see `Device._read_into`'s `until`): samples, meta (None with none)"""
     def __init__(self, samples, meta):
@@ -156,7 +182,8 @@ class RxStream:
     stop, cut and the end of a file: see `Device.stream`.
     """
     def __init__(self, device, count, timeout=None, meta=False, channel=0, flush=True, on_drop=None, latest=False,
-                 stop=None, cut=False):
+                 stop=None, cut=False, *, block):
+        self._block = block     # the device's: the next (samples, meta), or None where the loop ends
         self.device, self.count, self.timeout, self.meta, self.channel = device, int(count), timeout, meta, channel
         self.on_drop, self.latest, self.stop, self.cut = on_drop, latest, stop, cut
         self._flush = flush
@@ -191,32 +218,11 @@ class RxStream:
                 yield (x, m) if self.meta else x
 
     def _next(self):
-        """The next (samples, meta) for the loop, or None where it ends: `stop` was set, or the recording ran out"""
-        from .device import _gap_check
-        dev, ended = self.device, [False, False]   # [was over at the last empty wait, is over]
-
-        def until(empty):
-            if self.stop is not None and self.stop.is_set():
-                return True
-            if empty and dev._rx_ended():
-                ended[1] = ended[0]   # (once more after it is seen: what arrived just before it is still to be read)
-                ended[0] = True
-            return ended[1]
-
-        if self.latest:
-            dev._skip_to_latest(self.count, (self.channel,) if np.isscalar(self.channel) else tuple(self.channel))
-        try:
-            if np.isscalar(self.channel):
-                x = np.empty(self.count, dtype=np.complex64)
-                m = dev._read_into(x, self.timeout, self.channel, until=until)
-            else:
-                x, m = dev._read_aligned(self.count, self.timeout, True, tuple(self.channel), until=until)
-        except ShortRead as short:
-            if not ended[1] or not np.isscalar(self.channel) or short.meta is None:
-                return None
-            x, m = short.samples, short.meta
-        _gap_check(self.on_drop, x, m)
-        return x, m
+        """The next (samples, meta) for the loop, or None where it ends"""
+        block = self._block(self.count, self.timeout, self.channel, self.latest, self.stop)
+        if block is not None:
+            gap_check(self.on_drop, *block)
+        return block
 
 def _cut(x, m):
     """(samples, meta) pieces of a block, split where the frequency or rate changed (`m`: a list for several channels)"""

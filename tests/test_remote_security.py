@@ -15,6 +15,7 @@ import pysdrlib
 from pysdrlib import err
 from pysdrlib.remote import Client, Server, protocol
 from pysdrlib.remote import server as server_mod
+from pysdrlib.remote import settings
 from pysdrlib.shm import ShmReader, ring, stream
 
 
@@ -51,7 +52,7 @@ def local(ep):
 class TestFrames:
     def test_a_request_of_the_wrong_number_of_frames_is_answered_not_fatal(self, server):
         raw(server.endpoint, [b"a", b"b"]).close()
-        assert ask(server.endpoint, {"op": "hello"})["ok"]
+        assert ask(server.endpoint, {"op": "hello", "version": protocol.VERSION})["ok"]
         assert server._thread.is_alive()
 
     def test_a_device_control_socket_survives_one_too(self, server):
@@ -68,7 +69,7 @@ class TestFrames:
             assert all(t.is_alive() for t in worker._threads)
 
     def test_a_message_over_the_limit_is_refused(self, server):
-        big = b'{"id":1,"op":"status","pad":"' + b"A" * server_mod.MAX_REQUEST_BYTES + b'"}'
+        big = b'{"id":1,"op":"status","pad":"' + b"A" * settings.worker.MAX_REQUEST_BYTES + b'"}'
         with pysdrlib.device("remote", server.endpoint, "sim") as dev:
             ctrl = zmq.Context.instance().socket(zmq.DEALER)
             ctrl.setsockopt(zmq.LINGER, 0)
@@ -87,7 +88,7 @@ class TestSubscriptions:
             dev.start_rx()
             dev.read(4096, timeout=5)
             worker, topic = server.workers[dev.id], dev.id.encode()
-            assert worker._subs.get(topic) == 1
+            assert worker.publisher.subscribers(topic) == 1
             x = zmq.Context.instance().socket(zmq.XSUB)
             x.setsockopt(zmq.LINGER, 0)
             x.connect(local(dev._endpoints["rx"]))
@@ -97,7 +98,7 @@ class TestSubscriptions:
             time.sleep(0.5)
             dev.flush()
             assert len(dev.read(4096, timeout=5)) == 4096
-            assert worker._subs.get(topic) == 1
+            assert worker.publisher.subscribers(topic) == 1
             x.close()
         finally:
             dev.close()
@@ -123,9 +124,9 @@ class TestLimits:
             assert c.list() == []
 
     def test_a_driver_takes_from_a_client_no_host_file_or_device_string(self, server):
-        policy = Server("tcp://127.0.0.1:0", devices=["sim"]).client_args
+        s = Server("tcp://127.0.0.1:0", devices=["sim"])
         for dtype in ("tcpiq", "file", "shm", "uhd", "x310", "bladerf", "rtl_sdr", "hackrf"):
-            allowed = set(policy.get(dtype, policy["*"])["open"]) | set(policy.get(dtype, policy["*"])["init"])
+            allowed = set(s.client_args(dtype)["open"]) | set(s.client_args(dtype)["init"])
             assert not allowed & {"host", "port", "path", "tx_path", "directory", "args", "listen"}, dtype
 
     def test_methods_that_hold_the_device_or_look_at_the_machine_are_not_remote(self, server):
@@ -149,7 +150,7 @@ class TestLimits:
     def test_find_gain_within_the_limits_still_works(self, server):
         with pysdrlib.device("remote", server.endpoint, "sim") as dev:
             assert 0 <= dev.find_gain(0, 4096, timeout=float("inf")) <= 1
-            assert 0 <= dev.find_gain(count=server_mod.MAX_FIND_GAIN_SAMPLES // 2, confirm=0) <= 1
+            assert 0 <= dev.find_gain(count=settings.worker.MAX_FIND_GAIN_SAMPLES // 2, confirm=0) <= 1
 
     def test_a_refused_argument_says_so_when_the_server_picks_the_radio(self, server, monkeypatch):
         unit = pysdrlib.devices.DeviceInfo("sim", "Sim A", "AAA", 0, {"serial": "AAA"})

@@ -23,16 +23,11 @@ channels, or the whole device's). A multi-channel device streams several channel
 A device that lacks a control raises `err.NotSupported`. Values out of range are clamped with a warning, or raise
 `err.InvalidValue` with `strict = True`.
 """
-import atexit
 import contextlib
 import dataclasses
-import functools
-import itertools
-import os
-import signal
-import threading
+import inspect
 import time
-import weakref
+from types import MappingProxyType
 from typing import Any
 
 import numpy as np
@@ -42,89 +37,32 @@ from .. import warn
 from .. import err
 from .. import units
 from . import caps as _caps
-from .stream import Event, RxContext, RxMeta, RxStream, ShortRead, sample_time
-
-_OPEN = weakref.WeakKeyDictionary()    # open device -> the process that opened it (see `_close_open_devices`)
-# signals that end a process without running its exit handlers (Ctrl+C raises `KeyboardInterrupt`, which does)
-_SIGNALS = tuple(getattr(signal, name) for name in ("SIGTERM", "SIGHUP", "SIGBREAK") if hasattr(signal, name))
-
-CLOSE_ON_SIGNAL = 10.0   # seconds closing may take after a signal, before the process ends anyway
-
-def _close_open_devices():
-    """At exit: close the devices still open. A script that dies mid-stream otherwise leaves a radio streaming (some, as a
-    USRP B210, then refuse to start again until reset), or a server holding one for it"""
-    for dev, pid in list(_OPEN.items()):
-        if pid != os.getpid():      # a forked child leaves its parent's devices alone
-            continue
-        try:
-            if dev.state["open"]:
-                dev.close()
-        except Exception as exc:
-            dev.log.warning("could not close at exit: %s", exc)
-
-def _exit_on_signal(signum, frame):
-    signal.signal(signum, signal.SIG_DFL)   # a second one ends the process, should closing hang
-    if os.getpid() not in list(_OPEN.values()):   # nothing of this process's to close (it is all closed, or a forked
-        signal.raise_signal(signum)               # child's parent's): as if there were no handler
-        return
-    here = threading.current_thread()
-    if not any(t is not here and not t.daemon and t.is_alive() for t in threading.enumerate()):
-        raise SystemExit(128 + signum)      # unwinds, and the exit handler closes
-    # `SystemExit` would leave the process waiting for those threads, which no signal told to stop: close from another
-    # thread (this one may hold a lock closing needs), then end as the signal would have
-    threading.Thread(target=_close_and_end, args=(signum,), name="pysdrlib-exit", daemon=True).start()
-
-def _close_and_end(signum):
-    guard = threading.Timer(CLOSE_ON_SIGNAL, os.kill, (os.getpid(), signum))    # a radio slow to close holds up no more
-    guard.daemon = True
-    guard.start()
-    _close_open_devices()
-    os.kill(os.getpid(), signum)    # (its handler is the default again)
-
-def _opened(dev):
-    """Note a device as open, so that it is closed however the process ends (short of SIGKILL, which nothing can catch)"""
-    _OPEN[dev] = os.getpid()
-    if threading.current_thread() is threading.main_thread():    # only it may set handlers
-        for signum in _SIGNALS:
-            if signal.getsignal(signum) == signal.SIG_DFL:      # a program's own handling is left alone
-                signal.signal(signum, _exit_on_signal)
-
-atexit.register(_close_open_devices)
-
-READ_SLICE = 0.1   # seconds a read or write waits at a time, between checks on the stream (stalls, stop_rx, stop_tx)
-TX_CHUNK = 16384   # samples a multi-channel write queues per channel at a time (so no channel's queue starves another)
-TX_STALL = 1.0     # seconds a write's queue may take nothing before it is stalled, for a device with no `stall_timeout`
-TX_BLOCK = 1 << 17   # the most samples a transmit queue may take in one piece (a remote device's blocks)
+from . import capture as _capture
+from . import gain as _gain
+from . import lifetime
+from . import settings
+from .rxstate import RxState, offset_of, realigned
+from .stream import RxContext, RxMeta, RxStream, ShortRead, StreamChanges, check_on_drop, gap_check
+from .tx import TxState
 
 def _stage_setter(cls, direction, stage, spec, name):
-    hook = f"_set_{direction.lower()}_{stage.lower()}_gain"
+    hook = f"_set_{direction}_{stage.lower()}_gain"
 
     def setter(self, gain=None, channel=0):
         apply = getattr(self, hook, None)
         if apply is None:
-            raise NotImplementedError(f"{type(self).__name__} declares a {direction} {stage} gain stage but has no {hook}")
+            raise NotImplementedError(f"{type(self).__name__} declares a {direction.upper()} {stage} gain stage but has no {hook}")
         self._ensure_open(name)
-        self._check_channel(direction.lower(), channel)
+        self._check_channel(direction, channel)
         return self._set_gain_stage(direction, stage, gain, apply, channel)
 
     steps = f" in {spec.step} dB steps" if spec.step else ""
     default = f" (default {spec.default})" if spec.default is not None else ""
     setter.__name__ = name
     setter.__qualname__ = f"{cls.__qualname__}.{name}"
-    setter.__doc__ = f"{direction} {stage} gain [dB], {spec.min}-{spec.max}{steps}{default}. None: the default. `channel`: which channel's. Returns the gain set"
-    setter._generated = True   # type: ignore[attr-defined]
+    setter.__doc__ = f"{direction.upper()} {stage} gain [dB], {spec.min}-{spec.max}{steps}{default}. None: the default. `channel`: which channel's. Returns the gain set"
+    _gain.GENERATED_SETTERS.add(setter)
     return setter
-
-def clip_fraction(samples, level: float = 0.98):
-    """The share of `samples` (full scale +-1, as a device gives them) with I or Q at `level` of full scale or beyond:
-    the rule `Device.find_gain` goes by. A float for 1-D samples; for (channels, n), an array with each channel's.
-    0 for no samples.
-
-    (What `record` and `FileSink` count as `clipped` is another thing: samples the file's format could not hold.)"""
-    x = np.asarray(samples)
-    over = (np.abs(x.real) >= level) | (np.abs(x.imag) >= level)
-    share = over.mean(axis=-1) if x.shape[-1] else np.zeros(x.shape[:-1])
-    return float(share) if x.ndim == 1 else share
 
 class Device:
     """The interface every driver implements. Use `pysdrlib.open` or `pysdrlib.device` to get one; see the module
@@ -146,9 +84,22 @@ class Device:
     GAIN_RESERVE: dict = {}  # {"rx"/"tx": (stage, ...)}: stages a total gain uses only when the others can't reach it
     GAIN_BALANCE = "range"   # how a total is shared: "range" (each stage the same fraction of its range) or "db" (equal dB)
 
+    # What a server offers its clients of this driver (pysdrlib.remote)
+    REMOTE_METHODS: tuple = ()    # the driver's own public methods a client may call, beyond the generic ones, its stage
+                                  # gain setters and its settings' methods (which a server finds by itself)
+    # The arguments a *client* may pass to the constructor and to `open`. Read from the driver's own class only, never
+    # inherited: they can name hosts, files and device strings, so none are allowed unless this class says so (or the
+    # server's operator does, `pysdrlib server --allow-arg`)
+    CLIENT_INIT_ARGS: tuple = ()
+    CLIENT_OPEN_ARGS: tuple = ()
+
     # Set by a remote device (pysdrlib.remote.RemoteDevice); these defaults let a caller read them from any device
     id: str | None = None        # the device's id on its server ("<driver>-0"); None for a local device
     granted: dict | None = None  # what the radio a server chose can do, nearest to what was asked; None when not chosen
+    attached: bool = False       # opened as a device a server hosted already (by its id), as someone else set it
+    wire: str | None = None      # the sample format of the stream from a server; None for a local device
+    dropped_blocks: int = 0      # blocks of a server's stream lost on the way here
+    file: Any = None             # the recording the device plays (the `file` driver: a `File`); None: not one
 
     @property
     def is_controller(self) -> bool:
@@ -166,35 +117,36 @@ class Device:
         driver's `_set_<rx|tx>_<stage>_gain(gain, channel=0)` hook, so a driver writes the hardware call and nothing else"""
         if cls.CAPS is None:
             return
-        for direction in ("RX", "TX"):
-            if direction == "TX" and not cls.CAN_TRANSMIT:
+        for direction in _caps.DIRECTIONS:
+            if direction == "tx" and not cls.CAN_TRANSMIT:
                 continue
-            for stage, spec in cls.CAPS.gains[direction.lower()].items():
-                name = f"set_{direction.lower()}_{stage.lower()}_gain"
-                if name in dir(cls) and not getattr(getattr(cls, name), "_generated", False):
-                    continue
+            for stage, spec in cls.CAPS.gains[direction].items():
+                name = f"set_{direction}_{stage.lower()}_gain"
+                if name in dir(cls):
+                    mine = getattr(cls, name)
+                    if not (inspect.isfunction(mine) and mine in _gain.GENERATED_SETTERS):
+                        continue
                 setattr(cls, name, _stage_setter(cls, direction, stage, spec, name))
 
     def __init__(self):
         self.log = logger.new(f"device.{type(self).__name__}")
         self.device: Any = None   # the driver's handle (an extension's device), None until `open`
-        self.state = {
-            "open": False,
-            "rx": False,
-            "tx": False
-        }
-        self._cf: float = type(self).CAPS.default_freq # type: ignore
-        self._Fs: float = type(self).CAPS.default_rate # type: ignore
-        self._init_generic()
+        self._init_generic(type(self).CAPS.default_freq, type(self).CAPS.default_rate) # type: ignore
 
-    def _init_generic(self):
-        """State of the generic controls (also for subclasses that don't call Device.__init__)"""
+    def _init_generic(self, freq=None, rate=None):
+        """State of the generic controls (also for subclasses that don't call Device.__init__). freq, rate: what the
+        device is at before anything is set"""
+        self._state = {"open": False, "rx": False, "tx": False}
+        self._state_view = MappingProxyType(self._state)
+        self._now_freq = freq       # the receive frequency (channel 0) and rate now: `_rx_freq`, `_rx_rate`
+        self._now_rate = rate
+        self._rate_moved = None     # the receive rate a tuning hook recorded itself (`_record_tuning`)
         self.strict = False         # out-of-range values raise err.InvalidValue instead of being clamped
         self.dc_correction = False  # remove the DC offset (a slow running mean) from what `read` returns
         self._ppm = 0.0
         self._ppm_accuracy = None   # how well _ppm is known [ppm] (None: not known)
         self._level_cal = {}        # rx channel -> level calibration (see set_level_calibration)
-        self._gain_values = {}      # (DIRECTION, channel) -> {stage: gain}
+        self._gain_values = {}      # (direction, channel) -> {stage: gain}
         self._gain_mode = {}        # (direction, channel) -> mode
         self._bandwidth = {}        # (direction, channel) -> Hz
         self._antenna = {}          # (direction, channel) -> name
@@ -208,13 +160,32 @@ class Device:
         self._caps_open = False
         self._rx_channels = (0,)    # what the receive stream carries (slot k: the k-th of them)
         self._tx_channels = (0,)
-        self._tx_epoch = 0          # counts transmit streams started and stopped: a `write` ends with the one it began in
-        self._tx_ahead = {}         # slot -> samples queued past what `write` has returned (its channels took unevenly)
+        self._txstate = TxState()
         self._gain_busy = False     # a gain call is under way: it marks the stream once, not once for each stage
-        self._rx_reset()
+        self._rxstate = RxState()
+
+    @property
+    def state(self):
+        """{"open", "rx", "tx"}: whether the device is open, receiving, transmitting (read-only)"""
+        return self._state_view
+
+    @property
+    def stall_timeout(self):
+        """Seconds without progress before a stream is taken to have stalled (err.StreamStalled); None disables. Here,
+        for `write`: a device that watches its receive stream has its own default for both"""
+        return self._stall_given[0] if self._stall_given else settings.tx.STALL
+    @stall_timeout.setter
+    def stall_timeout(self, seconds):
+        self._stall_given = (seconds,)
+    _stall_given: tuple = ()
+
+    @property
+    def stats(self):
+        """The receive stream's counts since `start_rx` (`StreamStats`), where the device keeps them; None otherwise"""
+        return None
 
     def __str__(self):
-        return f"{type(self).__name__}: {self.state}"
+        return f"{type(self).__name__}: {self._state}"
 
     @classmethod
     def find(cls, **kwargs) -> list:
@@ -225,16 +196,16 @@ class Device:
 
     def open(self, *args, **kwargs):
         """Connect to device. serial=...: the unit with this serial number (where the driver can choose)"""
-        if self.state["open"]:
+        if self._state["open"]:
             self.log.warning("Device is already open!")
             return
         if "serial" in kwargs:
             kwargs["serial_number"] = kwargs.pop("serial")
         self.log.trace("open(args:%s, kwargs:%s)", args, kwargs)
         self.device = self._open(*args, **kwargs)
-        self.state["open"] = True
+        self._state["open"] = True
         self._caps = None
-        _opened(self)
+        lifetime.opened(self)
         try:
             self._select_as_reported()
             if type(self).TUNE_AT_OPEN:
@@ -289,20 +260,19 @@ class Device:
         if can_tx and self.caps.shared.get("rate") != "device":
             self.set_tx_sample_rate(rate)
         auto = isinstance(rx_gain, str) and rx_gain == "auto"   # measured once the radio is set up
-        rx_gain = self._initial_gain("rx", None if auto else rx_gain)
-        tx_gain = self._initial_gain("tx", tx_gain) if can_tx else None
-        self._initialize(freq, rate, rx_gain, tx_gain)   # (the hook gets the total gains in dB)
+        self._initial_gain("rx", None if auto else rx_gain)
+        if can_tx:
+            self._initial_gain("tx", tx_gain)
         if auto:
             self.find_gain()
 
     def _initial_gain(self, d, gain):
-        """Set a direction's gain from initialize's argument; returns the total in dB"""
+        """Set a direction's gain from initialize's argument"""
         if isinstance(gain, dict):
             for stage, value in gain.items():
                 self._set_gain(value, d, stage, 0, False)
         else:
             self._set_gain(gain, d, None, 0, False)
-        return self._get_gain_db(d, None, 0)
 
     def close(self):
         """Disconnect from device, stopping what is streaming first"""
@@ -315,12 +285,12 @@ class Device:
                 except Exception as exc:   # (a device that is gone must still close)
                     self.log.warning("close: stop_%s failed: %s", direction, exc)
         self._close()
-        self.state.update(open=False, rx=False, tx=False)
+        self._state.update(open=False, rx=False, tx=False)
         self._caps = None
-        _OPEN.pop(self, None)
+        lifetime.closed(self)
 
     def __enter__(self):
-        if not self.state["open"]:   # `with pysdrlib.open(...) as sdr` is open already
+        if not self._state["open"]:   # `with pysdrlib.open(...) as sdr` is open already
             self.open()
         return self
     def __exit__(self, exc_type, exc_val, exc_tb):
@@ -332,7 +302,7 @@ class Device:
         several: their antennas are selected and their channels streamed in that order (`read(..., port=...)`). While
         receiving it changes nothing (a warning); asking for other ports than the stream's then raises
         `err.InvalidValue`: `stop_rx` first"""
-        if self.state["rx"]:
+        if self._state["rx"]:
             self._refuse_other_ports("rx", ports, channels)
             self.log.warning("Device is already receiving!")
             return
@@ -348,13 +318,13 @@ class Device:
                 self._set_rx_channels(self._hardware_rx_channels(chs))
             self._rx_channels = chs
         self._select_antennas("rx", found)   # after the channels: a driver that refuses those has had nothing switched
-        self._rx_reset()
+        self._rxstate.reset()
         for ch in self._rx_channels:   # what the stream starts at: a block from before a later change keeps saying so
             d = self._direction("rx", ch)
-            self._rx_now[("freq", ch)] = self._tuning.get(("freq", d, ch), self._cf)
-            self._rx_now[("rate", ch)] = self._tuning.get(("rate", d, ch), self._Fs)
+            self._rxstate.starts_at("freq", ch, self._tuning.get(("freq", d, ch), self._now_freq))
+            self._rxstate.starts_at("rate", ch, self._tuning.get(("rate", d, ch), self._now_rate))
         self._start_rx()
-        self.state["rx"] = True
+        self._state["rx"] = True
     @property
     def rx_channels(self):
         """The channels the receive stream carries"""
@@ -365,13 +335,13 @@ class Device:
         return self._tx_channels
     def stop_rx(self):
         """Stop receiving"""
-        if not self.state["rx"]:
+        if not self._state["rx"]:
             self.log.warning("Device isn't receiving!")
             return
         self.log.trace("stop_rx()")
         self._ensure_open("stop_rx")
         self._stop_rx()
-        self.state["rx"] = False
+        self._state["rx"] = False
     def get_samples(self, timeout=0.0) -> np.ndarray:
         """The low-level call: whatever has arrived since the last call (any number, possibly none). Waits up to `timeout`
         seconds for the first samples (default: not at all). Most
@@ -382,13 +352,13 @@ class Device:
             self._rx_wait(1, timeout)
         x, first = self._rx_take_all()
         if len(x):   # handed out: the next `read` follows on, rather than reporting them lost
-            self._rx_next[self._rx_channels[0]] = first + len(x)
+            self._rxstate.handed_out(self._rx_channels[0], first + len(x))
         return x
 
     def start_tx(self, channels=None, ports=None):
         """Start transmitting (then `write`). channels: which to transmit together (default: the last ones, at first 0).
         ports: or the named connectors to transmit on, as `start_rx` takes"""
-        if self.state["tx"]:
+        if self._state["tx"]:
             self._refuse_other_ports("tx", ports, channels)
             self.log.warning("Device is already transmitting!")
             return
@@ -406,21 +376,19 @@ class Device:
                 self._set_tx_channels(chs)
             self._tx_channels = chs
         self._select_antennas("tx", found)
-        self._tx_epoch += 1
-        self._tx_ahead = {}
+        self._txstate.restart()
         self._start_tx()
-        self.state["tx"] = True
+        self._state["tx"] = True
     def stop_tx(self):
         """Stop transmitting"""
-        if not self.state["tx"]:
+        if not self._state["tx"]:
             self.log.warning("Device isn't transmitting!")
             return
         self.log.trace("stop_tx()")
         self._ensure_open("stop_tx")
-        self._tx_epoch += 1   # first: a `write` another thread is in ends, not waiting on a queue that is stopping
-        self._tx_ahead = {}
+        self._txstate.restart()   # first: a `write` another thread is in ends, not waiting on a queue that is stopping
         self._stop_tx()
-        self.state["tx"] = False
+        self._state["tx"] = False
 
     # ------------------------------------------------------------------ tuning
     def set_rx_sample_rate(self, rate=None, channel=0, flush=False):
@@ -433,7 +401,7 @@ class Device:
         return self._tune_rate(rate, "tx", channel, False)
     def get_rx_sample_rate(self, channel=0):
         """Receive sample rate [Hz] last set for this channel"""
-        return self._tuning.get(("rate", self._direction("rx", channel), channel), self._Fs)
+        return self._tuning.get(("rate", self._direction("rx", channel), channel), self._now_rate)
     def get_tx_sample_rate(self, channel=0):
         """Transmit sample rate [Hz] last set for this channel (None: never set)"""
         return self._tuning.get(("rate", self._direction("tx", channel), channel))
@@ -501,10 +469,87 @@ class Device:
                 "mode": self.get_rx_gain_mode(channel)}
     def get_rx_freq(self, channel=0):
         """Receive center frequency [Hz] last set for this channel (over the air, whatever converter is on the radio)"""
-        return self._tuning.get(("freq", self._direction("rx", channel), channel), self._cf)
+        return self._tuning.get(("freq", self._direction("rx", channel), channel), self._now_freq)
     def get_tx_freq(self, channel=0):
         """Transmit center frequency [Hz] last set for this channel (None: never set)"""
         return self._tuning.get(("freq", self._direction("tx", channel), channel))
+
+    # --- what a driver reads and records of its tuning (`pysdrlib.contributing`) --- #
+    @property
+    def _rx_rate(self):
+        """The receive sample rate [Hz] now; in a rate hook, the one being set (as the hardware is asked for it)"""
+        return self._now_rate
+    @property
+    def _rx_freq(self):
+        """The receive frequency [Hz] of channel 0 now (in a frequency hook: still the one before)"""
+        return self._now_freq
+
+    def _assume(self, freq=None, rate=None):
+        """What the device is at before anything is set, where it is given rather than set (a recording, a stream
+        someone publishes, a server's device). None: leave it"""
+        if freq is not None:
+            self._now_freq = freq
+        if rate is not None:
+            self._now_rate = rate
+
+    def _tuned_value(self, kind, direction, channel=0):
+        """The "freq" or "rate" last set (nominal), None if never"""
+        return self._tuning.get((kind, direction, channel))
+
+    def _record_tuning(self, kind, direction, value):
+        """Record a "freq" or "rate" the device changed by itself (not the value a hook was asked for: a hook returns
+        that), for every channel of `direction`. The receive stream is not marked"""
+        for ch in range(self.caps.channels.get(direction, 1) or 1):
+            self._tuning[(kind, direction, ch)] = value
+        if direction == "rx" and kind == "rate":
+            self._now_rate = self._rate_moved = value
+        elif direction == "rx":
+            self._now_freq = value
+
+    def _record_gain_mode(self, direction, mode, channel=0):
+        """The gain mode the radio went to by itself (setting a gain turned its automatic gain off)"""
+        self._gain_mode[(direction, channel)] = mode
+
+    def _stream_starts_at(self, channel, freq=None, rate=None):
+        """What a source that knows better than the settings says its stream starts at (call from `_start_rx`)"""
+        for kind, value in (("freq", freq), ("rate", rate)):
+            if value is not None:
+                self._rxstate.starts_at(kind, channel, value)
+
+    def _record_change(self, index, kind, value, channel=0):
+        """A receive setting changed at stream index `index`, by the source's doing: report it in `RxMeta.events`"""
+        self._rxstate.record(index, kind, value, channel)
+
+    def _reset_channels(self):
+        """Back to channel 0 alone each way (the device's channels changed)"""
+        self._rx_channels = self._tx_channels = (0,)
+
+    def _forget_caps(self):
+        """`caps` changed: work them out again when next asked"""
+        self._caps = None
+
+    # --- what a server relaying the stream takes from a device --- #
+    def stream_start(self):
+        """How the receive stream starts, for who passes it on (`pysdrlib.remote`): {"channels": [...], "freq":
+        [[channel, Hz]], "rate": [[channel, S/s]]}"""
+        channels = list(self.rx_channels)
+        start = {"channels": channels}
+        for kind, otherwise in (("freq", self._now_freq), ("rate", self._now_rate)):
+            start[kind] = [[ch, self._rxstate.value(kind, ch, otherwise)] for ch in channels]
+        return start
+
+    def take_stream_changes(self) -> StreamChanges:
+        """The receive stream's changes and timestamps not yet taken (and forget them), and the index before which it
+        is to be skipped. For who passes the stream on with `read_available`, which reports none of them
+        (`pysdrlib.remote`); `read` is the way to receive"""
+        events, stamps = self._rxstate.take_changes()
+        return StreamChanges(events, stamps, self._rxstate.discard)
+
+    @property
+    def stream_number(self) -> int:
+        """Counts the streams this device has seen start by themselves (a server's stream, restarted by another); a
+        local device's start only with `start_rx`: 0"""
+        return 0
 
     def _tune_rate(self, rate, direction, channel, flush):
         """The work of `set_*_sample_rate`; `direction` None: both (what a correction re-applies)"""
@@ -519,24 +564,26 @@ class Device:
         hw = rate / scale if self._ppm else rate
         if hw != rate and not _caps.contains(self.caps.rates, hw):
             hw, scale = rate, 1.0    # discrete rates: the hardware can't be asked for a corrected one
-        rx_before = self._Fs
+        rx_before = self._now_rate
         at = self._rx_mark()
-        self._Fs = hw
+        self._now_rate = hw     # (`_rx_rate` in a hook: the rate being set)
+        self._rate_moved = None
         done, rx_set = [], False
         try:
             for d in self._hooked(direction, dirs, "rate"):
                 setter = self._set_rx_sample_rate if d == "rx" else self._set_tx_sample_rate
-                done.append(setter(hw, channel=channel))   # may snap self._Fs
+                done.append(setter(hw, channel=channel))
                 rx_set = rx_set or d == "rx"
         except BaseException:
             if not rx_set:   # refused: the receiver is at the rate it was
-                self._Fs = rx_before
+                self._now_rate = rx_before
             raise
-        actual = next((a for a in done if a is not None), None)
-        if actual is None:   # the driver says nothing: what it snapped self._Fs to (receive), else what was asked
-            actual = self._Fs if "rx" in dirs else hw
+        actual = next((a for a in done if a is not None), hw)   # (nothing said: as asked)
         rate = rate if actual == hw else actual * scale
-        self._Fs = rx_before if "rx" not in dirs else rate
+        if "rx" in dirs:
+            self._now_rate = rate
+        else:   # the receiver's is as it was, unless the transmit hook moved it with it (and said so)
+            self._now_rate = rx_before if self._rate_moved is None else self._rate_moved
         self._tuned("rate", rate, dirs, channel, flush, at)
         return rate
     def _tune_freq(self, freq, direction, channel, flush):
@@ -601,7 +648,7 @@ class Device:
                 setter(value, None if shared == "device" or (both and not ch) else d, ch, False)
                 applied = True
             if not applied:
-                setter(self._cf if kind == "freq" else self._Fs, None, channel, False)
+                setter(self._now_freq if kind == "freq" else self._now_rate, None, channel, False)
         return self._ppm
     def get_freq_correction(self, channel=0):
         """Frequency reference error [ppm] last set with `set_freq_correction`"""
@@ -688,12 +735,8 @@ class Device:
                                        f"for decibels use units.dB({fraction})")
             gain = lo + fraction * (hi - lo)
         # A fraction lands between a stage's steps nearly always: rounding it to one is the call working, not a bad value
-        quiet = getattr(self, "_quiet_gain_rounding", False)
-        self._quiet_gain_rounding = True
-        try:
+        with _gain.quiet_rounding():
             self._set_gain_db(d, gain, stage, channel, flush)
-        finally:
-            self._quiet_gain_rounding = quiet
         return self._get_gain(d, stage, channel)
 
     def _set_gain_db(self, d, gain, stage, channel, flush):
@@ -705,14 +748,14 @@ class Device:
         busy, self._gain_busy = self._gain_busy, True
         try:
             if stage is None:
-                total = "default" if gain is None else self._check_gain(gain, d.upper())
+                total = "default" if gain is None else self._check_gain(gain, d)
                 (self._set_rx_gain if d == "rx" else self._set_tx_gain)(total, channel=channel)
             else:
                 name = str(stage).upper()
                 setter = getattr(self, f"_set_{d}_{name.lower()}_gain", None)
                 if name not in self.caps.gains[d] or setter is None:
                     raise err.NotSupported(f"{type(self).NAME} has no {d.upper()} gain stage {stage!r} (it has {list(self.caps.gains[d])})")
-                self._set_gain_stage(d.upper(), name, gain, setter, channel)
+                self._set_gain_stage(d, name, gain, setter, channel)
         finally:
             self._gain_busy = busy
         value = self._get_gain_db(d, stage, channel)
@@ -721,13 +764,13 @@ class Device:
         return value
 
     def _get_gain_db(self, d, stage, channel):
-        values = self._gain_values.get((self._direction(d, channel).upper(), channel), {})
+        values = self._gain_values.get((self._direction(d, channel), channel), {})
         if stage is not None:
             return values.get(str(stage).upper())
         return sum(values.values()) if values else None
 
     def _get_gains_db(self, d, channel):
-        return dict(self._gain_values.get((self._direction(d, channel).upper(), channel), {}))
+        return dict(self._gain_values.get((self._direction(d, channel), channel), {}))
 
     def _get_gain(self, d, stage, channel):
         gain = self._get_gain_db(d, stage, channel)
@@ -795,7 +838,7 @@ class Device:
         ranges = self.caps.bandwidths[d]
         if not ranges:
             raise err.NotSupported(f"{type(self).NAME} has no adjustable {d.upper()} filter")
-        want = self._Fs if bandwidth is None else bandwidth
+        want = self._now_rate if bandwidth is None else bandwidth
         fits = [r for r in ranges if r.hi >= want]
         if fits:
             bw = min(max(want, r.lo) for r in fits)
@@ -920,7 +963,7 @@ class Device:
     @property
     def caps(self) -> "_caps.Capabilities":
         """What this device can do (see pysdrlib.base.caps). Refined by the driver once open"""
-        is_open = self.state["open"]
+        is_open = self._state["open"]
         if self._caps is None or self._caps_open != is_open:
             c = _caps.for_class(type(self))
             c.settings.update(type(self).SETTINGS)
@@ -951,7 +994,7 @@ class Device:
             radio = freq if before is None else before.to_if(freq)
             after = self._chain(direction, channel)
             return radio if after is None else after.to_rf(radio)
-        self._cf = moved(self._cf, "rx", 0, cf_chain)
+        self._now_freq = moved(self._now_freq, "rx", 0, cf_chain)
         at = self._rx_mark()
         for key, before in tuned:
             self._tuning[key] = value = moved(self._tuning[key], key[1], key[2], before)
@@ -1022,7 +1065,7 @@ class Device:
         metadata, gains and antennas stay with their channel. To find out whether a radio needs it, receive two channels,
         lower one's gain and see which row drops. The device has to be open and not receiving"""
         self._ensure_open("set_rx_order")
-        if self.state["rx"]:
+        if self._state["rx"]:
             raise err.InvalidValue("stop_rx() before changing the receive order")
         if order is not None:
             count = self.caps.channels.get("rx") or 1
@@ -1123,7 +1166,7 @@ class Device:
         its settling (`caps.retune_settle`); if not enough has arrived since, wait for it. The skipped samples are
         counted in `RxMeta.discarded`, not as gaps. A remote viewer learns of its controller's changes from the stream,
         so a read made as one is still on its way returns samples from before it, and `RxMeta.freq` says so"""
-        _check_on_drop(on_drop)
+        check_on_drop(on_drop)
         if port is not None:
             channel = self._port_channels(port, channel)
         elif channel is None:
@@ -1132,11 +1175,11 @@ class Device:
             self._skip_to_latest(int(count), (channel,) if np.isscalar(channel) else tuple(channel))
         if not np.isscalar(channel):
             out, metas = self._read_aligned(int(count), timeout, True, tuple(channel))
-            _gap_check(on_drop, out, metas)
+            gap_check(on_drop, out, metas)
             return (out, metas) if meta else out
         out = np.empty(int(count), dtype=np.complex64)
         m = self._read_into(out, timeout, channel)
-        _gap_check(on_drop, out, m)
+        gap_check(on_drop, out, m)
         return (out, m) if meta else out
 
     def _port_channels(self, port, channel):
@@ -1164,9 +1207,9 @@ class Device:
                 break
             for k in late:
                 x, m = rows[k]
-                early = _offset_of(start, m.index, m.gaps, count)   # how many of the row's samples come before `start`
+                early = offset_of(start, m.index, m.gaps, count)   # how many of the row's samples come before `start`
                 more, tail = read(early, channels[k], skip_to=start if early == count else 0)
-                rows[k] = [np.concatenate((x[early:], more)), _realigned(m, early, tail)]
+                rows[k] = [np.concatenate((x[early:], more)), realigned(m, early, tail)]
             if deadline is not None and time.monotonic() >= deadline and len({m.index for _, m in rows}) > 1:
                 raise err.Timeout(f"{type(self).NAME}: channels {list(channels)} didn't line up in {timeout}s")
         out = np.empty((len(channels), count), dtype=np.complex64)
@@ -1176,11 +1219,11 @@ class Device:
         return (out, metas) if meta else out
     def read_into(self, out, timeout=None, meta=False, channel=0, on_drop=None):
         """`read` into a complex64 array you own (filled completely). Returns its length, or (length, RxMeta)"""
-        _check_on_drop(on_drop)
+        check_on_drop(on_drop)
         if out.dtype != np.complex64 or not out.flags.c_contiguous:
             raise TypeError("read_into needs a contiguous complex64 array")
         m = self._read_into(out, timeout, channel)
-        _gap_check(on_drop, out, m)
+        gap_check(on_drop, out, m)
         return (len(out), m) if meta else len(out)
     def stream(self, count, timeout=None, meta=False, channel=0, flush=True, on_drop=None, latest=False, stop=None,
                cut=False):
@@ -1197,8 +1240,31 @@ class Device:
         `loop`), the loop ends too, after a last block of what was left, which is shorter.
         cut: end a block early where the frequency or rate changed inside it, and yield the rest as the next one, so each
         block has one of each (`RxMeta.freq`, `.rate`)"""
-        _check_on_drop(on_drop)
-        return RxStream(self, count, timeout, meta, channel, flush, on_drop, latest, stop, cut)
+        check_on_drop(on_drop)
+        return RxStream(self, count, timeout, meta, channel, flush, on_drop, latest, stop, cut, block=self._stream_block)
+    def _stream_block(self, count, timeout, channel, latest, stop):
+        """The next (samples, meta) for a `stream` loop, or None where it ends: `stop` was set, or the recording ran out"""
+        ended = [False, False]   # [was over at the last empty wait, is over]
+
+        def until(empty):
+            if stop is not None and stop.is_set():
+                return True
+            if empty and self._rx_ended():
+                ended[1] = ended[0]   # (once more after it is seen: what arrived just before it is still to be read)
+                ended[0] = True
+            return ended[1]
+
+        if latest:
+            self._skip_to_latest(count, (channel,) if np.isscalar(channel) else tuple(channel))
+        try:
+            if np.isscalar(channel):
+                x = np.empty(count, dtype=np.complex64)
+                return x, self._read_into(x, timeout, channel, until=until)
+            return self._read_aligned(count, timeout, True, tuple(channel), until=until)
+        except ShortRead as short:
+            if not ended[1] or not np.isscalar(channel) or short.meta is None:
+                return None
+            return short.samples, short.meta
     def sweep(self, start, stop=None, step=None, count=65536, timeout=None, meta=False, channel=0, repeat=False,
               offset=0.0, skip=0, on_drop=None, retries=3, gain=None):
         """Step the receiver across frequencies, yielding (frequency, samples): `count` samples at each, all received
@@ -1217,58 +1283,8 @@ class Device:
         and stops it again when the sweep ends (or the loop breaks).
         gain: what `set_rx_gain` takes, set before the sweep; "auto": `find_gain` at each step. With `meta`, each step's
         `RxMeta.gain_db` is the total gain it was received at"""
-        if on_drop not in (None, "raise", "retry"):
-            raise ValueError(f"on_drop is None, 'raise' or 'retry', not {on_drop!r}")
-        if stop is None:
-            freqs = np.asarray(list(np.atleast_1d(start)), dtype=float)
-        else:
-            if step is None:
-                step = 0.8 * (self.get_rx_sample_rate(channel) or self.caps.default_rate)
-            if step == 0 or (stop - start) * step < 0:
-                raise ValueError(f"step {step} doesn't go from {start} to {stop}")
-            freqs = start + step * np.arange(int(np.floor((stop - start) / step + 1e-9)) + 1)
-        if not len(freqs):
-            raise ValueError("no frequencies to sweep")
-        started = not self.state["rx"]
-        if started:
-            self.start_rx(channels=None if channel in self._rx_channels else (channel,))
-        shift, shift_of = None, None
-        auto = isinstance(gain, str) and gain == "auto"
-        try:
-            if gain is not None and not auto:
-                self.set_rx_gain(gain, channel=channel, flush=True)
-            while True:
-                for f in freqs:
-                    tuned = self.set_rx_freq(float(f) + offset, channel=channel, flush=True) - offset
-                    if auto:
-                        self.find_gain(channel=channel, timeout=timeout, skip=skip)
-                    if skip:
-                        self.read(int(skip), timeout=timeout, channel=channel)
-                    for attempt in range(int(retries) + 1 if on_drop == "retry" else 1):
-                        try:
-                            x, m = self.read(count, timeout=timeout, meta=True, channel=channel,
-                                             on_drop="raise" if on_drop else None)
-                            break
-                        except err.Dropped as e:
-                            if on_drop != "retry" or attempt == int(retries):
-                                raise
-                            self.log.debug("sweep at %g Hz lost %d samples: capturing it again", tuned, e.lost)
-                    if offset:
-                        # the signal at `tuned` sat at -offset (+offset where the chain mirrors the spectrum)
-                        up = -offset if self.get_rx_inverted(channel) else offset
-                        if shift is None or len(shift) != count or shift_of != (up, m.rate):
-                            shift_of = (up, m.rate)
-                            shift = np.exp(2j * np.pi * up / m.rate * np.arange(count)).astype(np.complex64)
-                        x *= shift   # bring it to the middle
-                        m = dataclasses.replace(m, freq=m.freq - offset)
-                    if meta:
-                        m = dataclasses.replace(m, gain_db=self.get_rx_gain_db(channel=channel))
-                    yield (tuned, x, m) if meta else (tuned, x)
-                if not repeat:
-                    break
-        finally:
-            if started and self.state["rx"]:
-                self.stop_rx()
+        return _capture.sweep(self, start, stop, step, count, timeout, meta, channel, repeat, offset, skip, on_drop,
+                              retries, gain)
     def find_gain(self, channel=0, count=65536, max_clip=1e-4, clip_level=0.98, headroom_db=0.0, confirm=None,
                   timeout=None, skip=0, capture=None):
         """The highest receive gain at which the signal doesn't clip, found by bisecting the gains the device can set
@@ -1287,110 +1303,7 @@ class Device:
         already receiving, the channels must be among `rx_channels`. The result holds while the signal stays as it was.
         capture: also return this many samples received at the gain returned, as (gain, samples): if they clip, the gain
         is stepped down and they are read again. For several channels, samples are (channels, count)"""
-        multi = not np.isscalar(channel)
-        channels = tuple(channel) if multi else (channel,)
-        if self.state["rx"] and not set(channels) <= set(self.rx_channels):
-            raise err.InvalidValue(f"find_gain: channels {list(channels)} aren't all receiving (rx_channels "
-                                   f"{list(self.rx_channels)}): stop_rx() first, or start_rx(channels=...) with them")
-        for ch in channels:
-            if self.get_rx_gain_mode(ch) != "manual":
-                self.set_rx_gain_mode("manual", ch)
-        joint = multi and self.caps.shared.get("gain", "channel") != "channel"
-        target = channels if multi else channel
-        confirm = 4 * int(count) if confirm is None else int(confirm)
-        steps = {ch: _gain_settings(self.caps.gains[self._direction("rx", ch)]) for ch in channels}
-        measured = {ch: {} for ch in channels}   # gain in effect [dB] -> share of samples clipping
-
-        def clipping(want, n, cache=True):
-            """Set each channel's gain (dB), and the share of `n` samples clipping, by channel. With cache, a gain a
-            channel already got is not read again (several settings asked for can come out the same)"""
-            got = {}
-            for ch, g in want.items():
-                self.set_rx_gain(units.dB(g), channel=ch, flush=True)
-                got[ch] = self.get_rx_gain_db(channel=ch)
-            if cache and all(got[ch] in measured[ch] for ch in channels):
-                return {ch: measured[ch][got[ch]] for ch in channels}
-            if skip:
-                self.read(int(skip), timeout=timeout, channel=target)
-            x = np.atleast_2d(self.read(int(n), timeout=timeout, channel=target))
-            over = clip_fraction(x, clip_level).tolist()
-            share = dict(zip(channels, [max(over)] * len(over) if joint else over))
-            if cache:
-                for ch in channels:
-                    measured[ch][got[ch]] = share[ch]
-            return share
-
-        started = not self.state["rx"]
-        if started:
-            self.start_rx(channels=None if channels == (0,) and 0 in self._rx_channels else channels)
-        self._quiet_gain_rounding = True
-        try:
-            lo = dict.fromkeys(channels, -1)                          # index of the highest setting known not to clip
-            hi = {ch: len(steps[ch]) for ch in channels}              # ... of the lowest known to clip
-            share = clipping({ch: steps[ch][-1] for ch in channels}, count)
-            for ch in channels:
-                if share[ch] <= max_clip:
-                    lo[ch] = len(steps[ch]) - 1
-                else:
-                    hi[ch] = len(steps[ch]) - 1
-            while any(hi[ch] - lo[ch] > 1 for ch in channels):
-                mid = {ch: (lo[ch] + hi[ch]) // 2 if hi[ch] - lo[ch] > 1 else max(lo[ch], 0) for ch in channels}
-                share = clipping({ch: steps[ch][mid[ch]] for ch in channels}, count)
-                for ch in channels:
-                    if hi[ch] - lo[ch] > 1:
-                        if share[ch] <= max_clip:
-                            lo[ch] = mid[ch]
-                        else:
-                            hi[ch] = mid[ch]
-            at = {ch: max(lo[ch], 0) for ch in channels}
-            while confirm:   # a longer look: a window can miss a burst
-                share = clipping({ch: steps[ch][at[ch]] for ch in channels}, confirm, cache=False)
-                down = [ch for ch in channels if share[ch] > max_clip and at[ch] > 0]
-                if not down:
-                    break
-                for ch in down:
-                    at[ch] -= 1
-            found = {}
-            for ch in channels:
-                if lo[ch] < 0:
-                    self.log.warning("find_gain: channel %s clips even at the lowest gain", ch)
-                gain = steps[ch][at[ch]]
-                if headroom_db:
-                    gain = max([g for g in steps[ch] if g <= gain - headroom_db] or [steps[ch][0]])
-                self.set_rx_gain(units.dB(gain), channel=ch, flush=True)
-                found[ch] = self.get_rx_gain(channel=ch)
-            if capture is not None:
-                x = self._checked_capture(found, int(capture), max_clip, clip_level, timeout, skip, multi)
-        finally:
-            self._quiet_gain_rounding = False
-            if started and self.state["rx"]:
-                self.stop_rx()
-        found = found if multi else found[channel]
-        return found if capture is None else (found, x)
-
-    def _checked_capture(self, found, count, max_clip, clip_level, timeout, skip, multi):
-        """`find_gain(capture=)`: `count` samples of each channel of `found` ({channel: fraction}, updated), stepping down
-        the ones that clip and reading again. Receiving already"""
-        channels = tuple(found)
-        joint = multi and self.caps.shared.get("gain", "channel") != "channel"
-        steps = {ch: _gain_settings(self.caps.gains[self._direction("rx", ch)]) for ch in channels}
-        while True:
-            if skip:
-                self.read(int(skip), timeout=timeout, channel=channels if multi else channels[0])
-            x = self.read(count, timeout=timeout, channel=channels if multi else channels[0])
-            over = clip_fraction(np.atleast_2d(x), clip_level).tolist()
-            if joint:
-                over = [max(over)] * len(over)
-            lowered = False
-            for ch, share in zip(channels, over):
-                now = self.get_rx_gain_db(channel=ch)
-                below = [g for g in steps[ch] if g < now - 1e-6]
-                if share > max_clip and below:
-                    self.set_rx_gain(units.dB(below[-1]), channel=ch, flush=True)
-                    found[ch] = self.get_rx_gain(channel=ch)
-                    lowered = self.get_rx_gain_db(channel=ch) < now or lowered
-            if not lowered:
-                return x
+        return _capture.find_gain(self, channel, count, max_clip, clip_level, headroom_db, confirm, timeout, skip, capture)
 
     def read_available(self, channel=0, count=None):
         """What is queued for a channel now (up to `count`), without waiting: (samples, index of the first). Stops at a
@@ -1421,24 +1334,28 @@ class Device:
         for slot in range(len(self._rx_channels)):
             n += self._rx_flush(slot=slot)
         total, _ = self._rx_position()
-        self._rx_discard = max(self._rx_discard, total)
+        self._rxstate.discard_before(total)
         return n
 
     def _skip_to_latest(self, count, channels):
         """`read(latest=True)`: move the discard point up to the newest `count` samples, and past the last change of a
         setting (and its settling) of any of `channels`"""
         self._ensure_open("read")
-        if not self.state["rx"]:
+        if not self._state["rx"]:
             self._rx_not_started()   # raises, unless it is (a remote viewer's state can be older than the server's)
         slot = self._slot(channels[0])
         self._rx_wait(0, 0.0, slot=slot)   # (a remote device takes what has arrived, changes too)
         total, _ = self._rx_position(slot=slot)
-        mark = total - count
-        settle = int(self.caps.retune_settle * (self._Fs or 0)) + int(self.caps.retune_samples)
-        for index, kind, _, ch in self._rx_events:
-            if kind != "hw_time" and ch in channels:
-                mark = max(mark, index + settle)
-        self._rx_discard = max(self._rx_discard, mark)
+        self._rxstate.discard_before(self._rxstate.settled_after(total - count, channels, self._settle_samples()))
+
+    def _settle_samples(self):
+        """How many samples after a change may still be settling"""
+        return int(self.caps.retune_settle * (self._now_rate or 0)) + int(self.caps.retune_samples)
+
+    def _rx_lost(self):
+        """Why the device is known to be gone (unplugged...), or None, saying what to do about it. A driver that can tell
+        overrides it, so `read` raises err.Lost, not err.StreamStalled after `stall_timeout`"""
+        return None
 
     def _rx_idle(self):
         """`read` got nothing for a moment: raise err.Lost / err.StreamStalled if the device is gone or stopped
@@ -1468,12 +1385,14 @@ class Device:
         count = len(out)
         deadline = None if timeout is None else time.monotonic() + timeout
         got, first, gaps, discarded = 0, None, [], 0
+        state = self._state
+        tick = settings.device.READ_SLICE
         while got < count:
-            if not self.state["rx"]:
+            if not state["rx"]:
                 self._rx_not_started()
             left = None if deadline is None else deadline - time.monotonic()
             try:
-                n, idx = self._rx_read_into(out[got:], READ_SLICE if left is None else max(0.0, min(READ_SLICE, left)), slot)
+                n, idx = self._rx_read_into(out[got:], tick if left is None else max(0.0, min(tick, left)), slot)
                 if n == 0:
                     self._rx_idle()
             except err.Lost as exc:   # the end of the stream: what this read had goes with the error
@@ -1484,130 +1403,48 @@ class Device:
                 if n:   # (given up with these just read: they are for the next read, were there one)
                     got += n
                     first = int(idx) if first is None else first
-                    self._rx_next[channel] = int(idx) + n
+                    self._rxstate.handed_out(channel, int(idx) + n)
                 raise ShortRead(out[:got].copy(),
                                 self._meta(first, got, channel, gaps, discarded) if got else None)
             if n == 0:
                 if deadline is not None and time.monotonic() >= deadline:
                     raise err.Timeout(f"{type(self).NAME}: got {got} of {count} samples in {timeout}s")
                 continue
-            idx, expect = int(idx), self._rx_next.get(channel, 0)
-            floor = max(self._rx_discard, skip_to)
-            if floor > expect:                     # samples a flush skipped on purpose are not a gap
-                skipped = max(0, min(idx, floor) - expect)
-                discarded += skipped
-                expect += skipped
-            if idx < floor:                        # ... nor are the ones still settling
-                cut = min(n, floor - idx)
-                discarded += cut
-                if cut < n:
-                    out[got:got + n - cut] = out[got + cut:got + n]
-                idx, n = idx + cut, n - cut
-                expect = max(expect, idx)
-                if n == 0:
-                    self._rx_next[channel] = idx
-                    continue
-            if idx > expect:
-                gaps.append((got, idx - expect))
+            n, idx, skipped = self._rxstate.accept(out, got, n, int(idx), channel, skip_to, gaps)
+            discarded += skipped
+            if not n:
+                continue
             if first is None:
                 first = idx
             got += n
-            self._rx_next[channel] = idx + n
         if self.dc_correction and count:
-            self._remove_dc(out, channel)
-        return self._meta(first if first is not None else self._rx_next.get(channel, 0), count, channel, gaps, discarded)
+            self._rxstate.remove_dc(out, channel, self._now_rate)
+        return self._meta(first if first is not None else self._rxstate.expected(channel), count, channel, gaps, discarded)
 
     def _meta(self, first, count, channel, gaps, discarded):
-        events, stamp = [], None
-        before = self._rx_ends.get(channel, 0)          # where the last block returned ended: changes before it were reported
-        end = first + count + sum(n for at, n in gaps if at > 0)
-        # (a copy, and only what is past is taken out: another thread may be noting a change meanwhile)
-        for change in tuple(self._rx_events):
-            index, kind, value, ch = change
-            if ch != channel:                           # another channel's: its own reads report it
-                continue
-            if index <= first:
-                self._rx_now[(kind, ch)] = value        # in effect at the block's start
-                # at its first sample (or in a gap before it), not yet reported. A change a flush skipped past isn't
-                # one: the whole block is at the new setting, as RxMeta says
-                if index >= before and kind != "hw_time" and count and not discarded:
-                    events.append(Event(0, kind, value, ch))
-                self._rx_events.remove(change)
-            elif index < end:
-                if kind == "hw_time":                   # (index, seconds): how the radio's clock reads, not a change
-                    stamp = stamp or value
-                else:
-                    events.append(Event(_offset_of(index, first, gaps, count), kind, value, ch))
-        if count:
-            self._rx_ends[channel] = end
-        total, age = self._rx_position(slot=self._slot(channel))
-        when = self._stream_time(channel, self._Fs, sample_time(self._Fs, total, age, first), first)
-        rate = self._rx_now.get(("rate", channel), self._Fs)
-        stamp = self._rx_now.get(("hw_time", channel)) or stamp
-        hw_time = stamp[1] + (first - stamp[0]) / rate if stamp and rate else None
-        return RxMeta(index=first, count=count, channel=channel,
-                      freq=self._rx_now.get(("freq", channel), self._cf), rate=rate,
-                      gaps=tuple(gaps), discarded=discarded, time=when,
-                      events=tuple(events), hw_time=hw_time)
-
-    def _stream_time(self, channel, rate, estimate, index):
-        """Time of sample `index`. Each delivery estimate is jittery (by a block or more, worse on coarse clocks), so
-        it only nudges the stream's start time (t0), and the time is t0 + index / rate: consecutive blocks are
-        spaced by their samples, never out of order. t0 follows the clock slowly, so a rate that is not exactly
-        nominal still can't drift far from the wall clock"""
-        if estimate is None or not rate:
-            return estimate
-        t0 = estimate - index / rate
-        clock = self._rx_clock.get(channel)
-        if clock is None or clock[0] != rate or abs(clock[1] - t0) > 1.0:   # first block, a retune, or a jump
-            clock = self._rx_clock[channel] = [rate, t0, -float("inf") if clock is None else clock[2]]
-        else:
-            clock[1] += 0.05 * (t0 - clock[1])
-        clock[2] = max(clock[2], clock[1] + index / rate)
-        return clock[2]
-
-    def _remove_dc(self, out, channel):
-        mean = complex(out.mean())
-        prev = self._rx_dc.get(channel)
-        tau = 0.1 * (self._Fs or 1.0)   # ~100 ms time constant
-        a = min(1.0, len(out) / tau)
-        dc = mean if prev is None else prev + a * (mean - prev)
-        self._rx_dc[channel] = dc
-        out -= np.complex64(dc)
-
-    def _rx_reset(self):
-        """Start of a receive stream: indices from 0, no pending changes"""
-        self._rx_next = {}          # channel -> index the next sample returned should have (0 at first)
-        self._rx_discard = 0        # samples before this index are skipped (flush=True)
-        self._rx_events = []        # (index, kind, value, channel) changes not yet past
-        self._rx_now = {}           # (kind, channel) -> value at the last block's start
-        self._rx_ends = {}          # channel -> stream index after the last block returned (changes before it are reported)
-        self._rx_dc = {}
-        self._rx_clock = {}         # channel -> [rate, t0, last time]: the stream's time of sample 0, smoothed
-        self._rx_buf = np.empty(0, dtype=np.complex64)
-        self._rx_buf_index = 0
+        return self._rxstate.meta(first, count, channel, gaps, discarded, rate=self._now_rate, freq=self._now_freq,
+                                  position=lambda: self._rx_position(slot=self._slot(channel)))
 
     def _rx_mark(self):
         """Where the receive stream is before a setting is sent to the hardware (None: not receiving). The change is
         marked there, not where the driver's call returns: a call can block for a long time (~130 ms for a bladeRF's
         cross-band retune) while samples keep arriving, and those are already at, or settling to, the new setting"""
-        return self._rx_position()[0] if self.state.get("rx") else None
+        return self._rx_position()[0] if self._state["rx"] else None
 
     def _note(self, kind, value, channel, flush, channels=None, at=None):
         """A receive setting changed (for `channels`, default `channel`): mark where in the stream (`at`: the position
         `_rx_mark` took before the hardware call; default now), and skip the settling with flush, counted from now"""
-        if not self.state.get("rx"):
+        if not self._state["rx"]:
             return
         total, _ = self._rx_position()
         mark = total if at is None else min(at, total)
         for ch in (channels if channels is not None else (channel,)):
             if ch in self._rx_channels:
-                self._rx_events.append((mark, kind, value, ch))
+                self._rxstate.record(mark, kind, value, ch)
         if flush:
             for slot in range(len(self._rx_channels)):
                 self._rx_flush(slot=slot)
-            settle = int(self.caps.retune_settle * (self._Fs or 0)) + int(self.caps.retune_samples)
-            self._rx_discard = max(self._rx_discard, total + settle)
+            self._rxstate.discard_before(total + self._settle_samples())
 
     def _tuned(self, kind, value, dirs, channel, flush, at=None):
         """Record a frequency or rate for every (direction, channel) it changed, per caps.shared[kind]: "channel" (just
@@ -1620,7 +1457,7 @@ class Device:
             for ch in chans:
                 self._tuning[(kind, d, ch)] = value
         if kind == "freq":
-            self._cf = self._tuning.get(("freq", "rx", 0), self._cf)
+            self._now_freq = self._tuning.get(("freq", "rx", 0), self._now_freq)
         if "rx" in hit:
             self._note(kind, value, channel, flush, hit["rx"], at)
 
@@ -1628,7 +1465,7 @@ class Device:
         """The directions whose hook a tuning call runs: the one asked for. With none asked for (both) and one synthesizer
         or clock for both, just "rx": its hook tunes the device (tx's would only call it again)"""
         if direction is not None:
-            return (str(direction).lower(),)
+            return (direction,)
         return ("rx",) if len(dirs) > 1 and self.caps.shared.get(kind) == "device" else dirs
 
     def _tuned_directions(self, direction, channel, kind):
@@ -1654,7 +1491,7 @@ class Device:
         self._ensure_open("write")
         if not self.caps.channels.get("tx"):
             raise err.NotSupported(f"{type(self).NAME} can't transmit")
-        if not self.state["tx"]:
+        if not self._state["tx"]:
             raise err.NotStreaming("write() needs start_tx() first")
         chans = self._tx_channels if channel is None else ((channel,) if np.isscalar(channel) else tuple(channel))
         x = np.asarray(samples, dtype=np.complex64)
@@ -1666,72 +1503,14 @@ class Device:
             slots = [self._tx_channels.index(c) for c in chans]
         except ValueError:
             raise err.InvalidValue(f"channels {chans}: start_tx(channels=...) has {self._tx_channels}") from None
-        return self._write_queued(x, slots, timeout)
-
-    def _write_queued(self, x, slots, timeout):
-        """The loop of `write`: queue row k of `x` on slot `slots[k]`, in short waits, until all of it is queued on every
-        slot, the time is up or the stream ends. Returns how many samples are queued on all of them. What some took
-        beyond that is kept in `_tx_ahead`, and the next write doesn't send it to them again, so they stay aligned"""
-        epoch = self._tx_epoch
-
-        def ended():   # stopped or closed under us (by another thread)
-            return epoch != self._tx_epoch or not self.state["tx"]
-
-        deadline = None if timeout is None else time.monotonic() + max(0.0, float(timeout))
-        stall = getattr(self, "stall_timeout", TX_STALL)
-        ahead = self._tx_ahead
-        n, done = x.shape[1], 0
-        step = n if len(slots) == 1 else TX_CHUNK
-        moved = time.monotonic()   # when a queue last took something
-        while done < n and not ended():
-            want = reach = min(step, n - done)
-            took, began = 0, time.monotonic()
-            try:
-                # the channel furthest behind first: the others are offered no more than it has then
-                for k, slot in sorted(enumerate(slots), key=lambda ks: ahead.get(ks[1], 0)):
-                    have = ahead.get(slot, 0)
-                    if have < reach:
-                        wait = READ_SLICE if deadline is None else max(0.0, min(READ_SLICE, deadline - time.monotonic()))
-                        got = self._tx_write(np.ascontiguousarray(x[k, done + have:done + reach]), wait, slot=slot)
-                        have = ahead[slot] = have + got
-                        took += got
-                    reach = min(reach, have)
-                if not ended():
-                    self._tx_check()
-            except err.StreamStalled as exc:
-                if ended():
-                    break
-                self._tx_gone(exc)
-                raise
-            except Exception:
-                if ended():
-                    break
-                raise
-            for slot in slots:
-                ahead[slot] = ahead.get(slot, 0) - reach
-            done += reach
-            now = time.monotonic()
-            if took or reach:
-                moved = now
-            if deadline is not None and now >= deadline and reach < want:   # timed out
-                break
-            if not (took or reach) and not ended():
-                if stall is not None and now - moved > stall:
-                    # (a queue taking whole blocks is quiet for as long as one takes to send)
-                    rate = self.get_tx_sample_rate(self._tx_channels[slots[0]]) or self._Fs
-                    if now - moved > stall + (min(want, TX_BLOCK) / rate if rate else 0.0):
-                        exc = err.StreamStalled(f"{type(self).NAME} stopped transmitting: its queue took nothing for "
-                                                f"{now - moved:.1f}s. Call stop_tx() and start_tx() to restart it")
-                        self._tx_gone(exc)
-                        raise exc
-                if now - began < 0.001:
-                    time.sleep(0.001)   # (a queue that refuses at once)
-        return done
+        return self._txstate.write(x, slots, timeout, put=self._tx_write, check=self._tx_check,
+                                   transmitting=lambda: self._state["tx"], gone=self._tx_gone, stall=self.stall_timeout,
+                                   rate=lambda: self.get_tx_sample_rate(self._tx_channels[slots[0]]) or self._now_rate,
+                                   name=type(self).NAME)
 
     def _tx_gone(self, exc):
         """A transmit stream stalled: raise err.Lost instead of `exc` when the device is known to be gone"""
-        lost = getattr(self, "_rx_lost", None)
-        why = lost() if lost else None
+        why = self._rx_lost()
         if why:
             raise err.Lost(f"{type(self).NAME}: {why}") from exc
     def get_tx_stats(self, channel=None):
@@ -1758,41 +1537,33 @@ class Device:
         return len(x), idx
     def _rx_take_in(self):
         """Queue here what has arrived (`_get_samples`)"""
-        x = self._get_samples()
-        if len(x):
-            self._rx_buf = np.concatenate((self._rx_buf, x)) if len(self._rx_buf) else x
+        self._rxstate.queue.append(self._get_samples())
     def _rx_take_all(self):
         """Take everything queued of the first channel (`get_samples`): (samples, index of the first)"""
         self._rx_take_in()
-        return self._rx_read(len(self._rx_buf))
+        return self._rx_read(len(self._rxstate.queue))
     def _rx_wait(self, count, timeout, slot=0):
         """Wait up to `timeout` seconds for `count` samples; returns how many are ready. What has already arrived
         counts, even with a `timeout` of 0 (`wait_available` and `read(latest=True)` rely on it)"""
         deadline = time.monotonic() + timeout
         while True:
             self._rx_take_in()
-            if len(self._rx_buf) >= count or time.monotonic() >= deadline:
-                return len(self._rx_buf)
+            ready = len(self._rxstate.queue)
+            if ready >= count or time.monotonic() >= deadline:
+                return ready
             time.sleep(0.001)
     def _rx_read(self, count, slot=0):
         """(up to `count` samples, index of the first)"""
-        x, idx = self._rx_buf[:count], self._rx_buf_index
-        self._rx_buf = self._rx_buf[count:]
-        self._rx_buf_index += len(x)
-        return x, idx
+        return self._rxstate.queue.take(count)
     def _rx_position(self, slot=0):
         """(index the next sample to arrive gets, seconds since the device last delivered or None). Samples that have
         arrived come before that index, read yet or not: a retune is marked there"""
         with contextlib.suppress(err.Lost, err.StreamStalled):   # (the next read says so)
             self._rx_take_in()
-        return self._rx_buf_index + len(self._rx_buf), None
+        return self._rxstate.queue.end, None
     def _rx_flush(self, slot=0):
         """Discard what is queued; returns how many"""
-        x = self._get_samples()
-        n = len(self._rx_buf) + len(x)
-        self._rx_buf_index += n
-        self._rx_buf = np.empty(0, dtype=np.complex64)
-        return n
+        return self._rxstate.queue.skip(len(self._get_samples()))
 
     # --- Helpers/Utils --- #
     def _invalid(self, msg):
@@ -1833,7 +1604,7 @@ class Device:
         """Round `gain` down to a multiple of `step` and clamp it to [lo, hi], warning if changed"""
         if step:
             if gain % step:
-                if not getattr(self, "_quiet_gain_rounding", False):   # (find_gain sets totals a split may round)
+                if not _gain.rounding_is_quiet():   # (find_gain sets totals a split may round)
                     self._invalid(f"{label} gain must be a multiple of {step}")
                 gain -= gain % step # default to lowering gain to next valid value
         if gain < lo:
@@ -1845,17 +1616,17 @@ class Device:
         return gain
 
     def _check_gain(self, gain, direction):
-        """Validate a total ("RX"/"TX") gain against the device's overall limits"""
-        span = self.caps.gain_range(direction.lower())
-        return self._clamp_gain(gain, direction, None, span.lo, span.hi)
+        """Validate a total ("rx"/"tx") gain against the device's overall limits"""
+        span = self.caps.gain_range(direction)
+        return self._clamp_gain(gain, direction.upper(), None, span.lo, span.hi)
 
     def _set_gain_stage(self, direction, stage, gain, setter, channel=0):
-        """For devices to build their own per-stage gain setters on.
+        """For devices to build their own per-stage gain setters on. direction: "rx" or "tx".
 
         A device exposes whatever stages its hardware has, under its own names, e.g.
 
             def set_rx_mixer_gain(self, gain=None):
-                return self._set_gain_stage("RX", "MIXER", gain, self._set_rx_mixer_gain)
+                return self._set_gain_stage("rx", "MIXER", gain, self._set_rx_mixer_gain)
 
         Handles the open check, the device's default, validation against the stage's limits declared
         in its caps, and then calls `setter(validated_gain, channel=channel)`. Returns the gain that was set: what
@@ -1863,9 +1634,9 @@ class Device:
         receive stage set on its own is marked in the stream, as the total is (`RxMeta.events`).
         A stage the driver lists `values` for (uneven steps) snaps to the nearest of them.
         """
-        label = f"{direction} {stage}".replace("_", " ")
-        self.log.trace("set_%s_%s_gain(%s)", direction.lower(), stage.lower(), gain)
-        self._ensure_open(f"set_{direction.lower()}_{stage.lower()}_gain")
+        label = f"{direction.upper()} {stage}".replace("_", " ")
+        self.log.trace("set_%s_%s_gain(%s)", direction, stage.lower(), gain)
+        self._ensure_open(f"set_{direction}_{stage.lower()}_gain")
         spec = self.caps.stage(direction, stage)
         if spec is None:
             raise err.NotSupported(f"{type(self).NAME} has no {label} gain stage")
@@ -1875,7 +1646,7 @@ class Device:
         if spec.values:
             gain = min(spec.values, key=lambda v: abs(v - gain))
         busy = self._gain_busy
-        at = None if busy or direction != "RX" else self._rx_mark()
+        at = None if busy or direction != "rx" else self._rx_mark()
         self._gain_busy = True
         try:
             actual = setter(gain, channel=channel)
@@ -1884,12 +1655,12 @@ class Device:
         if actual is not None:
             gain = float(actual)
         self._gain_values.setdefault((direction, channel), {})[stage] = gain
-        if direction == "RX" and not busy:
+        if direction == "rx" and not busy:
             self._note("gain", gain, channel, False, at=at)
         return gain
 
     def _ensure_open(self, name):
-        if not self.state["open"]:
+        if not self._state["open"]:
             raise err.NotOpen(f"Cannot call `{name}` when device isn't open")
 
     # --- Defined in child classes --- #
@@ -1910,11 +1681,9 @@ class Device:
     def _stop_tx(self):
         pass
 
-    def _initialize(self, freq, rate, rx_gain, tx_gain):
-        pass
     def _set_rx_sample_rate(self, rate, channel=0) -> "float | None":
-        """Set the receive sample rate; return the rate the hardware chose (None: the one asked for, or what the hook
-        left in `self._Fs`). Where rx and tx share one clock it sets both"""
+        """Set the receive sample rate; return the rate the hardware chose (None: the one asked for). Where rx and tx
+        share one clock it sets both"""
         ...
     def _set_tx_sample_rate(self, rate, channel=0) -> "float | None":
         """Set the transmit sample rate. By default, where rx and tx share one clock, the receive hook's"""
@@ -1939,7 +1708,7 @@ class Device:
     def _set_total_gain(self, direction, gain, channel=0):
         """Set every stage of a direction: their defaults ("default"), or `_split_gain`'s share of a total.
         Returns {stage (lower case): gain}"""
-        d = direction.lower()
+        d = direction
         stages = self.caps.gains[d]
         if not stages:
             raise err.NotSupported(f"{type(self).NAME} has no {d.upper()} gain stages")
@@ -1947,7 +1716,7 @@ class Device:
         out = {}
         for name, value in shares.items():
             setter = getattr(self, f"_set_{d}_{name.lower()}_gain")
-            out[name.lower()] = self._set_gain_stage(d.upper(), name, value, setter, channel)
+            out[name.lower()] = self._set_gain_stage(d, name, value, setter, channel)
         return out
 
     def split_rx_gain_db(self, total):
@@ -1963,10 +1732,10 @@ class Device:
         step of `total`. Then: the sum nearest `total` (not above it when there is a choice), and the stages as evenly
         loaded as possible: each the same fraction of its range, or (GAIN_BALANCE = "db") the same number of dB.
         A tie goes to the stage nearer the antenna (the first listed), which keeps the noise figure down"""
-        d = direction.lower()
+        d = direction
         stages = self.caps.gains[d]
         reserve = frozenset(n for n in type(self).GAIN_RESERVE.get(d, ()) if n in stages)
-        return dict(_split(tuple(stages.items()), reserve, type(self).GAIN_BALANCE == "db", total, type(self).NAME))
+        return dict(_gain.split(tuple(stages.items()), reserve, type(self).GAIN_BALANCE == "db", total, type(self).NAME))
 
     def _set_bias_t(self, bias):
         raise err.NotSupported(f"{type(self).NAME} has no bias tee")
@@ -1995,123 +1764,3 @@ class Device:
         """Raise if transmitting has failed"""
     def _tx_stats(self, slot=0):
         raise err.NotSupported(f"{type(self).NAME} has no transmit statistics")
-
-
-def _offset_of(index, first, gaps, count):
-    """The offset in a block (starting at stream index `first`, with these RxMeta gaps) of its first sample at stream
-    index `index` or later (`count`: it has none)"""
-    lost = 0
-    for at, n in gaps:
-        if at <= 0:
-            continue
-        if index < first + at + lost:
-            break
-        if index < first + at + lost + n:   # lost: from the sample after the gap
-            return at
-        lost += n
-    return min(max(index - first - lost, 0), count)
-
-def _realigned(m, early, tail):
-    """The RxMeta of a block with its first `early` samples (of the `m.count`) taken off, and the `early` samples that
-    follow it (`tail`: their RxMeta) added at its end"""
-    kept = m.count - early
-    if not kept:   # nothing of it is left: what follows, after everything lost and skipped on the way
-        lead = sum(n for _, n in m.gaps)
-        return dataclasses.replace(tail, discarded=m.discarded + early + tail.discarded,
-                                   gaps=(((0, lead),) if lead else ()) + tail.gaps)
-    index = m.index_at(early)
-    lead = sum(n for at, n in m.gaps if at <= early)
-    gaps = ((0, lead),) if lead else ()
-    gaps += tuple((at - early, n) for at, n in m.gaps if at > early)
-    gaps += tuple((at + kept, n) for at, n in tail.gaps)
-    now = {"freq": m.freq, "rate": m.rate}
-    now.update((e.kind, e.value) for e in m.events if e.offset <= early and e.kind in now)
-    events = tuple(dataclasses.replace(e, offset=e.offset - early) for e in m.events if e.offset >= early)
-    events += tuple(dataclasses.replace(e, offset=e.offset + kept) for e in tail.events)
-    later = (index - m.index) / m.rate if m.rate else 0.0
-    return RxMeta(index=index, count=m.count, channel=m.channel, freq=now["freq"], rate=now["rate"], gaps=gaps,
-                  discarded=m.discarded + early + tail.discarded, events=events,
-                  time=None if m.time is None else m.time + later,
-                  hw_time=None if m.hw_time is None else m.hw_time + later)
-
-def _check_on_drop(on_drop):
-    if on_drop not in (None, "raise"):
-        raise ValueError(f"on_drop is None or 'raise', not {on_drop!r}")
-
-def _gap_check(on_drop, samples, meta):
-    """err.Dropped (carrying the block) when on_drop is "raise" and samples were lost inside it"""
-    if on_drop != "raise":
-        return
-    metas = meta if isinstance(meta, list) else [meta]
-    lost = sum(n for m in metas for at, n in m.gaps if at > 0)   # (one before the first sample isn't inside it)
-    if lost:
-        e = err.Dropped(f"{lost:,} samples lost inside a block of {metas[0].count:,}"
-                        + (f" (channels {[m.channel for m in metas if any(at for at, _ in m.gaps)]})" if len(metas) > 1 else ""))
-        e.samples, e.meta, e.lost = samples, meta, lost
-        raise e
-
-def _gain_settings(stages):
-    """The total gains (dB, ascending) a direction's stages ({name: GainStage}) can make"""
-    options = [_stage_values(spec) for spec in stages.values()]
-    if not options:
-        return [0.0]
-    if np.prod([len(o) for o in options], dtype=float) > 1e5:   # too many to list: whole dB across the range
-        lo, hi = sum(min(o) for o in options), sum(max(o) for o in options)
-        return sorted(set(np.arange(lo, hi, 1.0).tolist()) | {hi})
-    return sorted({round(sum(combo), 6) for combo in itertools.product(*options)})
-
-# --- the gain split (Device._split_gain), cached: a device's stages are fixed, and a GUI's gain slider asks again and again
-@functools.lru_cache(maxsize=1024)
-def _split(stages, reserve, by_db, total, name):
-    """{stage: gain} sharing `total` between `stages` ((name, GainStage) pairs, in signal order); see `_split_gain`"""
-    names = [n for n, _ in stages]
-    spec = dict(stages)
-    options = [_stage_values(spec[n]) for n in names]
-    if np.prod([len(o) for o in options], dtype=float) > 1e6:
-        raise NotImplementedError(f"{name}: too many gain combinations to search; split it in the driver")
-
-    def load(n, v):
-        span = spec[n].max - spec[n].min
-        return v - spec[n].min if by_db else ((v - spec[n].min) / span if span else 0.0)
-
-    def best_of(combos):
-        best, best_key = None, None
-        for combo in combos:
-            total_db = sum(combo)
-            used = [load(n, v) for n, v in zip(names, combo) if n not in reserve]
-            key = (round(abs(total_db - total), 9), total_db > total,
-                   sum(v - spec[n].min for n, v in zip(names, combo) if n in reserve),
-                   (max(used) - min(used)) if used else 0.0,
-                   tuple(-v for v in combo))   # a tie: gain nearer the antenna (stages are listed in signal order)
-            if best_key is None or key < best_key:
-                best, best_key = combo, key
-        return best, best_key
-
-    if reserve:   # first without the reserve stages
-        held = [o if n not in reserve else (spec[n].min,) for n, o in zip(names, options)]
-        combo, key = best_of(itertools.product(*held))
-        steps = [_resolution(spec[n]) for n in names if n not in reserve]
-        if combo is not None and key[0] <= (min(steps) if steps else 0):
-            return tuple(zip(names, combo))
-    combo, _ = best_of(itertools.product(*options))
-    return tuple(zip(names, combo))
-
-def _resolution(spec):
-    """The finest change a stage can make"""
-    values = sorted(set(_stage_values(spec)))
-    gaps = [b - a for a, b in zip(values, values[1:])]
-    return min(gaps) if gaps else 0
-
-def _stage_values(spec):
-    """The gains a stage can be set to: its table, its steps, or (continuous) whole dB from its least, and its most"""
-    if spec.values:
-        return tuple(spec.values)
-    step = spec.step or 1
-    if all(isinstance(v, int) for v in (spec.min, spec.max, step)):
-        return tuple(range(spec.min, spec.max + 1, step))
-    values = [v for v in np.arange(spec.min, spec.max + step / 2, step).tolist() if v <= spec.max + 1e-9]
-    if values and abs(values[-1] - spec.max) <= 1e-9:
-        values[-1] = spec.max
-    elif not spec.step:
-        values.append(spec.max)
-    return tuple(values)

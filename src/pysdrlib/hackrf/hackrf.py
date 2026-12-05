@@ -16,6 +16,7 @@ BASEBAND_FILTERS = (
 class HackRF(NativeDevice):
     TUNE_AT_OPEN = True
     NAME = "HackRF"
+    CLIENT_OPEN_ARGS = ("serial", "serial_number", "index")
     CAPS = Capabilities(
         driver="",
         freq=[Range(1_000_000, 6_000_000_000)], default_freq=900_000_000,
@@ -75,20 +76,23 @@ class HackRF(NativeDevice):
     def _set_rx_rf_gain(self, gain, channel=0):
         self._set_amp("rx", gain)
     def _set_rx_if_gain(self, gain, channel=0):
-        self.device.set_lna_gain(int(gain))
+        self.device.set_rx_if_gain(int(gain))
     def _set_rx_bb_gain(self, gain, channel=0):
-        self.device.set_vga_gain(int(gain))
+        self.device.set_rx_bb_gain(int(gain))
 
     def _set_tx_rf_gain(self, gain, channel=0):
         self._set_amp("tx", gain)
     def _set_tx_if_gain(self, gain, channel=0):
-        self.device.set_txvga_gain(int(gain))
+        self.device.set_tx_if_gain(int(gain))
 
     # One switch amplifies in both directions: each keeps its own setting, applied when it streams
     def _set_amp(self, direction, gain):
         self._amp[direction] = bool(gain)
         if not self.state["tx" if direction == "rx" else "rx"]:   # else it is the streaming direction's
-            self.device.set_amp_enable(bool(gain))
+            self._switch_amp(direction, gain)
+
+    def _switch_amp(self, direction, on):
+        (self.device.set_rx_rf_gain if direction == "rx" else self.device.set_tx_rf_gain)(bool(on))
 
     def _set_bias_t(self, bias):
         self.device.set_antenna_enable(bool(bias))
@@ -120,11 +124,11 @@ class HackRF(NativeDevice):
     def _start_rx(self):
         if self.state["tx"]:
             raise err.Busy(f"{type(self).NAME} is half-duplex: stop_tx() before start_rx()")
-        self.device.set_amp_enable(self._amp["rx"])
+        self._switch_amp("rx", self._amp["rx"])
         super()._start_rx()
 
     def _start_tx(self):
         if self.state["rx"]:
             raise err.Busy(f"{type(self).NAME} is half-duplex: stop_rx() before start_tx()")
-        self.device.set_amp_enable(self._amp["tx"])
+        self._switch_amp("tx", self._amp["tx"])
         super()._start_tx()

@@ -33,7 +33,8 @@ the dev extras come with `python tools/builder.py -s`.
 
 ### The Linux wheels
 
-`python tools/bundle.py` builds the vendor libraries a Linux wheel carries (CI runs it under cibuildwheel). It needs a C
+`python tools/bundle.py` builds the vendor libraries a Linux wheel carries (CI runs it under cibuildwheel). What each
+library needs is declared with its recipe (`LIB.bundle` in `pysdrlib/_ext/<driver>.py`). It needs a C
 and C++ compiler, `make`, `cmake` 3.24 or newer, `pkg-config` and `patch`, and no vendor `-dev` packages: it downloads
 libusb, FFTW and Boost itself, pinned by checksum.
 
@@ -77,6 +78,46 @@ library isn't there are skipped.
   on CI), or `PYSDRLIB_TEST_WORKERS`. Plain `pytest` runs one at a time, which suits debugging a test.
 - `pytest -m benchmark` runs the timing-sensitive checks, which are left out by default.
 - `tests/test_examples.py` runs every script in `examples/`; `tests/test_docs.py` checks the docs are complete.
+
+## What each addition touches
+
+| Adding | Files |
+| --- | --- |
+| a radio | what `python -m pysdrlib.scaffold NAME` writes, then [Adding a driver](api/contributing.md) |
+| something every radio does | `base/device.py` or `base/native.py`; `tests/test_device_contract.py` or `tests/test_native_contract.py` |
+| a way of receiving (an override of the `_rx_*` hooks) | the override, and its entry in `RIGS` of `tests/test_receive_contract.py` |
+| a change to the remote protocol | `remote/protocol.py`, then the ends that speak it: `server.py`/`worker.py`/`publisher.py` and `client.py`/`control.py`/`receive.py`; its tests take `transport` |
+| a tuning value | the package's `settings.py`, in the class of the module that reads it |
+| an environment variable pysdrlib reads | `pysdrlib._env` at the call that needs it, and the docstring that documents it |
+| an API page | `API_PAGES` in `tools/gen_docs.py`, and the nav in `zensical.toml` |
+
+## Design rules
+
+For new and changed code. `tests/test_encapsulation.py` checks these, with lists of what broke the first two when it was
+written: the lists only shrink.
+
+1. Nothing outside a class reads or writes its `_names`, and nothing outside a package imports its `_names` (the root
+   `pysdrlib._env` and `pysdrlib._ext` are everyone's).
+2. Packages don't come to need each other.
+3. `base/` imports nothing above it: only itself, `err`, `warn`, `logger`, `units` and `_env`.
+4. Environment variables are read through `pysdrlib._env`, when they are needed and not at import. A variable that
+   switches something on is on for "1", "true", "yes", "on" or "auto". (Writing one a vendor library reads stays with
+   the code that needs it.)
+
+## Settings
+
+A number someone might tune (a timeout, a limit, a block size) goes in its package's `settings.py` (`pysdrlib/settings.py`
+for the root modules), in a class named after the module that reads it, with its comment. `tests/test_settings.py`
+checks:
+
+- Read it through the module, where it is used: `from . import settings`, then `settings.server.LEASE`. A name
+  imported out of a settings file, a module-level or class-level copy, or a default argument would keep the old value:
+  give the argument a default of `None` and resolve it in the function.
+- A value an object builds something from may be taken once, in its constructor.
+- A settings file imports nothing.
+- What is never tuned stays beside its code: hardware tables, a standard's numbers, number and file formats, what both
+  ends of a protocol must hold. List it in `FIXED` of the test, which fails on any other module-level number.
+- What a subclass overrides (a driver's `BUFFER_SECONDS`, `STALL_TIMEOUT`, `RETUNE_SETTLE`) stays a class attribute.
 
 ## Adding a driver
 

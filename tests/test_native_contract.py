@@ -1,6 +1,6 @@
 """What every compiled extension (pysdrlib.<device>.lib) must do, run against each one in tests/devices.py.
 
-The streaming path is driven through the extensions' `_dispatch_rx` hook, so most of this needs the
+The streaming path is driven through the extensions' `dispatch_rx` hook, so most of this needs the
 extension and its vendor library to load but no hardware. The `hardware` tests need PYSDRLIB_HW=1 and
 a device attached, and skip per device otherwise.
 """
@@ -68,7 +68,7 @@ def test_errors_stay_with_their_own_module():
 
 
 class TestDispatch:
-    """`_dispatch_rx`: what a driver's streaming thread hands the receive path, without hardware"""
+    """`dispatch_rx`: what a driver's streaming thread hands the receive path, without hardware"""
 
     @pytest.fixture
     def dev(self, native):
@@ -77,12 +77,12 @@ class TestDispatch:
     def test_valid_longer_than_the_data_is_rejected(self, dev):
         dev.set_rx_buffer(8)
         with pytest.raises(ValueError):
-            dev._dispatch_rx(b"\0\0", 100)
+            dev.dispatch_rx(b"\0\0", 100)
 
     def test_without_a_queue_the_driver_is_told_to_stop(self, dev, spec):
-        assert dev._dispatch_rx(spec.raw()[0]) == -1
+        assert dev.dispatch_rx(spec.raw()[0]) == -1
         dev.set_rx_buffer(8)
-        assert dev._dispatch_rx(spec.raw()[0]) == 0
+        assert dev.dispatch_rx(spec.raw()[0]) == 0
 
 
 def fmt_args(fmt):
@@ -108,7 +108,7 @@ class TestBufferedRx:
     def test_conversion_is_native_and_identical_to_the_numpy_reference(self, dev, spec, fmt):
         dev.set_rx_buffer(100_000)
         raw = self.raw(fmt, 4096)
-        assert dev._dispatch_rx(raw.tobytes()) == 0
+        assert dev.dispatch_rx(raw.tobytes()) == 0
         got = dev.read_rx()
         assert got.dtype == np.complex64
         np.testing.assert_array_equal(got, convert_numpy.SampleFormat(*fmt_args(fmt)).to_complex64(raw))
@@ -116,19 +116,19 @@ class TestBufferedRx:
     def test_only_the_valid_bytes_are_converted(self, dev, spec, fmt):
         dev.set_rx_buffer(100)
         data, raw = spec.raw()
-        dev._dispatch_rx(data + data, len(data))
+        dev.dispatch_rx(data + data, len(data))
         np.testing.assert_allclose(dev.read_rx(), SAMPLES, rtol=0, atol=spec.atol or 1e-7)
 
     def test_a_partial_trailing_sample_is_ignored(self, dev, spec, fmt):
         dev.set_rx_buffer(100)
         data, _ = spec.raw()
-        dev._dispatch_rx(data + b"\x01")
+        dev.dispatch_rx(data + b"\x01")
         assert len(dev.read_rx()) == len(SAMPLES)
 
     def test_reading_clears_and_can_be_partial(self, dev, fmt):
         dev.set_rx_buffer(100)
         raw = self.raw(fmt, 10)
-        dev._dispatch_rx(raw.tobytes())
+        dev.dispatch_rx(raw.tobytes())
         want = fmt.to_complex64(raw)
         assert dev.rx_stats()["pending"] == 10
         np.testing.assert_array_equal(dev.read_rx(4), want[:4])
@@ -140,27 +140,27 @@ class TestBufferedRx:
         raw = self.raw(fmt, 15)
         want = fmt.to_complex64(raw)
         for chunk in (raw[: 2 * 6], raw[2 * 6:]):   # 6, then 9 more: 5 pending are over
-            dev._dispatch_rx(chunk.tobytes())
+            dev.dispatch_rx(chunk.tobytes())
         np.testing.assert_array_equal(dev.read_rx(), want[-10:])
         assert dev.rx_stats()["dropped"] == 5
 
     def test_one_transfer_bigger_than_the_buffer(self, dev, fmt):
         dev.set_rx_buffer(4)
         raw = self.raw(fmt, 10)
-        dev._dispatch_rx(raw.tobytes())
+        dev.dispatch_rx(raw.tobytes())
         np.testing.assert_array_equal(dev.read_rx(), fmt.to_complex64(raw)[-4:])
         assert dev.rx_stats()["dropped"] == 6
 
     def test_a_zero_size_buffer_drops_everything(self, dev, fmt):
         dev.set_rx_buffer(0)
         raw = self.raw(fmt, 5)
-        assert dev._dispatch_rx(raw.tobytes()) == 0
+        assert dev.dispatch_rx(raw.tobytes()) == 0
         assert len(dev.read_rx()) == 0 and dev.rx_stats()["dropped"] == 5
 
     def test_resizing_discards_what_is_pending(self, dev, fmt):
         dev.set_rx_buffer(50)
         raw = self.raw(fmt, 5)
-        dev._dispatch_rx(raw.tobytes())
+        dev.dispatch_rx(raw.tobytes())
         dev.set_rx_buffer(60)
         assert dev.rx_stats()["pending"] == 0 and dev.rx_stats()["dropped"] == 0
 
@@ -173,7 +173,7 @@ class TestBufferedRx:
         for i in range(300):
             n = int(rng.integers(0, 150))
             raw = self.raw(fmt, n, seed=i)
-            dev._dispatch_rx(raw)
+            dev.dispatch_rx(raw)
             ring.update(fmt.to_complex64(raw))
             if rng.random() < 0.4:
                 count = None if rng.random() < 0.5 else int(rng.integers(0, 80))
@@ -186,7 +186,7 @@ class TestBufferedRx:
         assert stats["samples"] == stats["calls"] == stats["max_chunk"] == 0 and stats["age"] is None
         for n in (10, 30, 20):
             raw = self.raw(fmt, n)
-            dev._dispatch_rx(raw)
+            dev.dispatch_rx(raw)
         stats = dev.rx_stats()
         assert (stats["samples"], stats["calls"], stats["max_chunk"], stats["pending"]) == (60, 3, 30, 60)
         assert 0 <= stats["age"] < 5 and stats["busy"] > 0
@@ -199,7 +199,7 @@ class TestBufferedRx:
 
     def test_an_empty_transfer_still_counts_as_activity(self, dev):
         dev.set_rx_buffer(10)
-        dev._dispatch_rx(b"")
+        dev.dispatch_rx(b"")
         stats = dev.rx_stats()
         assert stats["calls"] == 1 and stats["samples"] == 0 and stats["age"] is not None
 
@@ -209,7 +209,7 @@ class TestBufferedRx:
         got, done = [0], threading.Event()
         def produce():
             for _ in range(200):
-                dev._dispatch_rx(raw.tobytes())
+                dev.dispatch_rx(raw.tobytes())
         def consume():
             while not done.is_set():
                 got[0] += len(dev.read_rx())
@@ -227,10 +227,10 @@ class TestBufferedRx:
     def test_the_python_device_reads_it_end_to_end(self, dev, spec):
         """NativeDevice over the real extension's queue: transfers in, complex64 out"""
         sdr = spec.device_class()
-        sdr.device, sdr.state["open"] = dev, True
+        sdr.device, sdr._state["open"] = dev, True
         sdr._rate_changed()
         data, _ = spec.raw()
-        assert dev._dispatch_rx(data) == 0
+        assert dev.dispatch_rx(data) == 0
         samples = sdr.get_samples()
         assert samples.dtype == np.complex64
         np.testing.assert_allclose(samples, SAMPLES, rtol=0, atol=spec.atol or 1e-7)
@@ -241,17 +241,17 @@ class TestBufferedRx:
         """A driver stamps where its clock and the sample count part (stamp_rx, as UHD's thread does); each block's
         hw_time is extrapolated from the stamp that applies to it, across a gap"""
         sdr = spec.device_class()
-        sdr.device, sdr.state["open"] = dev, True
-        sdr._Fs = 1e6
+        sdr.device, sdr._state["open"] = dev, True
+        sdr._assume(rate=1e6)
         sdr._rate_changed()
-        sdr._rx_reset()
-        sdr.state["rx"] = True
+        sdr._rxstate.reset()
+        sdr._state["rx"] = True
         raw = self.raw(fmt, 1000)
         dev.stamp_rx(100.0)
-        dev._dispatch_rx(raw)                  # samples 0-999 from t = 100 s
-        dev._skip_rx(500)                      # 500 lost (an overflow)
+        dev.dispatch_rx(raw)                  # samples 0-999 from t = 100 s
+        dev.skip_rx(500)                      # 500 lost (an overflow)
         dev.stamp_rx(100.0015)                 # ... and the clock says so
-        dev._dispatch_rx(raw)                  # samples 1500-2499
+        dev.dispatch_rx(raw)                  # samples 1500-2499
         a = sdr.read(600, timeout=1, meta=True)[1]
         b = sdr.read(600, timeout=1, meta=True)[1]   # 600-999, then (after the gap) 1500-1699
         c = sdr.read(500, timeout=1, meta=True)[1]

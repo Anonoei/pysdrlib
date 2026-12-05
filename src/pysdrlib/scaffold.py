@@ -111,6 +111,7 @@ class @CLASS@(NativeDevice):
 
     # --- tuning --- #
     def _set_rx_sample_rate(self, rate, channel=0):
+        # Where the radio can choose another rate: return it, and size the queue for it (`self._rate_changed(chosen)`)
         self.device.set_sample_rate(rate)
         self._rate_changed()   # sizes the receive queue for the new rate
     def _set_rx_freq(self, freq, channel=0):
@@ -122,8 +123,7 @@ class @CLASS@(NativeDevice):
     def _set_rx_main_gain(self, gain, channel=0):
         self.device.set_rx_gain(float(gain))
 
-    def _set_bias_t(self, bias):
-        raise err.NotSupported(f"{type(self).NAME} has no bias tee")
+    # A control the radio lacks is left out (a bias tee: `_set_bias_t`): it raises err.NotSupported, and `caps` omits it
 
     # --- what this unit can do, beyond CAPS: see pysdrlib.base.caps --- #
     def _capabilities(self, caps):
@@ -138,7 +138,6 @@ DEVICE_PY = '''import numpy as np
 
 from ..base.device import Device as _Device
 from ..base.caps import Capabilities, GainStage, Range
-from .. import err
 
 
 class @CLASS@(_Device):
@@ -179,9 +178,6 @@ class @CLASS@(_Device):
 
     def _set_rx_main_gain(self, gain, channel=0):   # applies the stage; set_rx_main_gain is made from CAPS
         pass   # TODO
-
-    def _set_bias_t(self, bias):
-        raise err.NotSupported(f"{type(self).NAME} has no bias tee")
 '''
 
 LIB_INIT = '''from . import _@NAME@ as @NAME@
@@ -205,10 +201,9 @@ LIB = utils.VendorLibrary(
     missing_hints=("lib@NAME@",),
     help=("TODO: how to install the library, or what a build of the bundled copy needs "
           "(e.g. `apt install cmake libusb-1.0-0-dev`)."),
+    # TODO: what a wheel needs to carry it (tools/bundle.py): vcpkg packages on Windows, what Linux links in (deps)
+    bundle=utils.Bundle(windows=("libusb",), deps=("libusb",)),
 )
-
-mk_lib = LIB.build
-load_library = LIB.load
 
 def get():
     """The Extension setup.py builds. None while the driver is unfinished: it is left out of the build until then.
@@ -219,7 +214,7 @@ def get():
 
 # --------------------------------------------------------------------------- out-of-tree templates
 # A driver that lives in its own package: the Python-only device with absolute imports, an entry point, and a test.
-DEVICE_OUT = DEVICE_PY.replace("from ..base.", "from pysdrlib.base.").replace("from .. import err", "from pysdrlib import err")
+DEVICE_OUT = DEVICE_PY.replace("from ..base.", "from pysdrlib.base.")
 
 INIT_OUT = '''from .@NAME@ import @CLASS@
 
@@ -454,7 +449,7 @@ def new_driver(name, cls=None, native=True, root=None, out_of_tree=False):
     finds through an entry point once installed. It is always a Python-only driver (`native` is ignored)"""
     from . import devices
     if not re.fullmatch(r"[a-z][a-z0-9_]*", name) or name in ("base", "file", "remote", "testing", "scaffold") \
-            or name in devices.ls() or name in devices._packages():
+            or name in devices.ls() or name in devices.packages():
         raise ValueError(f"{name!r}: a driver name is lower case letters, digits and underscores, starting with a letter, "
                          "and not one pysdrlib already uses")
     cls = cls or camel(name)

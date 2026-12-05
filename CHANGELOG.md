@@ -5,51 +5,145 @@ PyPI.
 
 ## 0.8.0 (unreleased)
 
-### Changed
+### Upgrading a deployment
 
-- **Breaking:** one `pysdrlib.open` for local radios and servers; `pysdrlib.connect` is gone. `connect(addr, "sim")`
-  is `open("addr/sim")`, `connect(addr, need=...)` is `open("addr/", need=...)`, and `connect()` over the network is
-  `open("*/")`. `pysdrlib.remote.choose` moved to `pysdrlib.choose`.
-- **Breaking:** `close()` on a server's device removes it only if this client put it there (opened its type, and not
-  taken over one already hosted). Otherwise it releases and detaches, also after `claim()`.
-- **Breaking:** `File` and `FileSink` scale by default: samples are as a device's, full scale ±1. `scale=False`
-  reads and writes them as stored, which was the default.
-- **Breaking:** `File.next(count, partial=)` is now `File.read(count, start=None)`: at the end of the file it returns
-  what is left, then an empty array, instead of raising `err.Overflow`.
-- **Breaking:** one gain value, accepted by `set_rx_gain`, `set_tx_gain`, `initialize` and `record`: a fraction,
-  `units.dB(30)` or (to receive) `"auto"`. `set_rx_gain_db`/`set_tx_gain_db` set one stage only (`stage` is needed);
-  `initialize`'s `rx_gain_db`/`tx_gain_db` and `record`'s `gain_db` are gone. `set_rx_gain` returns the gain in
-  effect as it was asked for: a `units.dB` for a `units.dB`, else the fraction. `units.parse_gain` returns a `units.dB` for decibels
-  (was `("db", 30.0)`).
-- **Breaking:** frequency and sample rate are `freq` and `rate` everywhere: `initialize(freq=, rate=)`,
-  `set_rx_sample_rate(rate)`, `ShmStream(name, rate, freq)` and its `.rate`/`.freq`, the air's channels, and a
-  server's device status (were `cf` and `Fs`). Positional order is unchanged. A driver's hooks take `rate` too.
-  The remote protocol (5) and the shared-memory stream format (2) changed: upgrade servers, clients and publishers
-  together.
-- **Breaking:** `pysdrlib client tx --tx-gain` reads a gain as `--rx-gain` does: a fraction, or decibels written
-  `30dB`. A bare number above 1, which meant dB, is refused.
-- The base of pysdrlib's exceptions is public: `err.Error` (was `err._Error`).
-- For contributors: the extensions' C++ moved from `src/pysdrlib/_native/` to `csrc/pysdrlib_native/` (outside the
-  installed package), the RX-888 library's own fixes to `tools/vendor/extio/shim/`, and `scaffold --root` is now the
-  checkout, not the package.
+- Upgrade servers, relays, clients and shared-memory publishers together. The remote protocol is 6 and the
+  shared-memory stream format is 2, and neither talks to an older version.
+- A USRP B2xx on a server is now a `b210`: its ids are `b210-0`, not `uhd-0`. Change what opens or attaches to an id
+  (`"host/uhd-0"`) or compares a driver name with `"uhd"`. `"host/uhd"`, `--devices uhd` and `"driver": "uhd"` in a
+  frontends file still work.
+- Change wire format names in service files and programs (`--wire`, `--rx-wire`, `--tx-wire`, `wire=`, `tx_wire=`):
+  `cf32` (was `complex64`, `float32`), `ci16` (`int16`), `ci12` (`int12`), `ci12p` (`int12p`), `ci8` (`int8`), `cu8`
+  (`uint8`).
+- A server with drivers from outside pysdrlib: their clients can pass nothing, not even a serial, and call none of the
+  driver's own methods, until the driver's class lists them (see below) or the operator allows arguments with
+  `--allow-arg`.
+
+### Breaking
+
+Opening and naming radios:
+
+- The B2xx driver is `b210` (was `uhd`), beside `x310` and `x410`. `uhd` is now the family name of all three:
+  `open("uhd")`, `find("uhd")`, `"uhd@SERIAL"` and `"host/uhd"` give the model of the unit found (`open("uhd",
+  addr=...)`: the radio at that address). `DeviceInfo.driver`, a server's types and device ids say the model,
+  `devices.ls()` has no "uhd", `device("uhd")` and `capabilities("uhd")` raise `err.NoDevice` with none attached, and
+  `pysdrlib.uhd.Device` is gone (use `pysdrlib.uhd.B210`). `pysdrlib build uhd`, `images` and the `UHD_*` variables are
+  unchanged.
+- One `pysdrlib.open` for local radios and servers; `pysdrlib.connect` is gone. `connect(addr, "sim")` is
+  `open("addr/sim")`, `connect(addr, need=...)` is `open("addr/", need=...)`, and `connect()` over the network is
+  `open("*/")`.
+- `pysdrlib.remote.choose` moved to `pysdrlib.choose`.
+
+The device API:
+
+- Frequency and sample rate are `freq` and `rate` everywhere (were `cf` and `Fs`): `initialize(freq=, rate=)`,
+  `set_rx_sample_rate(rate)`, `ShmStream(name, rate, freq)` and its `.rate`/`.freq`, the air's channels, and a server's
+  device status. Positional order is unchanged.
+- One gain value, accepted by `set_rx_gain`, `set_tx_gain`, `initialize` and `record`: a fraction, `units.dB(30)` or
+  (to receive) `"auto"`. `initialize`'s `rx_gain_db`/`tx_gain_db` and `record`'s `gain_db` are gone: pass
+  `units.dB(...)` as the gain. `set_rx_gain_db`/`set_tx_gain_db` set one stage only (`stage` is needed). `set_rx_gain`
+  returns the gain in effect as it was asked for (a `units.dB` for a `units.dB`, else the fraction), and
+  `units.parse_gain` returns a `units.dB` for decibels (was `("db", 30.0)`).
+- `pysdrlib client tx --tx-gain` reads a gain as `--rx-gain` does: a fraction, or decibels written `30dB`. A bare number
+  above 1, which meant dB, is refused.
+- `Device.state` is read-only.
+- A server's device's `close()` removes it from the server only if this client put it there (opened its type, not taken
+  over one already hosted). Otherwise it releases and detaches, also after `claim()`.
+- USRPs no longer claim a bias tee they don't have (`bias_t` in settings before opening).
+
+Files:
+
+- `File` and `FileSink` scale by default: samples are as a device's, full scale ±1. `scale=False` reads and writes them
+  as stored, which was the default.
+- `File.next(count, partial=)` is now `File.read(count, start=None)`: at the end of the file it returns what is left,
+  then an empty array, instead of raising `err.Overflow`.
+
+Moved and removed:
+
+- Tuning constants moved to `settings.py` files, read as `settings.<module>.NAME`: `remote.server.LEASE` is
+  `remote.settings.server.LEASE`, `targets.DEFAULT_PORT` is `pysdrlib.settings.targets.PORT`,
+  `remote.client.DEFAULT_TIMEOUT` is `remote.settings.control.TIMEOUT`, `shm.MIN_CAPACITY` is
+  `shm.settings.ring.MIN_CAPACITY`, and so on.
+- `Client` is no longer in `pysdrlib.remote.client`: import it from `pysdrlib.remote` (it lives in `remote.control`).
+- `err._Error`, the base of pysdrlib's exceptions, is `err.Error`. `pysdrlib.file.err` is gone: use `pysdrlib.err`.
+- `pysdrlib.base.buffer` (`RotatingBuffer`) is gone, with no replacement. So are `logger.new`'s `ch` and `fh` arguments.
+- `pysdrlib.file.record` and `pysdrlib.file.play` were the command line's code, now private: from a program use
+  `pysdrlib.record`, and `pysdrlib.open("file", path=...)` to play a recording.
+- `options.parse_setting` raises `ValueError` for what is not KEY=VALUE (it raised `SystemExit`).
+- The HackRF extension's libhackrf-named aliases are gone: `set_amp_enable` is `set_rx_rf_gain`/`set_tx_rf_gain`,
+  `set_lna_gain` is `set_rx_if_gain`, `set_vga_gain` is `set_rx_bb_gain`, `set_txvga_gain` is `set_tx_if_gain`, and the
+  module-level `board_id_read`, `version_string_read`, `usb_api_version_read` and `board_partid_serialno_read` are the
+  device object's methods of the same names.
+
+Servers:
+
+- A client may call only listed methods: the generic `Device` controls, the radio's stage gain setters and settings,
+  and what the driver's class names in `Device.REMOTE_METHODS`.
+- What a client may pass a driver's constructor and `open` is declared by the driver's class
+  (`Device.CLIENT_INIT_ARGS`, `CLIENT_OPEN_ARGS`, not inherited). `remote.server.CLIENT_ARGS` is gone, and
+  `Server.client_args` is a method.
+
+Drivers of your own:
+
+- Frequency and rate hooks take `rate`, not `Fs`. A driver no longer stores or reads `self._Fs` and `self._cf`: a sample
+  rate hook *returns* the rate the hardware chose (None: as asked) and passes it to `self._rate_changed(rate)`; the
+  current ones are `self._rx_rate` and `self._rx_freq` (read-only). A `_rate_changed` override takes `rate=None`. What
+  else a driver records goes through `_record_tuning`, `_tuned_value`, `_assume`, `_record_gain_mode` and
+  `_record_change` (see "Adding a driver").
+- `_set_gain_stage` takes the direction as `"rx"`/`"tx"` (was `"RX"`/`"TX"`), and the `_initialize` hook is gone.
+- A compiled extension's test hooks `_dispatch_rx` and `_skip_rx` are `dispatch_rx` and `skip_rx`.
+
+Environment:
+
+- Variables that switch something on share one rule: "1", "true", "yes", "on" or "auto". So `PYSDRLIB_IMAGES=1` now
+  works, and `PYSDRLIB_NO_PLUGINS` set to anything else (such as "false") is off.
 
 ### Added
 
+- `pysdrlib ls`: the radios attached to this machine and the drivers, opening nothing and probing no network.
+- `pysdrlib.open()` picks a radio attached here, and `label`, `need` and `want` work without a server.
+- `pysdrlib.capabilities(name or target)`: what a radio can do, also a server's, without opening it.
 - `record(channel=(0, 1))` writes a file per channel (cap-ch0.sigmf...), each with its lost samples; `pysdrlib record`
   and `client rx`/`watch` take `-c 0,1`.
 - `FileSink.missing(count)` records missing samples without an `RxMeta`.
-- `set_rx_chain(channel, polarization="H")` (and `set_tx_chain`) sets fields of one chain.
-- At the top level: `Chain`, `SampleFormat`, `sample_format` (the raw converters) and `require("0.8")`.
-- `Formats.<name>.dtype`, and `units.parse_range("118M-174M")`.
-- `pysdrlib.capabilities(name or target)`: what a radio can do, also a server's, without opening it.
 - `sweep(gain=)`, with "auto" finding the gain at each step, and `RxMeta.gain_db`.
 - `find_gain(capture=n)` returns the gain and `n` samples received at it, stepping down if they clip.
-- `stream(stop=event)` ends its loop when the event is set. A stream of a replayed file now ends at the end of the
-  recording, with a shorter last block, instead of raising `err.Timeout`.
-- `stream(cut=True)` splits blocks where the frequency or rate changed.
-- `pysdrlib.open()` picks a radio attached here, and `label`, `need` and `want` work without a server.
+- `stream(stop=event)` ends its loop when the event is set, and `stream(cut=True)` splits blocks where the frequency or
+  rate changed.
+- `set_rx_chain(channel, polarization="H")` (and `set_tx_chain`) sets fields of one chain.
+- Every `Device` has `stats` (None where it keeps none), `stall_timeout`, `attached`, `wire`, `dropped_blocks` and
+  `file`; for passing a stream on, `stream_start()`, `take_stream_changes()` and `stream_number`.
+- At the top level: `Chain`, `SampleFormat`, `sample_format` (the raw converters), `clip_fraction(samples)` (the share
+  clipping, by the rule `find_gain` goes by) and `require("0.8")`.
+- `Formats.<name>.dtype`, and `units.parse_range("118M-174M")`.
 - `--remote SERVER` in `pysdrlib.options` (and so `pysdrlib record`).
-- `pysdrlib.clip_fraction(samples)`: the share clipping, by the rule `find_gain` goes by.
+- `Client.listing()` returns a server's whole `list` reply.
+
+### Changed
+
+- `client list` and `discover --list` show attached radios in the same table as `pysdrlib ls`, and end with a
+  `drivers:` line (was a `types:` line first) that shows a family once: `uhd (b210, x310, x410)`.
+- `--label` and `--serial` choose a radio as `pysdrlib.open` does: with a driver, simulated radios too, those whose
+  capabilities are known first, and the next one if one fails to open.
+- A stream of a replayed file ends at the end of the recording, with a shorter last block, instead of raising
+  `err.Timeout`.
+- `pysdrlib udev`, `images`, `update` and `build` start without loading numpy or the drivers.
+- `UHD_LOG_CONSOLE_LEVEL` is set only as libuhd loads, not on importing pysdrlib's build code. Variables pysdrlib sets
+  itself (it, `UHD_IMAGES_DIR`, `BLADERF_SEARCH_DIR`) are marked (`PYSDRLIB_SET_<NAME>`), so a child process doesn't
+  take them for yours.
+- For contributors: the extensions' C++ moved from `src/pysdrlib/_native/` to `csrc/pysdrlib_native/` (outside the
+  installed package), the RX-888 library's own fixes to `tools/vendor/extio/shim/`, and `scaffold --root` is now the
+  checkout, not the package. `LIB.bundle` declares what a wheel needs of a driver (required by `tools/bundle.py` and
+  `testing.check_package`), and `base.native.MultiChannelNativeDevice` and C++ `ThreadedDevice` hold what the UHD and
+  bladeRF drivers share.
+
+### Fixed
+
+- A `find_gain` or a fraction of gain on one thread no longer silences another thread's rounding warnings.
+- On servers: `err.Lost`, `Overflow`, `Underflow` and `UnknownFormat` reach the client as themselves; the client's
+  frequency and rate stay channel 0's after setting another channel; a call waiting for a busy radio is refused if its
+  client lost control meanwhile; `capabilities` of, or giving back, a stuck radio no longer holds up the server; a
+  relay's `list` shows the far radio's chains and serial; `play --serve` marks the start of its stream.
 
 ## 0.7.3 (2026-12-05)
 

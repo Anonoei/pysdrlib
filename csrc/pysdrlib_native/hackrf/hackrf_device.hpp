@@ -56,11 +56,6 @@ public:
     void set_tx_rf_gain(bool amp_enable);   // RF amp (0 / 11 dB)
     void set_tx_if_gain(uint32_t gain);     // TXVGA, 0-47 dB in 1 dB steps
 
-    // libhackrf-named aliases (kept so existing callers keep working)
-    void set_amp_enable(bool enable) { set_rx_rf_gain(enable); }
-    void set_lna_gain(uint32_t gain) { set_rx_if_gain(gain); }
-    void set_vga_gain(uint32_t gain) { set_rx_bb_gain(gain); }
-    void set_txvga_gain(uint32_t gain) { set_tx_if_gain(gain); }
     void set_antenna_enable(bool enable);   // bias-tee
 
     // Queries

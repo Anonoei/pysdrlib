@@ -52,14 +52,14 @@ def test_a_device_the_script_closed_is_not_closed_again(tmp_path):
 def test_open_devices_do_not_keep_themselves_alive():
     import gc
     import weakref
-    from pysdrlib.base import device as base
+    from pysdrlib.base import lifetime
     from pysdrlib.sim import Sim
     sdr = Sim(realtime=False)
     sdr.open()
-    assert sdr in base._OPEN
+    assert sdr in lifetime._OPEN
     ref = weakref.ref(sdr)
     sdr.close()
-    assert sdr not in base._OPEN
+    assert sdr not in lifetime._OPEN
     del sdr
     gc.collect()
     assert ref() is None

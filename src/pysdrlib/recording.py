@@ -23,17 +23,17 @@ from typing import Optional
 
 import numpy as np
 
-from .file.replay import _check_not_the_recording
+from . import settings
+from .file.replay import check_not_the_recording
 from .file.sigmf import is_sigmf, paths as _sigmf_paths
 from .file.sink import FileSink
 
 __all__ = ["record", "Recording"]
 
-CHUNK_SAMPLES = 65536
 
-def _gain_timeout(sdr, channel, timeout):
+def gain_timeout(sdr, channel, timeout):
     """What each of `find_gain`'s reads may take: its longest (4 blocks) at the sample rate, and `timeout` more"""
-    return timeout + 4 * CHUNK_SAMPLES / (sdr.get_rx_sample_rate(channel) or 1e6)
+    return timeout + 4 * settings.recording.CHUNK_SAMPLES / (sdr.get_rx_sample_rate(channel) or 1e6)
 
 @dataclass
 class Recording:
@@ -92,13 +92,13 @@ def record(sdr, path, fmt=None, *, samples=None, seconds=None, size=None, gain=N
     if not chans or len(set(chans)) != len(chans):
         raise ValueError(f"channel is a channel, or several naming each once, not {channel!r}")
     names = [_channel_path(path, ch) if multi else path for ch in chans]
-    playing = getattr(sdr, "file", None)   # (the `file` driver: the recording it plays)
+    playing = sdr.file   # (the `file` driver: the recording it plays)
     if playing is not None:
         for name in names:
             written = _sigmf_paths(name)[0] if sigmf else name   # (sigmf=True: "cap" writes cap.sigmf-data)
-            _check_not_the_recording(playing, written, name="path", doing="recording")
+            check_not_the_recording(playing, written, name="path", doing="recording")
     # (not opened yet: what is wrong with the arguments is said before the radio is touched or a file truncated)
-    sinks = [FileSink(name, fmt, clip=True, sigmf=sigmf, hw=getattr(sdr, "id", None), extra=extra,
+    sinks = [FileSink(name, fmt, clip=True, sigmf=sigmf, hw=sdr.id, extra=extra,
                       description=description) for name in names]
     width = sinks[0].fmt.bytes
     limit = samples
@@ -111,14 +111,14 @@ def record(sdr, path, fmt=None, *, samples=None, seconds=None, size=None, gain=N
 
     if gain == "auto":
         found = sdr.find_gain(channel=chans if multi else channel, headroom_db=headroom_db,
-                              timeout=_gain_timeout(sdr, chans[0], timeout))
+                              timeout=gain_timeout(sdr, chans[0], timeout))
         for part in parts:
             part.gain = found[part.channel] if multi else found
     elif gain is not None:   # (flush: what a running stream has queued was received at the old gain)
         for ch in chans:
             sdr.set_rx_gain(gain, channel=ch, flush=True)
     # (a server's device someone else controls: only they can start it, and `read` says so)
-    started = not sdr.state["rx"] and getattr(sdr, "is_controller", True)
+    started = not sdr.state["rx"] and sdr.is_controller
     if started:
         sdr.start_rx(channels=None if set(chans) <= set(sdr.rx_channels) else chans)
     opened = []
@@ -135,7 +135,7 @@ def record(sdr, path, fmt=None, *, samples=None, seconds=None, size=None, gain=N
         while limit is None or count_done < limit:
             if seconds is not None and time.monotonic() - start >= seconds:
                 break
-            count = CHUNK_SAMPLES if limit is None else min(CHUNK_SAMPLES, limit - count_done)
+            count = settings.recording.CHUNK_SAMPLES if limit is None else min(settings.recording.CHUNK_SAMPLES, limit - count_done)
             x, m = sdr.read(count, timeout=timeout + count / rate, meta=True, channel=chans if multi else channel)
             rows, metas = (x, m) if multi else ((x,), (m,))
             for sink, part, row, meta in zip(sinks, parts, rows, metas):

@@ -13,7 +13,7 @@ pysdrlib server --bind tcp://0.0.0.0:5555
 | --- | --- |
 | `--bind ENDPOINT` | Default `tcp://127.0.0.1:5555` (this machine only) |
 | `--port-range LOW-HIGH` | Ports of the per-device sockets: open these and the bind port in a firewall |
-| `--devices a,b` | Device types clients may open |
+| `--devices a,b` | Drivers clients may open (`uhd`: `b210`, `x310` and `x410`) |
 | `--frontends FILE` | [Ports, antennas and converters](frontends.md) |
 | `--advertise` | Announce on the [local network](remote.md#finding-servers) |
 | `--open TYPE:KEY=VALUE,...` | Open a device (or a [recording](files.md)) at startup |

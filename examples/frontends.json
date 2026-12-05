@@ -17,7 +17,7 @@
       ]
     },
     {
-      "driver": "uhd",
+      "driver": "b210",
       "serial": "0123ABC",
       "rx_order": [1, 0],
       "ports": {

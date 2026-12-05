@@ -7,13 +7,14 @@
     with options.open_device(args, args.radio) as sdr:
         ...
 
-A radio is a driver name or a target (`pysdrlib.targets`), or is chosen by `--serial` / `--label` among those attached.
+A radio is a driver name or a target (`pysdrlib.targets`), or is chosen by `--serial` / `--label` among those attached
+(as `pysdrlib.open` chooses one: `devices.open_here`).
 `--remote SERVER` says the radio is on a server: `--remote radiohost <driver>-0` is "radiohost/<driver>-0".
 A device a server already hosts ("radiohost/<driver>-0") comes back attached as a viewer: `claim()` it to control it, and
 `close()` leaves it hosted. A type there ("radiohost/<driver>") is opened, and `close()` removes it.
 `parse_setting` reads the KEY=VALUE of `--init`, `--arg` and a command's own settings.
 """
-from . import devices, targets, units
+from . import devices, err, targets, units
 
 __all__ = ["add_device_args", "open_device", "parse_value", "parse_setting"]
 
@@ -41,10 +42,10 @@ def parse_value(text: str):
     return _number(text)
 
 def parse_setting(item: str):
-    """"KEY=VALUE" -> (key, value); a name (serial, path, an antenna...) stays text. Exits on anything else"""
+    """"KEY=VALUE" -> (key, value); a name (serial, path, an antenna...) stays text. ValueError on anything else"""
     key, eq, value = item.partition("=")
     if not eq:
-        raise SystemExit(f"expected KEY=VALUE, got {item!r}")
+        raise ValueError(f"expected KEY=VALUE, got {item!r}")
     key = key.strip()
     if (key in _TEXT_KEYS or "antenna" in key or "port_name" in key) and value.strip().lower() != "none":
         return key, value.strip()   # text, even when it is all digits ("00000001")
@@ -85,7 +86,7 @@ def _open_on_server(t, serial, label, init, open_args):
         return devices.open(targets.format_target(t.server, t.device), serial, label=label)
     with Client(t.server) as client:
         hosted, types = [d["id"] for d in client.list()], client.types()
-    if t.device in types and t.device not in hosted:
+    if t.device is not None and devices.accepts(t.device, types) and t.device not in hosted:
         dev = RemoteDevice(t.server, t.device, serial=serial, init_kwargs=init)
         dev.open(**open_args)
         return dev
@@ -100,8 +101,11 @@ def _open_on_server(t, serial, label, init, open_args):
 def open_device(args, name: str | None):
     """The radio the options of `add_device_args` name, opened. name: the driver or target given (the namespace's `dest`).
     Exits, saying why, when they name none"""
-    init = dict(parse_setting(i) for i in getattr(args, "init", ()))
-    open_args = dict(parse_setting(a) for a in getattr(args, "arg", ()))
+    try:
+        init = dict(parse_setting(i) for i in getattr(args, "init", ()))
+        open_args = dict(parse_setting(a) for a in getattr(args, "arg", ()))
+    except ValueError as e:
+        raise SystemExit(f"error: {e}")
     serial, label = args.serial, args.label
     remote = getattr(args, "remote", None)
     if remote is not None:
@@ -127,19 +131,9 @@ def open_device(args, name: str | None):
             if t.server is not None:
                 return _open_on_server(t, serial, label, init, open_args)
             name = t.device
-    if label is not None or name is None:
-        if label is None and serial is None:
-            raise SystemExit("error: give a device type, or --serial or --label to choose a radio")
-        found = [info for info in devices.find(name)
-                 if (label is None or label.lower() in info.label.lower())
-                 and (serial is None or (info.serial or "").lower().endswith(serial.lower()))]
-        if not found:
-            wanted = " ".join(f"--{k} {v}" for k, v in (("label", label), ("serial", serial)) if v is not None)
-            raise SystemExit(f"error: no {name or 'radio'} attached matches {wanted}")
-        name = found[0].driver
-        open_args = {**found[0].open_args, **open_args}
-    elif serial is not None:
-        open_args["serial"] = serial
-    dev = devices.device(name, **init)
-    dev.open(**open_args)
-    return dev
+    if label is None and name is None and serial is None:
+        raise SystemExit("error: give a device type, or --serial or --label to choose a radio")
+    try:
+        return devices.open_here(name, serial, label=label, init=init, open_args=open_args)
+    except err.NoDevice as e:
+        raise SystemExit(f"error: {e}")

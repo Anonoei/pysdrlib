@@ -26,11 +26,11 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import logger
+from . import _env, logger
 from ._ext import utils
 from .status import Status, short
 
-__all__ = ["directory", "have", "fetch", "install", "auto"]
+__all__ = ["directory", "have", "fetch", "install", "auto", "group"]
 
 UHD_VERSION = "4.9.0.0"            # the vendored UHD these are the images of (its images/manifest.txt)
 BLADERF_FPGA = "v0.15.3"           # the newest FPGA the vendored libbladeRF (2024.05) knows
@@ -77,7 +77,7 @@ def have(name: str) -> bool:
 
 def auto() -> bool:
     """PYSDRLIB_IMAGES=auto: opening a radio may fetch the images it lacks"""
-    return os.environ.get("PYSDRLIB_IMAGES", "").lower() == "auto"
+    return _env.flag("PYSDRLIB_IMAGES")
 
 def _download(url: str, show=None) -> bytes:
     import urllib.request   # (here: finding radios loads this module, and needs none of it)
@@ -167,7 +167,8 @@ def uhd_model(product: str) -> str | None:
     model = {"b206mini": "b205mini"}.get(model, model)
     return model if model in _IMAGES else None
 
-def _group(name: str) -> list:
+def group(name: str) -> list:
+    """The image names `name` stands for: one, or a family's ("uhd", "bladerf"). Raises RuntimeError for another"""
     if name in _IMAGES:
         return [name]
     found = [key for key, image in _IMAGES.items() if image.family == name]
@@ -177,22 +178,10 @@ def _group(name: str) -> list:
 
 def _attached(show) -> list:
     """Fetch what the radios attached here need; returns the names fetched or already there"""
-    from . import devices
-    done = []
-    if usb_attached("2500"):                                # an Ettus USB radio: its firmware first, to learn which
-        fetch("fw", show=show)
-        done.append("fw")
-        from .uhd import images as uhd_images
-        uhd_images.configure()
-        models = [uhd_model(info.extra.get("product", "")) for info in devices.find("uhd")]
-        if not any(models):
-            print("could not tell which B2xx is attached (see `pysdrlib build`, and permissions): "
-                  "`pysdrlib images uhd` fetches them all", file=sys.stderr)
-        for model in dict.fromkeys(m for m in models if m):
-            fetch(model, show=show)
-            done.append(model)
+    from .uhd import images as uhd_images
+    done = uhd_images.fetch_attached(show)
     if usb_attached("2cf0", "5250"):                        # a bladeRF 2.0 micro: its size isn't known until open
-        for name in _group("bladerf"):
+        for name in group("bladerf"):
             fetch(name, show=show)
             done.append(name)
     return done
@@ -218,7 +207,7 @@ def run(args) -> int:
                 where = directory(image.family) if have(name) else "missing"
                 print(f"{image.family:<8} {name:<9} {where}")
         elif args.all or args.names:
-            names = list(_IMAGES) if args.all else [n for name in args.names for n in _group(name)]
+            names = list(_IMAGES) if args.all else [n for name in args.names for n in group(name)]
             for name in dict.fromkeys(names):
                 print(f"{name}: {fetch(name, force=args.force)}")
         elif not _USB.is_dir():

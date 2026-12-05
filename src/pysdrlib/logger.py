@@ -54,9 +54,8 @@ def unconfigure():
     root.propagate = propagate
     return level, propagate
 
-def new(name: str, level=None, ch=True, fh=True) -> TraceLogger:
-    """The logger `pysdrlib.<name>`. level: its own level (default: inherit, from the `pysdrlib` logger and up). `ch` and
-    `fh` are ignored (pysdrlib no longer adds handlers of its own)."""
+def new(name: str, level=None) -> TraceLogger:
+    """The logger `pysdrlib.<name>`. level: its own level (default: inherit, from the `pysdrlib` logger and up)"""
     logger = logging.getLogger(f"{ROOT}.{name}")
     if not isinstance(logger, TraceLogger):
         logger.__class__ = TraceLogger      # only adds `trace`: no state of its own

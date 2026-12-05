@@ -110,3 +110,11 @@ def test_the_images_are_those_of_the_vendored_uhd():
         pytest.skip("no UHD snapshot")
     assert re.search(r'VENDOR_VERSION "([^"]+)"', sources.read_text())[1] == images.UHD_VERSION, \
         "update pysdrlib/images.py from the new release's images/manifest.txt"
+
+
+@pytest.mark.parametrize("value, on", [("auto", True), ("1", True), ("YES", True), ("true", True), ("on", True),
+                                       ("", False), ("0", False), ("no", False), ("false", False)])
+def test_one_rule_says_a_variable_is_on(monkeypatch, value, on):
+    """PYSDRLIB_IMAGES=1 as PYSDRLIB_BUILD=1 (pysdrlib._env)"""
+    monkeypatch.setenv("PYSDRLIB_IMAGES", value)
+    assert images.auto() is on

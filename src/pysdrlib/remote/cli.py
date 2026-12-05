@@ -9,11 +9,11 @@
     pysdrlib client tcp://host:5555 rx <driver> --freq 433.92e6 --rate 2e6 --rx-gain auto --headroom 6 -o out.sigmf -t 10
     pysdrlib client tcp://host:5555 watch <driver>-0 -o out.cfile -t 5
     pysdrlib client tcp://host:5555 rx <driver> --freq 433.92e6 --rate 2e6 -f ci8 -o capture.sigmf -t 10
-    pysdrlib client tcp://host:5555 tx <driver> -i out.cfile --freq 915e6 --rate 2e6 --tx-gain 0 --tx-wire int8
+    pysdrlib client tcp://host:5555 tx <driver> -i out.cfile --freq 915e6 --rate 2e6 --tx-gain 0 --tx-wire ci8
     pysdrlib client tcp://host:5555 set <driver>-0 rx_freq=101e6 rx_lna_gain=16
     pysdrlib relay tcp://host:5555 <driver>-0 --bind tcp://127.0.0.1:5556      # programs here share one connection to it
 
-`pysdrlib record` (see `pysdrlib.file.record`) records from a radio attached here, with the same options.
+`pysdrlib record` (`pysdrlib record --help`) records from a radio attached here, with the same options.
 
 Recordings are raw complex64 (GNU Radio `.cfile`) by default; `-f` picks another format (ci16, ci8, cu8...), and an
 output ending in `.sigmf` (or `--sigmf`) records SigMF, with the rate, frequency, retunes and lost samples in its
@@ -27,10 +27,13 @@ import time
 
 from ..base.antennas import format_antenna
 from .. import units
-from ..recording import CHUNK_SAMPLES
+from .. import settings as root_settings
+from . import settings
 from ..status import Status, short
-from ..file import record as file_record
-from ..file.record import _apply
+from .. import devices as devices_mod
+from .._cli.ls import drivers_line, radio_table
+from .._cli import record as file_record
+from .._cli.record import apply_settings
 from ..options import parse_setting, parse_value
 
 
@@ -43,19 +46,20 @@ def _port_range(text):
 def add_parsers(sub):
     """Add the `server`, `relay` and `client` commands to the subparsers of the `pysdrlib` command"""
     s = sub.add_parser("server", help="host the SDRs connected to this machine")
-    s.add_argument("--bind", default="tcp://127.0.0.1:5555", help="C2 endpoint (default %(default)s; use tcp://0.0.0.0:5555 to serve the network)")
+    s.add_argument("--bind", default=f"tcp://127.0.0.1:{root_settings.targets.PORT}", help="C2 endpoint (default %(default)s; use tcp://0.0.0.0:5555 to serve the network)")
     s.add_argument("--port-range", type=_port_range, help="LOW-HIGH ports for per-device sockets (default: any free port)")
-    s.add_argument("--devices", help="comma separated device types clients may open (default: all)")
+    s.add_argument("--devices", help="comma separated drivers clients may open (a family such as uhd: all of its drivers; default: all)")
     s.add_argument("--open", action="append", default=[], metavar="TYPE[:KEY=VALUE,...]",
                    help="open a device at startup, uncontrolled until a client claims it; KEY=VALUE pairs go to its open() "
                         "(e.g. file:path=cap.sigmf,loop=true or tcpiq:host=10.0.0.5,port=1234); opened by the operator, so not limited as a client's arguments are (repeatable)")
     s.add_argument("--allow-arg", action="append", default=[], metavar="TYPE:KEY[,KEY...]",
-                   help="let clients pass these arguments to a driver's constructor and open() (repeatable). By default they may pass a serial, an index, "
-                        "a UHD radio's addr and a simulated radio's signal, nothing that names a host or a file: e.g. tcpiq:host,port,sample_format")
-    s.add_argument("--max-devices", type=int, default=32, help="devices the server hosts at once (default %(default)s)")
+                   help="let clients pass these arguments to a driver's constructor and open() (repeatable). By default they may pass what pysdrlib's drivers "
+                        "allow (a serial, an index, a UHD radio's addr, a simulated radio's signal), nothing that names a host or a file, and nothing "
+                        "to a driver from elsewhere: e.g. tcpiq:host,port,sample_format")
+    s.add_argument("--max-devices", type=int, default=settings.server.MAX_DEVICES, help="devices the server hosts at once (default %(default)s)")
     s.add_argument("--frontends", metavar="FILE", help="JSON (or TOML) file saying what sits between each radio and the air (LNB or converter LO, tx chain, antenna), so clients ask for over-the-air frequencies; see pysdrlib.remote.frontends")
-    s.add_argument("--wire", "--rx-wire", dest="wire", default="native", help="default RX wire format: native (device's own sample layout, default), complex64, int8, int16, ...")
-    s.add_argument("--lease", type=units.parse_time, default=15.0, help="seconds a silent controller keeps control, 0 = forever (default %(default)s)")
+    s.add_argument("--wire", "--rx-wire", dest="wire", default="native", help="default RX wire format: native (device's own sample layout, default), cf32, ci8, ci16, ...")
+    s.add_argument("--lease", type=units.parse_time, default=settings.server.LEASE, help="seconds a silent controller keeps control, 0 = forever (default %(default)s)")
     s.add_argument("--no-shm", dest="shm", action="store_false", help="don't offer clients on this machine the samples in shared memory")
     s.add_argument("--advertise", action="store_true", help="announce this server on the local network (mDNS) so `pysdrlib discover` finds it; needs a --bind others can reach")
     s.add_argument("--advertise-name", metavar="NAME", help="the name to announce (default: this machine's host name)")
@@ -77,7 +81,7 @@ def add_parsers(sub):
     y.add_argument("--bind", default="tcp://127.0.0.1:5556", help="where local programs connect (default %(default)s)")
     y.add_argument("--timeout", type=units.parse_time, default=5.0, help="seconds the far server may take to answer")
     y.add_argument("--stats-interval", type=units.parse_time, default=60.0, metavar="S", help="seconds between stats log lines; 0 = none (default %(default)s)")
-    y.add_argument("--lease", type=units.parse_time, default=15.0, help="seconds a silent local controller keeps control, 0 = forever (default %(default)s)")
+    y.add_argument("--lease", type=units.parse_time, default=settings.server.LEASE, help="seconds a silent local controller keeps control, 0 = forever (default %(default)s)")
     y.add_argument("--no-shm", dest="shm", action="store_false", help="don't offer programs on this machine the samples in shared memory")
     y.add_argument("-v", "--verbose", action="store_true")
     y.add_argument("--advertise", action="store_true", help="announce this relay on the local network (mDNS) so `pysdrlib discover` finds it; needs a --bind others can reach")
@@ -93,7 +97,7 @@ def add_parsers(sub):
     c.add_argument("--timeout", type=units.parse_time, default=5.0)
     cmd = c.add_subparsers(dest="cmd", required=True)
 
-    cmd.add_parser("list", help="device types and hosted devices")
+    cmd.add_parser("list", help="hosted devices, attached radios and drivers")
 
     m = cmd.add_parser("stats", help="what each hosted device has published, to whom, and what was lost")
     m.add_argument("device", nargs="?", help="just this hosted device")
@@ -110,7 +114,7 @@ def add_parsers(sub):
 
     w = cmd.add_parser("watch", help="record from an already hosted device without controlling it")
     w.add_argument("device")
-    file_record._record_args(w)
+    file_record.add_output_args(w)
 
     st = cmd.add_parser("set", help="change settings on a hosted device (takes control briefly)")
     st.add_argument("device")
@@ -120,7 +124,7 @@ def add_parsers(sub):
     t.add_argument("type", nargs="?", help="device type, e.g. hackrf (optional with --serial, --label or --need)")
     _choose_args(t)
     t.add_argument("-i", "--input", required=True, help="file of raw complex64 to transmit")
-    t.add_argument("--tx-wire", default="native", help="TX wire format: native (device's own sample layout, default), complex64, int8, int16, ...")
+    t.add_argument("--tx-wire", default="native", help="TX wire format: native (device's own sample layout, default), cf32, ci8, ci16, ...")
     t.add_argument("--freq", type=units.parse_hz, help="Hz, e.g. 915M")
     t.add_argument("--rate", type=units.parse_hz, help="samples/s, e.g. 2M")
     t.add_argument("--tx-gain", type=_tx_gain, help="total TX gain: a fraction of the range (0 to 1) or decibels (30dB) "
@@ -195,7 +199,7 @@ def _transmit(dev, args):
             try:
                 with Status(line, args.status) as status:
                     while True:
-                        samples = np.fromfile(f, dtype=np.complex64, count=CHUNK_SAMPLES)
+                        samples = np.fromfile(f, dtype=np.complex64, count=root_settings.recording.CHUNK_SAMPLES)
                         if not samples.size:
                             if not args.loop:
                                 break
@@ -252,7 +256,7 @@ def _serve(args, log):
     except ValueError as e:     # a frontends file that cannot be read or is wrong
         raise SystemExit(f"--frontends: {e}")
     signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))   # systemd stop: shut down cleanly
-    log.info("pysdrlib server on %s (device types: %s; lease %gs; shm %s)", server.endpoint, ", ".join(server.types()),
+    log.info("pysdrlib server on %s (drivers: %s; lease %gs; shm %s)", server.endpoint, devices_mod.describe_drivers(server.types()),
              args.lease, "on" if args.shm else "off")
     try:
         server.scan()
@@ -320,8 +324,7 @@ def format_chain(chain):
 
 def print_list(c):
     """Print what the server `c` (a `Client`) allows, hosts and has attached, as `client ADDRESS list` does"""
-    print("types:", ", ".join(c.types()) or "(none)")
-    res = c._c2.request("list")
+    res = c.listing()
     devs = res["devices"]
     for d in devs:
         flags = [k for k, v in d["state"].items() if v and k != "open"]
@@ -338,13 +341,14 @@ def print_list(c):
     free = [a for a in res.get("available", []) if not a["hosted"]]
     if free:
         print("attached, not open:")
-        for a in free:
-            print(f"{'':<14} {a['driver']}: {a['label']}" + (f"  serial {a['serial']}" if a["serial"] else ""))
+        for line in radio_table((a["driver"], a["serial"], a["label"]) for a in free):
+            print(f"  {line}")
+    print(drivers_line(c.types()))
 
 def run_discover(args):
     """`pysdrlib discover`: the servers announcing themselves here, and with --list what each has"""
     from .discovery import discover
-    from .client import Client
+    from .control import Client
     from . import protocol
     found = discover(args.timeout, all_versions=args.all_versions)
     if not found:
@@ -388,7 +392,8 @@ def print_stats(metrics):
 
 def run_client(args):
     """`pysdrlib client`: list, info, stats, rx, watch, set and tx"""
-    from .client import Client, RemoteDevice
+    from .client import RemoteDevice
+    from .control import Client
     if args.cmd == "list":
         with Client(args.address, args.timeout) as c:
             print_list(c)
@@ -413,12 +418,12 @@ def run_client(args):
     elif args.cmd == "watch":
         file_record.check_output(args)
         with RemoteDevice(args.address, id=args.device, timeout=args.timeout) as dev:
-            file_record._record(dev, args)
+            file_record.record_and_report(dev, args)
     elif args.cmd == "set":
         with RemoteDevice(args.address, id=args.device, timeout=args.timeout) as dev:
             dev.claim()
             try:
-                _apply(dev, [parse_setting(s) for s in args.settings])
+                apply_settings(dev, [parse_setting(s) for s in args.settings])
             finally:
                 dev.release()
     elif args.cmd == "tx":
@@ -428,7 +433,7 @@ def run_client(args):
         dev.open(**dict(parse_setting(a) for a in args.arg))
         with dev:
             dev.initialize(freq=args.freq, rate=args.rate, tx_gain=args.tx_gain)
-            _apply(dev, [parse_setting(x) for x in args.set])
+            apply_settings(dev, [parse_setting(x) for x in args.set])
             print(f"{dev.id}: freq={dev.get_rx_freq():,.0f} rate={dev.get_rx_sample_rate():,.0f} tx_wire={dev.tx_wire_name}")
             _transmit(dev, args)
 

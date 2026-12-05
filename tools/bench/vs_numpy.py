@@ -16,7 +16,8 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests"))   # for `reference`
 from reference import buffer_numpy, convert_numpy  # noqa: E402
 
-from pysdrlib.base import buffer, convert  # noqa: E402
+from pysdrlib.base import convert  # noqa: E402
+from pysdrlib.base.lib import samples  # noqa: E402
 
 FORMATS = {
     "int8 (HackRF)": convert.INT8, "uint8 (RTL-SDR)": convert.UINT8, "int16": convert.INT16,
@@ -78,7 +79,7 @@ def main(argv=None):
 
     print("\nsample ring (Sim, remote client, and the device queue)\n" + head)
     cap = 4 * n
-    old, new = buffer_numpy.RotatingBuffer(), buffer.RotatingBuffer()
+    old, new = buffer_numpy.RotatingBuffer(), samples.Ring()
     old.reset(cap)
     new.reset(cap)
     row("update (steady, ring full)", best(lambda: old.update(iq)), best(lambda: new.update(iq)), n)
@@ -105,7 +106,7 @@ def main(argv=None):
         from pysdrlib.hackrf import lib
         dev = lib.hackrf.device()
         dev.set_rx_buffer(cap)
-        row("int8: old Python callback vs native", best(python_path), best(lambda: dev._dispatch_rx(raw)), n)
+        row("int8: old Python callback vs native", best(python_path), best(lambda: dev.dispatch_rx(raw)), n)
     except ImportError as exc:
         print(f"  (hackrf extension unavailable: {exc})")
 

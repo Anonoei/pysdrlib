@@ -55,3 +55,30 @@ def test_capabilities_without_opening():
         assert pysdrlib.capabilities(f"{s.endpoint}/sim-0").channels["rx"] == 2
         with pytest.raises(err.NoDevice):
             pysdrlib.capabilities(f"{s.endpoint}/nothing")
+
+
+def test_options_choose_as_open_does_simulated_radios_too(monkeypatch):
+    seen = []
+    def find(driver=None, virtual=False, **kwargs):
+        seen.append(virtual)
+        return [DeviceInfo("sim", "Sim A", "AAA", 0, {"serial": "AAA"})] if virtual else []
+    monkeypatch.setattr("pysdrlib.devices.find", find)
+    ap = argparse.ArgumentParser()
+    options.add_device_args(ap)
+    args = ap.parse_args(["sim", "--label", "sim a", "--init", "channels=2"])
+    with options.open_device(args, args.device) as sdr:
+        assert sdr.caps.channels["rx"] == 2
+    assert seen == [True]
+    args = ap.parse_args(["--label", "sim a"])
+    with pytest.raises(SystemExit, match="label 'sim a'"):
+        options.open_device(args, args.device)
+
+
+def test_a_setting_without_a_value_is_refused():
+    with pytest.raises(ValueError, match="KEY=VALUE"):
+        options.parse_setting("rate")
+    ap = argparse.ArgumentParser()
+    options.add_device_args(ap)
+    args = ap.parse_args(["sim", "--arg", "x"])
+    with pytest.raises(SystemExit, match="KEY=VALUE"):
+        options.open_device(args, args.device)

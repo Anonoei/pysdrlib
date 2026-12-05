@@ -42,7 +42,7 @@ in place of the manifest.
 
 | Field | |
 | --- | --- |
-| `format` | 1. A reader skips a manifest of a format it doesn't know |
+| `format` | 2. A reader skips a manifest of any other format |
 | `name`, `segment`, `gen`, `capacity` | The stream's name; the ring's shared-memory segment (a name, as `SharedMemory(name=)` takes); the generation (0, then one more for each retune, also the ring's `stream_id`); the ring's samples |
 | `rate`, `freq` | Sample rate and centre frequency of the generation |
 | `pid` | The publisher's process: a manifest whose process is gone is left out |
@@ -56,7 +56,7 @@ same) is the end.
 
 The ring's own rules (one writer, complex64, polling, gaps) are in `ring`. Tests are in `tests/test_shm_stream.py` (the ring alone: `tests/test_shm.py`).
 """
-from .ring import MAX_CAPACITY, MIN_CAPACITY, SEGMENT_NAME, ShmReader, ShmWriter, fit_capacity
+from .ring import SEGMENT_NAME, ShmReader, ShmWriter, fit_capacity
 from .stream import ShmStream, streams
 from .device import ShmDevice
 

@@ -1,5 +1,7 @@
 #include "rtl_sdr_device.hpp"
 
+#include "rtl_tuners.hpp"
+
 #include <algorithm>
 #include <cerrno>
 #include <chrono>
@@ -157,15 +159,8 @@ void RTLSDRDevice::set_bias_t(bool enable) {
 }
 
 std::string RTLSDRDevice::tuner() const {
-    switch (rtlsdr_get_tuner_type(require())) {
-        case RTLSDR_TUNER_E4000: return "E4000";
-        case RTLSDR_TUNER_FC0012: return "FC0012";
-        case RTLSDR_TUNER_FC0013: return "FC0013";
-        case RTLSDR_TUNER_FC2580: return "FC2580";
-        case RTLSDR_TUNER_R820T: return "R820T";
-        case RTLSDR_TUNER_R828D: return "R828D";
-        default: return "unknown";
-    }
+    const char* name = rtl::tuner_name(rtlsdr_get_tuner_type(require()));
+    return name ? name : "unknown";
 }
 
 std::tuple<std::string, std::string, std::string> RTLSDRDevice::usb_strings() const {

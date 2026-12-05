@@ -12,11 +12,12 @@ from test_images import cache, server  # noqa: F401  (fixtures: a cache of its o
 @pytest.fixture(autouse=True)
 def no_system_images(monkeypatch):
     monkeypatch.setattr(uhd_images, "SYSTEM_DIRS", ())
-    monkeypatch.setattr(uhd_images, "_ours", None)
+    monkeypatch.delenv("PYSDRLIB_SET_UHD_IMAGES_DIR", raising=False)
 
 
-def test_with_no_names_it_fetches_what_is_attached(server, monkeypatch, capsys):
+def test_with_no_names_it_fetches_what_is_attached(server, monkeypatch, capsys, tmp_path):
     from pysdrlib import devices
+    monkeypatch.setattr(images, "_USB", tmp_path)     # (a USB tree to look at, also where there is no sysfs)
     monkeypatch.setattr(images, "usb_attached", lambda vendor, product=None: vendor == "2500")
     monkeypatch.setattr(devices, "find", lambda name: [devices.DeviceInfo("uhd", "x", extra={"product": "B206mini"})])
     with pytest.raises(SystemExit) as exit:

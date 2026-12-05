@@ -34,7 +34,8 @@ def one_at_a_time():
 
 
 def _lan_address():
-    addresses = discovery._interface_addresses()
+    # a link-local address may be a disconnected adapter's (Windows), which can't be bound
+    addresses = [a for a in discovery._interface_addresses() if not a.startswith("169.254.")]
     if not addresses:
         pytest.skip("no network interface besides loopback to advertise on")
     return addresses[0]
@@ -78,7 +79,7 @@ class TestAdvertise:
         out = capsys.readouterr().out
         assert advertised.endpoint in out
         assert advertised.advertised_name in out
-        assert "types: sim" in out
+        assert "drivers: sim" in out
 
 
 class TestNotAdvertisable:

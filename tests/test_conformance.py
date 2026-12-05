@@ -10,6 +10,7 @@ import types
 import pytest
 
 import pysdrlib
+from pysdrlib.base.gain import GENERATED_SETTERS
 from pysdrlib import units
 from pysdrlib import devices, err, scaffold, testing
 from pysdrlib.base.caps import Setting
@@ -21,7 +22,7 @@ from pysdrlib.base.native import NativeDevice
 def test_ls_finds_drivers_by_their_device_line():
     names = devices.ls()
     assert names == sorted(names)
-    assert {"hackrf", "rtl_sdr", "uhd", "extio", "sim", "bladerf"} <= set(names)
+    assert {"hackrf", "rtl_sdr", "b210", "x310", "x410", "extio", "sim", "bladerf"} <= set(names)
     assert not {"base", "file", "remote"} & set(names)   # not drivers
     assert not [n for n in names if n.startswith("_")]
 
@@ -215,7 +216,7 @@ def test_driver_errors_are_classes_of_their_base(name):
 # ---------------------------------------------------------------- stage setters made from CAPS
 def test_stage_setters_are_made_from_caps():
     from pysdrlib.sim import Sim
-    assert Sim.set_rx_if_gain._generated and Sim.set_rx_if_gain.__qualname__ == "Sim.set_rx_if_gain"
+    assert Sim.set_rx_if_gain in GENERATED_SETTERS and Sim.set_rx_if_gain.__qualname__ == "Sim.set_rx_if_gain"
     assert "0-40" in Sim.set_rx_if_gain.__doc__ and "default" in Sim.set_rx_if_gain.__doc__
     sdr = Sim()
     sdr.open()
@@ -223,11 +224,11 @@ def test_stage_setters_are_made_from_caps():
     assert sdr.set_rx_bb_gain() == sdr.CAPS.stage("rx", "BB").default      # None: the default
 
 def test_a_written_setter_is_kept():
-    try:
-        from pysdrlib.rtl_sdr.rtlsdr import RTLSDR
-    except ImportError as exc:   # the extension isn't built on this platform
-        pytest.skip(f"rtl_sdr unavailable: {exc}")
-    assert not getattr(RTLSDR.set_rx_rf_gain, "_generated", False) and "automatic gain" in RTLSDR.set_rx_rf_gain.__doc__.lower()
+    def set_rx_if_gain(self, gain=None, channel=0):
+        """Said better than CAPS can"""
+    hackrf = _import_or_skip("pysdrlib.hackrf").Device.CAPS
+    cls = _driver(CAPS=hackrf, set_rx_if_gain=set_rx_if_gain)
+    assert cls.set_rx_if_gain is set_rx_if_gain and cls.set_rx_bb_gain in GENERATED_SETTERS
 
 def test_transmit_stages_only_for_transmitters():
     hackrf = _import_or_skip("pysdrlib.hackrf").Device.CAPS

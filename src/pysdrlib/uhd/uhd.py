@@ -2,7 +2,7 @@
 import threading
 import weakref
 
-from ..base.native import NativeDevice
+from ..base.native import MultiChannelNativeDevice
 from ..base import convert
 from ..base.caps import Capabilities, GainStage, Range, Setting
 from .. import err, warn
@@ -16,17 +16,20 @@ TIME_SOURCES = ("none", "internal", "external", "gpsdo")
 _HELD = weakref.WeakValueDictionary()
 _HELD_LOCK = threading.Lock()
 
-class USRP(NativeDevice):
+class USRP(MultiChannelNativeDevice):
     """What every USRP has in common through UHD: opening one by serial or address, the per-channel controls, clock and
     time sources, sensors. A family is a subclass that says what its radios can do (`CAPS`) and how they tune
     (`B210`, `X310`, `X410`)."""
-    DRIVER = "uhd"          # the driver name a unit of this class is listed under (DeviceInfo.driver)
+    DRIVER = ""             # the driver name a unit of this class is listed under (DeviceInfo.driver)
     MODEL = "USRP"
     TUNE_AT_OPEN = True
     CAN_TRANSMIT = True
     DUPLEX = True
     SAMPLE_FORMAT = convert.INT16   # UHD delivers sc16 (interleaved signed 16-bit I/Q)
+    REMOTE_METHODS = ("sensors", "time", "set_time")
     LOADS_IMAGES = False            # opening loads an FPGA image (B2xx): look for UHD's images first
+    _clock_given = False            # a master clock rate was asked for at open
+    _mcr_pinned = False             # the user chose a master clock rate: don't pick one per sample rate
 
     SETTINGS = {
         "time_source": Setting(str, "Source of the device's PPS time reference", "_set_time_source",
@@ -101,7 +104,7 @@ class USRP(NativeDevice):
         return handle
 
     def _tune_as_reported(self):
-        pinned = getattr(self, "_mcr_pinned", False)
+        pinned = self._mcr_pinned
         if self._clock_given:   # a master clock asked for at open stays: the rate is what it can give of the reported one
             self._mcr_pinned = True
         try:
@@ -110,23 +113,14 @@ class USRP(NativeDevice):
             if self._clock_given:
                 self._mcr_pinned = pinned
 
-    def _channels(self, direction):
-        return range(self.device.num_rx_channels() if direction == "rx" else self.device.num_tx_channels())
-
-    def _rx_failed(self):
-        """What ended the receive thread, if an error did"""
-        if self.device is None or not self.state["rx"]:
-            return None
-        return self.device.rx_error() or None
-
     # --- tuning: what a family without a shared synthesizer or a master clock to manage does --- #
     def _set_rx_sample_rate(self, rate, channel=0):
         """Every receive channel at `rate` (a stream's channels run at one rate). Returns the rate set"""
         for ch in self._channels("rx"):
             self.device.set_rx_rate(float(rate), ch)
-        self._Fs = self.device.get_rx_rate(0)
-        self._rate_changed()
-        return self._Fs
+        actual = self.device.get_rx_rate(0)
+        self._rate_changed(actual)
+        return actual
     def _set_tx_sample_rate(self, rate, channel=0):
         for ch in self._channels("tx"):
             self.device.set_tx_rate(float(rate), ch)
@@ -141,13 +135,9 @@ class USRP(NativeDevice):
     def _set_tx_rf_gain(self, gain, channel=0):
         self.device.set_tx_gain(float(gain), channel)
 
-    def _set_bias_t(self, bias):
-        raise err.NotSupported(f"{type(self).NAME} has no bias tee")
-
     # --- generic controls --- #
     def _capabilities(self, caps):
         d = self.device
-        caps.settings.pop("bias_t", None)
         caps.channels = {"rx": d.num_rx_channels(), "tx": d.num_tx_channels()}
         caps.bandwidths = {"rx": [Range(*d.rx_bandwidth_range(0))], "tx": [Range(*d.tx_bandwidth_range(0))]}
         caps.antennas = {"rx": list(d.rx_antennas(0)), "tx": list(d.tx_antennas(0))}
@@ -157,23 +147,12 @@ class USRP(NativeDevice):
             caps.info["serial"] = caps.info["mboard_serial"]   # the name every driver gives it (`find`'s too)
         return caps
 
-    def _set_gain_mode(self, direction, mode, channel=0):
-        raise err.NotSupported(f"{type(self).NAME} has no gain modes")
-    def _set_bandwidth(self, direction, bandwidth, channel=0):
-        if direction == "rx":
-            return self.device.set_rx_bandwidth(float(bandwidth), channel)
-        return self.device.set_tx_bandwidth(float(bandwidth), channel)
     def _set_antenna(self, direction, name, channel=0):
         if direction == "rx":
             self.device.set_rx_antenna(name, channel)
         else:
             self.device.set_tx_antenna(name, channel)
 
-    # --- which channels stream --- #
-    def _set_rx_channels(self, channels):
-        self.device.set_rx_channels(list(channels))
-    def _set_tx_channels(self, channels):
-        self.device.set_tx_channels(list(channels))
     def _set_clock_source(self, name):
         self.device.set_clock_source(name)
 
@@ -215,6 +194,8 @@ class B210(USRP):
     `set_rx_gain`/`set_tx_gain` (a fraction of the range, or `units.dB`).
     """
     NAME = "UHD B210"
+    DRIVER = "b210"
+    CLIENT_OPEN_ARGS = ("serial", "serial_number", "index", "addr")
     # 61.44 MS/s with one channel, 30.72 MS/s with two (USB 3 carries sc16 at that rate). The gain is the AD9361 PGA,
     # the only gain the B210 exposes through UHD
     CAPS = Capabilities(
@@ -246,8 +227,7 @@ class B210(USRP):
 
     def __init__(self):
         super().__init__()
-        self._mcr_pinned = False   # the user chose a master clock rate: don't pick one per sample rate
-        self._rx_moved = None      # the receive rate a master clock change left, where it differs
+        self._mcr_pinned = False
 
     # --- tuning --- #
     @staticmethod
@@ -264,7 +244,7 @@ class B210(USRP):
         `also`: the other direction's rate: a clock that gives both, where there is one (else one for `rate` alone).
         UHD's own choice fails when RX and TX rates are set one after the other, and picks odd decimations."""
         if channels is None:
-            channels = max(len(self._rx_channels), len(self._tx_channels))
+            channels = max(len(self.rx_channels), len(self.tx_channels))
         top = self.MASTER_CLOCK_MAX_DUAL if channels > 1 else self.MASTER_CLOCK_MAX
         current = self.device.get_master_clock_rate()
         rates = [rate] if also is None else [rate, also]
@@ -286,14 +266,14 @@ class B210(USRP):
 
     def _hw_rate(self, direction):
         """The rate the hardware is asked for in `direction` (None: never set)"""
-        rate = self._tuning.get(("rate", direction, 0))
-        return rate / self._ppm_scale() if rate and self._ppm else rate
+        rate = self._tuned_value("rate", direction)
+        return rate / self._ppm_scale() if rate else rate
 
     def _fit_clock(self, channels):
         """Before streaming `channels` channels: a master clock they allow at the current rates (rates re-applied)"""
         if self._mcr_pinned:
             return
-        rx, tx = self._hw_rate("rx") or self._Fs, self._hw_rate("tx")
+        rx, tx = self._hw_rate("rx") or self._rx_rate, self._hw_rate("tx")
         mcr = self._clock_for_channels(channels)
         if mcr is None:
             self._invalid(f"{channels} channels at {rx:,.0f} S/s: no master clock fits "
@@ -309,7 +289,7 @@ class B210(USRP):
         """The master clock `channels` streaming channels need: one for both rates; while receiving, for the receive
         rate alone, so the clock isn't moved under the stream for the transmitter's sake"""
         also = None if self.device.is_streaming() else self._hw_rate("tx")
-        return self._master_clock_for(self._hw_rate("rx") or self._Fs, channels, also=also)
+        return self._master_clock_for(self._hw_rate("rx") or self._rx_rate, channels, also=also)
 
     def _reapply_rate(self, direction, hw, mcr):
         """After the master clock became `mcr`: ask for `direction`'s rate again and read back what it runs at. A
@@ -320,11 +300,8 @@ class B210(USRP):
         actual = (self.device.get_rx_rate if direction == "rx" else self.device.get_tx_rate)(0)
         if not actual or abs(actual - hw) <= 1:
             return
-        rate = actual * self._ppm_scale() if self._ppm else actual
-        for ch in self._channels(direction):
-            self._tuning[("rate", direction, ch)] = rate
-        if direction == "rx":
-            self._Fs = self._rx_moved = rate
+        rate = actual * self._ppm_scale()
+        self._record_tuning("rate", direction, rate)
         # not `_invalid`: the value asked for was fine, so `strict` has nothing to refuse
         warn.InvalidValue(f"{type(self).NAME}: a {mcr:,.0f} Hz master clock can't give the {direction.upper()} rate "
                           f"{hw:,.0f}, which is now {actual:,.0f}")
@@ -367,25 +344,17 @@ class B210(USRP):
         raise err.Busy(f"{type(self).NAME}: {what} needs a {mcr:,.0f} Hz master clock, and changing it would interrupt "
                        "reception: stop_rx() first")
 
-    def _tune_rate(self, rate, direction, channel, flush):
-        # `Device` puts `self._Fs` (the receive rate) back after a transmit rate, also where the new clock changed it
-        self._rx_moved = None
-        rate = super()._tune_rate(rate, direction, channel, flush)
-        if direction == "tx" and self._rx_moved is not None:
-            self._Fs = self._rx_moved
-        return rate
-
     def _set_rx_sample_rate(self, rate, channel=0):
         """Every receive channel at `rate` (a stream's channels run at one rate). Returns the rate set"""
         self._fit_rate_clock(rate, "rx")
         for ch in self._channels("rx"):
             self.device.set_rx_rate(float(rate), ch)
-        self._Fs = self.device.get_rx_rate(0)
-        if len(self._rx_channels) > 1 and self._Fs > self.SAMPLE_RATE_MAX_DUAL:
-            self._invalid(f"{self._Fs:,.0f} S/s on {len(self._rx_channels)} channels is more than USB carries "
+        actual = self.device.get_rx_rate(0)
+        if len(self.rx_channels) > 1 and actual > self.SAMPLE_RATE_MAX_DUAL:
+            self._invalid(f"{actual:,.0f} S/s on {len(self.rx_channels)} channels is more than USB carries "
                           f"(at most {self.SAMPLE_RATE_MAX_DUAL:,})")
-        self._rate_changed()
-        return self._Fs
+        self._rate_changed(actual)
+        return actual
     def _set_tx_sample_rate(self, rate, channel=0):
         self._fit_rate_clock(rate, "tx")
         for ch in self._channels("tx"):
@@ -424,13 +393,13 @@ class B210(USRP):
         self.device.set_rx_agc(mode == "auto", channel)
     # --- which channels stream --- #
     def _set_rx_channels(self, channels):
-        if len(channels) > 1 and self._Fs > self.SAMPLE_RATE_MAX_DUAL:
-            self._invalid(f"{len(channels)} channels at {self._Fs:,.0f} S/s is more than USB carries "
+        if len(channels) > 1 and self._rx_rate > self.SAMPLE_RATE_MAX_DUAL:
+            self._invalid(f"{len(channels)} channels at {self._rx_rate:,.0f} S/s is more than USB carries "
                           f"(at most {self.SAMPLE_RATE_MAX_DUAL:,} each)")
-        self._fit_clock(max(len(channels), len(self._tx_channels)))
+        self._fit_clock(max(len(channels), len(self.tx_channels)))
         super()._set_rx_channels(channels)
     def _set_tx_channels(self, channels):
-        count = max(len(channels), len(self._rx_channels))
+        count = max(len(channels), len(self.rx_channels))
         if not self._mcr_pinned and self.device.is_streaming():
             mcr = self._clock_for_channels(count)
             if mcr is not None and mcr != self.device.get_master_clock_rate():
@@ -449,9 +418,9 @@ class B210(USRP):
         if rate:
             self._change_master_clock(rate)
         if self.state["open"]:
-            self.set_rx_sample_rate(self._Fs)
-            if ('rate', 'tx', 0) in self._tuning:
-                self.set_tx_sample_rate(self._tuning[('rate', 'tx', 0)])
+            self.set_rx_sample_rate(self._rx_rate)
+            if self._tuned_value("rate", "tx") is not None:
+                self.set_tx_sample_rate(self._tuned_value("rate", "tx"))
     def _get_master_clock_rate(self):
         return self.device.get_master_clock_rate()
 
@@ -502,6 +471,7 @@ class X310(_XSeries):
     The link sets the rate: 10 GbE carries up to 200 MS/s of sc16, 1 GbE about 25 MS/s. Converting that to complex64
     on the host is what limits Python at high rates."""
     NAME = "UHD X310"
+    CLIENT_OPEN_ARGS = ("serial", "serial_number", "index", "addr")
     DRIVER = "x310"
     MODEL = "USRP X300/X310"
     # Placeholders until open() reads the daughterboards': 10 MHz - 6 GHz is a UBX's range
@@ -527,6 +497,7 @@ class X410(_XSeries):
     One overall gain per channel: `set_rx_rf_gain` / `set_tx_rf_gain`, or the generic `set_rx_gain` / `set_tx_gain`.
     Converting 400 MS/s to complex64 on the host is more than Python keeps up with: expect `warn.Dropped` there."""
     NAME = "UHD X410"
+    CLIENT_OPEN_ARGS = ("serial", "serial_number", "index", "addr")
     DRIVER = "x410"
     MODEL = "USRP X410"
     CAPS = Capabilities(

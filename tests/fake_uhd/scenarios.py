@@ -56,7 +56,7 @@ def hw_time_follows_a_rate_change():
     sdr.set_rx_sample_rate(20e6, flush=True)
     after = sdr.read(100_000, timeout=5, meta=True)[1]
     assert after.hw_time is not None and after.hw_time > before.hw_time, (before.hw_time, after.hw_time)
-    assert sdr._rx_now[("hw_time", 0)][0] >= sdr._rx_base, "extrapolated from a stamp of the queue before"
+    assert sdr._rxstate.stamp_in_effect(0)[0] >= sdr._rx_base, "extrapolated from a stamp of the queue before"
     sdr.close()
 
 

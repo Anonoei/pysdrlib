@@ -31,10 +31,10 @@ import numpy as np
 
 from .. import options, units
 from ..options import parse_setting
-from ..recording import _gain_timeout, record
+from ..recording import gain_timeout, record
 from ..status import Status, short
 
-def _apply(dev, settings):
+def apply_settings(dev, settings):
     for key, value in settings:
         name = key if key.startswith("set_") else f"set_{key}"
         setter = getattr(dev, name, None)
@@ -60,7 +60,7 @@ def _channels(text):
         raise argparse.ArgumentTypeError(f"expected a channel or several, such as 0 or 0,1, not {text!r}")
     return out
 
-def _record_args(p):
+def add_output_args(p):
     """What to write, and when to stop"""
     p.add_argument("-o", "--output", required=True,
                    help="file to record to; a name ending in .sigmf records SigMF (NAME.sigmf-data and NAME.sigmf-meta)")
@@ -79,7 +79,7 @@ def _record_args(p):
 
 def add_rx_args(p):
     """The options of a command that configures a radio and records it (`record`, `client rx`)"""
-    _record_args(p)
+    add_output_args(p)
     p.add_argument("--init", action="append", default=[], metavar="KEY=VALUE", help="device constructor argument (repeatable)")
     p.add_argument("--arg", action="append", default=[], metavar="KEY=VALUE",
                    help="argument to the device's open(), e.g. path=cap.sigmf for `file`, host=... for `tcpiq` (repeatable)")
@@ -101,8 +101,8 @@ def _format(args):
         raise SystemExit(f"error: {e.args[0]}")
 
 def check_output(args):
-    """What is wrong with what to write (`_record_args`)"""
-    from .sigmf import is_sigmf
+    """What is wrong with what to write (`add_output_args`)"""
+    from ..file.sigmf import is_sigmf
     fmt = _format(args)
     if args.size is not None and args.size < fmt.bytes:
         raise SystemExit(f"error: --size {args.size} bytes holds no {fmt.name} sample ({fmt.bytes} bytes)")
@@ -161,26 +161,25 @@ def configure_and_record(dev, args):
                          f"no channel {missing[0]}")
     auto = args.rx_gain == "auto"
     gain = None if auto else args.rx_gain
-    if getattr(dev, "_target", (None, None))[1] is not None:   # (a server's, attached to by its id)
+    if dev.attached:   # (a server's, attached to by its id)
         _configure_hosted(dev, args, gain)
     else:
         _configure(dev, args, gain)
-    _apply(dev, [parse_setting(s) for s in args.set])
-    wire = getattr(dev, "wire", None)   # (a server's radio)
+    apply_settings(dev, [parse_setting(s) for s in args.set])
     for ch in args.channel:
         which = f" channel {ch}:" if args.channel != (0,) else ":"
-        print(f"{getattr(dev, "id", None) or dev.NAME}{which} freq={dev.get_rx_freq(ch):,.0f} "
-              f"rate={dev.get_rx_sample_rate(ch):,.0f}" + (f" wire={wire}" if wire else ""))
+        print(f"{dev.id or dev.NAME}{which} freq={dev.get_rx_freq(ch):,.0f} "
+              f"rate={dev.get_rx_sample_rate(ch):,.0f}" + (f" wire={dev.wire}" if dev.wire else ""))
     if auto:
         print("auto gain: measuring ...", flush=True)
         chans = args.channel if len(args.channel) > 1 else args.channel[0]
         found = dev.find_gain(channel=chans, headroom_db=args.headroom or 0.0,
-                              timeout=_gain_timeout(dev, args.channel[0], args.timeout))
+                              timeout=gain_timeout(dev, args.channel[0], args.timeout))
         for ch in args.channel:
             fraction = found[ch] if len(args.channel) > 1 else found
             which = f" channel {ch}" if args.channel != (0,) else ""
             print(f"auto gain{which}: {fraction:.2f} of the range ({dev.get_rx_gain_db(channel=ch):g} dB)")
-    _record(dev, args)
+    record_and_report(dev, args)
 
 @contextlib.contextmanager
 def _stopped_like_ctrl_c():
@@ -201,7 +200,7 @@ def _stopped_like_ctrl_c():
         for signum, handler in before.items():
             signal.signal(signum, handler)
 
-def _record(dev, args):
+def record_and_report(dev, args):
     """`pysdrlib.record` as the options say, showing its progress; Ctrl-C (or SIGTERM) ends it"""
     fmt = _format(args)
     last = []
@@ -231,7 +230,7 @@ def _record(dev, args):
         print("stopped before any samples")
         return
     r = last[0]
-    dropped = getattr(dev, "dropped_blocks", 0)   # (blocks a server's stream lost on the way)
+    dropped = dev.dropped_blocks   # (blocks a server's stream lost on the way)
     lost = f" ({dropped} blocks dropped)" if dropped else ""
     clipped = f", {r.clipped:,} clipped" if r.clipped else ""
     wrote = ", ".join(str(part.path) for part in r.channels) or r.path
@@ -249,8 +248,8 @@ def add_arguments(sub):
 def run(args):
     """`pysdrlib record`; errors exit with a message instead of a traceback"""
     from .. import err
-    check(args)
     try:
+        check(args)
         try:
             dev = options.open_device(args, args.type)
         except TypeError as e:   # an --init or --arg the driver doesn't take

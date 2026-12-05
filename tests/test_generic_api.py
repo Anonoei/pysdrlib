@@ -327,7 +327,7 @@ def test_open_by_driver_name_and_serial(monkeypatch, spec):
     monkeypatch.setattr(spec.device_module, "lib", fake_lib(spec))
     if spec.name == "extio":
         pytest.skip("the RX-888 driver has no serial numbers")
-    d = pysdrlib.open(spec.name, serial="1234")
+    d = pysdrlib.open(spec.driver, serial="1234")
     assert d.state["open"]
 
 def test_ls_lists_drivers_only():
@@ -347,7 +347,7 @@ def test_hackrf_total_gain_is_reached(monkeypatch):
         assert (d.get_rx_gain_db("RF") == 11) == (total >= 105), (total, d.split_rx_gain_db(total))
         assert d.split_rx_gain_db(total) == d.split_rx_gain_db(total)   # deterministic
     d.set_rx_gain(units.dB(30))
-    assert d.get_rx_gain_db() == 30 and d.device.of("set_amp_enable")[-1] == (False,)
+    assert d.get_rx_gain_db() == 30 and d.device.of("set_rx_rf_gain")[-1] == (False,)
     # the vendor's advice: IF and baseband about equal in dB (the LNA moves in 8 dB steps), the IF capped at 40
     for total in range(0, 81, 2):
         s = d.split_rx_gain_db(total)
@@ -386,8 +386,8 @@ def test_relative_gain_follows_a_tuner_table(monkeypatch):
 
 # ---------------------------------------------------------------- samples lost before the queue
 def test_ring_skip_marks_a_gap_reads_never_span():
-    from pysdrlib.base.buffer import RotatingBuffer
-    r = RotatingBuffer()
+    from pysdrlib.base.lib import samples
+    r = samples.Ring()
     r.reset(100)
     r.update(np.arange(5).astype(np.complex64))
     r.skip(3)                                    # the hardware lost 3 here
@@ -405,7 +405,7 @@ def test_read_reports_samples_lost_before_the_queue():
     s.start_rx()
     try:
         s.read(1000, timeout=2)
-        s.device._skip_rx(777)                      # as a driver does when the hardware overflowed
+        s.device.skip_rx(777)                      # as a driver does when the hardware overflowed
         _, m = s.read(200_000, timeout=2, meta=True)
     finally:
         s.stop_rx()

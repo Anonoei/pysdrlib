@@ -41,7 +41,7 @@ _EXPORTS = {name: module for module, names in (
     (".base.convert", ("SampleFormat", "sample_format")),
     (".base.stream", ("RxMeta", "RxContext", "Event")),
     (".recording", ("record", "Recording")),
-    (".base.device", ("clip_fraction",)),
+    (".base.gain", ("clip_fraction",)),
 ) for name in names}
 
 if TYPE_CHECKING:
@@ -55,7 +55,7 @@ if TYPE_CHECKING:
     from .base.convert import SampleFormat, sample_format
     from .base.stream import RxMeta, RxContext, Event
     from .recording import record, Recording
-    from .base.device import clip_fraction
+    from .base.gain import clip_fraction
 
 def __getattr__(name):
     if name in _EXPORTS:

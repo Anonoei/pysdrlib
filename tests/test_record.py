@@ -58,7 +58,7 @@ def test_what_is_wrong_is_said_and_nothing_is_written(tmp_path, args, message):
 def test_a_radio_chosen_by_label(tmp_path, monkeypatch):
     from pysdrlib import devices
     info = devices.DeviceInfo("sim", "Bench radio", serial="ab12")
-    monkeypatch.setattr(devices, "find", lambda driver=None: [info])
+    monkeypatch.setattr(devices, "find", lambda driver=None, **kwargs: [info])
     out = tmp_path / "a.cfile"
     assert record("--label", "bench", "--serial", "12", "-n", "100", "-o", str(out)) == 0
     assert out.stat().st_size == 800

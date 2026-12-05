@@ -412,9 +412,9 @@ class TestOneOfAName:
 
 FORKS = """
 import gc, os, sys, numpy as np
-from pysdrlib.shm import ShmStream, ring
+from pysdrlib.shm import ShmStream, ring, settings
 out = ShmStream("t.ch1", rate=1e6, freq=1e8, directory=sys.argv[1])
-bare = ring.ShmWriter(ring.MIN_CAPACITY)
+bare = ring.ShmWriter(settings.ring.MIN_CAPACITY)
 pid = os.fork()
 if pid == 0:
     try:
@@ -488,7 +488,7 @@ class TestWindows:
         fake = FakeKernel32({10: 259, 11: 0, 12: 1}, denied=[13])
         monkeypatch.setattr(stream, "_WINDOWS", True)
         monkeypatch.setattr(stream, "_kernel32", lambda: (fake, lambda: fake.error))
-        assert [stream._alive(p) for p in (10, 11, 12, 13, 14, 0, None)] == [True, False, False, True, False, False, False]
+        assert [stream.alive(p) for p in (10, 11, 12, 13, 14, 0, None)] == [True, False, False, True, False, False, False]
         assert fake.closed == 3
 
     def test_a_dead_publishers_name_is_free(self, d, monkeypatch):

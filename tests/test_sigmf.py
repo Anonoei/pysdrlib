@@ -9,6 +9,7 @@ import pytest
 import pysdrlib
 from pysdrlib import File, FileSink, Formats
 from pysdrlib.base import io as base_io
+from pysdrlib.base import settings
 from pysdrlib.base.stream import Event, RxMeta
 from pysdrlib.file import sigmf
 
@@ -215,7 +216,7 @@ class TestRxContext:
         assert {"name": "pysdrlib", "version": sigmf.EXTENSION_VERSION, "optional": True} in g["core:extensions"]
         assert g["core:hw"] == "X310 31BE973"
         assert File(tmp_path / "rec.sigmf", scale=False).meta.context.inverted
-        from pysdrlib.file.play import describe
+        from pysdrlib._cli.play import describe
         with File(tmp_path / "rec.sigmf", scale=False) as f:
             line = next(l for l in describe(f, 1e6) if "received" in l)
         assert "C-band LNB (LO 5.15 GHz, inverted)" in line and "port RX2" in line and "+14.8 ppm" in line
@@ -235,7 +236,7 @@ class TestRxContext:
         """A two-feed capture: two recordings, one per channel, each with its channel's chain (its feed's polarization)
         and level calibration"""
         from pysdrlib.base import caps
-        from pysdrlib.file.play import describe
+        from pysdrlib._cli.play import describe
         feeds = [caps.Chain(lo=9.75e9, channel=k, polarization=p, name=f"LNB {p}") for k, p in enumerate("HV")]
         d = pysdrlib.device("sim", realtime=False, channels=2)
         d.open()
@@ -412,7 +413,7 @@ class TestReplaceOnWindows:
 
     def test_one_that_never_lets_go_raises(self, tmp_path, monkeypatch):
         monkeypatch.setattr(base_io, "_WINDOWS", True)
-        monkeypatch.setattr(base_io, "BUSY_SECONDS", 0.05)
+        monkeypatch.setattr(settings.io, "BUSY_SECONDS", 0.05)
         self.busy(monkeypatch, 10**9)
         with pytest.raises(PermissionError):
             sigmf.write(tmp_path / "w", "cf32", 1000)

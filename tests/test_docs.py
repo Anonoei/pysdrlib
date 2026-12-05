@@ -48,7 +48,7 @@ def test_api_nav_matches_api_pages():
 
 def test_every_driver_has_an_api_page():
     pkg = gen_docs.load_package()
-    drivers = [n for n, m in pkg.modules.items() if not m.is_alias and "Device" in m.members and n not in ("base",)]
+    drivers = [n for n, m in pkg.modules.items() if not m.is_alias and ("Device" in m.members or "DRIVERS" in m.members) and n not in ("base",)]
     pages = {t.rstrip("/") for targets in gen_docs.API_PAGES.values() for t in targets}
     for name in drivers:
         assert f"pysdrlib.{name}" in pages, f"pysdrlib.{name} has no page in gen_docs.API_PAGES"

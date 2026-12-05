@@ -136,7 +136,7 @@ class TestRate:
         sdr.set_rx_sample_rate(10e6)
         sdr.start_rx()
         sdr.set_tx_sample_rate(2e6)
-        assert ("rate", 2e6) in [(kind, value) for _, kind, value, _ in sdr._rx_events]
+        assert ("rate", 2e6) in [(kind, value) for _, kind, value, _ in sdr._rxstate.events]
 
     def test_rx_rate_is_what_the_hardware_chose(self, sdr):
         sdr.device._returns["set_rx_rate"] = lambda rate, c=0: 9_999_998

@@ -2,6 +2,8 @@
 (installed, or built before), or `pysdrlib build <driver>` builds it on the user's machine. Covers pysdrlib._ext for every
 device in tests/devices.py without needing cmake, libusb or a device.
 """
+import importlib.util
+import dataclasses
 import os
 import sys
 from pathlib import Path
@@ -541,3 +543,24 @@ class TestBundled:
                 raise OSError("no")
         monkeypatch.setattr(utils, "load_global", load)
         assert lib.load() == "system library libsystem.so"
+
+
+class TestBundleNeeds:
+    """Every vendor library says how a wheel carries it: tools/bundle.py leaves none out quietly"""
+
+    def test_each_declares_them(self):
+        from pysdrlib._ext import build
+        libs = build.libraries()
+        assert libs and all(lib.bundle and lib.bundle.windows and lib.bundle.deps for lib in libs.values())
+
+    @pytest.mark.parametrize("platform", ["linux", "win32"])
+    def test_one_without_them_is_refused(self, platform, lib):
+        spec = importlib.util.spec_from_file_location("bundle", ROOT / "tools" / "bundle.py")
+        if not Path(spec.origin).is_file():
+            pytest.skip("no tools here")
+        bundle = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(bundle)
+        libs = {"a": dataclasses.replace(lib, bundle=None)}
+        assert bundle.undeclared(["a"], libs, platform) == ["a"]
+        libs["a"] = dataclasses.replace(lib, bundle=utils.Bundle(windows=("libusb",)))
+        assert bundle.undeclared(["a"], libs, platform) == []

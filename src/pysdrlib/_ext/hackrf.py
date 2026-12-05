@@ -22,10 +22,9 @@ LIB = utils.VendorLibrary(
     help=("Install libhackrf from your package manager (e.g. `apt install libhackrf0`), or install "
           "cmake and the libusb-1.0 development files (e.g. `apt install cmake libusb-1.0-0-dev`) "
           "so pysdrlib can build its bundled copy."),
+    bundle=utils.Bundle(windows=("libusb",),
+                        cmake_args=("-DLIBUSB_INCLUDE_DIR={include}", "-DLIBUSB_LIBRARY={libusb}")),
 )
-
-mk_lib = LIB.build
-load_library = LIB.load
 
 def get():
     return utils.pybind_extension("hackrf", Path("src/pysdrlib/hackrf/vendor/libhackrf/src"), "hackrf.h")

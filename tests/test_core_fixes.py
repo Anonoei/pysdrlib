@@ -11,7 +11,7 @@ import pytest
 
 from pysdrlib import units
 from pysdrlib import Device, err
-from pysdrlib.base import device as device_mod
+from pysdrlib.base import gain as gain_mod
 from pysdrlib.base.caps import Capabilities, Chain, GainStage, Range
 from pysdrlib.base.native import NativeDevice
 from pysdrlib.sim import Sim
@@ -74,9 +74,9 @@ class TestEventsAroundGaps:
         s = sim()
         s.start_rx()
         deliver(s, 8)
-        s._rx_events = Appending()
+        s._rxstate.events = Appending()
         s.read(1000, timeout=1)
-        assert [c[0] for c in list.__iter__(s._rx_events)] == [5000]
+        assert [c[0] for c in list.__iter__(s._rxstate.events)] == [5000]
 
 # ---------------------------------------------------------------- aligned multi-channel reads
 def lossy(s, losses):
@@ -321,11 +321,11 @@ class TestStageGains:
             Device._set_rx_gain(s, 10)
 
     def test_the_split_is_cached(self):
-        device_mod._split.cache_clear()
+        gain_mod.split.cache_clear()
         s = sim()
         s.split_rx_gain_db(33)
         s.split_rx_gain_db(33)
-        assert device_mod._split.cache_info().hits == 1
+        assert gain_mod.split.cache_info().hits == 1
 
     def test_a_table_given_as_a_list_can_be_split(self):
         stage = GainStage(0, 0, 9, 0, values=[0, 4, 9])
@@ -339,7 +339,7 @@ class TestStageGains:
     @pytest.mark.parametrize("stage", [GainStage(0, 0, 10.7, 0), GainStage(0, 0, 10.3, 0), GainStage(0, -0.5, 31.5, 0),
                                        GainStage(0.5, 0, 31.5, 0), GainStage(0, 0, 10, 0)])
     def test_a_stages_values_run_from_its_least_to_its_most(self, stage):
-        values = device_mod._stage_values(stage)
+        values = gain_mod.stage_values(stage)
         assert values[0] == stage.min and values[-1] == stage.max and max(values) <= stage.max
 
 class _Fixed(Device):
@@ -363,7 +363,7 @@ class TestRefusedRate:
         s._set_rx_sample_rate = refuse
         with pytest.raises(err.InvalidValue):
             getattr(s, f"set_{direction}_sample_rate")(5e6)
-        assert s.get_rx_sample_rate() == s._Fs == 2e6
+        assert s.get_rx_sample_rate() == s._rx_rate == 2e6
 
 # ---------------------------------------------------------------- transmitting
 class Queues:

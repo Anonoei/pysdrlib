@@ -218,8 +218,8 @@ def _block(n=N, seed=0):
 
 @bench("buffer.update", "buffer")
 def _(quick):
-    from pysdrlib.base.buffer import RotatingBuffer
-    block, buf = _block(), RotatingBuffer()
+    from pysdrlib.base.lib import samples
+    block, buf = _block(), samples.Ring()
     buf.reset(4 * N)   # fills within a few calls: this measures the steady, full-ring state
     dst = np.empty(N, np.complex64)
     return Case(lambda: buf.update(block), lambda: np.copyto(dst, block), items=N)
@@ -227,8 +227,8 @@ def _(quick):
 
 @bench("buffer.update_read", "buffer")
 def _(quick):
-    from pysdrlib.base.buffer import RotatingBuffer
-    block, buf = _block(), RotatingBuffer()
+    from pysdrlib.base.lib import samples
+    block, buf = _block(), samples.Ring()
     buf.reset(4 * N)
     dst = np.empty(N, np.complex64)
     def floor():
@@ -240,8 +240,8 @@ def _(quick):
 @bench("buffer.backlog_5M", "buffer", slow=True)
 def _(quick):
     """Consumer finds a 0.5 s backlog (5M samples) and drains it"""
-    from pysdrlib.base.buffer import RotatingBuffer
-    big, buf = _block(5_000_000), RotatingBuffer()
+    from pysdrlib.base.lib import samples
+    big, buf = _block(5_000_000), samples.Ring()
     buf.reset(5_000_000)
     dst = np.empty_like(big)
     def floor():
@@ -253,8 +253,8 @@ def _(quick):
 @bench("buffer.read_chunks", "buffer")
 def _(quick):
     """Drain a 16-block backlog in 8192-sample chunks"""
-    from pysdrlib.base.buffer import RotatingBuffer
-    block, buf = _block(16 * N), RotatingBuffer()
+    from pysdrlib.base.lib import samples
+    block, buf = _block(16 * N), samples.Ring()
     buf.reset(16 * N)
     def fn():
         buf.update(block)
@@ -299,7 +299,7 @@ def _(quick):
     dev = lib.hackrf.device()
     dev.set_rx_buffer(4 * N)
     fmt = HackRF.SAMPLE_FORMAT
-    return Case(lambda: dev._dispatch_rx(raw), lambda: fmt.to_complex64(raw), items=N)
+    return Case(lambda: dev.dispatch_rx(raw), lambda: fmt.to_complex64(raw), items=N)
 
 
 # ------------------------------------------------------------------ benchmarks: generic device layer

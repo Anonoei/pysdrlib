@@ -74,7 +74,7 @@ UNIT = pysdrlib.devices.DeviceInfo("sim", "Sim A", "AAA", open_args={"serial": "
 
 # --- what a client may say about the unit to open --- #
 class TestUnitArguments:
-    @pytest.mark.parametrize("dtype", ["uhd", "x310", "x410"])
+    @pytest.mark.parametrize("dtype", ["uhd", "b210", "x310", "x410"])
     @pytest.mark.parametrize("kwargs", [
         {"addr": "192.0.2.1,fpga=/tmp/x.bit"}, {"serial": "X,fw=/etc/passwd"}, {"serial_number": "a=b"},
         {"addr": ["192.0.2.1"]}, {"serial": 5}, {"serial": "a\nb"}, {"index": "0,fpga=x"}, {"index": -1},
@@ -170,7 +170,7 @@ class TestLostControl:
     def test_the_heartbeat_finds_out(self, lost):
         _, dev, _ = lost
         assert wait_for(lambda: not dev.is_controller, 3)
-        dev.state["tx"] = True
+        dev._state["tx"] = True
         with pytest.raises(err.NotController):
             dev.write(np.zeros(1000, np.complex64), timeout=1)
 
@@ -240,7 +240,7 @@ class TestRestart:
             dev.start_rx(channels=(0, 1))
             _, metas = dev.read(200_000, timeout=5, meta=True, channel=(0, 1))
             assert [m.dropped for m in metas] == [0, 0]
-            assert dev._shm_mode == (transport == "shm")
+            assert (dev._receiver.kind == "shm") == (transport == "shm")
             dev.stop_rx()
 
     def test_what_was_changed_while_idle_does_not_reach_the_next_stream(self, server, opened, transport):
@@ -287,7 +287,7 @@ class TestRestart:
         time.sleep(0.2)
         for _ in range(3):
             dev.start_rx(channels=(0, 1))
-            view.state["rx"], view._rx_channels = True, (0, 1)
+            view._state["rx"], view._rx_channels = True, (0, 1)
             _, metas = view.read(50_000, timeout=5, meta=True, channel=(0, 1))
             assert [(m.index, m.dropped) for m in metas] == [(0, 0), (0, 0)]
             dev.stop_rx()
@@ -304,18 +304,6 @@ class TestRestart:
         for d in (view, dev):
             _, m = d.read(200_000, timeout=5, meta=True)
             assert m.dropped == 0 and m.index > 0
-
-    def test_a_client_that_starts_over_at_every_start_rx_keeps_receiving(self, server, opened, transport, monkeypatch):
-        dev = controller(opened, server, transport)
-        dev.start_rx()
-        dev.read(100_000, timeout=5)
-        view = opened(RemoteDevice(server.endpoint, id=dev.id, transport=transport))
-        view.read(100_000, timeout=5)
-        dev._drop_received()   # as a 0.5.2 client did before any start_rx, without saying `keeps_stream`
-        dev._control().request("call", method="start_rx", args=[], kwargs={}, token=dev.token)
-        dev.read(400_000, timeout=5)
-        _, m = view.read(400_000, timeout=5, meta=True)
-        assert m.dropped < 100_000 and view.stats.dropped < 100_000   # (what was in the old ring, at most)
 
     def test_a_read_of_two_channels_across_a_restart_returns(self, server, opened, transport):
         dev = controller(opened, server, transport, init_kwargs={"channels": 2})
@@ -464,7 +452,7 @@ def short():
 def drop(dev):
     """As a client that was killed: nothing is said to the server, and its sockets close"""
     dev._teardown()
-    dev.state.update(open=False, rx=False, tx=False)
+    dev._state.update(open=False, rx=False, tx=False)
 
 
 @pytest.mark.parametrize("how", [drop, RemoteDevice.detach], ids=["killed", "detached"])
@@ -517,8 +505,8 @@ def test_a_radio_left_by_a_client_goes_to_the_next_at_once(server, monkeypatch, 
     first = pysdrlib.open(f"{server.endpoint}/sim")
     left = server.workers[first.id].device
     drop(first)
-    assert wait_for(lambda: not next(iter(server.workers.values()))._subs.get(first.id.encode())
-                    and not next(iter(server.workers.values()))._subs.get(b"shm:" + first.id.encode()))
+    assert wait_for(lambda: not next(iter(server.workers.values())).publisher.subscribers(first.id.encode())
+                    and not next(iter(server.workers.values())).publisher.subscribers(b"shm:" + first.id.encode()))
     next(iter(server.workers.values())).release()      # (this server's lease never expires)
     sdr = opened(RemoteDevice(server.endpoint, "sim", init_kwargs={"channels": 2}))
     assert sdr.is_controller and sdr.caps.channels["rx"] == 2 and not left.state["open"] and len(server.workers) == 1

@@ -12,7 +12,8 @@ Requests and replies on the C2 and control sockets are single-frame JSON:
 
     request  {"id": int, "op": str, ...op specific}
     reply    {"id": int, "ok": true,  "result": ...}
-             {"id": int, "ok": false, "error": {"type": str, "msg": str, "reason"?: str}}   (reason: err.NoDevice's)
+             {"id": int, "ok": false, "error": {"type": str, "msg": str, "reason"?: str, "lost"?: int}}
+                                                     (reason: err.NoDevice's; lost: err.Dropped's)
 
 Sample blocks are 3 frames: [topic, header, payload]. `topic` is the device id (SUB prefix filter) on the RX stream
 and the controller's token on the TX stream, `header` is HEADER (below) and `payload` is `nsamples` interleaved I/Q
@@ -32,18 +33,23 @@ the name of the segment as the payload (empty: the server could not make one, so
 encodes and sends full blocks only while someone subscribes to the device id.
 
 Changes to the stream (a retune, a new gain, a flush) go to both topics as *events*: FLAG_EVENT in the header and a
-JSON payload `{"seq": n, "events": [[index, kind, value, channel], ...], "discard": index, "gen": g}`, published before any
+JSON payload `{"seq": n, "events": [[index, kind, value, channel], ...], "stamps": [[index, seconds, channel], ...],
+"discard": index, "gen": g}` (events: settings that changed; stamps: how the radio's clock read), published before any
 sample from after the change. `gen` numbers the device's streams. A new stream (indices from 0) begins with an event
 that also has `"start": {"channels": [...], "freq": [[channel, Hz], ...], "rate": [[channel, S/s], ...]}`, published
 before its first sample and sent in the reply to the `start_rx` that made it: a client then drops what it knew of the
-last stream, ignores changes of an earlier `gen`, and drops blocks and notices that were still on their way. `gen` and
-`start` are additions to protocol 4: a 0.5.2 client ignores them, and from a 0.5.2 server, which sends neither, a
-client tells a new stream by its indices going back. A `call` of `start_rx` says `"keeps_stream": true` if the client
-keeps what it has received when the device is receiving already; for one that doesn't (0.5.2), the server then moves
-the stream to new rings. The reply to the call that made the change carries it too (`"stream"`), so the caller
-has it before its next read. A client applies each `seq` once, as a local device would, so `read(meta=True)` reports
+last stream, ignores changes of an earlier `gen`, and drops blocks and notices that were still on their way. The reply to
+the call that made the change carries it too (`"stream"`), so the caller has it before its next read. A client applies
+each `seq` once, as a local device would, so `read(meta=True)` reports
 retunes inside a block and `set_rx_freq(..., flush=True)` skips what came before. Blocks and notices are numbered
 separately, each from 0.
+
+The reply to a `call` that may have changed something (any not read only) also says how the device is now, `"now":
+{"state", "freq", "rate", "rx_channels", "tx_channels"}` (`freq` and `rate`: receive channel 0's), which a client keeps.
+
+A client may call the methods in a device's `capabilities`: `REMOTE_METHODS` here, the driver's stage gain setters, the
+methods its settings name, and the ones its class lists in `Device.REMOTE_METHODS`. `LOCAL_METHODS` are the rest of
+`Device`'s, which a server never runs for a client. Every pysdrlib release speaks one `VERSION`, checked at `hello`.
 
 Endpoints handed out by the server may contain `{host}`, which the client replaces with the host
 it used to reach the C2 socket (so a server bound to 0.0.0.0 doesn't need to know its own address).
@@ -59,7 +65,28 @@ from ..base import convert
 
 COMPLEX64_LE = np.dtype("<c8")
 
-VERSION = 5   # 5: status says "freq" and "rate" (were "cf" and "Fs"); gains in dB cross as units.dB; "open" says whether it added the device. 4: stream events (FLAG_EVENT, "stream" in replies). Server and client must agree (checked at `hello`)
+VERSION = 6   # server and client must agree (checked at `hello`)
+
+
+class Op:
+    """The `op` of a request"""
+    # on the C2 socket
+    HELLO, LIST, CAPS, CHOOSE, METRICS = "hello", "list", "caps", "choose", "metrics"   # (METRICS: on a control socket too)
+    OPEN, ATTACH, CLAIM, RELEASE, PING, CLOSE = "open", "attach", "claim", "release", "ping", "close"
+    # on a device's control socket
+    CAPABILITIES, STATUS, CALL, SET_WIRE = "capabilities", "status", "call", "set_wire"
+
+
+class Health:
+    """The `health` of a hosted device's receive stream, in its status"""
+    OK, STALLED, LOST, FAILING = "ok", "stalled", "lost", "failing"
+
+
+# How many messages each socket queues (ZeroMQ's high-water marks), which is what bounds the latency of each end
+RX_SEND_BLOCKS = 64      # blocks the server queues for each subscriber
+RX_RECV_BLOCKS = 256     # ... and the client, which takes no more than these from its socket at a time
+TX_SEND_BLOCKS = 4       # blocks to transmit queued by the client ...
+TX_RECV_BLOCKS = 8       # ... and by the server: little, so that a full device queue holds the sender back
 
 # version, format kind, bits, storage, flags (FLAG_*), channel, seq, timestamp (server time.time()), nsamples, index
 # (stream index of the first sample; NO_INDEX on the TX stream, which needs none)
@@ -72,33 +99,52 @@ FLAG_SHM = 4
 FLAG_EVENT = 8
 SHM_PREFIX = b"shm:"
 
-# Names accepted wherever a wire format is chosen. "native" is resolved per device (see `resolve_wire`).
+# Names accepted wherever a wire format is chosen: `convert.sample_format`'s, and "ci12"/"ci12p" (12-bit I and Q in 16-bit
+# words, or packed in 3 bytes). "native" is resolved per device (see `resolve_wire`).
 WIRE_FORMATS = {
-    "complex64": convert.FLOAT32,
-    "float32": convert.FLOAT32,
-    "int8": convert.INT8,
-    "uint8": convert.UINT8,
-    "int12": convert.INT12,
-    "int12p": convert.INT12_PACKED,
-    "int16": convert.INT16,
+    "cf32": convert.FLOAT32,
+    "ci16": convert.INT16,
+    "ci12": convert.INT12,
+    "ci12p": convert.INT12_PACKED,
+    "ci8": convert.INT8,
+    "cu8": convert.UINT8,
 }
 
 # Largest block published, in samples (1 MiB of complex64). Bigger reads are split.
 MAX_BLOCK_SAMPLES = 131072
 
-# Device methods that are never callable remotely: lifecycle is C2's job and samples are streamed.
-BLOCKED_METHODS = frozenset({"open", "close", "get_samples", "read", "read_into", "read_available", "wait_available", "stream", "flush", "write",
-                             "set_chains", "set_rx_chain", "set_tx_chain", "set_ports", "set_rx_order",    # (the server's frontends file)
-                             "find", "sweep", "pump"})   # (find looks at the server's machine and network, sweep is a generator run client side, pump is a simulator's test hook that holds the device)
+# The `Device` methods a client may call on a hosted device (a viewer: those `is_readonly`). A server adds the driver's own
+# (see the module docs). Every public method of `Device` is here or in `LOCAL_METHODS`
+REMOTE_METHODS = frozenset("""
+    initialize start_rx stop_rx start_tx stop_tx get_tx_stats get_caps get_rx_context
+    set_rx_sample_rate set_tx_sample_rate get_rx_sample_rate get_tx_sample_rate
+    set_rx_freq set_tx_freq get_rx_freq get_tx_freq get_rx_inverted
+    set_freq_correction get_freq_correction get_freq_correction_accuracy set_level_calibration get_level_calibration
+    set_rx_gain set_tx_gain get_rx_gain get_tx_gain set_rx_gain_db set_tx_gain_db get_rx_gain_db get_tx_gain_db
+    get_rx_gains_db get_tx_gains_db rx_gain_stages tx_gain_stages split_rx_gain_db split_tx_gain_db find_gain
+    rx_gain_modes tx_gain_modes set_rx_gain_mode set_tx_gain_mode get_rx_gain_mode get_tx_gain_mode
+    set_rx_bandwidth set_tx_bandwidth get_rx_bandwidth get_tx_bandwidth
+    rx_antennas tx_antennas rx_antenna_info tx_antenna_info set_rx_antenna set_tx_antenna get_rx_antenna get_tx_antenna
+    clock_sources set_clock_source get_clock_source set_bias_t settings set_setting get_setting
+    get_chains get_ports get_rx_ports get_tx_ports get_rx_order
+""".split())
 
-# Errors are re-raised on the client as the same type if it is one of these
+# Never run for a client: lifecycle is C2's job, samples are streamed, `find` looks at the server's machine and network,
+# `sweep` is a generator (run client side), and what is between the radio and the air is the operator's (its frontends file)
+LOCAL_METHODS = frozenset("""
+    find open close get_samples read read_into read_available wait_available stream flush write sweep
+    set_chains set_rx_chain set_tx_chain set_ports set_rx_order stream_start take_stream_changes
+""".split())
+
+# Errors are re-raised on the client as the same type if it is one of these: pysdrlib's own, and some builtins
 _ERRORS = {
     cls.__name__: cls for cls in (
-        err.InvalidValue, err.NoDevice, err.NotOpen, err.RemoteError, err.NotController, err.Busy, err.ProtocolError,
-        err.NotSupported, err.NotStreaming, err.Timeout, err.StreamStalled, err.Dropped,
+        *(v for v in vars(err).values() if isinstance(v, type) and issubclass(v, err.Error)),
         ValueError, TypeError, KeyError, AttributeError, NotImplementedError, RuntimeError, TimeoutError,
     )
 }
+# What an error carries besides its message that code relies on (`err.NoDevice.reason`, `err.Dropped.lost`)
+_ERROR_ATTRS = ("reason", "lost")
 
 def mismatch(version, package, peer_version, peer_package, peer):
     """Why this side (protocol `version`, pysdrlib `package`) and `peer` ("server" or "client", running protocol
@@ -142,19 +188,24 @@ def unpack(data: bytes) -> dict:
         raise err.ProtocolError("message must be an object")
     return msg
 
-def ok(req_id, result=None, stream=None) -> bytes:
+def ok(req_id, result=None, stream=None, now=None) -> bytes:
     """A success reply to request `req_id`. stream: the `change` the request made to the receive stream, if any (the
-    caller applies it before its next read, rather than wait for it on the stream)"""
+    caller applies it before its next read, rather than wait for it on the stream). now: how the device is after it (see
+    the module docs)"""
     msg = {"id": req_id, "ok": True, "result": result}
     if stream is not None:
         msg["stream"] = stream
+    if now is not None:
+        msg["now"] = now
     return pack(msg)
 
 def fail(req_id, exc: BaseException) -> bytes:
     """An error reply to request `req_id`; the client re-raises it as the same pysdrlib error type"""
     error = {"type": type(exc).__name__, "msg": str(exc)}
-    if getattr(exc, "reason", None) is not None:   # err.NoDevice's
-        error["reason"] = exc.reason
+    for name in _ERROR_ATTRS:
+        value = getattr(exc, name, None)
+        if isinstance(value, (str, int)):
+            error[name] = value
     try:
         return pack({"id": req_id, "ok": False, "error": error})
     except (TypeError, ValueError, RecursionError):   # a request id that cannot be sent back
@@ -167,12 +218,13 @@ def raise_error(error: dict):
     if cls is err.RemoteError and error.get("type"):
         msg = f"{error['type']}: {msg}"
     exc = cls(msg)
-    if error.get("reason") is not None:
-        exc.reason = error["reason"]
+    for name in _ERROR_ATTRS:
+        if error.get(name) is not None:
+            setattr(exc, name, error[name])
     raise exc
 
 def wire_format(name: str) -> convert.SampleFormat:
-    """Name -> SampleFormat, e.g. "int8"."""
+    """Name -> SampleFormat, e.g. "ci8"."""
     try:
         return WIRE_FORMATS[name]
     except KeyError:
@@ -216,14 +268,13 @@ def unpack_notice(header: bytes, payload):
         raise err.ProtocolError("not a shared-memory notice")
     return seq, timestamp, channel, index, count, bytes(payload).decode()
 
-def change(seq: int, events, discard: int, gen=None, start=None) -> dict:
+def change(seq: int, events, discard: int, gen: int, start=None, stamps=()) -> dict:
     """A change to the receive stream (see the module docs): `events` are (index, kind, value, channel) as `Device`
-    records them, `discard` the stream index before which samples are settling or flushed, `seq` numbers the changes of
+    records them, `stamps` are (index, seconds, channel) readings of the radio's clock, `discard` the stream index before which samples are settling or flushed, `seq` numbers the changes of
     a device (a client applies each once: it may get one both in a reply and on the stream). gen: the number of the stream
     it changes; start: how that stream starts, in the first change of one (see the module docs)"""
-    out = {"seq": int(seq), "events": [list(e) for e in events], "discard": int(discard)}
-    if gen is not None:
-        out["gen"] = int(gen)
+    out = {"seq": int(seq), "events": [list(e) for e in events], "stamps": [list(s) for s in stamps],
+           "discard": int(discard), "gen": int(gen)}
     if start is not None:
         out["start"] = start
     return out

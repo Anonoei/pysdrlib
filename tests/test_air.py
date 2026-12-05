@@ -12,6 +12,7 @@ import pysdrlib
 from pysdrlib import units
 from pysdrlib.sim import Sim
 from pysdrlib.air import Air, airs
+from pysdrlib.shm import settings as shm_settings
 
 
 @pytest.fixture
@@ -374,10 +375,9 @@ def test_samples_after_a_pause_are_at_their_time(air, first, n):
 
 
 def test_a_receiver_lapped_hears_what_is_left_at_its_time(tmp_path):
-    from pysdrlib.shm import ring
-    air = Air("lap", directory=str(tmp_path), capacity=ring.MIN_CAPACITY)
+    air = Air("lap", directory=str(tmp_path), capacity=shm_settings.ring.MIN_CAPACITY)
     tx, rx = air.tx_channel(1000, 0, "samples"), air.rx_channel()
-    n = ring.MIN_CAPACITY + 1000
+    n = shm_settings.ring.MIN_CAPACITY + 1000
     tx.write((np.arange(n) % 1000).astype(np.complex64))
     y = rx.receive(500, 1000, 0, 1000, "samples")      # 500..999 are overwritten
     assert not y[:500].any() and np.array_equal(y[500:].real, np.arange(1000, 1500) % 1000)

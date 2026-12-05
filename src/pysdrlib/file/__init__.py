@@ -91,16 +91,28 @@ file is ignored.
 
 ## Errors
 
-`pysdrlib.file.err` defines `Overflow` (asking for samples past either end of the file) and `Underflow` (the file had
+`pysdrlib.err` defines `Overflow` (asking for samples past either end of the file) and `Underflow` (the file had
 fewer samples than its size promised, e.g. it was truncated while being read). Using a `File` or `FileSink` that is not
-open raises `pysdrlib.err.NotOpen`.
+open raises `err.NotOpen`.
 
 Tests are in `tests/test_file.py`.
 """
-from . import err, sigmf
+from typing import TYPE_CHECKING
+
+from . import sigmf
 from .file import File
 from .sink import FileSink
-from .replay import Replay
 
-Device = Replay   # pysdrlib.open("file", path=...): a recording played back like a radio
-find = Replay.find   # nothing to list: open it with a path
+if TYPE_CHECKING:
+    from .replay import Replay
+    Device = Replay
+    find = Replay.find
+
+def __getattr__(name):
+    """`Replay`, `Device` and `find`, when first used: a replayed recording is a radio, and needs the device stack"""
+    if name not in ("Replay", "Device", "find"):
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    from .replay import Replay
+    # pysdrlib.open("file", path=...): a recording played back like a radio; nothing to list, so open it with a path
+    globals().update(Replay=Replay, Device=Replay, find=Replay.find)
+    return globals()[name]

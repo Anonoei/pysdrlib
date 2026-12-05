@@ -1,13 +1,15 @@
 """Tests for the simulated device.
 
 The simulated device exercises pysdrlib's generic layers (Device base class, driver-style
-callback, conversion, RotatingBuffer) with no hardware.
+callback, conversion, the ring) with no hardware.
 """
 import threading
 import time
 
 import numpy as np
 import pytest
+
+from pysdrlib.base.gain import rounding_is_quiet
 
 import pysdrlib
 from pysdrlib import units
@@ -230,7 +232,7 @@ class TestGain:
             warnings.simplefilter("error")
             sim.set_rx_gain(0.5)   # 51 dB: IF 40 and BB 11, which rounds to BB's 2 dB step
         assert sim.get_rx_gains_db() == {"IF": 40, "BB": 10}
-        assert not sim._quiet_gain_rounding
+        assert not rounding_is_quiet()
         sim.strict = True
         sim.set_rx_gain(0.5)       # (rounding a fraction is never an invalid value)
         sim.strict = False
@@ -686,8 +688,8 @@ def test_sigmf_sink_annotates_a_gap_inside_a_block_once(tmp_path):
 
 
 def dev_settings(dev):
-    from pysdrlib.base.device import _gain_settings
-    return _gain_settings(dev.caps.gains["rx"])
+    from pysdrlib.base.gain import settings_of
+    return settings_of(dev.caps.gains["rx"])
 
 
 class TestOpenArguments:

@@ -81,7 +81,7 @@ def live():
 def gain():
     sdr = hackrf.Device()
     print(json.dumps(sdr.CONFIG.json(), indent=4))
-    sdr.state["open"] = True # pretending we have a device to test gain logic
+    sdr._state["open"] = True # pretending we have a device to test gain logic
     sdr.set_rx_gain(units.dB(80))
 
 if __name__ == "__main__":

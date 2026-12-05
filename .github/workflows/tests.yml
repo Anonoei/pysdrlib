@@ -89,7 +89,10 @@ jobs:
           sudo systemd-run --scope -p MemoryMax=4G -p MemorySwapMax=0 --uid="$(id -u)" \
             env PYSDRLIB_CACHE=/tmp/vendor-libs /tmp/clean/bin/pysdrlib build --all --force
           # each one is in the cache that was named, complete (the stamp is written last)
-          for name in rtlsdr hackrf uhd bladeRF sddc_core; do test -s "/tmp/vendor-libs/$name/$name.stamp"; done
+          cd /tmp
+          names=$(/tmp/clean/bin/python -c 'from pysdrlib._ext import build; print(*(lib.name for lib in build.libraries().values()))')
+          test -n "$names"
+          for name in $names; do test -s "/tmp/vendor-libs/$name/$name.stamp"; done
 
   # The wheel as it is released. On Linux it is then tried on an image with no vendor, -dev or libusb package: it needs
   # nothing from them
@@ -109,7 +112,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: vcpkg-cache
-          key: vcpkg-${{ runner.os }}-${{ hashFiles('tools/bundle.py') }}
+          key: vcpkg-${{ runner.os }}-${{ hashFiles('tools/bundle.py', 'src/pysdrlib/_ext/*.py') }}
           restore-keys: vcpkg-${{ runner.os }}-
       - run: mkdir -p vcpkg-cache
         shell: bash
@@ -122,7 +125,7 @@ jobs:
           path: |
             ${{ runner.temp }}/bundle/prefix
             ${{ runner.temp }}/bundle/*.tar.*
-          key: bundle-${{ matrix.os }}-${{ hashFiles('tools/bundle.py') }}
+          key: bundle-${{ matrix.os }}-${{ hashFiles('tools/bundle.py', 'src/pysdrlib/_ext/*.py') }}
           restore-keys: bundle-${{ matrix.os }}-
       - uses: pypa/cibuildwheel@v3.3.1
         env:

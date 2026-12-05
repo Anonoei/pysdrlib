@@ -1,7 +1,7 @@
 # Receiving
 
 Every radio has the same calls. The examples here run on the simulated radio (`"sim"`); put a driver name
-(`"rtl_sdr"`, `"hackrf"`, `"uhd"`...) or a `DeviceInfo` from `find()` in its place for real hardware.
+(`"rtl_sdr"`, `"hackrf"`, `"b210"`...) or a `DeviceInfo` from `find()` in its place for real hardware.
 
 ## Find, open, read
 
@@ -16,7 +16,9 @@ Every radio has the same calls. The examples here run on the simulated radio (`"
 - `pysdrlib.open` takes a driver name (`serial=` picks the unit), a `DeviceInfo`, a target string
   (`"hackrf@<serial>"`, `"radiohost/hackrf-0"`: see `pysdrlib.targets`), and returns the device opened.
 - `pysdrlib.device("rtl_sdr", ...)` makes one without opening it; its arguments go to the class (`sdr.open()` next).
-  `pysdrlib.devices.ls()` lists the drivers, and `import pysdrlib.rtl_sdr` works as a static import.
+- `"uhd"` stands for whichever USRP is there (`b210`, `x310`, `x410`): `open("uhd")`, or `open("uhd", addr=...)` for
+  one on a network. `pysdrlib ls` shows the radios attached and the drivers.
+- `pysdrlib.devices.ls()` lists the drivers, and `import pysdrlib.rtl_sdr` works as a static import.
 - `find()` never builds a vendor library (`find(build=True)` does), probes no network unless given
   `addresses=[...]`, and lists the simulated radio only with `virtual=True`.
 

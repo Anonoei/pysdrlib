@@ -60,11 +60,6 @@ PYBIND11_MODULE(_hackrf, m) {
         .def("set_rx_bb_gain", &HackRFDevice::set_rx_bb_gain)
         .def("set_tx_rf_gain", &HackRFDevice::set_tx_rf_gain)
         .def("set_tx_if_gain", &HackRFDevice::set_tx_if_gain)
-        // libhackrf-named aliases
-        .def("set_amp_enable", &HackRFDevice::set_amp_enable)
-        .def("set_lna_gain", &HackRFDevice::set_lna_gain)
-        .def("set_vga_gain", &HackRFDevice::set_vga_gain)
-        .def("set_txvga_gain", &HackRFDevice::set_txvga_gain)
         .def("set_antenna_enable", &HackRFDevice::set_antenna_enable)
 
         // queries
@@ -90,8 +85,4 @@ PYBIND11_MODULE(_hackrf, m) {
 
     m.def("library_version", [] { return std::string(hackrf_library_version()); });
     m.def("library_release", [] { return std::string(hackrf_library_release()); });
-    m.def("board_id_read", [](HackRFDevice& d) { return d.board_id_read(); });
-    m.def("version_string_read", [](HackRFDevice& d) { return d.version_string_read(); });
-    m.def("usb_api_version_read", [](HackRFDevice& d) { return d.usb_api_version_read(); });
-    m.def("board_partid_serialno_read", [](HackRFDevice& d) { return d.board_partid_serialno_read(); });
 }

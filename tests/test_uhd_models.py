@@ -58,24 +58,24 @@ def opened(monkeypatch):
 # ---------------------------------------------------------------- which driver is which
 class TestDrivers:
     def test_the_families_are_drivers_of_their_own(self):
-        assert {"uhd", "x310", "x410"} <= set(devices.ls())
+        assert {"b210", "x310", "x410"} <= set(devices.ls()) and "uhd" not in devices.ls()
         assert devices.get("x310").Device is uhd_module.X310 and devices.get("x410").Device is uhd_module.X410
         assert isinstance(pysdrlib.device("x310"), uhd_module.X310)
-        assert pysdrlib.device("uhd").__class__ is uhd_module.B210 and uhd_package.Device is uhd_module.B210
+        assert devices.get("b210").Device is uhd_module.B210 and not hasattr(uhd_package, "Device")
 
     def test_they_cannot_be_taken_by_a_plugin(self):
         with pytest.raises(ValueError, match="x310"):
             pysdrlib.register("x310", uhd_module.B210)
         assert devices.unregister("x310") is False
 
-    @pytest.mark.parametrize("address, driver", [(B200, "uhd"), (X300, "x310"), (X400, "x410"), (N300, None),
+    @pytest.mark.parametrize("address, driver", [(B200, "b210"), (X300, "x310"), (X400, "x410"), (N300, None),
                                                  ({"type": "usrp2"}, None), ({}, None),
-                                                 ({"product": "X300"}, "x310"), ({"product": "B205mini"}, "uhd")])
+                                                 ({"product": "X300"}, "x310"), ({"product": "B205mini"}, "b210")])
     def test_the_driver_of_an_address(self, address, driver):
         assert uhd_package._driver_of(address) == driver
 
     def test_a_family_class_is_listed_by_its_own_name(self):
-        assert [uhd_module.B210.DRIVER, uhd_module.X310.DRIVER, uhd_module.X410.DRIVER] == ["uhd", "x310", "x410"]
+        assert [uhd_module.B210.DRIVER, uhd_module.X310.DRIVER, uhd_module.X410.DRIVER] == ["b210", "x310", "x410"]
 
 
 def test_a_master_clock_asked_for_at_open_is_not_moved(opened):
@@ -105,13 +105,13 @@ class TestFind:
         asked.answers["type=b200"] = [B200]
         found = uhd_package.find()
         assert asked == ["type=b200"]
-        assert [(i.driver, i.serial, i.open_args) for i in found] == [("uhd", "31B92DD", {"serial": "31B92DD"})]
+        assert [(i.driver, i.serial, i.open_args) for i in found] == [("b210", "31B92DD", {"serial": "31B92DD"})]
 
     def test_addresses_are_asked_one_by_one(self, asked):
         asked.answers.update({"type=b200": [B200], "addr=192.168.10.2": [X300], "addr=192.168.10.3": [X400, N300]})
         found = uhd_package.find(["192.168.10.2", "192.168.10.3"])
         assert asked == ["type=b200", "addr=192.168.10.2", "addr=192.168.10.3"]
-        assert [(i.driver, i.serial) for i in found] == [("uhd", "31B92DD"), ("x310", "3125A1F"), ("x410", "32C0FFE")]
+        assert [(i.driver, i.serial) for i in found] == [("b210", "31B92DD"), ("x310", "3125A1F"), ("x410", "32C0FFE")]
         assert found[1].open_args == {"serial": "3125A1F", "addr": "192.168.10.2"}
         assert found[1].label == "UHD X310 3125A1F" and found[1].extra["type"] == "x300"
 
@@ -122,8 +122,8 @@ class TestFind:
     def test_pysdrlib_find_passes_the_addresses_on_and_lists_each_once(self, asked):
         asked.answers.update({"type=b200": [B200], "addr=192.168.10.2": [X300]})
         found = pysdrlib.find(addresses="192.168.10.2")
-        uhds = [i for i in found if i.driver in ("uhd", "x310", "x410")]
-        assert [(i.driver, i.serial) for i in uhds] == [("uhd", "31B92DD"), ("x310", "3125A1F")]
+        uhds = [i for i in found if i.driver in ("b210", "x310", "x410")]
+        assert [(i.driver, i.serial) for i in uhds] == [("b210", "31B92DD"), ("x310", "3125A1F")]
         assert asked.count("type=b200") == 1   # not once for each class
 
     def test_find_by_family_name(self, asked):

@@ -1,45 +1,60 @@
 """The `pysdrlib` command (also `python -m pysdrlib`): sends each subcommand to the module that does it
 
+    pysdrlib ls                                          the radios attached here, and the drivers   (pysdrlib._cli.ls)
     pysdrlib build uhd                                   build a driver's vendor library             (pysdrlib._ext.build)
     pysdrlib server --bind tcp://0.0.0.0:5555            host the radios on this machine             (pysdrlib.remote.cli)
     pysdrlib relay tcp://host:5555 <driver>-0          share a far radio with programs here        (pysdrlib.remote.cli)
     pysdrlib client tcp://host:5555 list                 use the radios of a server                  (pysdrlib.remote.cli)
     pysdrlib discover --list                             find servers on this network (mDNS)         (pysdrlib.remote.cli)
-    pysdrlib play capture.sigmf [--serve ENDPOINT]       look at, play or serve a recording          (pysdrlib.file.play)
-    pysdrlib record <driver> -o out.sigmf -t 10          record from a radio to a file         (pysdrlib.file.record)
+    pysdrlib play capture.sigmf [--serve ENDPOINT]       look at, play or serve a recording          (pysdrlib._cli.play)
+    pysdrlib record <driver> -o out.sigmf -t 10          record from a radio to a file         (pysdrlib._cli.record)
     pysdrlib images                                      fetch FPGA/firmware images           (pysdrlib.images)
     pysdrlib udev                                        the udev rules USB radios need       (pysdrlib.udev)
     pysdrlib update                                      install the latest release                  (pysdrlib._update)
 
-`build`, `play`, `record` and `update` need nothing beyond pysdrlib (`play --serve` does); the others need pyzmq (`pip install pysdrlib[remote]`).
+`ls`, `build`, `play`, `record` and `update` need nothing beyond pysdrlib (`play --serve` does); the others need pyzmq (`pip install pysdrlib[remote]`).
 """
 import argparse
+import importlib
 import sys
 
-from . import _update, images, udev
-from ._ext import build
-from .file import play, record
-
-try:
-    from .remote import cli as remote
-except ImportError as exc:
-    if "pyzmq" not in str(exc):
-        raise
-    remote, NO_REMOTE = None, str(exc)   # without it the other commands still work
-
+# command -> the module with its `add_arguments` and `run`. None of them needs pyzmq
+LOCAL = {"ls": "._cli.ls", "build": "._ext.build", "play": "._cli.play", "record": "._cli.record", "images": ".images", "udev": ".udev",
+         "update": "._update"}
+# These import neither numpy nor the device stack: their parser holds only their own command
+LIGHT = ("build", "images", "udev", "update")
 REMOTE_COMMANDS = ("server", "relay", "client", "discover")
 
 
-def build_parser():
-    """The `pysdrlib` argument parser, with the subcommands of every module"""
+def _command(name):
+    return importlib.import_module(LOCAL[name], __package__)
+
+
+def _remote():
+    """(`remote.cli`, None), or (None, why it can't be imported) without pyzmq"""
+    try:
+        from .remote import cli as remote
+    except ImportError as exc:
+        if "pyzmq" not in str(exc):
+            raise
+        return None, str(exc)
+    return remote, None
+
+
+def _server_class():
+    from .remote import Server
+    return Server
+
+
+def build_parser(only=None):
+    """The `pysdrlib` argument parser, with the subcommands of every module (only: of that one local command)"""
     parser = argparse.ArgumentParser(prog="pysdrlib", description="pysdrlib: build drivers' libraries, serve and use radios over a network")
     sub = parser.add_subparsers(dest="mode", required=True)
-    build.add_arguments(sub)
-    play.add_arguments(sub)
-    record.add_arguments(sub)
-    images.add_arguments(sub)
-    udev.add_arguments(sub)
-    _update.add_arguments(sub)
+    for name in [only] if only else LOCAL:
+        _command(name).add_arguments(sub)
+    if only:
+        return parser
+    remote, _ = _remote()
     if remote is not None:
         remote.add_parsers(sub)
     else:
@@ -51,13 +66,15 @@ def build_parser():
 def main(argv=None):
     """Entry point of the `pysdrlib` command"""
     argv = sys.argv[1:] if argv is None else list(argv)
-    if remote is None and argv and argv[0] in REMOTE_COMMANDS:
-        raise SystemExit(NO_REMOTE)
-    args = build_parser().parse_args(argv)
-    local = {"build": build, "play": play, "record": record, "images": images, "udev": udev, "update": _update}
-    if args.mode in local:   # none of them needs pyzmq
-        raise SystemExit(local[args.mode].run(args))
-    remote.run(args)
+    first = argv[0] if argv else None
+    if first in REMOTE_COMMANDS and _remote()[0] is None:
+        raise SystemExit(_remote()[1])
+    args = build_parser(first if first in LIGHT else None).parse_args(argv)
+    if args.mode in LOCAL:
+        # (`play --serve` is handed the server from here: the local commands don't import `remote`, which imports them)
+        extra = {"server": _server_class} if args.mode == "play" else {}
+        raise SystemExit(_command(args.mode).run(args, **extra))
+    _remote()[0].run(args)
 
 
 if __name__ == "__main__":

@@ -36,23 +36,23 @@ class TestSpecificGainBackend:
     def test_rx_rf_enables_the_amp(self, sdr):
         sdr._set_rx_rf_gain(11)
         sdr._set_rx_rf_gain(0)
-        assert calls(sdr, "set_amp_enable") == [(True,), (False,)]
+        assert calls(sdr, "set_rx_rf_gain") == [(True,), (False,)]
 
     def test_rx_if_is_the_lna(self, sdr):
         sdr._set_rx_if_gain(24)
-        assert calls(sdr, "set_lna_gain") == [(24,)]
+        assert calls(sdr, "set_rx_if_gain") == [(24,)]
 
     def test_rx_bb_is_the_vga(self, sdr):
         sdr._set_rx_bb_gain(30)
-        assert calls(sdr, "set_vga_gain") == [(30,)]
+        assert calls(sdr, "set_rx_bb_gain") == [(30,)]
 
     def test_tx_rf_enables_the_amp(self, sdr):
         sdr._set_tx_rf_gain(11)
-        assert calls(sdr, "set_amp_enable") == [(True,)]
+        assert calls(sdr, "set_tx_rf_gain") == [(True,)]
 
     def test_tx_if_is_the_txvga(self, sdr):
         sdr._set_tx_if_gain(20)
-        assert calls(sdr, "set_txvga_gain") == [(20,)]
+        assert calls(sdr, "set_tx_if_gain") == [(20,)]
 
     def test_bias_t_is_the_antenna_port_power(self, sdr):
         sdr.set_bias_t(True)
@@ -61,13 +61,13 @@ class TestSpecificGainBackend:
 
 class TestSpecificGainPublic:
     @pytest.mark.parametrize("setter,value,driver", [
-        ("set_rx_rf_gain", 11, "set_amp_enable"), ("set_rx_if_gain", 24, "set_lna_gain"),
-        ("set_rx_bb_gain", 30, "set_vga_gain"), ("set_tx_rf_gain", 11, "set_amp_enable"),
-        ("set_tx_if_gain", 20, "set_txvga_gain"),
+        ("set_rx_rf_gain", 11, "set_rx_rf_gain"), ("set_rx_if_gain", 24, "set_rx_if_gain"),
+        ("set_rx_bb_gain", 30, "set_rx_bb_gain"), ("set_tx_rf_gain", 11, "set_tx_rf_gain"),
+        ("set_tx_if_gain", 20, "set_tx_if_gain"),
     ])
     def test_reaches_its_driver_call(self, sdr, setter, value, driver):
         assert getattr(sdr, setter)(value) == value
-        assert calls(sdr, driver) == [(bool(value) if driver == "set_amp_enable" else value,)]
+        assert calls(sdr, driver) == [(bool(value) if driver.endswith("_rf_gain") else value,)]
 
     def test_off_step_values_are_lowered_with_a_warning(self, sdr):
         with pytest.warns(Warning):
@@ -77,15 +77,15 @@ class TestSpecificGainPublic:
 class TestTotalGain:
     def test_rx_default_programs_the_lna_and_vga(self, sdr):
         sdr.set_rx_gain()
-        assert calls(sdr, "set_lna_gain") == [(config.stage("rx", "IF").default,)]
-        assert calls(sdr, "set_vga_gain") == [(config.stage("rx", "BB").default,)]
+        assert calls(sdr, "set_rx_if_gain") == [(config.stage("rx", "IF").default,)]
+        assert calls(sdr, "set_rx_bb_gain") == [(config.stage("rx", "BB").default,)]
 
     def test_tx_uses_the_amp_only_when_the_txvga_cannot_supply_it(self, sdr):
         sdr.set_tx_gain(units.dB(45))   # the TXVGA reaches 47 dB on its own: the amp is switched off, whatever it was
-        assert calls(sdr, "set_amp_enable") == [(False,)] and calls(sdr, "set_txvga_gain")[-1] == (45,)
+        assert calls(sdr, "set_tx_rf_gain") == [(False,)] and calls(sdr, "set_tx_if_gain")[-1] == (45,)
         sdr.device.calls.clear()
         sdr.set_tx_gain(units.dB(58))   # max: the 11 dB amp plus 47 dB of TXVGA
-        assert calls(sdr, "set_amp_enable") == [(True,)] and calls(sdr, "set_txvga_gain") == [(47,)]
+        assert calls(sdr, "set_tx_rf_gain") == [(True,)] and calls(sdr, "set_tx_if_gain") == [(47,)]
 
 
 class TestCaps:
@@ -158,27 +158,27 @@ class TestOneAmplifier:
     def test_transmit_settings_do_not_undo_the_receive_amp(self, sdr):
         sdr.initialize(freq=915e6, rate=10e6, rx_gain={"RF": units.dB(11)})   # initialize sets the TX defaults (amp off) after
         sdr.start_rx()
-        assert calls(sdr, "set_amp_enable")[-1] == (True,) and sdr.get_rx_gain_db("RF") == 11
+        assert calls(sdr, "set_rx_rf_gain")[-1] == (True,) and sdr.get_rx_gain_db("RF") == 11
 
     def test_transmit_uses_its_own_setting(self, sdr):
         sdr.set_tx_gain_db(0, stage="RF")
         sdr.set_rx_gain_db(11, stage="RF")
         sdr.start_tx()
         names = sdr.device.names()
-        assert calls(sdr, "set_amp_enable")[-1] == (False,)
-        assert max(i for i, n in enumerate(names) if n == "set_amp_enable") < names.index("start_tx")
+        assert calls(sdr, "set_tx_rf_gain")[-1] == (False,)
+        assert max(i for i, n in enumerate(names) if n == "set_tx_rf_gain") < names.index("start_tx")
         sdr.stop_tx()
         sdr.start_rx()
-        assert calls(sdr, "set_amp_enable")[-1] == (True,)
+        assert calls(sdr, "set_rx_rf_gain")[-1] == (True,)
 
     @pytest.mark.parametrize("streaming, other", [("rx", "tx"), ("tx", "rx")])
     def test_the_other_directions_setting_waits_for_its_stream(self, sdr, streaming, other):
         getattr(sdr, f"start_{streaming}")()
         sdr.device.calls.clear()
         getattr(sdr, f"set_{other}_rf_gain")(11)
-        assert calls(sdr, "set_amp_enable") == []
+        assert calls(sdr, "set_rx_rf_gain") == calls(sdr, "set_tx_rf_gain") == []
         getattr(sdr, f"set_{streaming}_rf_gain")(11)
-        assert calls(sdr, "set_amp_enable") == [(True,)]
+        assert calls(sdr, f"set_{streaming}_rf_gain") == [(True,)]
 
 
 class TestBandwidth:

@@ -6,6 +6,19 @@
     sdr = pysdrlib.open("radiohost/<driver>")                      # a radio on a `pysdrlib server`
     sdr = pysdrlib.open(pysdrlib.find()[0])          # or pysdrlib.open("<driver>", serial="...")
 
+## Families
+
+Some drivers share a vendor library and a package, and the package's name is a *family* name for them (`families()`; a
+listing shows it as "family (driver, driver)"). Each member is a driver like any other, and what `find` lists and a server
+hosts says which (`<driver>`, `<driver>-0`). The family name is taken wherever a driver is asked for, and stands for the
+member of the unit found: `open("<family>")`, `open("<family>", addr=...)` (the radio at that address),
+`find("<family>")` (every member's units), `"<family>@<serial>"`, `"radiohost/<family>"`. Nothing is probed over a network
+without an address. `device` and `capabilities` of a family name need a unit to say which model, and raise
+`err.NoDevice` with none.
+
+A family package declares `DRIVERS = {"member": "ClassName"}` (a literal, read without importing) instead of `Device`,
+with `find(addresses=None)` and `find_for(open_args)`: the `DeviceInfo`s those `open` arguments could open.
+
 ## Drivers from outside pysdrlib
 
 A driver needs no change to this package. Register a `Device` subclass in a script,
@@ -24,10 +37,10 @@ Entry points are only read (not imported) until a driver is used. A driver that 
 and skipped by `find`. A name is lower case letters, digits and underscores, and can't replace a driver pysdrlib ships
 (unless `register(..., replace=True)`). `PYSDRLIB_NO_PLUGINS=1` ignores entry points.
 """
+import ast
 import importlib
 import importlib.metadata
 import inspect
-import os
 import pathlib
 import re
 import sys
@@ -35,7 +48,7 @@ import types
 from dataclasses import dataclass, field
 from typing import Optional
 
-from . import err, logger
+from . import _env, err, logger
 from .base.device import Device
 
 _log = logger.new("devices")
@@ -44,29 +57,35 @@ _log = logger.new("devices")
 # `device` load them ("remote" is `pysdrlib.device("remote", address, driver)`); `ls` doesn't list them.
 NOT_DRIVERS = ("file", "remote")
 
-def _has_device(path: pathlib.Path) -> bool:
-    """The package declares `Device = <class>` in its __init__.py (read, not imported: importing a driver may build its
-    vendor library). One without (a stub, `base`, `_ext`...) isn't a device package."""
+_DECLARES = re.compile(r"^(?:Device|DRIVERS)\s*=", re.MULTILINE)
+_FAMILY = re.compile(r"^DRIVERS\s*=\s*(\{[^}]*\})", re.MULTILINE)
+
+def _source(path: pathlib.Path) -> str:
+    """A package's __init__.py, read and not imported (importing a driver may build its vendor library)"""
     init = path / "__init__.py"
     if path.name.startswith(("_", ".")) or not init.is_file():
-        return False
+        return ""
     try:
-        return re.search(r"^Device\s*=", init.read_text(encoding="utf-8"), re.MULTILINE) is not None
+        return init.read_text(encoding="utf-8")
     except OSError:
-        return False
+        return ""
 
-def _packages():
-    return sorted(p.name for p in pathlib.Path(__file__).parent.iterdir() if p.is_dir() and _has_device(p))
+def packages():
+    """The packages here that are a driver (`Device = <class>` in __init__.py) or a family of them (`DRIVERS = {...}`).
+    One with neither (a stub, `base`, `_ext`...) isn't a device package"""
+    return sorted(p.name for p in pathlib.Path(__file__).parent.iterdir() if p.is_dir() and _DECLARES.search(_source(p)))
 
-# Drivers that are a class of a package another driver is made of (not a package of their own): name -> (the package
-# whose library they need, "module:Class"). UHD's network radios are `pysdrlib.uhd`'s X310 and X410 classes.
-_ALIASES = {
-    "x310": ("uhd", "pysdrlib.uhd:X310"),
-    "x410": ("uhd", "pysdrlib.uhd:X410"),
-}
+def _shipped_families() -> dict:
+    """{family: {member: class name}} of the packages that declare `DRIVERS`"""
+    found = {}
+    for name in packages():
+        match = _FAMILY.search(_source(pathlib.Path(__file__).parent / name))
+        if match:
+            found[name] = ast.literal_eval(match[1])
+    return found
 
 def _shipped() -> set:
-    return set(_packages()) | set(_ALIASES)
+    return set(packages()) | set(NOT_DRIVERS) | {m for members_ in _shipped_families().values() for m in members_}
 
 # --- drivers from outside this package (`register`, and the "pysdrlib.drivers" entry points) --- #
 ENTRY_POINT_GROUP = "pysdrlib.drivers"
@@ -80,7 +99,7 @@ class _Registered:
     module: Optional[types.ModuleType] = None   # what `get` returns, made when first asked for
 
 _registered: dict = {}
-_alias_entries = {name: _Registered(name, target, "pysdrlib") for name, (_, target) in _ALIASES.items()}
+_member_entries: dict = {}   # member of a shipped family -> its _Registered, made when first asked for
 _entry_points_read = False
 
 def _read_entry_points():
@@ -89,7 +108,7 @@ def _read_entry_points():
     if _entry_points_read:
         return
     _entry_points_read = True
-    if os.environ.get("PYSDRLIB_NO_PLUGINS", "") not in ("", "0"):
+    if _env.flag("PYSDRLIB_NO_PLUGINS"):
         return
     try:
         points = importlib.metadata.entry_points(group=ENTRY_POINT_GROUP)
@@ -168,29 +187,88 @@ def _resolve(entry: _Registered) -> types.ModuleType:
     entry.module = driver
     return driver
 
-def ls():
-    """Driver names: every package here whose `__init__.py` says `Device = ...` (adding one needs no list edited), and
-    the ones `register`ed or installed with a "pysdrlib.drivers" entry point"""
+# --- names: drivers, and the families that stand for one of them --- #
+def families() -> dict:
+    """{family name: its drivers' names} (see "Families" above)"""
     _read_entry_points()
-    shipped = [name for name in _packages() if name not in NOT_DRIVERS]
-    return sorted(set(shipped) | set(_ALIASES) | set(_registered))
+    return {family: tuple(m) for family, m in _shipped_families().items() if family not in _registered}
+
+def members(name: str) -> tuple:
+    """The drivers `name` stands for: a family's, or itself"""
+    return families().get(name, (name,))
+
+def family_of(driver: str) -> Optional[str]:
+    """The family a driver belongs to, or None"""
+    if driver in _registered:
+        return None
+    return next((family for family, m in families().items() if driver in m), None)
+
+def is_a(driver: str, name: str) -> bool:
+    """Whether asking for `name` (a driver or a family) may give a radio of `driver`"""
+    return driver == name or driver in members(name)
+
+def accepts(name: str, drivers) -> bool:
+    """Whether `name` (a driver, or a family) can be had where the drivers are `drivers`"""
+    return any(is_a(driver, name) for driver in drivers)
+
+def describe_drivers(names) -> str:
+    """Driver names as a listing shows them, a family once: "one, family (a, b), two" (none: "(none)")"""
+    shown = {}
+    for name in names:
+        family = family_of(name)
+        if family is None:
+            shown.setdefault(name, [])
+        else:
+            shown.setdefault(family, []).append(name)
+    return ", ".join(f"{name} ({', '.join(sorted(m))})" if m else name for name, m in sorted(shown.items())) or "(none)"
+
+def no_unit(family: str) -> err.NoDevice:
+    """What to raise when a family name was asked for and no unit says which of its drivers is meant"""
+    return err.NoDevice(f"no {family} radio found to say which model {family!r} means: name one "
+                        f"({', '.join(members(family))}), or give open() the addr= of one on a network",
+                        reason="none_attached")
+
+def resolve(name: str) -> str:
+    """The driver `name` means here: itself, or for a family the driver of the first unit found attached.
+    Raises err.NoDevice for a family with none"""
+    if name not in families():
+        return name
+    units = get(name).find_for({})
+    if not units:
+        raise no_unit(name)
+    return units[0].driver
+
+def ls():
+    """Driver names: every package here whose `__init__.py` says `Device = ...` (adding one needs no list edited), the
+    members of each family package (not the family's own name: see `families`), and the ones `register`ed or installed
+    with a "pysdrlib.drivers" entry point"""
+    _read_entry_points()
+    family = _shipped_families()
+    shipped = [name for name in packages() if name not in NOT_DRIVERS and name not in family]
+    return sorted(set(shipped) | {m for ms in family.values() for m in ms} | set(_registered))
 
 def get(name: str):
-    """The device package `name` (a driver, or "file" / "remote"): something with `Device` and `find`. Raises
-    err.NoDevice, naming the drivers there are, for one that doesn't exist (or a registered one that can't be imported)"""
+    """The device package `name` (a driver, or "file" / "remote"): something with `Device` and `find`. For a family name,
+    its package: `find` and `find_for`, but no `Device` (see `resolve`). Raises err.NoDevice, naming the drivers there
+    are, for one that doesn't exist (or a registered one that can't be imported)"""
     _read_entry_points()
     if name in _registered:
         return _resolve(_registered[name])
-    if name in _alias_entries:
-        return _resolve(_alias_entries[name])
-    if name not in _packages():
-        raise err.NoDevice(f"no driver {name!r} (drivers: {', '.join(ls())})")
+    for family, classes in _shipped_families().items():
+        if name in classes:
+            if name not in _member_entries:
+                importlib.import_module(f".{family}", "pysdrlib")   # (a missing library is an ImportError, not wrapped)
+                _member_entries[name] = _Registered(name, f"pysdrlib.{family}:{classes[name]}", "pysdrlib")
+            return _resolve(_member_entries[name])
+    if name not in NOT_DRIVERS and name not in packages():
+        raise err.NoDevice(f"no driver {name!r} (drivers: {describe_drivers(ls())})")
     return importlib.import_module(f".{name}", "pysdrlib")
 
 def device(name: str, *args, **kwargs) -> Device:
     """A new, unopened device of driver `name` (see `ls`); the arguments go to its constructor.
-    Call `open()` on it before use. `pysdrlib.open` is the shortcut that also finds and opens an attached radio"""
-    return get(name).Device(*args, **kwargs)
+    Call `open()` on it before use. `pysdrlib.open` is the shortcut that also finds and opens an attached radio.
+    A family name gives the driver of the first unit attached (`err.NoDevice` with none)"""
+    return get(resolve(name)).Device(*args, **kwargs)
 
 def capabilities(what):
     """What a radio can do, without opening it: `what` is a driver name, a target ("server/<driver>" or
@@ -200,7 +278,8 @@ def capabilities(what):
         pysdrlib.capabilities("radiohost/<driver>-0").channels
 
     For a radio not open, this is what its driver declares (and, on a server, the chains its frontends file gives every
-    radio of that driver): a particular unit may differ, as `sdr.caps` of the opened one says. Nothing is probed.
+    radio of that driver): a particular unit may differ, as `sdr.caps` of the opened one says. Nothing is probed over a
+    network; a family name asks which of its radios is attached.
     Raises `err.NoDevice` for a driver or device there isn't"""
     from . import targets
     if isinstance(what, targets.Radio):
@@ -221,7 +300,7 @@ def capabilities(what):
             with Client(t.server) as client:
                 return client.caps(t.device)
         what = t.device
-    return get(what).Device().caps
+    return device(what).caps
 
 @dataclass(frozen=True)
 class DeviceInfo:
@@ -243,7 +322,7 @@ def _library_ready(name, build):
     """The driver's vendor library loads without being built first (or `build` allows building it)"""
     if name in _registered:
         return True   # a driver from outside has no vendor library of ours; one it needs fails when it is imported or opened
-    name = _ALIASES[name][0] if name in _ALIASES else name   # a class of another driver: that driver's library
+    name = family_of(name) or name   # a family's drivers use its library
     try:
         ext = importlib.import_module(f"._ext.{name}", "pysdrlib")
     except ModuleNotFoundError:
@@ -260,6 +339,11 @@ def _library_ready(name, build):
         return False
     return True
 
+def unbuilt() -> list:
+    """The drivers (a family by its own name) `find` doesn't ask, for want of their vendor library"""
+    names = dict.fromkeys(family_of(name) or name for name in ls())
+    return [name for name in names if not _library_ready(name, False)]
+
 def _finder_args(finder, addresses, timeout):
     """The keywords of `find` that this driver's finder takes (a finder with none is called plain)"""
     try:
@@ -271,7 +355,8 @@ def _finder_args(finder, addresses, timeout):
     return {k: v for k, v in wanted.items() if v is not None and (k in params or any_keyword)}
 
 def find(driver: Optional[str] = None, build=False, virtual=False, addresses=None, timeout=None) -> list:
-    """The radios attached to this machine, as DeviceInfo. Only drivers whose vendor library is installed or was
+    """The radios attached to this machine, as DeviceInfo (`driver`: a driver name, or a family's for every
+    member's units; what is returned always says the driver). Only drivers whose vendor library is installed or was
     built before are asked (`pysdrlib build <driver>` builds one; `build=True` builds the ones that are missing now).
     virtual: also list simulated devices.
     addresses: network addresses (a host or "host:port", or a list of them) to look at as well. Only drivers for radios
@@ -282,7 +367,7 @@ def find(driver: Optional[str] = None, build=False, virtual=False, addresses=Non
         addresses = [addresses]
     addresses = list(addresses) if addresses else None
     found = []
-    for name in ([driver] if driver else [n for n in ls() if n not in _ALIASES]):   # (a class of a driver is listed by it)
+    for name in ([driver] if driver else dict.fromkeys(family_of(n) or n for n in ls())):   # (a family is asked once)
         if not _library_ready(name, build):
             _log.debug("find: skipping %s (its library isn't installed or built)", name)
             continue
@@ -291,6 +376,8 @@ def find(driver: Optional[str] = None, build=False, virtual=False, addresses=Non
             if finder is None:
                 continue
             for info in finder(**_finder_args(finder, addresses, timeout)):
+                if info.driver != name and info.driver in _registered:
+                    continue   # (a registered driver took a family member's name: its units are its own to list)
                 if (virtual or not info.extra.get("virtual")) and info not in found:   # a driver may list another's units too
                     found.append(info)
         except Exception as exc:   # a driver that can't be loaded or asked has nothing attached we can use
@@ -311,8 +398,8 @@ def _connect(address: Optional[str] = None, device: Optional[str] = None, *, cla
     ids = {d["id"]: d for d in hosted}
     choosing = any(kwargs.get(k) is not None for k in ("serial", "label", "need", "want", "pick"))
     if device is None or (choosing and device not in ids):
-        if device is not None and device not in types:
-            raise err.NoDevice(f"{address} cannot open a device of type {device!r} (types: {', '.join(types) or 'none'})",
+        if device is not None and not accepts(device, types):
+            raise err.NoDevice(f"{address} cannot open a device of type {device!r} (types: {describe_drivers(types)})",
                                reason="no_type")
         dev = RemoteDevice(address, device, **kwargs)
         dev.open()
@@ -327,10 +414,10 @@ def _connect(address: Optional[str] = None, device: Optional[str] = None, *, cla
                 dev.close()
                 raise
         return dev
-    if device not in types:
+    if not accepts(device, types):
         raise err.NoDevice(f"{address} hosts no device {device!r} and cannot open one of that type "
-                           f"(hosted: {', '.join(ids) or 'none'}; types: {', '.join(types) or 'none'})", reason="no_type")
-    free = [d["id"] for d in hosted if d["type"] == device and not d["controlled"]]
+                           f"(hosted: {', '.join(ids) or 'none'}; types: {describe_drivers(types)})", reason="no_type")
+    free = [d["id"] for d in hosted if is_a(d["type"], device) and not d["controlled"]]
     if reuse and free:
         return _connect(address, free[0], claim=True, **kwargs)
     dev = RemoteDevice(address, device, **kwargs)
@@ -418,27 +505,43 @@ def open(what=None, serial=None, *, label=None, need=None, want=None, program=No
         if t.server is not None:
             return _open_remote(t.server, t.device, serial, chosen, program, claim, kwargs)
         what = t.device
-    if what is None or chosen:
-        return _open_chosen(what, serial, label, need, want, kwargs)
-    if serial is not None:
-        kwargs["serial"] = serial
-    sdr = device(what)
-    sdr.open(**kwargs)
-    return sdr
+    return open_here(what, serial, label=label, need=need, want=want, open_args=kwargs)
 
 def _open_remote(address, name, serial, chosen, program, claim, kwargs) -> Device:
     given = {k: v for k, v in (("serial", serial), ("program", program)) if v is not None}
     return _connect(address, name, claim=claim, **given, **chosen, **kwargs)
 
-def _open_chosen(driver, serial, label, need, want, kwargs) -> Device:
-    """The attached radio that best fits, opened (see `open`)"""
+def open_here(driver=None, serial=None, *, label=None, need=None, want=None, init=None, open_args=None) -> Device:
+    """An opened radio of this machine: how `open` and the command line options (`pysdrlib.options`) resolve one.
+
+    A `driver` alone is opened as it is (`serial` goes to its `open`). With no driver, a family name, or `label`, `need`
+    or `want`, it is chosen among those `find` lists (simulated ones only when `driver` names one): those matching `serial` and
+    `label` and meeting `need`, nearest `want` first.
+    init: arguments of the device's constructor; open_args: of its `open`"""
+    init, open_args = dict(init or {}), dict(open_args or {})
+    family = driver is not None and driver in families()
+    if driver is not None and not family and label is None and not need and not want:
+        if serial is not None:
+            open_args["serial"] = serial
+        sdr = device(driver, **init)
+        sdr.open(**open_args)
+        return sdr
     from . import choose
     need, want = choose.normalize(need, "need"), choose.normalize(want, "want")
     wish = {**need, **want}
-    infos = [i for i in find(driver, virtual=driver is not None)
+    if family:   # the units these arguments could open say which of its drivers
+        for key in ("serial", "serial_number"):
+            given = open_args.pop(key, None)
+            serial = given if serial is None else serial
+        listed = get(driver).find_for(open_args)
+        if not listed and serial is None and label is None:
+            raise no_unit(driver)
+    else:
+        listed = find(driver, virtual=driver is not None)
+    infos = [i for i in listed
              if (serial is None or (i.serial or "").lower().endswith(str(serial).lower()))
              and (label is None or str(label).lower() in i.label.lower())]
-    if not infos and driver is not None and label is None:   # (a driver that lists nothing: a file, say)
+    if not infos and driver is not None and not family and label is None:   # (a driver that lists nothing: a file, say)
         get(driver)
         infos = [DeviceInfo(driver, driver, open_args={} if serial is None else {"serial": serial})]
     reasons, fits = [], []
@@ -455,7 +558,8 @@ def _open_chosen(driver, serial, label, need, want, kwargs) -> Device:
             fits.append((choose.rank(caps, wish), n, info))
     for _, _, info in sorted(fits, key=lambda f: f[:2]):
         try:
-            sdr = info.open(**kwargs)
+            sdr = device(info.driver, **init)
+            sdr.open(**{**info.open_args, **open_args})
         except (err.Error, OSError, RuntimeError) as e:
             if len(infos) == 1:
                 raise

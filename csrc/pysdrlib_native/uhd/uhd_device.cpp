@@ -80,60 +80,23 @@ void UHDDevice::open(const std::string& args) {
     handle_ = s;
 }
 
-void UHDDevice::close() {
-    std::lock_guard<std::recursive_mutex> life(life_);
-    if (!handle_) return;
-    stop_tx();
-    stop_rx();
-    std::lock_guard<std::mutex> lock(ctl_);   // not under a control call that is using the handle
-    ushim* s = handle_;
-    handle_ = nullptr;
-    ushim_close(s);
-}
+void UHDDevice::close_handle(ushim* s) { ushim_close(s); }
 
-std::string UHDDevice::rx_error() const {
-    std::lock_guard<std::mutex> lock(err_m_);
-    return rx_error_;
-}
-std::string UHDDevice::tx_error() const {
-    std::lock_guard<std::mutex> lock(err_m_);
-    return tx_error_;
-}
+HardwareError UHDDevice::invalid(const std::string& what) const { return HardwareError(UHD_PY_INVALID, what); }
 
 // ---- receive ---- //
 
-static void check_channels(const std::vector<size_t>& channels, size_t available, size_t slots, const char* what) {
+void UHDDevice::check_channels(bool tx, const std::vector<size_t>& channels) const {
+    const char* what = tx ? "tx channels" : "rx channels";
+    const size_t slots = tx ? MAX_TX_SLOTS : MAX_RX_SLOTS;
+    const size_t available = num_channels(tx ? Dir::TX : Dir::RX);
     if (channels.empty() || channels.size() > slots)
-        throw HardwareError(UHD_PY_INVALID, std::string(what) + ": 1-" + std::to_string(slots) + " channels");
-    for (size_t i = 0; i < channels.size(); i++) {
-        if (channels[i] >= available)
-            throw HardwareError(UHD_PY_INVALID, std::string(what) + ": no channel " + std::to_string(channels[i]));
-        for (size_t j = 0; j < i; j++)
-            if (channels[j] == channels[i]) throw HardwareError(UHD_PY_INVALID, std::string(what) + ": a channel is listed twice");
-    }
+        throw invalid(std::string(what) + ": 1-" + std::to_string(slots) + " channels");
+    check_listed(channels, available, what);
 }
 
-void UHDDevice::set_rx_channels(const std::vector<size_t>& channels) {
-    std::lock_guard<std::recursive_mutex> life(life_);
-    check_channels(channels, num_channels(Dir::RX), MAX_RX_SLOTS, "rx channels");
-    if (rx_running_.load()) throw HardwareError(UHD_PY_INVALID, "stop_rx() before changing the rx channels");
-    rx_channels_ = channels;
-}
-
-void UHDDevice::set_tx_channels(const std::vector<size_t>& channels) {
-    std::lock_guard<std::recursive_mutex> life(life_);
-    check_channels(channels, num_channels(Dir::TX), MAX_TX_SLOTS, "tx channels");
-    if (tx_running_.load()) throw HardwareError(UHD_PY_INVALID, "stop_tx() before changing the tx channels");
-    tx_channels_ = channels;
-}
-
-void UHDDevice::start_rx() {
-    std::lock_guard<std::recursive_mutex> life(life_);
-    ushim* s = require();
-    if (rx_running_.load()) return;
-    if (rx_thread_.joinable()) rx_thread_.join();   // a thread that stopped itself on an error
-    if (rx_slots() < rx_channels_.size())
-        throw HardwareError(UHD_PY_INVALID, "set_rx_buffer(samples, slots) needs a slot for each rx channel");
+void UHDDevice::open_rx() {
+    ushim* s = handle_;
     {
         double r = 0;
         ushim_rate(s, static_cast<int>(Dir::RX), rx_channels_[0], &r);
@@ -155,13 +118,7 @@ void UHDDevice::start_rx() {
         ushim_rx_close(s);
         uhd_check(code, s, "start rx stream");
     }
-    {
-        std::lock_guard<std::mutex> lock(err_m_);
-        rx_error_.clear();
-    }
-    rx_stop_ = false;
-    rx_running_ = true;
-    rx_thread_ = std::thread([this, max_samps] { rx_loop(max_samps); });
+    rx_max_samps_ = max_samps;
 }
 
 void UHDDevice::rx_prime(size_t max_samps) {
@@ -180,21 +137,15 @@ void UHDDevice::rx_prime(size_t max_samps) {
     }
 }
 
-void UHDDevice::stop_rx() {
-    std::lock_guard<std::recursive_mutex> life(life_);
-    require();   // a closed device is an error, like the other drivers'
-    if (!rx_thread_.joinable() && !rx_running_.load()) return;
-    // Stop the radio first and let the thread read what is still in flight until the stream goes quiet: packets left
-    // behind would reach the next stream (UHD's sequence errors, and a radio that stops answering after a clock change)
-    if (handle_) ushim_rx_stop(handle_);
-    rx_stop_ = true;
-    if (rx_thread_.joinable()) rx_thread_.join();
-    rx_running_ = false;
-    if (handle_) ushim_rx_close(handle_);
-}
+// Stop the radio first and let the thread read what is still in flight until the stream goes quiet: packets left
+// behind would reach the next stream (UHD's sequence errors, and a radio that stops answering after a clock change)
+void UHDDevice::request_rx_stop() { ushim_rx_stop(handle_); }
 
-void UHDDevice::rx_loop(size_t max_samps) {
+void UHDDevice::close_rx() { ushim_rx_close(handle_); }
+
+void UHDDevice::rx_loop() {
     ushim* s = handle_;
+    const size_t max_samps = rx_max_samps_;
     const size_t n = rx_channels_.size();
     std::vector<std::vector<int16_t>> bufs(n, std::vector<int16_t>(2 * max_samps));
     std::vector<void*> ptrs(n);
@@ -262,9 +213,9 @@ void UHDDevice::rx_loop(size_t max_samps) {
             ++rx_overflows_;   // samples were lost between the device and us; the next timestamp says how many
             if (!deliver(got)) break;
         } else {
-            std::lock_guard<std::mutex> lock(err_m_);
-            rx_error_ = ushim_error(s);
-            if (rx_error_.empty()) rx_error_ = "uhd_rx_streamer_recv failed (error " + std::to_string(code) + ")";
+            std::string why = ushim_error(s);
+            if (why.empty()) why = "uhd_rx_streamer_recv failed (error " + std::to_string(code) + ")";
+            set_rx_error(why);
             // The radio may be streaming still: stop it and read what is in flight, as `stop_rx` does, or it reaches
             // the next stream (which then fails too)
             ushim_rx_stop(s);
@@ -276,42 +227,22 @@ void UHDDevice::rx_loop(size_t max_samps) {
             break;
         }
     }
-    rx_running_ = false;
 }
 
 // ---- transmit ---- //
 
-void UHDDevice::start_tx() {
-    std::lock_guard<std::recursive_mutex> life(life_);
-    ushim* s = require();
-    if (tx_running_.load()) return;
-    if (tx_thread_.joinable()) tx_thread_.join();
-    if (tx_[0].capacity() == 0) throw HardwareError(UHD_PY_INVALID, "set_tx_buffer() before start_tx()");
+void UHDDevice::open_tx() {
+    ushim* s = handle_;
     size_t max_samps = 0;
     uhd_check(ushim_tx_open(s, tx_channels_.data(), tx_channels_.size(), &max_samps), s, "tx stream");
-    {
-        std::lock_guard<std::mutex> lock(err_m_);
-        tx_error_.clear();
-    }
-    for (size_t k = 0; k < tx_channels_.size(); k++) tx_[k].open();
-    tx_stop_ = false;
-    tx_running_ = true;
-    tx_thread_ = std::thread([this, max_samps] { tx_loop(max_samps); });
+    tx_max_samps_ = max_samps;
 }
 
-void UHDDevice::stop_tx() {
-    std::lock_guard<std::recursive_mutex> life(life_);
-    require();
-    if (!tx_thread_.joinable() && !tx_running_.load()) return;
-    tx_stop_ = true;
-    for (auto& q : tx_) q.close();   // wakes writers and the transmit thread
-    if (tx_thread_.joinable()) tx_thread_.join();
-    tx_running_ = false;
-    if (handle_) ushim_tx_close(handle_);
-}
+void UHDDevice::close_tx() { ushim_tx_close(handle_); }
 
-void UHDDevice::tx_loop(size_t max_samps) {
+void UHDDevice::tx_loop() {
     ushim* s = handle_;
+    const size_t max_samps = tx_max_samps_;
     const size_t nch = tx_channels_.size();
     std::vector<std::vector<hw::cfloat>> in(nch, std::vector<hw::cfloat>(max_samps));
     std::vector<std::vector<int16_t>> out(nch, std::vector<int16_t>(2 * max_samps));
@@ -319,34 +250,13 @@ void UHDDevice::tx_loop(size_t max_samps) {
     for (size_t k = 0; k < nch; k++) ptrs[k] = out[k].data();
     bool first = true;
     auto fail = [&](int code) {
-        std::lock_guard<std::mutex> lock(err_m_);
-        tx_error_ = ushim_error(s);
-        if (tx_error_.empty()) tx_error_ = "uhd_tx_streamer_send failed (error " + std::to_string(code) + ")";
-    };
-    // What every channel has queued: they go out together, so the channels stay aligned as they were written
-    auto ready = [&] {
-        size_t n = max_samps;
-        for (size_t k = 0; k < nch; k++) n = std::min(n, tx_[k].available());
-        return n;
+        std::string why = ushim_error(s);
+        if (why.empty()) why = "uhd_tx_streamer_send failed (error " + std::to_string(code) + ")";
+        set_tx_error(why);
     };
     while (!tx_stop_.load()) {
-        size_t n = ready();
-        if (n == 0) {   // wait a little for the slowest channel's writer
-            for (int i = 0; i < 20 && n == 0 && !tx_stop_.load(); i++) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(1));
-                n = ready();
-            }
-        }
-        if (n == 0) {
-            if (first || tx_stop_.load()) continue;   // nothing to send yet
-            n = max_samps / 4;                        // keep the radio fed with silence rather than underflow
-            for (size_t k = 0; k < nch; k++) {
-                std::fill(in[k].begin(), in[k].begin() + n, hw::cfloat(0.f, 0.f));
-                tx_[k].note_underrun(n);
-            }
-        } else {
-            for (size_t k = 0; k < nch; k++) tx_[k].read(in[k].data(), n, 0.0);
-        }
+        const size_t n = gather_tx(in, !first);
+        if (n == 0) continue;
         for (size_t k = 0; k < nch; k++)
             hw::encode_samples(SC16, in[k].data(), n, reinterpret_cast<unsigned char*>(out[k].data()));
         // A send that times out has taken only some of it: send the rest, until it is gone or the stream is stopped
@@ -369,8 +279,6 @@ void UHDDevice::tx_loop(size_t max_samps) {
         size_t sent = 0;
         ushim_tx_send(s, ptrs.data(), 0, 0.1, 0, 1, &sent);
     }
-    for (auto& q : tx_) q.close();   // nothing reads them now: a writer waiting for room must not wait on
-    tx_running_ = false;
 }
 
 // ---- controls ---- //

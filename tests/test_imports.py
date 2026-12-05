@@ -27,3 +27,11 @@ def test_every_export_and_submodule_is_there_when_asked_for():
 
 def test_a_star_import_gets_them():
     run("from pysdrlib import *\nassert Device and record and units")
+
+
+@pytest.mark.parametrize("argv", [["udev"], ["build"], ["images", "--list"], ["update", "--help"]], ids=" ".join)
+def test_the_setup_commands_need_neither_numpy_nor_the_device_stack(argv):
+    run("import sys\nfrom pysdrlib.cli import main\n"
+        f"try:\n    main({argv!r})\nexcept SystemExit as e:\n    assert not e.code, e.code\n"
+        "heavy = {'numpy', 'pysdrlib.devices', 'pysdrlib.base.device', 'pysdrlib.file'} & set(sys.modules)\n"
+        "assert not heavy, heavy")

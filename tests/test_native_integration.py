@@ -1,6 +1,6 @@
 """The native receive path (driver thread -> C++ queue -> get_samples) together with the rest of pysdrlib:
 the File reader and the remote server/client. Each device in tests/devices.py runs against the real
-extension's queue, fed through its `_dispatch_rx` hook, so no hardware is needed (the `hardware` test
+extension's queue, fed through its `dispatch_rx` hook, so no hardware is needed (the `hardware` test
 streams a real device through a server).
 """
 import threading
@@ -28,7 +28,7 @@ class Queue:
         self._fake = FakeDevice(spec.fake_returns, spec.device_class.SAMPLE_FORMAT)
 
     def feed(self, raw):
-        self._native._dispatch_rx(raw)
+        self._native.dispatch_rx(raw)
 
     def __getattr__(self, name):
         return getattr(self._native if name in self.RECEIVE_PATH else self._fake, name)
@@ -38,7 +38,7 @@ class Queue:
 def sdr(spec):
     """The device's Python class over the extension's real queue (no hardware)"""
     dev = spec.device_class()
-    dev.device, dev.state["open"] = Queue(spec), True
+    dev.device, dev._state["open"] = Queue(spec), True
     dev.set_rx_sample_rate(spec.rate)
     return dev
 
@@ -90,8 +90,8 @@ from pathlib import Path
 def served(spec, monkeypatch):
     """A server hosting the device, over a fake driver whose queue is swapped for the extension's real one"""
     monkeypatch.setattr(spec.device_module, "lib", fake_lib(spec))
-    with Server("tcp://127.0.0.1:0", devices=[spec.name], lease=0) as server:
-        worker, _ = server.open_device(spec.name)
+    with Server("tcp://127.0.0.1:0", devices=[spec.driver], lease=0) as server:
+        worker, _ = server.open_device(spec.driver)
         queue = Queue(spec)
         worker.device.device = queue
         yield server, worker, queue
@@ -125,7 +125,7 @@ class TestRemote:
         assert got.dtype == np.complex64
         np.testing.assert_allclose(got, np.tile(SAMPLES, 40), rtol=0, atol=spec.atol or 1e-7)
 
-    @pytest.mark.parametrize("wire", ["native", "complex64", "int16"])
+    @pytest.mark.parametrize("wire", ["native", "cf32", "ci16"])
     def test_every_wire_format_carries_them(self, served, spec, wire):
         server, worker, queue = served
         stop = threading.Event()
@@ -162,8 +162,8 @@ class TestRemote:
 @pytest.mark.hardware
 def test_hardware_through_a_remote_server(spec, hardware):
     """The real device, hosted by a server and read by a client, delivers its rate"""
-    with Server("tcp://127.0.0.1:0", devices=[spec.name], lease=0) as server:
-        with RemoteDevice(server.endpoint, spec.name) as d:
+    with Server("tcp://127.0.0.1:0", devices=[spec.driver], lease=0) as server:
+        with RemoteDevice(server.endpoint, spec.driver) as d:
             d.initialize(freq=spec.caps.default_freq, rate=spec.rate)
             d.start_rx()
             time.sleep(0.3)

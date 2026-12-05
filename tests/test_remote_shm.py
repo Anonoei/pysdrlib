@@ -88,7 +88,7 @@ class TestTransport:
         try:
             dev.initialize(freq=100e6, rate=10e6)
             dev.start_rx()
-            assert dev._shm_mode and len(dev.read(4096, timeout=5)) == 4096 and list(dev._rings) == [0]
+            assert (dev._receiver.kind == "shm") and len(dev.read(4096, timeout=5)) == 4096 and list(dev._receiver.rings) == [0]
         finally:
             dev.close()
 
@@ -97,7 +97,7 @@ class TestTransport:
         try:
             dev.initialize(freq=100e6, rate=10e6)
             dev.start_rx()
-            assert not dev._shm_mode and len(dev.read(4096, timeout=5)) == 4096 and not dev._rings
+            assert dev._receiver.kind == "zmq" and len(dev.read(4096, timeout=5)) == 4096 and not getattr(dev._receiver, "rings", None)
         finally:
             dev.close()
 
@@ -141,7 +141,7 @@ class TestTransport:
             try:
                 auto.initialize(freq=100e6, rate=10e6)
                 auto.start_rx()
-                assert not auto._shm_mode and len(auto.read(4096, timeout=5)) == 4096
+                assert auto._receiver.kind == "zmq" and len(auto.read(4096, timeout=5)) == 4096
             finally:
                 auto.close()
 
@@ -152,7 +152,7 @@ class TestTransport:
             dev.start_rx()
             dev.read(4096, timeout=5)
             worker = server.workers[dev.id]
-            assert worker._subs.get(b"shm:" + dev.id.encode()) == 1 and not worker._subs.get(dev.id.encode())
+            assert worker.publisher.subscribers(b"shm:" + dev.id.encode()) == 1 and not worker.publisher.subscribers(dev.id.encode())
         finally:
             dev.close()
 
@@ -164,11 +164,11 @@ class TestSharing:
             ctl.initialize(freq=100e6, rate=2e6)
             ctl.start_rx()
             a, b = view(server, ctl.id), view(server, ctl.id)
-            assert a._shm_mode and b._shm_mode
+            assert (a._receiver.kind == "shm") and (b._receiver.kind == "shm")
             catch_up(ctl, (a, b))
             got_ctl, got_a, got_b = collect(ctl, 30), collect(a, 10), collect(b, 20)
-            assert len(server.workers[ctl.id]._rings) == 1                  # one copy, three readers
-            assert server.workers[ctl.id]._subs[b"shm:" + ctl.id.encode()] == 3
+            assert len(server.workers[ctl.id].publisher._rings) == 1                  # one copy, three readers
+            assert server.workers[ctl.id].publisher.subscribers(b"shm:" + ctl.id.encode()) == 3
             for x, y in ((got_ctl, got_a), (got_ctl, got_b), (got_a, got_b)):
                 common = sorted(set(x) & set(y))
                 assert len(common) > 1000 and all(x[i] == y[i] for i in common[::97])
@@ -186,7 +186,7 @@ class TestSharing:
             time.sleep(0.05)
             got_ctl, got_sock = collect(ctl, 30), collect(sock, 30)
             worker = server.workers[ctl.id]
-            assert worker._subs[ctl.id.encode()] == 1 and worker._subs[b"shm:" + ctl.id.encode()] == 1
+            assert worker.publisher.subscribers(ctl.id.encode()) == 1 and worker.publisher.subscribers(b"shm:" + ctl.id.encode()) == 1
             common = sorted(set(got_ctl) & set(got_sock))
             assert len(common) > 1000 and all(got_ctl[i] == got_sock[i] for i in common[::97])
             sock.close()
@@ -204,7 +204,7 @@ class TestSharing:
             worker = server.workers[ctl.id]
             for _ in range(20):
                 ctl.read(4096, timeout=5)
-            assert worker._subs[b"shm:" + ctl.id.encode()] >= 1     # the controller still reads: the topic stays subscribed
+            assert worker.publisher.subscribers(b"shm:" + ctl.id.encode()) >= 1     # the controller still reads: the topic stays subscribed
         finally:
             ctl.close()
 
@@ -215,16 +215,16 @@ class TestSharing:
             ctl.start_rx()
             worker, topic = server.workers[ctl.id], b"shm:" + ctl.id.encode()
             ctl.read(4096, timeout=5)
-            assert worker._subs.get(topic) == 1
+            assert worker.publisher.subscribers(topic) == 1
             v = view(server, ctl.id)
             v.read(4096, timeout=5)
             v.close()
             ctl._sub.close(0)                    # the sole subscriber goes away
             for _ in range(100):
                 time.sleep(0.05)   # the worker's thread reads the subscriptions (its socket is its own)
-                if not worker._subs.get(topic):
+                if not worker.publisher.subscribers(topic):
                     break
-            assert not worker._subs.get(topic)
+            assert not worker.publisher.subscribers(topic)
         finally:
             ctl._sub = None
             ctl.close()
@@ -237,16 +237,16 @@ class TestSharing:
             v = view(server, ctl.id)
             ctl.read(8192, timeout=5)
             v.read(8192, timeout=5)
-            first = ctl._rings[0].name
+            first = ctl._receiver.rings[0].name
             ctl.stop_rx()
             ctl.start_rx()
             x, m = ctl.read(4096, timeout=5, meta=True)
-            assert m.index == 0 and ctl._rings[0].name != first            # its own new ring, from its first sample
+            assert m.index == 0 and ctl._receiver.rings[0].name != first            # its own new ring, from its first sample
             for _ in range(200):   # the viewer first reads what it had not yet of the old stream, then follows the new one
                 y, mv = v.read(4096, timeout=5, meta=True)
-                if v._rings[0].name == ctl._rings[0].name:
+                if v._receiver.rings[0].name == ctl._receiver.rings[0].name:
                     break
-            assert v._rings[0].name == ctl._rings[0].name and mv.index == 0
+            assert v._receiver.rings[0].name == ctl._receiver.rings[0].name and mv.index == 0
             v.close()
         finally:
             ctl.close()
@@ -278,7 +278,7 @@ class TestFallback:
         try:
             dev.initialize(freq=100e6, rate=10e6)
             dev.start_rx()
-            assert len(dev.read(4096, timeout=5)) == 4096 and not dev._shm_mode
+            assert len(dev.read(4096, timeout=5)) == 4096 and dev._receiver.kind == "zmq"
         finally:
             dev.close()
 
@@ -290,7 +290,7 @@ class TestFallback:
         try:
             dev.initialize(freq=100e6, rate=10e6)
             dev.start_rx()
-            assert len(dev.read(4096, timeout=5)) == 4096 and not dev._shm_mode
+            assert len(dev.read(4096, timeout=5)) == 4096 and dev._receiver.kind == "zmq"
         finally:
             dev.close()
 

@@ -20,10 +20,8 @@ LIB = utils.VendorLibrary(
     missing_hints=("sddc",),
     help=("Install cmake, a C++17 compiler and the libusb-1.0 and fftw3f development files (e.g. "
           "`apt install cmake libusb-1.0-0-dev libfftw3-dev`) so pysdrlib can build its bundled copy."),
+    bundle=utils.Bundle(deps=("libusb", "fftw"), windows=("libusb", "fftw3")),
 )
-
-mk_lib = LIB.build
-load_library = LIB.load
 
 def get():
     return utils.pybind_extension("extio", Path("src/pysdrlib/extio/vendor/ExtIO_sddc/Core"), "RadioHandler.h")

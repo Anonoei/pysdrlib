@@ -350,7 +350,7 @@ def test_the_example_file_loads_with_all_it_says():
                 for key in ("antenna", "lo", "polarization"):
                     if key in said:
                         assert any(c[key] == said[key] for c in got), (radio["driver"], said, key)
-        _, ports, order, _ = loaded.entry_for("uhd", "0123ABC")
+        _, ports, order, _ = loaded.entry_for("b210", "0123ABC")
         assert sorted(ports) == ["RX1", "RX2", "TRX1", "TRX2"] and order == [1, 0]
         assert list(loaded.entry_for("hackrf")[1]) == ["ANT"]
     finally:

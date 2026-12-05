@@ -110,12 +110,12 @@ class TestSharing:
         ctl.start_rx()
         viewers = [local(near, worker.id) for _ in range(3)]
         try:
-            assert all(v._shm_mode for v in viewers) and ctl._shm_mode
+            assert all((v._receiver.kind == "shm") for v in viewers) and (ctl._receiver.kind == "shm")
             catch_up(ctl, viewers)
             reads = [self._read(dev) for dev in (ctl, *viewers)]
             got = [dict(zip(index, samples)) for index, samples, _ in reads]
             seen = [(min(i, default=None), max(i, default=None), len(i), blocks) for i, _, blocks in reads]
-            assert far.radio._subs == {far.radio.id.encode(): 1}              # four programs here, one connection there
+            assert far.radio.publisher._subs == {far.radio.id.encode(): 1}              # four programs here, one connection there
             for other in got[1:]:                                              # and the same samples
                 common = sorted(set(got[0]) & set(other))
                 assert len(common) > 1000, f"(first, last, kept, [(index, gaps)]) per reader: {seen}"

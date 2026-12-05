@@ -60,7 +60,7 @@ class TestProtocol:
             assert np.array_equal(protocol.unpack_block(header, memoryview(payload).cast("B"))[2], x), fmt
 
     def test_event_roundtrip(self):
-        change = protocol.change(4, [(1000, "freq", 101e6, 0)], 1500)
+        change = protocol.change(4, [(1000, "freq", 101e6, 0)], 1500, 1)
         header, payload = protocol.pack_event(2.0, change)
         assert protocol.is_event(header) and protocol.unpack_event(payload) == change
         assert not protocol.is_event(protocol.pack_block(0, 0.0, np.zeros(4, np.complex64))[0])
@@ -112,7 +112,7 @@ class TestRemoteDevice:
             RemoteDevice(dev.address, id=dev.id).start_rx()
         with pytest.raises(AttributeError):   # (the server's refusal, sent round the client's own check)
             dev._ctrl.exchange("call", method="_open", args=[], kwargs={}, token=dev.token)
-        with pytest.raises(err.NotSupported, match="which has no _open"):   # the client's: not a method the server has
+        with pytest.raises(err.NotSupported, match="no remote method _open"):   # the client's: not a method the server has
             dev._call("_open")
 
     def test_capabilities(self, dev):
@@ -225,21 +225,22 @@ class TestVersions:
             assert c.info["version"] == protocol.VERSION and c.info["pysdrlib"] == pysdrlib.__version__
 
     def test_server_refuses_another_version(self, server):
-        from pysdrlib.remote.client import _Channel
+        from pysdrlib.remote.control import Channel as _Channel
         c2 = _Channel(server.endpoint, 5.0)
         try:
             with pytest.raises(err.ProtocolError, match="update the client"):
                 c2.request("hello", version=protocol.VERSION - 1, pysdrlib="0.0.1")
             with pytest.raises(err.ProtocolError, match="update the server"):
                 c2.request("hello", version=protocol.VERSION + 1, pysdrlib="9.9.9")
-            assert c2.request("hello")["version"] == protocol.VERSION   # a client from before versions were sent
+            with pytest.raises(err.ProtocolError, match="update the client"):
+                c2.request("hello")   # says no version
         finally:
             c2.close()
 
     def test_client_refuses_an_old_server(self, server, monkeypatch):
         monkeypatch.setattr(protocol, "VERSION", protocol.VERSION + 1)   # this client is newer than the server...
         monkeypatch.setattr(server, "_dispatch", lambda msg, real=server._dispatch: dict(   # ... which doesn't check
-            real({k: v for k, v in msg.items() if k not in ("version", "pysdrlib")}), version=protocol.VERSION - 1)
+            real({**msg, "version": protocol.VERSION}), version=protocol.VERSION - 1)
             if msg.get("op") == "hello" else real(msg))
         with pytest.raises(err.ProtocolError, match="update the server"):
             Client(server.endpoint)
@@ -551,11 +552,11 @@ class TestCli:
 
 class TestWire:
     def test_native_is_the_default_and_smaller(self, dev):
-        assert dev.capabilities["native_wire"] == "int8" and dev.wire == "int8"
+        assert dev.capabilities["native_wire"] == "ci8" and dev.wire == "ci8"
         dev.initialize(rate=1e6)
         dev.start_rx()
         dev.read(10_000, timeout=10)
-        assert dev.wire == "int8"
+        assert dev.wire == "ci8"
 
     def test_native_is_lossless(self, server):
         # The sim's tone is exactly representable in int8, so what arrives equals the driver's own output
@@ -566,7 +567,7 @@ class TestWire:
             d.start_rx()
             assert np.array_equal(d.read(4096, timeout=10), expected)
 
-    @pytest.mark.parametrize("name", ["native", "complex64", "int8", "int16", "int12p", "uint8"])
+    @pytest.mark.parametrize("name", ["native", "cf32", "ci8", "ci16", "ci12p", "cu8"])
     def test_select_each_format(self, server, name):
         with pysdrlib.device("remote", server.endpoint, "sim", wire=name) as d:
             d.initialize(rate=1e6)
@@ -579,37 +580,37 @@ class TestWire:
         dev.initialize(rate=1e6)
         dev.start_rx()
         dev.read(10_000, timeout=10)
-        assert dev.set_wire("complex64") == "complex64" and dev.wire == "complex64"
+        assert dev.set_wire("cf32") == "cf32" and dev.wire == "cf32"
         assert dev.read(300_000, timeout=10).size == 300_000
-        assert dev.set_wire("native") == "int8"
+        assert dev.set_wire("native") == "ci8"
         assert dev.read(300_000, timeout=10).size == 300_000
         assert dev.dropped_blocks == 0
 
     def test_viewer_sees_and_cannot_change(self, server, dev):
-        dev.set_wire("int16")
+        dev.set_wire("ci16")
         with RemoteDevice(server.endpoint, id=dev.id) as v:
-            assert v.wire == "int16"
+            assert v.wire == "ci16"
             with pytest.raises(err.NotController):
-                v.set_wire("int8")
+                v.set_wire("ci8")
 
     def test_bad_format_rejected(self, dev):
         with pytest.raises(ValueError, match="unknown wire format"):
             dev.set_wire("int3")
-        assert dev.wire == "int8"
+        assert dev.wire == "ci8"
 
     def test_server_default(self):
-        with Server("tcp://127.0.0.1:0", devices=["sim"], wire="complex64") as s:
+        with Server("tcp://127.0.0.1:0", devices=["sim"], wire="cf32") as s:
             with RemoteDevice(s.endpoint, "sim") as d:
-                assert d.wire == "complex64"
+                assert d.wire == "cf32"
         with pytest.raises(ValueError):
             Server("tcp://127.0.0.1:0", wire="int3")
 
     @pytest.mark.parametrize("flag", ["--rx-wire", "--wire"])
     def test_cli_wire(self, server, tmp_path, capsys, flag):
-        cli(["client", server.endpoint, "rx", "sim", flag, "int16", "--rate", "1e6", "-n", "20000", "-o", str(tmp_path / "w")])
-        assert "wire=int16" in capsys.readouterr().out
+        cli(["client", server.endpoint, "rx", "sim", flag, "ci16", "--rate", "1e6", "-n", "20000", "-o", str(tmp_path / "w")])
+        assert "wire=ci16" in capsys.readouterr().out
 
-    @pytest.mark.parametrize("wire, atol", [("native", 1 / 127), ("int16", 2 / 32768), ("complex64", 1e-7)])
+    @pytest.mark.parametrize("wire, atol", [("native", 1 / 127), ("ci16", 2 / 32768), ("cf32", 1e-7)])
     def test_cli_tx(self, server, tmp_path, capsys, monkeypatch, wire, atol):
         from pysdrlib.sim.sim import Sim
         made, init = [], Sim.__init__
@@ -619,7 +620,7 @@ class TestWire:
         cli(["client", server.endpoint, "tx", "sim", "-i", str(tmp_path / "in.cfile"), "--init", "transmit=True",
              "--rate", "1e6", "--tx-wire", wire])
         out = capsys.readouterr().out
-        assert "transmitted 150,000 samples" in out and "tx_wire=" + ("int8" if wire == "native" else wire) in out
+        assert "transmitted 150,000 samples" in out and "tx_wire=" + ("ci8" if wire == "native" else wire) in out
         (sim,) = made
         assert np.allclose(np.concatenate(sim.transmitted[0]), a, atol=atol)
 
@@ -761,7 +762,7 @@ class TestChannelsRemotely:
 class TestTransmitRemotely:
     def test_rows_reach_their_channels(self, dual):
         d, sim = dual
-        d.set_tx_wire("complex64")      # exact; the default (native) quantises to the device's own layout
+        d.set_tx_wire("cf32")      # exact; the default (native) quantises to the device's own layout
         d.start_tx(channels=(0, 1))
         a = np.exp(2j * np.pi * 0.01 * np.arange(50_000)).astype(np.complex64)
         assert d.write(np.stack((a, -a))) == 50_000
@@ -780,7 +781,7 @@ class TestTransmitRemotely:
 
     def test_native_is_the_default_and_quantises_to_the_device_layout(self, dual):
         d, sim = dual
-        assert d.tx_wire == "native" and d.tx_wire_name == d.capabilities["native_wire"] == "int8"
+        assert d.tx_wire == "native" and d.tx_wire_name == d.capabilities["native_wire"] == "ci8"
         a = np.exp(2j * np.pi * 0.01 * np.arange(20_000)).astype(np.complex64)
         d.start_tx()
         assert d.write(a) == 20_000
@@ -789,7 +790,7 @@ class TestTransmitRemotely:
         grid = np.stack((got.real, got.imag)) * 128
         assert np.array_equal(grid, np.round(grid))    # on the int8 grid: that is what crossed the wire
 
-    @pytest.mark.parametrize("name", ["complex64", "int16"])
+    @pytest.mark.parametrize("name", ["cf32", "ci16"])
     def test_other_formats(self, dual, name):
         d, sim = dual
         assert d.set_tx_wire(name) == name
@@ -802,7 +803,7 @@ class TestTransmitRemotely:
         d, sim = dual
         a = np.full(4000, 0.5 + 0.25j, np.complex64)
         d.start_tx()
-        d.set_tx_wire("complex64")
+        d.set_tx_wire("cf32")
         d.write(a)
         d.set_tx_wire("native")
         d.write(a)
@@ -928,7 +929,7 @@ class TestLatestAndLost:
             while time.monotonic() < until:
                 dev.read(4096, timeout=2.0)
                 time.sleep(0.02)   # 0.2 MS/s taken of 2 MS/s
-            assert dev._queued(0) < 3_000_000   # (what may wait, and one more look: without a limit, 4.5M by now)
+            assert dev._receiver.queued(0) < 3_000_000   # (what may wait, and one more look: without a limit, 4.5M by now)
 
     def test_radio_lost_on_the_server(self, server, dev):
         dev.initialize(rate=1e6)
@@ -1007,13 +1008,13 @@ def test_a_hosted_radio_says_how_it_receives(tmp_path):
         assert sigmf.read(tmp_path / "rec.sigmf").context.chain == lnb
 
 
-def test_an_older_server_says_it_has_no_such_method(monkeypatch, tmp_path):
-    """A server older than 0.5.1 has no get_rx_context: NotSupported naming the method and its version, and a SigMF
-    recording (the only kind that keeps a context) says so; a raw one doesn't need it"""
-    monkeypatch.setattr(protocol, "BLOCKED_METHODS", protocol.BLOCKED_METHODS | {"get_rx_context"})
+def test_a_method_the_server_does_not_offer_is_not_supported(monkeypatch, tmp_path):
+    """NotSupported naming it, and a SigMF recording (the only kind that keeps a context) says so; a raw one doesn't
+    need it"""
+    monkeypatch.setattr(protocol, "REMOTE_METHODS", protocol.REMOTE_METHODS - {"get_rx_context"})
     with Server("tcp://127.0.0.1:0", devices=["sim"], lease=0) as s:
         with RemoteDevice(s.endpoint, "sim") as d:
-            with pytest.raises(err.NotSupported, match=r"pysdrlib \S+, which has no get_rx_context: update it"):
+            with pytest.raises(err.NotSupported, match="no remote method get_rx_context"):
                 d.get_rx_context()
         rx = ["client", s.endpoint, "rx", "sim", "--freq", "100e6", "--rate", "1e6", "-n", "4096", "-o"]
         with pytest.raises(SystemExit, match="get_rx_context"):

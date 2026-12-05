@@ -10,7 +10,6 @@ import pytest
 from pysdrlib import err
 from pysdrlib.base import Formats
 from pysdrlib.file import File, FileSink
-from pysdrlib.file import err as file_err
 from pathlib import Path
 
 N = 100
@@ -104,7 +103,7 @@ class TestForward:
 
     def test_read_from_a_start(self, f):
         assert ints(f.read(3, start=50)) == [50, 51, 52] and f.cur_samp == 53
-        with pytest.raises(file_err.Overflow):
+        with pytest.raises(err.Overflow):
             f.read(3, start=N + 1)
         assert f.cur_samp == 53
 
@@ -115,7 +114,7 @@ class TestForward:
         file.set_fmt("i8t")
         file.max_samp = 20  # lie about the size
         file.open()
-        with pytest.raises(file_err.Underflow):
+        with pytest.raises(err.Underflow):
             file.read(15)
         file.close()
 
@@ -147,7 +146,7 @@ class TestBackward:
 
     def test_prev_before_start(self, f):
         f.read(5)
-        with pytest.raises(file_err.Overflow):
+        with pytest.raises(err.Overflow):
             f.prev(6)
         assert f.cur_samp == 5
 
@@ -177,7 +176,7 @@ class TestPosition:
 
     def test_seek_out_of_range(self, f):
         for bad in (-1, N + 1):
-            with pytest.raises(file_err.Overflow):
+            with pytest.raises(err.Overflow):
                 f.seek(bad)
 
     @pytest.mark.parametrize("fmt,values", [
@@ -283,7 +282,6 @@ class TestExtensions:
         assert FileSink(tmp_path / "x.bin", scale=False).fmt is Formats.cf32
 
     def test_errors_live_in_pysdrlib_err(self, tmp_path):
-        assert file_err.Overflow is err.Overflow and file_err.Underflow is err.Underflow
         path = tmp_path / "a.cf32"
         path.write_bytes(bytes(16))   # two samples
         with File(path, scale=False) as f:

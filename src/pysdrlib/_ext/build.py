@@ -25,7 +25,7 @@ import time
 from pathlib import Path
 
 
-NOT_DRIVERS = ("__init__", "utils", "build", "stubs")
+NOT_DRIVERS = ("__init__", "utils", "settings", "build", "stubs")
 
 
 def libraries() -> dict:

@@ -12,7 +12,6 @@
 `RemoteDevice` is a `Device`, so code written for a local device works unchanged. Any other public
 method of the hosted device (e.g. its per-stage gain setters) is reachable by name too.
 """
-import collections
 import contextlib
 import functools
 import inspect
@@ -28,21 +27,17 @@ from .. import err
 from .. import logger
 from ..base import caps as _caps
 from ..base import convert
-from ..base import device as _device
+from ..base import capture as _capture
+from ..base import lifetime
 from ..base.device import Device
-from ..base.stream import RxContext
+from ..base.stream import RxContext, StreamChanges
 from ..base.watchdog import StreamStats
 from .. import choose
 from . import protocol
-from .. import shm
+from . import receive
+from . import settings
+from .control import Channel, hello
 
-DEFAULT_TIMEOUT = 5.0
-PULL_LIMIT = 256   # blocks taken from the socket per call (its receive high-water mark)
-QUEUE_SECONDS = 0.5   # [s] of samples waiting past which a read that needs no more takes nothing in
-STALE_LIMIT = 512     # blocks of the last stream that may still arrive after a new one is announced in a reply
-FIND_GAIN_SECONDS = 30.0   # how much longer than `timeout` a server may take over `find_gain`
-STALL_TIMEOUT = 2.0   # seconds without samples before `read` asks the server why (RemoteDevice.stall_timeout)
-PROBE_TIMEOUT = 2.0   # seconds to wait for its answer before the server counts as gone
 
 
 def _rx_synced(method):
@@ -66,105 +61,10 @@ class _Restarted(Exception):
     """A new stream started while a read of several channels was lining them up"""
 
 
-class _Channel:
-    """Request/reply over a DEALER socket. Thread-safe: one request at a time."""
-    def __init__(self, endpoint: str, timeout: float):
-        self.endpoint = endpoint
-        self.timeout = timeout
-        self.sock = zmq.Context.instance().socket(zmq.DEALER)
-        self.sock.setsockopt(zmq.LINGER, 0)
-        self.sock.connect(endpoint)
-        self._id = 0
-        self._lock = threading.Lock()
-
-    def request(self, op, **fields):
-        return self.exchange(op, **fields).get("result")
-
-    def exchange(self, op, wait=None, **fields) -> dict:
-        """`request`, returning the whole reply (its `result`, and the `stream` change a call made). wait: seconds to
-        wait for it (default: the channel's timeout)"""
-        with self._lock:
-            if self.sock.closed:
-                raise err.NotOpen(f"the connection to {self.endpoint} is closed")
-            self._id += 1
-            req_id = self._id
-            self.sock.send(protocol.pack({"id": req_id, "op": op, **fields}))
-            wait = self.timeout if wait is None else wait
-            deadline = time.monotonic() + wait
-            while True:
-                left = deadline - time.monotonic()
-                if left <= 0 or not self.sock.poll(int(left * 1000) + 1):
-                    raise TimeoutError(f"no reply from {self.endpoint} to `{op}` within {wait}s")
-                msg = protocol.unpack(self.sock.recv())
-                if msg.get("id") == req_id:  # drop late replies to timed out requests
-                    break
-        if not msg.get("ok"):
-            protocol.raise_error(msg.get("error", {}))
-        return msg
-
-    def close(self):
-        with self._lock:   # a ZeroMQ socket is not closed under a thread that is using it
-            self.sock.close(0)
-
-
-def _hello(c2, address):
-    """The server's `hello` (its protocol version, lease, device types); `err.ProtocolError` unless it speaks ours"""
-    from .. import __version__
-    info = c2.request("hello", version=protocol.VERSION, pysdrlib=__version__)   # a server refuses a version not its own
-    why = protocol.mismatch(protocol.VERSION, __version__, info.get("version"), info.get("pysdrlib"), "server")
-    if why:   # a server from before it checked
-        raise err.ProtocolError(f"{address}: {why}")
-    return info
-
-
-class Client:
-    """Talks to a server's C2 socket: discovery. Use `RemoteDevice` to work with a device."""
-    def __init__(self, address: str, timeout=DEFAULT_TIMEOUT):
-        self.address = address
-        self._c2 = _Channel(address, timeout)
-        self.info = _hello(self._c2, address)
-
-    def types(self):
-        """Device types the server can open"""
-        return self.info["types"]
-
-    def list(self):
-        """Devices the server currently hosts"""
-        return self._c2.request("list")["devices"]
-
-    def available(self):
-        """Radios attached to the server's machine as of its last scan: dicts with `driver`, `label`, `serial`, `index` and
-        `hosted` (the id of the device that has it open, or None)"""
-        return self._c2.request("list").get("available", [])
-
-    def metrics(self, device=None):
-        """What the server's devices (or the one with id `device`) have passed since hosted: see `Server.metrics`"""
-        return self._c2.request("metrics", device=device)
-
-    def caps(self, device):
-        """The `Capabilities` of a device the server hosts (by id), or of a type it can open, without opening anything
-        (see `pysdrlib.capabilities`)"""
-        return _caps.from_json(self._c2.request("caps", device=device))
-
-    def candidates(self, device=None, serial=None, label=None, need=None, want=None):
-        """The server's radios that fit the request, best first, without opening any (see `Server.candidates`); raises
-        `err.NoDevice` saying why when none do"""
-        return self._c2.request("choose", type=device, serial=serial, label=label, need=need, want=want)["candidates"]
-
-    def close(self):
-        """Close the connection"""
-        self._c2.close()
-
-    def __enter__(self):
-        return self
-    def __exit__(self, *exc):
-        self.close()
-
-
 class RemoteDevice(Device):
     NAME = "pysdrlib Remote Device"
 
-    def __init__(self, address: str, device=None, *, id=None, timeout=DEFAULT_TIMEOUT, init_args=(), init_kwargs=None, wire=None, tx_wire="native",
+    def __init__(self, address: str, device=None, *, id=None, timeout=None, init_args=(), init_kwargs=None, wire=None, tx_wire="native",
                  transport="auto", program=None, serial=None, label=None, need=None, want=None, pick=None):
         """
         address: server C2 endpoint, e.g. tcp://host:5555
@@ -182,7 +82,7 @@ class RemoteDevice(Device):
         wire: RX wire format to request when opening a device type (default: the server's, normally the
               device's native layout). See `set_wire`.
         tx_wire: wire format the TX stream is sent in: "native" (the device's own layout, lossless: the device
-              quantises to it anyway, and it is several times smaller than complex64), "complex64", "int8", ...
+              quantises to it anyway, and it is several times smaller than complex64), "cf32", "ci8", ...
               See `set_tx_wire`.
         transport: how samples reach this client. "auto": from shared memory when the server is on this machine and
               offers it (any number of clients then read one copy, each at its own pace), else over the socket; "zmq":
@@ -199,12 +99,9 @@ class RemoteDevice(Device):
                                           ("want", choose.normalize(want, "want") or None), ("pick", pick)) if v is not None}
         self.log = logger.new(f"device.{type(self).__name__}")
         self.device = None
-        self.state = {"open": False, "rx": False, "tx": False}
-        self._cf = None
-        self._Fs = None
 
         self.address = address
-        self.timeout = timeout
+        self.timeout = settings.control.TIMEOUT if timeout is None else timeout
         self.type = device
         self.id = id
         self._target = (device, id)   # what each `open` connects to (a closed device opens the same way again)
@@ -212,55 +109,59 @@ class RemoteDevice(Device):
         self._added = False         # this client put the device on the server: `close` removes it
         self.capabilities = None
         self.server_version = None  # the server's pysdrlib (its hello)
-        self.dropped_blocks = 0     # RX blocks lost between server and here (detected by sequence number)
         self._init = (list(init_args), dict(init_kwargs or {}))
         self._wire = wire
         protocol.wire_format(tx_wire) if tx_wire != "native" else None    # validate now
         self.tx_wire = tx_wire      # format of the TX stream we send ("native": the device's own layout)
-        self.wire = None            # format of the RX stream, e.g. "int8" (see `refresh`)
+        self.wire = None            # format of the RX stream, e.g. "ci8" (see `refresh`)
         if transport not in ("auto", "zmq", "shm"):
             raise ValueError(f"transport is 'auto', 'zmq' or 'shm', not {transport!r}")
         self.transport = transport
         self._endpoints = None      # the sockets the server handed out (kept for a later claim)
-        self._lost = {}             # channel -> samples lost between the server and here since start_rx
         self._rx_lock = threading.RLock()   # guards the receive state below (see `_rx_synced`)
-        self._shm_mode = False      # samples come from shared memory (see `_subscribe`)
-        self._rings = {}            # channel -> shm.ShmReader of the stream's ring
-        self._retired = collections.deque(maxlen=32)   # names of the rings closed (an old stream's)
-        self._pos = {}              # channel -> stream index of the next sample to read from its ring
-        self._from_start = False    # read the rings from their first sample: of a stream this client saw (or made) start
+        self._arrival = receive.Arrival()   # what has come from the server, however samples arrive
+        self._receiver = receive.SocketReceiver(self._arrival, self._stream_restarted)   # (see `_subscribe`)
         self._streams = 0           # counts the streams seen to start (a relay's server follows it)
         self._gen = None            # the server's number of the stream being received (None: it has not said)
-        self._heard = False         # a block or notice has arrived on this connection
-        self._stale = None          # blocks dropped so far while those of the last stream may still arrive (None: none may)
         self._closing = False       # `_teardown` is under way: no more reads
         self._host = _host_of(address)
         self._c2 = None
         self._ctrl = None
         self._sub = None
-        self._last_seq = None
-        self._bufs = {}             # channel -> deque of [index of first sample, samples] received, not yet read
         self._changes_seen = set()  # `seq` of the stream changes applied (see `_apply_change`)
-        self._rx_last = {}          # channel -> index after the last sample received
-        self._rx_time = None        # time.monotonic() of the last block
         self._idle_since = None     # time.monotonic() a read first found nothing, with no block yet (see `_rx_idle`)
         self._probed = 0.0          # time.monotonic() the server was last asked how the device is
-        self.stall_timeout = STALL_TIMEOUT   # seconds without samples before `read` asks the server why; None: never
+        self.stall_timeout = settings.client.STALL_TIMEOUT   # seconds without samples before `read` asks the server why; None: never
         self._tx = None             # PUSH socket for TX blocks (the controller's)
         self._tx_lock = threading.Lock()   # a ZeroMQ socket is not closed under a thread that is sending on it
         self._aligning = threading.local()   # this thread's multi-channel read: the stream it is lining up (see `_read_aligned`)
         self._tx_seq = 0
         self._beat = None
         self._beat_stop = threading.Event()
-        self._init_generic()
+        self._init_generic()   # (frequency and rate: unknown until the server says)
         self._remote_caps = None
 
     def __str__(self):
         return f"{type(self).__name__}({self.id}@{self.address}): {self.state}"
 
     @property
+    def dropped_blocks(self):
+        """RX blocks lost between server and here (detected by sequence number)"""
+        return self._arrival.dropped_blocks
+
+    @property
     def is_controller(self):
         return self.token is not None
+
+    @property
+    def attached(self):
+        """Whether this was made for a device the server hosted already (by its `id`)"""
+        return self._target[1] is not None
+
+    @property
+    def heard_tuning(self) -> tuple:
+        """(frequency, sample rate) of receive channel 0 as the server last said (no request: see `refresh`)"""
+        return self._rx_freq, self._rx_rate
 
     # --- connection --- #
     def _endpoint(self, ep):
@@ -278,63 +179,62 @@ class RemoteDevice(Device):
         self.type, self.id = self._target
         self.capabilities = None
         self._added = False
-        self._gen, self._heard, self._stale, self._closing = None, False, None, False
+        self._gen, self._closing = None, False
+        self._arrival.reconnected()
         self._changes_seen.clear()   # (another device numbers its changes from the start again)
         self._drop_received()
-        self._c2 = _Channel(self.address, self.timeout)
+        self._c2 = Channel(self.address, self.timeout)
         try:
-            hello = _hello(self._c2, self.address)
-            lease, self.server_version = hello["lease"], hello.get("pysdrlib")
+            info = hello(self._c2, self.address)
+            lease, self.server_version = info["lease"], info["pysdrlib"]
             if self.id is None:
-                res = self._c2.request("open", type=self.type, args=list(args), kwargs=kwargs,
+                res = self._c2.request(protocol.Op.OPEN, type=self.type, args=list(args), kwargs=kwargs,
                                        init_args=self._init[0], init_kwargs=self._init[1], wire=self._wire,
                                        program=self.program, **self._choice)
                 self.token = res["token"]
-                self._added = bool(res.get("added"))
+                self._added = res["added"]
                 self.id = res["device"]
-                self.type = res.get("type", self.type)
-                self.granted = res.get("granted")
+                self.type = res["type"]
+                self.granted = res["granted"]
             else:
                 if args or kwargs:
                     raise ValueError("an attached device is already open; open() takes no arguments")
-                res = self._c2.request("attach", device=self.id, program=self.program)
+                res = self._c2.request(protocol.Op.ATTACH, device=self.id, program=self.program)
             self._endpoints = res["endpoints"]
             self._connect(res["endpoints"])
-            self.capabilities = self._ctrl.request("capabilities")
+            self.capabilities = self._ctrl.request(protocol.Op.CAPABILITIES)
             self._subscribe()
-            self.state["open"] = True
-            _device._opened(self)
+            self._state["open"] = True
+            lifetime.opened(self)
             self.refresh()
         except BaseException:
             if self.token and self._added:   # opened for us: don't leave it running with nobody to close it
                 try:
-                    self._c2.request("close", device=self.id, token=self.token)
+                    self._c2.request(protocol.Op.CLOSE, device=self.id, token=self.token)
                 except Exception as e:
                     self.log.warning("could not close %s after failing to connect to it: %s", self.id, e)
             self._teardown()
-            self.state.update(open=False, rx=False, tx=False)
+            self._state.update(open=False, rx=False, tx=False)
             self.type, self.id = self._target
             raise
         if self.token:
             self._start_heartbeat(lease)
 
     def _connect(self, endpoints):
-        self._ctrl = _Channel(self._endpoint(endpoints["ctrl"]), self.timeout)
+        self._ctrl = Channel(self._endpoint(endpoints["ctrl"]), self.timeout)
         self._sub = zmq.Context.instance().socket(zmq.SUB)
         self._sub.setsockopt(zmq.LINGER, 0)
-        self._sub.setsockopt(zmq.RCVHWM, 256)
+        self._sub.setsockopt(zmq.RCVHWM, protocol.RX_RECV_BLOCKS)
         self._sub.connect(self._endpoint(endpoints["rx"]))
-        self._last_seq = None
         self._connect_tx()
 
     def _connect_tx(self):
         """The socket the controller sends the samples it transmits on (made once there is a token, so also after `claim`)"""
-        endpoints = self._endpoints or {}
-        if self.token and self._tx is None and "tx" in endpoints:   # only the controller transmits
+        if self.token and self._tx is None and self._endpoints:   # only the controller transmits
             self._tx = zmq.Context.instance().socket(zmq.PUSH)
             self._tx.setsockopt(zmq.LINGER, 0)
-            self._tx.setsockopt(zmq.SNDHWM, 4)
-            self._tx.connect(self._endpoint(endpoints["tx"]))
+            self._tx.setsockopt(zmq.SNDHWM, protocol.TX_SEND_BLOCKS)
+            self._tx.connect(self._endpoint(self._endpoints["tx"]))
 
     def _subscribe(self):
         """Choose how samples arrive and subscribe to it: the notices of the server's shared-memory rings, or the blocks"""
@@ -343,30 +243,27 @@ class RemoteDevice(Device):
                  or caps.get("shm_host") == socket.gethostname())
         if self.transport == "shm" and not (caps.get("shm") and local):
             raise err.NotSupported(f"the server at {self.address} offers no shared memory to this machine")
-        self._shm_mode = self.transport != "zmq" and bool(caps.get("shm")) and local
-        topic = self.id.encode()
-        self._sub.setsockopt(zmq.SUBSCRIBE, protocol.SHM_PREFIX + topic if self._shm_mode else topic)
+        ring = self.transport != "zmq" and bool(caps.get("shm")) and local
+        self._use(receive.RingReceiver if ring else receive.SocketReceiver)
+        self._sub.setsockopt(zmq.SUBSCRIBE, self._receiver.topic(self.id))
+
+    def _use(self, kind):
+        """Receive with a `receive` class from here on"""
+        old, self._receiver = self._receiver, kind(self._arrival, self._stream_restarted)
+        self._receiver.from_start = old.from_start
+        old.close()
 
     def _use_sockets(self, why):
         """Shared memory isn't available after all (the server is elsewhere, or could not make a segment): take blocks
         over the socket instead"""
-        if not self._shm_mode:
+        if self._receiver.kind != "shm":
             return
         if self.transport == "shm":
             raise err.NotSupported(f"shared memory: {why}")
         self.log.info("using the socket for samples (%s)", why)
-        self._shm_mode = False
-        topic = self.id.encode()
-        self._sub.setsockopt(zmq.UNSUBSCRIBE, protocol.SHM_PREFIX + topic)
-        self._sub.setsockopt(zmq.SUBSCRIBE, topic)
-        self._close_rings()
-
-    def _close_rings(self):
-        for reader in self._rings.values():
-            self._retired.append(reader.name)   # a notice of it still on its way must not bring it back
-            reader.close()
-        self._rings.clear()
-        self._pos.clear()
+        self._sub.setsockopt(zmq.UNSUBSCRIBE, self._receiver.topic(self.id))
+        self._use(receive.SocketReceiver)
+        self._sub.setsockopt(zmq.SUBSCRIBE, self._receiver.topic(self.id))
 
     def close(self):
         """Disconnect. A device this client put on the server (by opening a type) is closed there, if this client still
@@ -379,12 +276,12 @@ class RemoteDevice(Device):
             token, self.token = self.token, None
             if token:
                 try:
-                    self._c2.request("close", device=self.id, token=token)
+                    self._c2.request(protocol.Op.CLOSE, device=self.id, token=token)
                 except (err.NotController, err.NoDevice) as e:   # it isn't ours to close any more
                     self.log.warning("%s was not closed on the server: %s", self.id, e)
         finally:
             self._teardown()
-            self.state.update(open=False, rx=False, tx=False)
+            self._state.update(open=False, rx=False, tx=False)
 
     def detach(self):
         """Disconnect without closing the hosted device (`close` closes one this client put there). A controller
@@ -396,10 +293,10 @@ class RemoteDevice(Device):
                 self.release()
         finally:
             self._teardown()
-            self.state.update(open=False, rx=False, tx=False)
+            self._state.update(open=False, rx=False, tx=False)
 
     def _teardown(self):
-        _device._OPEN.pop(self, None)
+        lifetime.closed(self)
         self._closing = True   # a read under way on another thread stops, and lets go of the receive state
         self._beat_stop.set()
         if self._beat is not None:
@@ -411,12 +308,11 @@ class RemoteDevice(Device):
                 ch.close()
                 setattr(self, name, None)
         with self._rx_lock:   # closing a ring another thread is reading would crash
-            self._close_rings()
+            self._receiver.close()
             if self._sub is not None:
                 self._sub.close(0)
                 self._sub = None
-        self._tx_epoch += 1   # a `write` under way on another thread ends
-        self._tx_ahead = {}
+        self._txstate.restart()   # a `write` under way on another thread ends
         self._close_tx()
         self.token = None
         self._remote_caps = None
@@ -427,7 +323,7 @@ class RemoteDevice(Device):
         stop = self._beat_stop = threading.Event()   # (its own: an older heartbeat must stay stopped)
         # Weakly: a device dropped without `close` must stop saying it is there, so the server frees the radio
         def beat(ref=weakref.ref(self), period=lease / 3, address=self.address, timeout=self.timeout, log=self.log):
-            ch = _Channel(address, timeout)
+            ch = Channel(address, timeout)
             try:
                 while not stop.wait(period):
                     dev = ref()
@@ -437,7 +333,7 @@ class RemoteDevice(Device):
                     if token is None:
                         break
                     try:
-                        ch.request("ping", device=dev.id, token=token)
+                        ch.request(protocol.Op.PING, device=dev.id, token=token)
                     except (err.NotController, err.NoDevice) as e:
                         dev._lost_control(token, e)
                         break
@@ -470,7 +366,7 @@ class RemoteDevice(Device):
         if token is None:
             return False
         try:
-            self._c2.request("ping", device=self.id, token=token)
+            self._c2.request(protocol.Op.PING, device=self.id, token=token)
         except (err.NotController, err.NoDevice) as e:
             self._lost_control(token, e)
             return False
@@ -481,7 +377,7 @@ class RemoteDevice(Device):
         self._ensure_open("claim")
         if self._still_controls():
             return
-        res = self._c2.request("claim", device=self.id, program=self.program)
+        res = self._c2.request(protocol.Op.CLAIM, device=self.id, program=self.program)
         self.token = res["token"]
         self._connect_tx()
         self._start_heartbeat(res["lease"])
@@ -494,7 +390,7 @@ class RemoteDevice(Device):
         token, self.token = self.token, None
         self._beat_stop.set()
         try:
-            self._c2.request("release", device=self.id, token=token)
+            self._c2.request(protocol.Op.RELEASE, device=self.id, token=token)
         except (err.NotController, err.NoDevice) as e:   # lost already
             self.log.warning("%s: nothing to release: %s", self.id, e)
         self._close_tx()   # only the controller transmits
@@ -536,7 +432,7 @@ class RemoteDevice(Device):
         else:
             self.flush()
         try:
-            x = self._checked_capture(found, int(capture), max_clip, clip_level, timeout, skip, multi)
+            x = _capture.checked_capture(self, found, int(capture), max_clip, clip_level, timeout, skip, multi)
         finally:
             if started and self.state["rx"]:
                 self.stop_rx()
@@ -547,41 +443,39 @@ class RemoteDevice(Device):
     def _call(self, method, *args, **kwargs):
         self._ensure_open(method)
         if self.capabilities is not None and method not in self.capabilities.get("methods", {}):
-            raise err.NotSupported(f"the server at {self.address} runs pysdrlib {self.server_version or '(an older version)'}, "
-                                   f"which has no {method}: update it (pip install -U pysdrlib)")
-        extra = {}
+            raise err.NotSupported(f"{self.id} (a server running pysdrlib {self.server_version}) has no remote method {method}")
         if method == "start_rx":
-            extra["keeps_stream"] = True   # while receiving, it changes nothing here: the server need change nothing
             self.refresh()
             if not self.state["rx"]:   # what is still queued belongs to the last stream
                 self._drop_received()
         # `write` runs here, and ends with the transmit stream it began in (as `Device.start_tx` and `stop_tx` have it)
         if method == "stop_tx" or (method == "start_tx" and not self.state["tx"]):
-            self._tx_epoch += 1
-            self._tx_ahead = {}
+            self._txstate.restart()
         if not protocol.is_readonly(method):
             self.__dict__.pop("_kept_ports", None)
         token = self.token
+        extra = {}
         if method == "find_gain":   # many reads: seconds at a low sample rate
-            extra["wait"] = self.timeout + FIND_GAIN_SECONDS
+            extra["wait"] = self.timeout + settings.client.FIND_GAIN_SECONDS
         try:
-            reply = self._control().exchange("call", method=method, args=list(args), kwargs=kwargs, token=token, **extra)
+            reply = self._control().exchange(protocol.Op.CALL, method=method, args=list(args), kwargs=kwargs, token=token, **extra)
         except err.NotController:
             if token is not None:   # ours, or (through a relay) the far server's refusal? Ask
                 with contextlib.suppress(Exception):
                     self._still_controls()
             raise
-        result = reply.get("result")
         if reply.get("stream"):   # what the call changed in the stream: known before the next read
             with self._rx_lock:
                 self._apply_change(reply["stream"])
-        if method in ("set_rx_freq", "get_rx_freq"):
-            self._cf = result
-        elif method in ("set_rx_sample_rate", "get_rx_sample_rate"):
-            self._Fs = result
-        elif method in _SYNC_AFTER:
-            self.refresh()
-        return result
+        if reply.get("now"):      # (after: the change labels what came before it with the values until now)
+            self._heard_now(reply["now"])
+        return reply.get("result")
+
+    def _heard_now(self, now):
+        """Keep how the server says the device is (`state`, channel 0's frequency and rate, the channels streaming)"""
+        self._state.update(now["state"])
+        self._now_freq, self._now_rate = now["freq"], now["rate"]
+        self._rx_channels, self._tx_channels = tuple(now["rx_channels"]), tuple(now["tx_channels"])
 
     def _rx_not_started(self):
         if not self.is_controller and self.state["open"]:   # a viewer: the controller may have started it since
@@ -594,26 +488,22 @@ class RemoteDevice(Device):
     def refresh(self):
         """Update `state`, the frequency and rate from the server (a viewer sees what the controller does)"""
         self._ensure_open("refresh")
-        status = self._control().request("status")
-        self.state.update(status["state"])
-        self._cf = status["freq"]
-        self._Fs = status["rate"]
+        status = self._control().request(protocol.Op.STATUS)
+        self._heard_now(status)
         self.wire = status["wire"]
-        self._rx_channels = tuple(status["rx_channels"])
-        self._tx_channels = tuple(status["tx_channels"])
         return status
 
     def set_wire(self, fmt="native"):
         """Choose the RX stream's wire format for everyone watching: "native" (the device's own layout,
-        lossless), "complex64", "int8", "int16", ... Narrower than the device's native is lossy.
+        lossless), "cf32", "ci8", "ci16", ... Narrower than the device's native is lossy.
         Controller only. Returns the format name."""
         self._ensure_open("set_wire")
-        self.wire = self._control().request("set_wire", format=fmt, token=self.token)
+        self.wire = self._control().request(protocol.Op.SET_WIRE, format=fmt, token=self.token)
         return self.wire
 
     def set_tx_wire(self, fmt="native"):
         """Choose the wire format of the TX stream this client sends (it is the controller's alone, so this is local):
-        "native" (the device's own layout, lossless), "complex64", "int8", "int16", ... Narrower than the device's
+        "native" (the device's own layout, lossless), "cf32", "ci8", "ci16", ... Narrower than the device's
         native is lossy. Returns the format name."""
         if fmt != "native":
             protocol.wire_format(fmt)
@@ -649,8 +539,7 @@ class RemoteDevice(Device):
         return sorted(set(super().__dir__()) | set(caps["methods"] if caps else ()))
 
     def get_rx_context(self, channel=0):
-        """How the hosted radio receives on this channel (`RxContext`; see `Device.get_rx_context`). Raises
-        `err.NotSupported` from a server whose pysdrlib is older than 0.5.1"""
+        """How the hosted radio receives on this channel (`RxContext`; see `Device.get_rx_context`)"""
         return RxContext.from_json(self._call("get_rx_context", channel))
     def get_chains(self):
         """The hosted radio's chains, from the server's frontends file (`caps.chains`)"""
@@ -715,7 +604,7 @@ class RemoteDevice(Device):
         socket queues (RCVHWM): a server producing faster than they can be decoded must not keep this from returning"""
         self._check_closing()
         wait = max(0, int(timeout * 1000))
-        for _ in range(PULL_LIMIT):
+        for _ in range(protocol.RX_RECV_BLOCKS):
             if not self._sub.poll(wait):
                 break
             wait = 0
@@ -723,143 +612,89 @@ class RemoteDevice(Device):
             if protocol.is_event(header.bytes):
                 self._apply_change(protocol.unpack_event(payload.buffer), streamed=True)
                 continue
-            if self._shm_mode:
-                self._notice(header.bytes, payload.buffer)
-                continue
-            seq, _, samples, channel, index = protocol.unpack_block(header.bytes, payload.buffer)
-            if self._last_seq is not None and seq > self._last_seq + 1:
-                self.dropped_blocks += seq - self._last_seq - 1
-            self._last_seq = seq
-            if self._is_stale(index):
-                continue
-            self._heard = True
-            if index < self._rx_last.get(channel, 0):   # the indices went back: someone restarted the stream
-                self._stream_restarted()
-            if index > self._rx_last.get(channel, index):   # blocks the socket dropped on the way
-                self._lost[channel] = self._lost.get(channel, 0) + index - self._rx_last[channel]
-            self._bufs.setdefault(channel, collections.deque()).append([index, samples])
-            self._rx_last[channel] = index + len(samples)
-            self._rx_time = time.monotonic()
-
-    def _is_stale(self, index):
-        """Whether a block (or notice) from sample `index` is one of the last stream's, still on its way when a reply said
-        a new one had started. The new one's first change comes ahead of its samples (should the socket have dropped that,
-        its sample 0, or too many blocks without either, ends the wait)"""
-        if self._stale is None:
-            return False
-        if index and self._stale < STALE_LIMIT:
-            self._stale += 1
-            return True
-        self._stale = None
-        return False
+            why = self._receiver.take(header.bytes, payload.buffer)
+            if why:   # (the receiver can't go on)
+                self._use_sockets(why)
 
     def _apply_change(self, change, streamed=False):
         """A change to the stream on the server (retunes, gains, a flush; see `protocol.change`): recorded as
         `Device._note` records a local device's, so `read` reports it in RxMeta and skips what a flush discarded. Each
         once: the caller gets its own both in the reply and on the stream (`streamed`). A change of a new stream resets
         what was known of the last one; one of an earlier stream is ignored"""
-        gen = change.get("gen")   # (None: a server older than stream numbers; `_pull` sees a restart in the indices)
-        if gen is not None:
-            if self._gen is not None and gen < self._gen:
-                return
-            start = change.get("start")
-            if gen != self._gen and (start is not None or self._gen is not None):
-                self._new_stream(start)
-                if not streamed and start and self._heard:
-                    self._stale = 0
-            self._gen = gen
-            if streamed:
-                self._stale = None
-        seq = change.get("seq")
+        gen, start = change["gen"], change.get("start")
+        if self._gen is not None and gen < self._gen:
+            return
+        if gen != self._gen and (start is not None or self._gen is not None):
+            self._new_stream(start)
+            if not streamed and start:
+                self._arrival.expect_stale()
+        self._gen = gen
+        if streamed:
+            self._arrival.stale = None
+        seq = change["seq"]
         if seq in self._changes_seen:
             return
         if len(self._changes_seen) > 4096:
             self._changes_seen.clear()
         self._changes_seen.add(seq)
         for index, kind, value, ch in change.get("events", ()):
-            self._seed_now(kind, (ch,))
-            self._rx_events.append((int(index), kind, value, ch))
-        self._rx_discard = max(self._rx_discard, int(change.get("discard", 0)))
+            self._seed_now(kind, ch)
+            self._rxstate.record(int(index), kind, value, ch)
+        for index, seconds, ch in change.get("stamps", ()):
+            self._rxstate.stamp(int(index), seconds, ch)
+        self._rxstate.discard_before(int(change.get("discard", 0)))
 
-    def _seed_now(self, kind, channels):
+    def _seed_now(self, kind, channel):
         """Before a change of `kind` is recorded: what was in effect until then (the blocks before it are labelled
         with that, not with the new value)"""
-        before = {"freq": self._cf, "rate": self._Fs}.get(kind)
+        before = {"freq": self._rx_freq, "rate": self._rx_rate}.get(kind)
         if before is not None:
-            for ch in channels:
-                self._rx_now.setdefault((kind, ch), before)
+            self._rxstate.seed(kind, channel, before)
+
+    @property
+    def stream_number(self):
+        """Counts the streams seen to start (a relay's server follows it)"""
+        return self._streams
+
+    @_rx_synced
+    def take_stream_changes(self) -> StreamChanges:
+        return super().take_stream_changes()   # (not while a read on another thread is adding them)
 
     def _stream_restarted(self):
         """A new stream (indices from 0 again): the last one's positions, flush point and changes are void"""
         self._streams += 1
-        self._rx_reset()
-        self._rx_last.clear()
-        self._lost.clear()
+        self._rxstate.reset()
+        self._receiver.restart()
+        self._arrival.lost.clear()
 
     def _new_stream(self, start):
         """The server's stream started again: forget the last one, and take how this one starts (`start`, see `protocol`;
         None if that message was missed)"""
         self._stream_restarted()
-        self._bufs.clear()
-        self._close_rings()
-        self._from_start = True
+        self._receiver.drop()
+        self._receiver.from_start = True
         if not start:
             return
-        self.state["rx"] = True
+        self._state["rx"] = True
         self._rx_channels = tuple(start["channels"])
-        for kind, attr in (("freq", "_cf"), ("rate", "_Fs")):
+        for kind in ("freq", "rate"):
             values = {ch: value for ch, value in start[kind] if value is not None}
             for ch, value in values.items():
-                self._rx_now[(kind, ch)] = value
+                self._rxstate.starts_at(kind, ch, value)
             if values:
-                setattr(self, attr, values.get(0, next(iter(values.values()))))
-
-    def _notice(self, header, payload):
-        """A block was written to a ring: attach to the ring if it is a new one, and note when it arrived"""
-        _, _, channel, index, count, name = protocol.unpack_notice(header, payload)
-        if self._is_stale(index):
-            return
-        self._heard = True
-        self._rx_time = time.monotonic()
-        reader = self._rings.get(channel)
-        if reader is not None and reader.name == name:
-            return
-        if not name:
-            return self._use_sockets("the server could not make a shared-memory segment")
-        if not shm.SEGMENT_NAME.fullmatch(name):   # a server names its own segments: no other name is one to map
-            return self._use_sockets(f"{name!r} is not the name of a segment of a server's")
-        if name in self._retired:   # sent before the stream it belongs to was stopped
-            return
-        try:
-            new = shm.ShmReader(name)
-        except (FileNotFoundError, ValueError, OSError) as exc:
-            return self._use_sockets(f"{name} can't be attached: {exc}")
-        # A new stream is read from its first sample; one already running, from this block on
-        restarted = reader is not None and reader.stream_id != new.stream_id
-        fresh = self._from_start or restarted
-        if restarted:
-            self._stream_restarted()
-        if reader is not None:
-            if not restarted:   # the same stream on a new ring: read on from where we were
-                fresh, index = False, self._pos[channel]
-            reader.close()
-        self._rings[channel], self._pos[channel] = new, 0 if fresh else index
+                self._assume(**{kind: values.get(0, next(iter(values.values())))})
 
     def _queued(self, channel):
-        if self._shm_mode:
-            reader = self._rings.get(channel)
-            return 0 if reader is None else max(0, min(reader.head - self._pos[channel], reader.ring.capacity))
-        return sum(len(x) for _, x in self._bufs.get(channel, ()))
+        return self._receiver.queued(channel)
 
     @_rx_synced
     def _drop_received(self):
         if self._sub is not None:
             self._pull(0)
-        self._rx_time = self._idle_since = None
-        self._bufs.clear()
+        self._arrival.time = self._idle_since = None
         self._stream_restarted()
-        self._close_rings()   # the old stream's; the new one has rings of its own
-        self._from_start = self.is_controller
+        self._receiver.drop()   # the old stream's; the new one has rings of its own
+        self._receiver.from_start = self.is_controller
 
     def _rx_idle(self):
         """Nothing has arrived for `stall_timeout` seconds: ask the server (at most once per `stall_timeout`) whether
@@ -868,7 +703,7 @@ class RemoteDevice(Device):
         if self.stall_timeout is None:
             return
         now = time.monotonic()
-        last = self._rx_time if self._rx_time is not None else self._idle_since
+        last = self._arrival.time if self._arrival.time is not None else self._idle_since
         if last is None:
             self._idle_since = now
             return
@@ -876,9 +711,9 @@ class RemoteDevice(Device):
             return
         self._probed = now
         try:
-            ch = _Channel(self.address, min(self.timeout, PROBE_TIMEOUT))
+            ch = Channel(self.address, min(self.timeout, settings.client.PROBE_TIMEOUT))
             try:
-                hosted = {d["id"]: d for d in ch.request("list")["devices"]}
+                hosted = {d["id"]: d for d in ch.request(protocol.Op.LIST)["devices"]}
             finally:
                 ch.close()
         except (TimeoutError, zmq.ZMQError) as e:
@@ -887,12 +722,12 @@ class RemoteDevice(Device):
         status = hosted.get(self.id)
         if status is None:
             raise err.Lost(f"{self.id}: the server at {self.address} no longer hosts it")
-        health = status.get("health", "ok")
-        if health in ("lost", "failing"):
-            raise err.Lost(f"{self.id}: the server's device is {'gone' if health == 'lost' else 'failing'}")
-        if health == "stalled":
+        health = status["health"]
+        if health in (protocol.Health.LOST, protocol.Health.FAILING):
+            raise err.Lost(f"{self.id}: the server's device is {'gone' if health == protocol.Health.LOST else 'failing'}")
+        if health == protocol.Health.STALLED:
             raise err.StreamStalled(f"{self.id}: the server's device stopped delivering samples")
-        if not status.get("state", {}).get("rx"):
+        if not status["state"]["rx"]:
             raise err.NotStreaming(f"{self.id} isn't receiving on the server (its controller stopped it)")
 
     @_rx_synced
@@ -901,7 +736,7 @@ class RemoteDevice(Device):
         deadline = time.monotonic() + timeout
         # What has arrived is queued here: `read(latest=True)` looks for the newest of it. Not once this much waits: for
         # a reader slower than the radio the rest stays with the socket, which bounds it
-        if self._queued(channel) < QUEUE_SECONDS * (self._Fs or 0):
+        if self._queued(channel) < settings.client.QUEUE_SECONDS * (self._rx_rate or 0):
             self._pull(0)
         while self._queued(channel) < count:
             self._check_closing()
@@ -913,75 +748,27 @@ class RemoteDevice(Device):
 
     @_rx_synced
     def _rx_read_into(self, out, timeout, slot=0):
-        n, first = self._take_into(out, timeout, slot)
+        n, first = self._receiver.read_into(out, self._rx_channels[slot], timeout, self._pull, self._check_closing,
+                                            lambda: self._rx_wait(len(out), timeout, slot=slot))
         reading = self._aligning
         if n and getattr(reading, "streams", None) is not None:
             if not reading.got:   # a stream that started before this read had any samples is the one it reads
                 reading.streams, reading.got = self._streams, True
         return n, first
 
-    def _take_into(self, out, timeout, slot):
-        """`_rx_read_into` from the ring or the received blocks (with `_rx_lock` held)"""
-        if not self._shm_mode:
-            return super()._rx_read_into(out, timeout, slot)
-        channel = self._rx_channels[slot]
-        deadline = time.monotonic() + timeout
-        self._pull(0)   # changes (events) already sent apply to what is read now
-        while True:
-            self._check_closing()
-            reader = self._rings.get(channel)
-            if reader is not None:
-                pos = self._pos[channel]
-                n, first = reader.read(out, pos)
-                if n or first > pos:   # data, or the reader was lapped or in a gap: go on from there
-                    self._lost[channel] = self._lost.get(channel, 0) + first - pos
-                    self._pos[channel] = first + n
-                    if n:
-                        return n, first
-                    continue
-            left = deadline - time.monotonic()
-            if left <= 0:
-                return 0, self._pos.get(channel, 0)
-            self._pull(min(left, 0.1))   # until the server writes again
-
     @_rx_synced
     def _rx_read(self, count, slot=0):
-        if self._shm_mode:
-            out = np.empty(count, dtype=np.complex64)
-            n, first = self._rx_read_into(out, 0.0, slot)
-            return out[:n], first
-        channel = self._rx_channels[slot]
-        blocks = self._bufs.get(channel)
-        if not blocks:
-            return np.empty(0, dtype=np.complex64), self._rx_last.get(channel, 0)
-        index, x = blocks[0]   # one block at a time: a gap between blocks shows as the next index
-        if len(x) > count:
-            blocks[0] = [index + count, x[count:]]
-            return x[:count], index
-        blocks.popleft()
-        return x, index
+        return self._receiver.read(count, self._rx_channels[slot], lambda out: self._rx_read_into(out, 0.0, slot))
 
     @_rx_synced
     def _rx_position(self, slot=0):
-        age = None if self._rx_time is None else time.monotonic() - self._rx_time
-        channel = self._rx_channels[slot]
-        if self._shm_mode:
-            reader = self._rings.get(channel)
-            return (0 if reader is None else reader.head), age
-        return self._rx_last.get(channel, 0), age
+        age = None if self._arrival.time is None else time.monotonic() - self._arrival.time
+        return self._receiver.position(self._rx_channels[slot]), age
 
     @_rx_synced
     def _rx_flush(self, slot=0):
         self._pull(0)
-        channel = self._rx_channels[slot]
-        if self._shm_mode:
-            reader = self._rings.get(channel)
-            if reader is None:
-                return 0
-            skipped, self._pos[channel] = self._queued(channel), reader.head
-            return skipped
-        blocks = self._bufs.pop(self._rx_channels[slot], ())
-        return sum(len(x) for _, x in blocks)
+        return self._receiver.flush(self._rx_channels[slot])
 
     @property
     def stats(self) -> StreamStats:
@@ -989,9 +776,9 @@ class RemoteDevice(Device):
         server and here: blocks the socket dropped, or samples a slow reader was lapped for in shared memory) and `age` (since
         the server last wrote). `missing` and `stalls` are counted by the server's own device, not here"""
         channel = self._rx_channels[0]
-        age = None if self._rx_time is None else time.monotonic() - self._rx_time
-        seen = self._pos.get(channel, 0) if self._shm_mode else self._rx_last.get(channel, 0)
-        lost = self._lost.get(channel, 0)
+        age = None if self._arrival.time is None else time.monotonic() - self._arrival.time
+        seen = self._receiver.seen(channel)
+        lost = self._arrival.lost.get(channel, 0)
         return StreamStats(max(0, seen - lost), lost, 0, 0, age)
 
     # A new stream's indices start again: once a read of several channels has samples of one stream, reading on into the
@@ -1032,39 +819,17 @@ class RemoteDevice(Device):
         channel = self._rx_channels[0]
         self._rx_wait(1, timeout)   # (not one `_pull`: a message with no samples, a retune's, would end the wait)
         self._pull(0)
-        if self._shm_mode:
-            x = self._take_all(channel)
-            if len(x):   # handed out: the next `read` follows on, rather than reporting them lost
-                self._rx_next[channel] = self._pos[channel]
-            return x
-        blocks = self._bufs.pop(channel, ())
-        if not blocks:
-            return np.empty(0, dtype=np.complex64)
-        self._rx_next[channel] = blocks[-1][0] + len(blocks[-1][1])
-        return blocks[0][1] if len(blocks) == 1 else np.concatenate([x for _, x in blocks])
-
-    @_rx_synced
-    def _take_all(self, channel):
-        """Everything in a channel's ring since this client last read it (gaps skipped)"""
-        reader = self._rings.get(channel)
-        parts = []
-        while reader is not None:
-            pos = self._pos[channel]
-            out = np.empty(min(max(reader.head - pos, 1), 1 << 22), dtype=np.complex64)
-            n, first = reader.read(out, pos)
-            self._pos[channel] = first + n
-            if n:
-                parts.append(out[:n])
-            elif first == pos:
-                break
-        return np.concatenate(parts) if len(parts) > 1 else (parts[0] if parts else np.empty(0, dtype=np.complex64))
+        x, end = self._receiver.take_all(channel)
+        if len(x):   # handed out: the next `read` follows on, rather than reporting them lost
+            self._rxstate.handed_out(channel, end)
+        return x
 
     # --- transmitting: Device.write sends the blocks to the server, which writes them to the device --- #
     def _tx_write(self, samples, timeout, slot=0):
         if self._tx is None:
             if not self.token:
                 raise err.NotController("only the controller can transmit")
-            raise err.NotSupported(f"the server at {self.address} has no TX stream (update it)")
+            raise err.NotOpen(f"{self.id} was closed")
         if not self.token:   # lost since the stream was started: the server would drop the blocks
             raise err.NotController(f"no longer the controller of {self.id}: claim() it again to transmit")
         channel = self._tx_channels[slot]
@@ -1092,9 +857,6 @@ class RemoteDevice(Device):
         return self._call("get_tx_stats", self._tx_channels[slot])
 
 
-# Calls after which the local view of the server's state is out of date
-_SYNC_AFTER = frozenset({"initialize", "start_rx", "stop_rx", "start_tx", "stop_tx"})
-
 def _forwarder(name):
     def method(self, *args, **kwargs):
         return self._call(name, *args, **kwargs)
@@ -1103,13 +865,10 @@ def _forwarder(name):
     method.__signature__ = inspect.signature(getattr(Device, name))   # (a relay's server reads `find_gain`'s)
     return method
 
-# Device's public methods run on the server (against the hosted driver: its caps, gain split, state), except those that
-# read samples, which come over the stream, and those that only read `caps` (fetched once per connection)
-_LOCAL = frozenset({"open", "close", "get_samples", "read", "read_into", "stream", "read_available", "wait_available",
-                    "flush", "write", "get_tx_stats", "get_caps", "settings", "clock_sources",
+# The methods a server runs for a client (`protocol.REMOTE_METHODS`, against the hosted driver: its caps, gain split,
+# state) are forwarded, except those that only read `caps` (fetched once per connection) or are the client's own above
+_LOCAL = frozenset({"get_tx_stats", "get_caps", "settings", "clock_sources",
                     "rx_gain_stages", "tx_gain_stages", "rx_gain_modes", "tx_gain_modes", "rx_antennas", "tx_antennas"})
-for _name, _fn in list(vars(Device).items()):
-    if not _name.startswith("_") and inspect.isfunction(_fn) and not inspect.isgeneratorfunction(_fn) \
-            and _name not in _LOCAL and _name not in vars(RemoteDevice):   # (a generator, `sweep`, reads: it runs here)
-        setattr(RemoteDevice, _name, _forwarder(_name))
-del _name, _fn
+for _name in sorted(protocol.REMOTE_METHODS - _LOCAL - set(vars(RemoteDevice))):
+    setattr(RemoteDevice, _name, _forwarder(_name))
+del _name

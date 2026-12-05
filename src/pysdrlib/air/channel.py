@@ -5,9 +5,10 @@ import time
 
 import numpy as np
 
+from . import settings
+
 _IDS = itertools.count()
 CLOCKS = ("wall", "samples")
-LEAD = 0.05   # seconds a wall-clock transmit channel publishes ahead of now (a radio's queue); `write` waits for the rest
 
 
 def _clock(clock):
@@ -50,12 +51,12 @@ class TxChannel:
         due = (now - self.t0) * self.rate
         if self.index < due - 0.01 * self.rate:   # written late (a pause): it goes out now, the pause was silence
             self.index = int(due)
-        step = max(1, min(int(LEAD * self.rate), self.stream.writer.capacity // 4))
+        step = max(1, min(int(settings.channel.LEAD * self.rate), self.stream.writer.capacity // 4))
         for i in range(0, len(x), step):   # paced a piece at a time: a long write never laps its own ring
             self._publish(x[i:i + step])
             ahead = self.t0 + self.index / self.rate - time.time()
-            if ahead > LEAD:
-                time.sleep(ahead - LEAD)
+            if ahead > settings.channel.LEAD:
+                time.sleep(ahead - settings.channel.LEAD)
         return len(x)
 
     def _publish(self, x):

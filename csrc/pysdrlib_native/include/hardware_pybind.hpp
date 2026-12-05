@@ -19,6 +19,7 @@
 #include <string>
 #include <vector>
 
+#include "hardware_convert.hpp"
 #include "hardware_wrapper.hpp"
 
 namespace hw {
@@ -27,6 +28,16 @@ namespace py = pybind11;
 
 inline const char* kind_name(SampleKind k) {
     return k == SampleKind::Int ? "int" : k == SampleKind::UInt ? "uint" : "float";
+}
+
+// (kind, bits, storage, packed, big_endian), as pysdrlib.base.convert.SampleFormat has them
+inline SampleFormat make_format(const std::string& kind, int bits, int storage, bool packed, bool big_endian) {
+    if (kind != "int" && kind != "uint" && kind != "float")
+        throw py::value_error("kind must be int, uint or float, not '" + kind + "'");
+    SampleKind k = kind == "int" ? SampleKind::Int : kind == "uint" ? SampleKind::UInt : SampleKind::Float;
+    SampleFormat f{k, bits, storage, packed, big_endian};
+    check_format(f);   // std::invalid_argument -> ValueError
+    return f;
 }
 
 // A device garbage-collected while open closes it, which joins the driver's threads and can take seconds (a USRP):
@@ -201,7 +212,7 @@ py::class_<Device> bind_device(py::module_& m, const char* name) {
         // Test/bench hook: hand `data` (its first `valid` bytes, default all) to the receive path of `slot`, as a
         // driver's streaming thread does with each transfer. Returns what the driver gets back: 0, or -1 (no queue:
         // stop streaming)
-        .def("_dispatch_rx", [](Device& d, py::buffer data, py::object valid, size_t slot) {
+        .def("dispatch_rx", [](Device& d, py::buffer data, py::object valid, size_t slot) {
             py::buffer_info info = data.request();
             const size_t bytes = static_cast<size_t>(info.size * info.itemsize);
             const size_t n = valid.is_none() ? bytes : valid.cast<size_t>();
@@ -210,7 +221,7 @@ py::class_<Device> bind_device(py::module_& m, const char* name) {
             return d.dispatch_rx(info.ptr, n, slot);
         }, py::arg("data"), py::arg("valid") = py::none(), py::arg("slot") = 0)
         // Test hook: `samples` lost before the queue, as a driver reports a hardware overflow (readers see the gap)
-        .def("_skip_rx", [](Device& d, size_t samples, size_t slot) { d.skip_rx(samples, slot); },
+        .def("skip_rx", [](Device& d, size_t samples, size_t slot) { d.skip_rx(samples, slot); },
              py::arg("samples"), py::arg("slot") = 0)
         // The next sample delivered to `slot` was taken at `t` seconds by the radio's clock (a device fed from Python
         // stamps its blocks with this; a driver calls stamp_rx from its thread)

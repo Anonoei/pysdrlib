@@ -23,16 +23,16 @@ A server is `host`, `host:port` (port 5555 when left out) or a ZeroMQ endpoint (
 `PYSDRLIB_SERVERS` lists the servers `discover` asks by default, separated by commas or whitespace.
 """
 import concurrent.futures
-import os
 import re
 import urllib.parse
 from dataclasses import dataclass, field
 from typing import Optional
 
 from . import logger
+from . import _env
+from . import settings
 
 SERVERS_ENV = "PYSDRLIB_SERVERS"
-DEFAULT_PORT = 5555
 
 _log = logger.new("targets")
 
@@ -75,7 +75,7 @@ def endpoint(server: str) -> str:
         raise ValueError(f"server {text!r}: a tcp server is host or host:port")
     if m["port"] is not None and not 0 < int(m["port"]) < 65536:
         raise ValueError(f"server {text!r}: port {m['port']} is out of range")
-    return server if m["port"] is not None else f"{server}:{DEFAULT_PORT}"
+    return server if m["port"] is not None else f"{server}:{settings.targets.PORT}"
 
 
 def short(server: str) -> str:
@@ -84,7 +84,7 @@ def short(server: str) -> str:
     server = endpoint(server)
     if server.startswith("tcp://"):
         rest = server[len("tcp://"):]
-        return rest[:-len(f":{DEFAULT_PORT}")] if rest.endswith(f":{DEFAULT_PORT}") else rest
+        return rest[:-len(f":{settings.targets.PORT}")] if rest.endswith(f":{settings.targets.PORT}") else rest
     return server
 
 
@@ -142,7 +142,7 @@ def servers(value: Optional[str] = None) -> list:
     """The server endpoints in `value`, or in $PYSDRLIB_SERVERS when it is None: addresses separated by commas or
     whitespace"""
     if value is None:
-        value = os.environ.get(SERVERS_ENV, "")
+        value = _env.get(SERVERS_ENV)
     return [endpoint(s) for s in re.split(r"[,\s]+", value) if s]
 
 
@@ -199,7 +199,7 @@ def _local(virtual):
 def _remote(server, timeout):
     from .remote import Client
     with Client(server, timeout) as c:
-        listing = c._c2.request("list")
+        listing = c.listing()
     where = short(server)
     out = []
     for d in listing.get("devices", []):

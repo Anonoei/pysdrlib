@@ -8,7 +8,7 @@ from pysdrlib import err
 from pysdrlib.base.caps import Capabilities, Range
 from pysdrlib.devices import DeviceInfo
 from pysdrlib import choose
-from pysdrlib.remote import Client, Server
+from pysdrlib.remote import Client, Server, inventory
 
 SIM = {"realtime": False, "block_samples": 8192}
 
@@ -347,7 +347,7 @@ def _servers(tmp_path, monkeypatch, layout):
         fe = frontends.Frontends([({"serial": sn}, [Chain(lo=lo, antenna="ANT500", name="lnb")]) for sn, lo in units if lo])
         s = servers[name] = Server(f"ipc://{tmp_path}/{name}", devices=["sim"], lease=0, frontends=fe)
         def scan(s=s, infos=infos):
-            s._attached = {s._key(i): i for i in infos}
+            s.attached._found = {inventory.key(i): i for i in infos}
             return list(infos)
         s.scan = scan
         s.start()

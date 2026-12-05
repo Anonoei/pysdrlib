@@ -1,5 +1,5 @@
 """The C++ sample conversion and ring (pysdrlib.base.lib._samples), behind pysdrlib.base.convert and
-pysdrlib.base.buffer, against the original pure-numpy implementations kept in tests/reference.
+the sample ring (`samples.Ring`), against the original pure-numpy implementations kept in tests/reference.
 
 Those are the spec: any difference is a bug in one of the two. No device or vendor library is involved.
 """
@@ -8,7 +8,7 @@ import threading
 import numpy as np
 import pytest
 
-from pysdrlib.base import buffer, convert
+from pysdrlib.base import convert
 from pysdrlib.base.lib import samples
 
 from reference import buffer_numpy, convert_numpy
@@ -185,11 +185,11 @@ def apply(ring, op):
 
 
 class TestRing:
-    """The C++ ring behind RotatingBuffer, against the original numpy one, operation by operation"""
+    """The C++ sample ring, against the original numpy one, operation by operation"""
 
     def test_random_operations_match_the_numpy_reference(self):
         rng = np.random.default_rng(11)
-        new, old = buffer.RotatingBuffer(), buffer_numpy.RotatingBuffer()
+        new, old = samples.Ring(), buffer_numpy.RotatingBuffer()
         for ring in (new, old):
             ring.reset(97)
         counter = 0
@@ -214,26 +214,16 @@ class TestRing:
             assert (new.available, new.dropped, new.capacity) == (old._idx, old.dropped, old._N)
 
     def test_accepts_lists_and_other_dtypes_and_copies_them(self):
-        ring = buffer.RotatingBuffer()
+        ring = samples.Ring()
         ring.reset(8)
         src = np.array([1 + 2j, 3 + 4j])           # complex128
         ring.update(src)
         ring.update([5 + 6j])
         src[:] = 0
-        assert ring.samples.tolist() == [1 + 2j, 3 + 4j, 5 + 6j]
-
-    def test_the_samples_property_reads_everything_and_len_is_available(self):
-        ring = buffer.RotatingBuffer()
-        ring.reset(8)
-        ring.update(np.arange(5, dtype=np.complex64))
-        assert len(ring) == ring.available == 5
-        assert len(ring.samples) == 5 and len(ring) == 0
-
-    def test_is_a_subclass_of_the_extension_ring(self):
-        assert isinstance(buffer.RotatingBuffer(), samples.Ring)
+        assert ring.read().tolist() == [1 + 2j, 3 + 4j, 5 + 6j]
 
     def test_a_reader_and_writers_in_threads_lose_nothing(self):
-        ring = buffer.RotatingBuffer()
+        ring = samples.Ring()
         ring.reset(500)
         chunk = np.ones(37, dtype=np.complex64)
         got, done = [0], threading.Event()
@@ -255,7 +245,7 @@ class TestRing:
 
     def test_reading_while_the_gil_is_released_does_not_deadlock_with_writers(self):
         """update/read drop the GIL for the copy: a thread blocked on the ring's lock must not need it"""
-        ring = buffer.RotatingBuffer()
+        ring = samples.Ring()
         ring.reset(1_000_000)
         big = np.zeros(900_000, dtype=np.complex64)
         stop = threading.Event()

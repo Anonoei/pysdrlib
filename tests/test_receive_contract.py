@@ -169,7 +169,7 @@ def rig(request, monkeypatch):
             reader = watch() if kind.endswith("viewer") else owner
         hosted.device.stall_timeout = None   # samples come only when a test delivers them
         yield Rig(owner, reader, _served(hosted, spec), TRANSIT, watch)
-        assert reader._shm_mode == (transport == "shm")
+        assert (reader._receiver.kind == "shm") == (transport == "shm")
     finally:
         for d in reversed(opened):
             if d.state["open"]:   # (a test may have closed it)

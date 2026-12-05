@@ -81,10 +81,10 @@ def _received(c):
 def _db(power):
     return 10 * np.log10(power) if power > 0 else -np.inf
 
-def run(args) -> int:
-    """`pysdrlib play`: returns the exit status"""
+def run(args, server=None) -> int:
+    """`pysdrlib play`: returns the exit status. server(): the class `--serve` hosts with (`pysdrlib.remote.Server`)"""
     import pysdrlib
-    from .file import File
+    from ..file import File
     try:
         f = File(args.path, args.fmt)
     except (OSError, ValueError, KeyError) as e:
@@ -101,7 +101,7 @@ def run(args) -> int:
     open_args = {"path": str(args.path), "fmt": args.fmt, "rate": args.rate, "freq": args.freq, "loop": args.loop,
                  "realtime": not args.fast}
     if args.serve:
-        return _serve(args, open_args)
+        return _serve(args, open_args, server)
     sdr = pysdrlib.open("file", **open_args)
     sdr.on_drop = "ignore"   # a terminal that can't keep up only skips lines' worth
     try:
@@ -128,20 +128,19 @@ def run(args) -> int:
         sdr.close()
     return 0
 
-def _serve(args, open_args):
+def _serve(args, open_args, server_class):
     try:
-        from ..remote import Server
+        Server = server_class()
     except ImportError as e:
         raise SystemExit(f"error: --serve needs pyzmq: pip install pysdrlib[remote] ({e})")
     from .. import logger
     import logging
     logger.configure(logging.INFO)
-    with Server(args.serve, devices=["file"], lease=15.0) as server:
+    with Server(args.serve, devices=["file"]) as server:
         worker, _ = server.open_device("file", kwargs={k: v for k, v in open_args.items() if v is not None})
-        with worker.lock:   # playing from the start, for viewers; a client that claims it controls it
+        with worker.lock:
             worker.device.initialize()
-            worker.device.start_rx()
-        worker.streaming.set()
+        worker.start()   # playing from the start, for viewers; a client that claims it controls it
         print(f"serving it as {worker.id} on {server.endpoint}: `pysdrlib client {server.endpoint} watch {worker.id} ...`, "
               f"or pysdrlib.device('remote', '{server.endpoint}', id='{worker.id}'); Ctrl+C to stop", flush=True)
         try:

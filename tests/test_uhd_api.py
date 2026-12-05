@@ -9,7 +9,7 @@ pytest.importorskip("pysdrlib.uhd", exc_type=ImportError)
 from pysdrlib import units
 from pysdrlib import err
 from pysdrlib.uhd import images
-from pysdrlib.uhd import Device as B210
+from pysdrlib.uhd import B210
 
 config = B210.CAPS
 from pysdrlib.uhd.lib import err as lib_err
@@ -43,8 +43,8 @@ def test_a_server_matches_a_frontends_serial_when_opened_by_type(make_sdr):
     make_sdr()   # the driver over its fake, for the server too
     lnb = Chain(lo=9.75e9, name="lnb")
     fitted = frontends.Frontends([({"serial": "ABC123"}, [lnb])])
-    with Server("tcp://127.0.0.1:0", devices=["uhd"], lease=0, frontends=fitted) as server:
-        worker, _ = server.open_device("uhd")
+    with Server("tcp://127.0.0.1:0", devices=["b210"], lease=0, frontends=fitted) as server:
+        worker, _ = server.open_device("b210")
         assert worker.device.caps.chains == [lnb]
         assert worker.serial() == "ABC123"
 
@@ -262,7 +262,7 @@ class TestSharedMasterClock:
         with pytest.warns(Warning, match="RX rate"):
             sdr.set_tx_sample_rate(7e6)
         assert sdr.get_tx_sample_rate() == pytest.approx(7e6)
-        assert radio["rx"] != 10e6 and sdr.get_rx_sample_rate() == radio["rx"] == sdr._Fs
+        assert radio["rx"] != 10e6 and sdr.get_rx_sample_rate() == radio["rx"] == sdr._rx_rate
 
     def test_a_transmit_rate_the_clock_cannot_keep_is_reported_even_when_strict(self, sdr, radio):
         sdr.set_tx_sample_rate(10e6)
@@ -278,7 +278,7 @@ class TestSharedMasterClock:
         with pytest.raises(err.Busy, match="stop_rx"):
             sdr.set_tx_sample_rate(7e6)
         assert not {"stop_rx", "start_rx", "set_master_clock_rate", "set_tx_rate"} & set(sdr.device.names())
-        assert sdr.get_rx_sample_rate() == sdr._Fs == 10e6 and sdr.get_tx_sample_rate() is None
+        assert sdr.get_rx_sample_rate() == sdr._rx_rate == 10e6 and sdr.get_tx_sample_rate() is None
 
     def test_one_the_running_clock_gives_is_not(self, sdr, radio):
         sdr.set_rx_sample_rate(10e6)

@@ -1,9 +1,7 @@
-import os
-
-from ..base.native import NativeDevice
+from ..base.native import MultiChannelNativeDevice
 from ..base import convert
 from ..base.caps import Capabilities, GainStage, Range, Setting
-from .. import err, images, logger
+from .. import _env, err, images, logger
 
 from . import lib
 
@@ -15,10 +13,10 @@ _log = logger.new("bladerf")
 def _prepare_images():
     """Let libbladeRF find an FPGA image in pysdrlib's cache (it loads one only when the radio's flash holds none), unless
     the user named a directory. With PYSDRLIB_IMAGES=auto they are fetched first: the size isn't known before open"""
-    if os.environ.get("BLADERF_SEARCH_DIR"):
+    if _env.get("BLADERF_SEARCH_DIR") and not _env.ours("BLADERF_SEARCH_DIR"):
         return
     if images.auto():
-        for name in images._group("bladerf"):
+        for name in images.group("bladerf"):
             try:
                 images.fetch(name)
             except RuntimeError as exc:   # (a radio with its FPGA in flash needs none)
@@ -26,9 +24,9 @@ def _prepare_images():
                 break
     cache = images.directory("bladerf")
     if cache.is_dir():
-        os.environ["BLADERF_SEARCH_DIR"] = str(cache)
+        _env.set_ours("BLADERF_SEARCH_DIR", str(cache))
 
-class BladeRF(NativeDevice):
+class BladeRF(MultiChannelNativeDevice):
     """Nuand bladeRF 2.0 micro (xA4, xA9) through libbladeRF. Two channels each way: every control takes `channel`, and
     `start_rx(channels=(0, 1))` / `start_tx(channels=(0, 1))` stream both together (coherent: one clock, one LO per
     direction). The bladeRF 1.0 (x40, x115) is not supported: opening one raises `err.NoDevice`.
@@ -43,6 +41,8 @@ class BladeRF(NativeDevice):
     """
     TUNE_AT_OPEN = True
     NAME = "bladeRF"
+    CLIENT_OPEN_ARGS = ("serial", "serial_number", "index")
+    REMOTE_METHODS = ("sensors",)
     RX_ORDERABLE = False   # libbladeRF streams both channels as 0 then 1
     # The receive gain range depends on the frequency (libbladeRF clamps to it): 1 to 77 dB below 1.3 GHz, -4 to 71 up to
     # 4 GHz, -10 to 62 above. The transmit gain is the attenuator's: -89 (libbladeRF takes whole dB) to 0 dB
@@ -96,20 +96,11 @@ class BladeRF(NativeDevice):
             device.set_rx_gain_mode(GAIN_MODE.MGC, ch)
         return device
 
-    def _channels(self, direction):
-        return range(self.device.num_rx_channels() if direction == "rx" else self.device.num_tx_channels())
-
-    def _rx_failed(self):
-        """What ended the receive thread, if an error did"""
-        if self.device is None or not self.state["rx"]:
-            return None
-        return self.device.rx_error() or None
-
     # --- tuning --- #
     def _set_rx_sample_rate(self, rate, channel=0):
-        self._Fs = self.device.set_rx_rate(float(rate), channel)
-        self._rate_changed()
-        return self._Fs
+        actual = self.device.set_rx_rate(float(rate), channel)
+        self._rate_changed(actual)
+        return actual
     def _set_tx_sample_rate(self, rate, channel=0):
         # The same clock: setting it through the receiver also tells the extension, which stamps received samples by it
         return self._set_rx_sample_rate(rate, channel)
@@ -146,18 +137,8 @@ class BladeRF(NativeDevice):
             raise err.NotSupported(f"{type(self).NAME} has no TX gain modes")
         # "auto" is libbladeRF's default mode: the AD9361's slow-attack AGC
         self.device.set_rx_gain_mode(GAIN_MODE.DEFAULT if mode == "auto" else GAIN_MODE.MGC, channel)
-    def _set_bandwidth(self, direction, bandwidth, channel=0):
-        if direction == "rx":
-            return self.device.set_rx_bandwidth(float(bandwidth), channel)
-        return self.device.set_tx_bandwidth(float(bandwidth), channel)
     def _set_clock_source(self, name):
         self.device.set_clock_select(name)
-
-    # --- which channels stream --- #
-    def _set_rx_channels(self, channels):
-        self.device.set_rx_channels(list(channels))
-    def _set_tx_channels(self, channels):
-        self.device.set_tx_channels(list(channels))
 
     # --- settings --- #
     def _set_clock_output(self, enable):

@@ -7,6 +7,7 @@
 
 | Command | |
 | --- | --- |
+| `pysdrlib ls` | The radios attached to this machine, and the drivers |
 | `pysdrlib build [DRIVER...] [--all] [--force]` | Show or build [vendor libraries](installing.md#vendor-libraries) |
 | `pysdrlib update` | Install the latest release |
 | `pysdrlib play FILE` | Describe, play or serve a [recording](files.md#pysdrlib-play) |
@@ -36,3 +37,4 @@
 | `PYSDRLIB_IMAGES=auto` | Fetch a radio's missing images when it is opened |
 | `PYSDRLIB_SYSTEM_LIBS=1` | Load the system's libraries before the wheel's (or names, `uhd,hackrf`) |
 | `UHD_LOG_CONSOLE_LEVEL` | UHD's console log level |
+| `PYSDRLIB_SET_<NAME>` | Written by pysdrlib beside a variable it sets itself, so a child process can tell it from yours |

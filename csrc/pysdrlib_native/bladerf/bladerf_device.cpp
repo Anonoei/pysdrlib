@@ -84,52 +84,17 @@ void BladeRFDevice::open(const std::string& identifier) {
     handle_ = dev;
 }
 
-void BladeRFDevice::close() {
-    std::lock_guard<std::recursive_mutex> life(life_);
-    if (!handle_) return;
-    try { stop_tx(); } catch (...) {}
-    try { stop_rx(); } catch (...) {}
-    std::lock_guard<std::mutex> lock(ctl_);
-    bladerf* dev = handle_;
-    handle_ = nullptr;
-    bladerf_close(dev);
-}
+void BladeRFDevice::close_handle(bladerf* dev) { bladerf_close(dev); }
 
-std::string BladeRFDevice::rx_error() const {
-    std::lock_guard<std::mutex> lock(err_m_);
-    return rx_error_;
-}
-std::string BladeRFDevice::tx_error() const {
-    std::lock_guard<std::mutex> lock(err_m_);
-    return tx_error_;
-}
+HardwareError BladeRFDevice::invalid(const std::string& what) const { return HardwareError(BRF_PY_INVALID, what); }
 
-static void check_channels(const std::vector<size_t>& channels, size_t available, const char* what) {
-    if (channels.empty() || channels.size() > 2)
-        throw HardwareError(BRF_PY_INVALID, std::string(what) + ": one or two channels");
-    for (size_t i = 0; i < channels.size(); i++) {
-        if (channels[i] >= available)
-            throw HardwareError(BRF_PY_INVALID, std::string(what) + ": no channel " + std::to_string(channels[i]));
-        for (size_t j = 0; j < i; j++)
-            if (channels[j] == channels[i]) throw HardwareError(BRF_PY_INVALID, std::string(what) + ": a channel is listed twice");
-    }
+void BladeRFDevice::check_channels(bool tx, const std::vector<size_t>& channels) const {
+    const char* what = tx ? "tx channels" : "rx channels";
+    const size_t available = num_channels(tx ? Dir::TX : Dir::RX);
+    if (channels.empty() || channels.size() > 2) throw invalid(std::string(what) + ": one or two channels");
+    check_listed(channels, available, what);
     // libbladeRF streams one channel, or both together as an interleaved pair: 0 then 1
-    if (channels.size() == 2 && channels[0] != 0)
-        throw HardwareError(BRF_PY_INVALID, std::string(what) + ": two channels are streamed as (0, 1)");
-}
-
-void BladeRFDevice::set_rx_channels(const std::vector<size_t>& channels) {
-    std::lock_guard<std::recursive_mutex> life(life_);
-    check_channels(channels, num_channels(Dir::RX), "rx channels");
-    if (rx_running_.load()) throw HardwareError(BRF_PY_INVALID, "stop_rx() before changing the rx channels");
-    rx_channels_ = channels;
-}
-
-void BladeRFDevice::set_tx_channels(const std::vector<size_t>& channels) {
-    std::lock_guard<std::recursive_mutex> life(life_);
-    check_channels(channels, num_channels(Dir::TX), "tx channels");
-    if (tx_running_.load()) throw HardwareError(BRF_PY_INVALID, "stop_tx() before changing the tx channels");
-    tx_channels_ = channels;
+    if (channels.size() == 2 && channels[0] != 0) throw invalid(std::string(what) + ": two channels are streamed as (0, 1)");
 }
 
 // libbladeRF's synchronous interface for one direction: configured, then the channels switched on. (It wants the
@@ -160,36 +125,17 @@ void BladeRFDevice::module_off(Dir d, const std::vector<size_t>& channels) {
 
 // ---- receive ---- //
 
-void BladeRFDevice::start_rx() {
-    std::lock_guard<std::recursive_mutex> life(life_);
-    require();
-    if (rx_running_.load()) return;
-    if (rx_thread_.joinable()) rx_thread_.join();   // a thread that stopped itself on an error
-    if (rx_slots() < rx_channels_.size())
-        throw HardwareError(BRF_PY_INVALID, "set_rx_buffer(samples, slots) needs a slot for each rx channel");
+void BladeRFDevice::open_rx() {
     sync_setup(Dir::RX, rx_channels_);
     rx_rate_ = rate(Dir::RX, rx_channels_.empty() ? 0 : rx_channels_[0]);
     rx_clock_moved_ = false;
-    {
-        std::lock_guard<std::mutex> lock(err_m_);
-        rx_error_.clear();
-    }
-    rx_stop_ = false;
-    rx_running_ = true;
-    rx_thread_ = std::thread([this] { rx_loop(CHUNK); });
 }
 
-void BladeRFDevice::stop_rx() {
-    std::lock_guard<std::recursive_mutex> life(life_);
-    require();   // a closed device is an error, like the other drivers'
-    if (!rx_thread_.joinable() && !rx_running_.load()) return;
-    rx_stop_ = true;
-    if (rx_thread_.joinable()) rx_thread_.join();   // it looks at the flag every POLL_MS
-    rx_running_ = false;
-    module_off(Dir::RX, rx_channels_);
-}
+// (the thread looks at the stop flag every POLL_MS)
+void BladeRFDevice::close_rx() { module_off(Dir::RX, rx_channels_); }
 
-void BladeRFDevice::rx_loop(size_t per_channel) {
+void BladeRFDevice::rx_loop() {
+    const size_t per_channel = CHUNK;
     bladerf* dev = handle_;
     const size_t n = rx_channels_.size();
     std::vector<int16_t> raw(2 * n * per_channel);   // I, Q of channel 0, I, Q of channel 1... for each sample instant
@@ -213,8 +159,7 @@ void BladeRFDevice::rx_loop(size_t per_channel) {
         if (rx_stop_.load()) break;
         if (code == BLADERF_ERR_TIMEOUT) continue;
         if (code < 0) {
-            std::lock_guard<std::mutex> lock(err_m_);
-            rx_error_ = std::string("bladerf_sync_rx: ") + bladerf_strerror(code);
+            set_rx_error(std::string("bladerf_sync_rx: ") + bladerf_strerror(code));
             break;
         }
         const size_t got = meta.actual_count / n;   // samples per channel (the count is of every channel's)
@@ -260,40 +205,16 @@ void BladeRFDevice::rx_loop(size_t per_channel) {
         }
         if (!keep) break;
     }
-    rx_running_ = false;
 }
 
 // ---- transmit ---- //
 
-void BladeRFDevice::start_tx() {
-    std::lock_guard<std::recursive_mutex> life(life_);
-    require();
-    if (tx_running_.load()) return;
-    if (tx_thread_.joinable()) tx_thread_.join();
-    if (tx_[0].capacity() == 0) throw HardwareError(BRF_PY_INVALID, "set_tx_buffer() before start_tx()");
-    sync_setup(Dir::TX, tx_channels_);
-    {
-        std::lock_guard<std::mutex> lock(err_m_);
-        tx_error_.clear();
-    }
-    for (size_t k = 0; k < tx_channels_.size(); k++) tx_[k].open();
-    tx_stop_ = false;
-    tx_running_ = true;
-    tx_thread_ = std::thread([this] { tx_loop(CHUNK); });
-}
+void BladeRFDevice::open_tx() { sync_setup(Dir::TX, tx_channels_); }
 
-void BladeRFDevice::stop_tx() {
-    std::lock_guard<std::recursive_mutex> life(life_);
-    require();
-    if (!tx_thread_.joinable() && !tx_running_.load()) return;
-    tx_stop_ = true;
-    for (auto& q : tx_) q.close();   // wakes writers and the transmit thread
-    if (tx_thread_.joinable()) tx_thread_.join();
-    tx_running_ = false;
-    module_off(Dir::TX, tx_channels_);
-}
+void BladeRFDevice::close_tx() { module_off(Dir::TX, tx_channels_); }
 
-void BladeRFDevice::tx_loop(size_t per_channel) {
+void BladeRFDevice::tx_loop() {
+    const size_t per_channel = CHUNK;
     bladerf* dev = handle_;
     const size_t nch = tx_channels_.size();
     std::vector<std::vector<hw::cfloat>> in(nch, std::vector<hw::cfloat>(per_channel));
@@ -301,30 +222,9 @@ void BladeRFDevice::tx_loop(size_t per_channel) {
     std::vector<int16_t> out(2 * nch * per_channel);   // the channels' samples interleaved, as libbladeRF takes them
     bool first = true;
     size_t filled = 0;   // samples (of all channels) in the buffer libbladeRF is filling
-    // What every channel has queued: they go out together, so the channels stay aligned as they were written
-    auto ready = [&] {
-        size_t n = per_channel;
-        for (size_t k = 0; k < nch; k++) n = std::min(n, tx_[k].available());
-        return n;
-    };
     while (!tx_stop_.load()) {
-        size_t n = ready();
-        if (n == 0) {   // wait a little for the slowest channel's writer
-            for (int i = 0; i < 20 && n == 0 && !tx_stop_.load(); i++) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(1));
-                n = ready();
-            }
-        }
-        if (n == 0) {
-            if (first || tx_stop_.load()) continue;   // nothing to send yet
-            n = per_channel / 4;                      // keep the radio fed with silence rather than let it underrun
-            for (size_t k = 0; k < nch; k++) {
-                std::fill(in[k].begin(), in[k].begin() + n, hw::cfloat(0.f, 0.f));
-                tx_[k].note_underrun(n);
-            }
-        } else {
-            for (size_t k = 0; k < nch; k++) tx_[k].read(in[k].data(), n, 0.0);
-        }
+        const size_t n = gather_tx(in, !first);
+        if (n == 0) continue;
         for (size_t k = 0; k < nch; k++)
             hw::encode_samples(SC16_Q11, in[k].data(), n, reinterpret_cast<unsigned char*>(enc[k].data()));
         const int16_t* src = enc[0].data();
@@ -349,8 +249,7 @@ void BladeRFDevice::tx_loop(size_t per_channel) {
                 continue;
             }
             if (code < 0) {
-                std::lock_guard<std::mutex> lock(err_m_);
-                tx_error_ = std::string("bladerf_sync_tx: ") + bladerf_strerror(code);
+                set_tx_error(std::string("bladerf_sync_tx: ") + bladerf_strerror(code));
                 tx_stop_ = true;
                 break;
             }
@@ -358,8 +257,6 @@ void BladeRFDevice::tx_loop(size_t per_channel) {
             filled = (filled + take) % BUFFER_SAMPLES;
         }
     }
-    for (auto& q : tx_) q.close();   // nothing reads them now: a writer waiting for room must not wait on
-    tx_running_ = false;
 }
 
 // ---- controls ---- //

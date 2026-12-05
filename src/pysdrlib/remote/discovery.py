@@ -9,6 +9,7 @@ import ipaddress
 import socket
 import time
 
+from .. import devices
 from .. import err, logger
 from . import protocol
 
@@ -168,12 +169,12 @@ def rank(servers, device=None, serial=None, label=None, need=None, want=None, ti
 
     -> (choices, hosting, reasons): `choices` every radio that fits on any server, best first (by `choose.rank`, then one
     attached before one a client left open, then one on this machine, which can share samples through shared memory), as
-    dicts of its server and the `candidate` (from `Client.candidates`: open it with its `key` as `pick`). A server too old
-    to be asked, or that has no `device` attached but can open one (as a plain `open("address/device")` would), is there
+    dicts of its server and the `candidate` (from `Client.candidates`: open it with its `key` as `pick`). A server
+    that has no `device` attached but can open one (as a plain `open("address/device")` would), is there
     once with `candidate` None, after the rest; `hosting` the
     servers that host a device whose id is `device`; `reasons` why each other server was left out, as text.
     """
-    from .client import Client
+    from .control import Client
     ranked, hosting, reasons = [], [], []
     for i, server in enumerate(servers):
         where = f"{server['address']} ({server['name']})"
@@ -182,16 +183,12 @@ def rank(servers, device=None, serial=None, label=None, need=None, want=None, ti
                 if device is not None and device in {d["id"] for d in c.list()}:
                     hosting.append(server)
                     continue
-                if device is not None and device not in c.types():
+                if device is not None and not devices.accepts(device, c.types()):
                     reasons.append(f"{where}: cannot open {device!r}")
                     continue
                 choosing = any(v is not None for v in (serial, label, need, want))
                 try:
                     offered = c.candidates(device, serial, label, need, want)
-                except err.RemoteError as e:      # a server from before `choose`: it may still have one
-                    if "unknown op" not in str(e):
-                        raise
-                    offered = [None]
                 except err.NoDevice:
                     if choosing or device is None:
                         raise

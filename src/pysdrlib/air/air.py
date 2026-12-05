@@ -2,8 +2,9 @@
 import threading
 import time
 
+from . import settings
+
 PREFIX = "air-"           # an air's streams are named air-<name>.<pid>-<n>
-LIST_SECONDS = 0.05       # how long a listing is reused, when a fresh one isn't asked for
 
 
 class Air:
@@ -30,7 +31,7 @@ class Air:
     def channels(self, fresh=True) -> list:
         """The manifests of the transmit channels in this air (`fresh=False`: a listing up to 50 ms old will do)"""
         with self._lock:
-            if fresh or time.monotonic() - self._listed > LIST_SECONDS:
+            if fresh or time.monotonic() - self._listed > settings.air.LIST_SECONDS:
                 from ..shm.stream import streams
                 self._listing = streams(self.directory, prefix=self.prefix)
                 self._listed = time.monotonic()
