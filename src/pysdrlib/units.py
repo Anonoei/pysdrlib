@@ -10,6 +10,7 @@
     units.parse_db("-3 dB")         # -3.0
     units.parse_gain("30dB")        # units.dB(30) ("0.5": a fraction of the range, or "auto")
     units.dB(30)                    # a gain in decibels, as `set_rx_gain` takes it
+    units.parse_range("118M-174M")  # (118000000.0, 174000000.0)
     units.format(433.92e6, "Hz")    # "433.92 MHz"
     units.format(3672.123e6, "Hz", precision=3, prefix="M")   # "3672.123 MHz"
 
@@ -48,7 +49,7 @@ import re
 from decimal import Decimal
 
 __all__ = ["UnitError", "Quantity", "PREFIXES", "parse_hz", "parse_count", "parse_time", "parse_size", "parse_rate",
-           "parse_db", "parse_gain", "dB", "format"]
+           "parse_db", "parse_gain", "parse_range", "dB", "format"]
 
 PREFIXES = {"": 1, "k": 10**3, "K": 10**3, "M": 10**6, "G": 10**9}
 
@@ -222,6 +223,22 @@ def parse_gain(text):
     if not 0.0 <= fraction <= 1.0:
         raise error
     return fraction
+
+def parse_range(text, parse=parse_hz):
+    """Two values joined by "-", the lower first: "118M-174M" -> (118e6, 174e6). parse: what reads each end (`parse_hz`).
+    Raises `UnitError`"""
+    error = UnitError(f"expected a range such as 118M-174M, not {text!r}")
+    if not isinstance(text, str):
+        raise error
+    found = []
+    for at in (k for k, c in enumerate(text) if c == "-"):   # (a "-" may also be a sign or in an exponent)
+        try:
+            found.append((parse(text[:at].strip()), parse(text[at + 1:].strip())))
+        except ValueError:
+            pass
+    if len(found) != 1 or found[0][0] > found[0][1]:
+        raise error
+    return found[0]
 
 _POWERS = {"G": 9, "M": 6, "k": 3, "": 0, "m": -3, "µ": -6, "n": -9}   # (largest first)
 

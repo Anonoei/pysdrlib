@@ -650,6 +650,11 @@ class RemoteDevice(Device):
     def get_chains(self):
         """The hosted radio's chains, from the server's frontends file (`caps.chains`)"""
         return list(self.caps.chains)
+    def set_rx_chain(self, channel=0, **fields):
+        """A server's chains are the operator's (see `set_chains`)"""
+        self.set_chains(None)
+    set_tx_chain = set_rx_chain
+
     def set_chains(self, chains):
         """A server's chains are the operator's: its frontends file (`pysdrlib server --frontends`)"""
         raise err.NotSupported("a server's chains are in its frontends file (pysdrlib server --frontends FILE)")

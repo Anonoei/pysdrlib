@@ -957,6 +957,36 @@ class Device:
             self._tuning[key] = value = moved(self._tuning[key], key[1], key[2], before)
             if key[1] == "rx":
                 self._note("freq", value, key[2], False, at=at)
+    def set_rx_chain(self, channel=0, **fields):
+        """Set fields of the chain a receive channel goes through, keeping the rest: `set_rx_chain(1, polarization="H")`,
+        `set_rx_chain(0, lo=9.75e9)` (any of `caps.Chain`'s but `direction` and `channel`; a channel without a chain gets
+        one). A chain that was for every channel stays so for the others. Like `set_chains`, for a radio on this machine.
+        Returns the chain"""
+        return self._set_chain_of("rx", channel, fields)
+    def set_tx_chain(self, channel=0, **fields):
+        """Set fields of a transmit channel's chain (see `set_rx_chain`)"""
+        return self._set_chain_of("tx", channel, fields)
+    def _set_chain_of(self, d, channel, fields):
+        self._ensure_open(f"set_{d}_chain")
+        self._need_tx(d)
+        channel = self._direction(d, channel) and channel
+        if {"direction", "channel"} & set(fields):
+            raise TypeError(f"set_{d}_chain: direction and channel are which chain, not fields to set")
+        chains = list(self.caps.chains)
+        chain = self._chain(d, channel)
+        if chain is None:
+            chain = new = _caps.Chain(direction=d, channel=channel, **fields)
+            chains.append(new)
+        else:
+            if "antenna" in fields:
+                fields = {"info": {}, **fields}   # (the description was the old antenna's)
+            new = dataclasses.replace(chain, **{**fields, "channel": channel if (self.caps.channels.get(d) or 1) > 1 else chain.channel})
+            if new.channel == chain.channel:
+                chains[chains.index(chain)] = new
+            else:   # it was for every channel: this one gets its own
+                chains.append(new)
+        self.set_chains(chains)
+        return new
     def get_chains(self):
         """The chains in use (`caps.chains`)"""
         return list(self.caps.chains)

@@ -88,7 +88,7 @@ MAX_BLOCK_SAMPLES = 131072
 
 # Device methods that are never callable remotely: lifecycle is C2's job and samples are streamed.
 BLOCKED_METHODS = frozenset({"open", "close", "get_samples", "read", "read_into", "read_available", "wait_available", "stream", "flush", "write",
-                             "set_chains", "set_ports", "set_rx_order",    # (the server's frontends file)
+                             "set_chains", "set_rx_chain", "set_tx_chain", "set_ports", "set_rx_order",    # (the server's frontends file)
                              "find", "sweep", "pump"})   # (find looks at the server's machine and network, sweep is a generator run client side, pump is a simulator's test hook that holds the device)
 
 # Errors are re-raised on the client as the same type if it is one of these

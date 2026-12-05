@@ -229,6 +229,12 @@ class Formats(Enum):
         return x
 
     @property
+    def dtype(self):
+        """numpy dtype of one value (I or Q) as stored, byte order included, as for `numpy.memmap`: a complex format
+        has two per sample. None for the 4-bit formats, two values to a byte (one's complement reads as unsigned)"""
+        return self.value.dtype
+
+    @property
     def bits(self):
         """Size of one value (I or Q of a complex format) in bits"""
         return self.value.bits

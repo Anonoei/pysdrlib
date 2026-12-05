@@ -27,6 +27,7 @@ __version__ = "0.7.3"
 __author__ = "Anonoei <to+dev@an0.us>"
 
 import importlib
+import re
 from typing import TYPE_CHECKING
 
 # Imported when first used, so `from pysdrlib import units` (say) doesn't wait for numpy and the rest
@@ -36,7 +37,8 @@ _EXPORTS = {name: module for module, names in (
     (".file", ("File", "FileSink")),
     (".devices", ("device", "find", "open", "register", "DeviceInfo")),
     (".targets", ("discover", "Radio")),
-    (".base.caps", ("Capabilities", "Range", "Setting")),
+    (".base.caps", ("Capabilities", "Range", "Setting", "Chain")),
+    (".base.convert", ("SampleFormat", "sample_format")),
     (".base.stream", ("RxMeta", "RxContext", "Event")),
     (".recording", ("record", "Recording")),
     (".base.device", ("clip_fraction",)),
@@ -49,7 +51,8 @@ if TYPE_CHECKING:
     from .file import File, FileSink
     from .devices import device, find, open, register, DeviceInfo
     from .targets import discover, Radio
-    from .base.caps import Capabilities, Range, Setting
+    from .base.caps import Capabilities, Range, Setting, Chain
+    from .base.convert import SampleFormat, sample_format
     from .base.stream import RxMeta, RxContext, Event
     from .recording import record, Recording
     from .base.device import clip_fraction
@@ -69,6 +72,17 @@ def __getattr__(name):
     globals()[name] = value
     return value
 
+def require(version: str):
+    """Raise ImportError unless this pysdrlib is `version` or newer: `pysdrlib.require("0.8")`, for a program that needs
+    what that release added"""
+    def numbers(text):
+        parts = [int(n) for n in re.match(r"\s*(\d+(?:\.\d+)*)", text)[1].split(".")]
+        return parts + [0] * (3 - len(parts))
+    if not re.match(r"\s*\d+(\.\d+)*\s*$", str(version)):
+        raise ValueError(f"require() takes a version such as '0.8.0', not {version!r}")
+    if numbers(__version__) < numbers(version):
+        raise ImportError(f"pysdrlib {version} or newer is needed, and this is {__version__}: pip install -U pysdrlib")
+
 def __dir__():
     return sorted(set(globals()) | set(__all__))
 
@@ -76,5 +90,5 @@ __all__ = [
     "err", "warn", "devices", "options",
     "Device", "Formats", "File", "FileSink", "units", "status", "images", "record", "Recording", "clip_fraction",
     "device", "find", "open", "register", "DeviceInfo", "discover", "Radio",
-    "Capabilities", "Range", "Setting", "RxMeta", "RxContext", "Event",
+    "Capabilities", "Range", "Setting", "Chain", "SampleFormat", "sample_format", "require", "RxMeta", "RxContext", "Event",
 ]
