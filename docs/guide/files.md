@@ -86,7 +86,7 @@ pysdrlib record hackrf --freq 433.92e6 --rate 2e6 --rx-gain auto --headroom 6 -t
 ```
 
 Numbers take units, here and in `client` and `play`: `--freq 433.92M --rate 250k -n 1M -t 5min --size 2GB`. A recording
-runs until Ctrl-C, or stops at the first of `-n`, `-t` and `--size` (the sample file's size) when given. Your own
+runs until Ctrl-C (or SIGTERM), or stops at the first of `-n`, `-t` and `--size` (the sample file's size) when given. Your own
 programs can read them the same way, with [`pysdrlib.units`](../api/units.md).
 
 `record` takes a driver name (`--serial` or `--label` picks a unit) or a [target](../api/devices.md), such as

@@ -71,8 +71,9 @@ def test_a_description(tmp_path, capsys):
     assert not (tmp_path / "d.cf32").exists()
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="sends SIGINT")
-def test_records_until_interrupted(tmp_path):
+@pytest.mark.skipif(sys.platform == "win32", reason="sends signals")
+@pytest.mark.parametrize("signum", ["SIGINT", "SIGTERM", "SIGHUP"])
+def test_records_until_interrupted(tmp_path, signum):
     out = tmp_path / "a.sigmf"
     data = tmp_path / "a.sigmf-data"
     proc = subprocess.Popen([sys.executable, "-c", "from pysdrlib.cli import main; main()", "record", "sim",
@@ -81,7 +82,7 @@ def test_records_until_interrupted(tmp_path):
         deadline = time.monotonic() + 30
         while not (data.exists() and data.stat().st_size) and time.monotonic() < deadline:
             time.sleep(0.05)
-        proc.send_signal(signal.SIGINT)
+        proc.send_signal(getattr(signal, signum))
         text, errors = proc.communicate(timeout=30)
     finally:
         proc.kill()

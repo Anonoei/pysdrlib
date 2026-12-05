@@ -74,6 +74,8 @@ def _open_on_server(t, serial, init, open_args):
         from .remote import Client, RemoteDevice
     except ImportError as e:
         raise SystemExit(f"error: a radio on a server needs pyzmq (pip install pysdrlib[remote]): {e}")
+    if t.device is None and serial is None:
+        raise SystemExit("error: name a radio on the server (server/TYPE or server/ID), or give --serial")
     with Client(t.server) as client:
         hosted, types = [d["id"] for d in client.list()], client.types()
     if t.device in types and t.device not in hosted:

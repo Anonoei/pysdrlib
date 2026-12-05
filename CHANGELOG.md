@@ -8,6 +8,7 @@ PyPI.
 ### Changed
 
 - `pysdrlib record`, `client rx` and `client watch` run until Ctrl-C when no `-n`, `-t` or `--size` is given.
+  SIGTERM and SIGHUP end a recording the same way, with its metadata written.
 - `--rx-gain` refuses a fraction outside 0 to 1 when the command line is read.
 
 ### Added

@@ -127,6 +127,10 @@ def test_a_hosted_device_someone_controls_is_only_watched(server, tmp_path):
         holder.detach()
 
 
+def test_a_server_alone_names_no_radio(server, tmp_path):
+    assert "name a radio" in record(f"{server.endpoint}/", "-n", "10", "-o", str(tmp_path / "a.cf32"))
+
+
 def test_a_type_on_a_server_takes_the_open_arguments(server, tmp_path):
     out = str(tmp_path / "a.cf32")
     assert record(target(server, "sim"), "--init", "channels=2", "--rate", "1M", "-n", "1000", "-o", out) == 0

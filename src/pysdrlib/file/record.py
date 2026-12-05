@@ -11,7 +11,7 @@
 
 Recordings are raw complex64 (GNU Radio `.cfile`) by default; `-f` picks another format (ci16, ci8, cu8...), and an
 output ending in `.sigmf` (or `--sigmf`) records SigMF, with the rate, frequency, retunes and lost samples in its
-metadata. Numbers take units (`pysdrlib.units`): `--freq 433.92M --rate 250k -n 1M -t 5min --size 2GB`. A recording runs until Ctrl-C, or to the
+metadata. Numbers take units (`pysdrlib.units`): `--freq 433.92M --rate 250k -n 1M -t 5min --size 2GB`. A recording runs until Ctrl-C (or SIGTERM), or to the
 first of `-n`, `-t` and `--size` (the sample file's size) when given. `--rx-gain` is a fraction of the gain range, decibels (`30dB`), or `auto`: `Device.find_gain` measures the signal there is before
 recording starts and sets the highest gain that doesn't clip, less `--headroom` dB. A burst that misses the measurement
 isn't seen, so leave headroom for one.
@@ -19,6 +19,9 @@ isn't seen, so leave headroom for one.
 `pysdrlib client ADDRESS rx` (see `pysdrlib.remote.cli`) takes the same options for a radio of a server.
 """
 import argparse
+import contextlib
+import signal
+import threading
 
 import numpy as np
 
@@ -140,8 +143,27 @@ def configure_and_record(dev, args):
         print(f"auto gain: {fraction:.2f} of the range ({dev.get_rx_gain_db():g} dB)")
     _record(dev, args)
 
+@contextlib.contextmanager
+def _stopped_like_ctrl_c():
+    """SIGTERM and SIGHUP end the recording as Ctrl-C does, so that its files are finished. (A second one ends the
+    process; one that is ignored stays ignored)"""
+    def stop(signum, frame):
+        signal.signal(signum, signal.SIG_DFL)
+        raise KeyboardInterrupt
+    before = {}
+    if threading.current_thread() is threading.main_thread():
+        for name in ("SIGTERM", "SIGHUP"):
+            signum = getattr(signal, name, None)
+            if signum is not None and signal.getsignal(signum) not in (signal.SIG_IGN, None):
+                before[signum] = signal.signal(signum, stop)
+    try:
+        yield
+    finally:
+        for signum, handler in before.items():
+            signal.signal(signum, handler)
+
 def _record(dev, args):
-    """`pysdrlib.record` as the options say, showing its progress; Ctrl-C ends it"""
+    """`pysdrlib.record` as the options say, showing its progress; Ctrl-C (or SIGTERM) ends it"""
     fmt = _format(args)
     last = []
 
@@ -155,7 +177,7 @@ def _record(dev, args):
                 + f"  peak {level}" + (f"  {r.clipped:,} clipped" if r.clipped else "")
                 + (f"  {r.lost:,} lost" if r.lost else ""))
 
-    with Status(line, args.status) as status:
+    with Status(line, args.status) as status, _stopped_like_ctrl_c():
         def progress(r):
             last[:] = [r]
             status.update()
