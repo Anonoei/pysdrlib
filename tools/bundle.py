@@ -45,11 +45,11 @@ NEEDS = {"uhd": ("libusb", "boost"), "extio": ("libusb", "fftw")}   # the rest: 
 # static library inside its shared one, and the extension links against it
 HIDDEN = ("libusb-1.0.a", "libfftw3f.a", "libboost_chrono.a", "libboost_filesystem.a", "libboost_thread.a",
           "libboost_atomic.a", "libboost_system.a")
-# What a bundled library may still ask of the host: glibc and the C++ runtime
 # Smaller libraries, per driver. libuhd exports 2000 C++ symbols the extension never uses: hiding all but its C API
 # (uhd_*) lets the linker drop what only they reached, and LTO takes more. A fifth smaller, and a B210 streams the same
 # (measured to 32 MS/s). driver: (compile flags, link flags, version script)
 TRIM = {"uhd": ("-flto=auto", "-flto=auto", "{ global: uhd_*; local: *; };\n")}
+# What a bundled library may still ask of the host: glibc and the C++ runtime
 ALLOWED = ("libc.so", "libm.so", "libdl.so", "librt.so", "libpthread.so", "libstdc++.so", "libgcc_s.so", "ld-linux")
 
 
@@ -136,6 +136,19 @@ def needed(library: Path) -> list:
     return [line.split("[", 1)[1].rstrip("]") for line in out.splitlines() if "(NEEDED)" in line]
 
 
+def place(lib, files) -> Path:
+    """Make `files`, and the stamp of the sources they were built from, the bundled copy of `lib`"""
+    target = OUT / lib.name
+    shutil.rmtree(target, ignore_errors=True)
+    lib._install(files, target)
+    return target
+
+
+def dependencies_of(drivers) -> list:
+    """What `drivers`' libraries have linked into them on Linux"""
+    return list(dict.fromkeys(n for d in drivers for n in NEEDS.get(d, ("libusb",))))
+
+
 def bundle(driver: str, lib, work: Path, prefix: Path):
     """Build `lib` against the static dependencies and put it, its stamp and the licences in OUT"""
     cflags, ldflags, exports = TRIM.get(driver, ("", "", ""))
@@ -162,15 +175,11 @@ def bundle(driver: str, lib, work: Path, prefix: Path):
     extra = [n for n in needed(built) if not n.startswith(ALLOWED)]
     if extra:
         sys.exit(f"error: {built} still needs {', '.join(extra)} from the host")
-    target = OUT / lib.name
-    shutil.rmtree(target, ignore_errors=True)
-    target.mkdir(parents=True)
-    shutil.copy2(built, target / built.name)
+    target = place(lib, [built])
     run("strip", "--strip-unneeded", target / built.name)
-    shutil.copy2(lib.stamp_path(built.parent), lib.stamp_path(target))
 
 
-def licences(drivers, libs, work: Path, dependencies=True):
+def licences(drivers, work: Path, dependencies=True):
     """Each licence of what the bundled libraries hold, under OUT/licenses/"""
     target = OUT / "licenses"
     for driver in drivers:
@@ -180,7 +189,7 @@ def licences(drivers, libs, work: Path, dependencies=True):
                 to = target / driver / path.relative_to(vendor)
                 to.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(path, to)
-    for name in sorted({n for d in drivers for n in NEEDS.get(d, ("libusb",))}) if dependencies else ():
+    for name in dependencies_of(drivers) if dependencies else ():
         (target / name).mkdir(parents=True, exist_ok=True)
         folder = source(name, work)
         for file in SOURCES[name][2]:
@@ -257,12 +266,8 @@ def windows(drivers, libs, work: Path) -> None:
         built = lib.build(cmake_args=windows_args(driver, vcpkg, installed, work), also=(name,))
         if not (built.parent / name).is_file():
             sys.exit(f"error: the {driver} build left no import library {name}")
-        target = OUT / lib.name
-        shutil.rmtree(target, ignore_errors=True)
-        target.mkdir(parents=True)
-        for file in (built, built.parent / name, lib.stamp_path(built.parent)):
-            shutil.copy2(file, target / file.name)
-    licences(drivers, libs, work, dependencies=False)
+        place(lib, [built, built.parent / name])
+    licences(drivers, work, dependencies=False)
     for package in packages:
         to = OUT / "licenses" / package
         to.mkdir(parents=True, exist_ok=True)
@@ -294,11 +299,11 @@ def main(argv=None) -> int:
     prefix = work / "prefix"
     prefix.mkdir(parents=True, exist_ok=True)
     jobs = utils.build_jobs()
-    for name in dict.fromkeys(n for d in drivers for n in NEEDS.get(d, ("libusb",))):
+    for name in dependencies_of(drivers):
         build_dependency(name, work, prefix, jobs)
     for driver in drivers:
         bundle(driver, libs[driver], work, prefix)
-    licences(drivers, libs, work)
+    licences(drivers, work)
     for path in sorted(OUT.glob("*/lib*.so*")):
         print(f"{path.stat().st_size / 1e6:6.2f} MB  {path.relative_to(ROOT)}  needs {', '.join(needed(path))}")
     return 0

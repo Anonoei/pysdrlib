@@ -32,32 +32,36 @@ def _asked() -> list:
     value = os.environ.get("UHD_IMAGES_DIR", "")
     return [] if value == _ours else [Path(p) for p in value.split(os.pathsep) if p]
 
+def _search_dirs() -> list:
+    """Where a B2xx's files are looked for, in order"""
+    return [*_asked(), cache_dir(), *SYSTEM_DIRS]
+
+def _point(path):
+    """Put our own choice in UHD_IMAGES_DIR"""
+    global _ours
+    os.environ["UHD_IMAGES_DIR"] = _ours = str(path)
+
 def find(model: str | None = None):
     """Directory holding a B2xx's images, or None"""
-    candidates = [*_asked(), cache_dir(), *SYSTEM_DIRS]
-    return next((p for p in candidates if has_images(p, model)), None)
+    return next((p for p in _search_dirs() if has_images(p, model)), None)
 
 def configure(model: str | None = None):
     """Make sure libuhd will find the images (does not download). Returns the directory, or None"""
-    global _ours
-    asked = bool(_asked())
-    found = find(model)
-    if found is not None and str(found) != os.environ.get("UHD_IMAGES_DIR"):
-        if not asked or found in _asked():
-            os.environ["UHD_IMAGES_DIR"] = _ours = str(found)
-        else:   # the user's directory lacks them: leave it, UHD says what it misses
-            return None
+    found, asked = find(model), _asked()
+    if found is None or (asked and found not in asked):
+        return None   # (the user's directory lacks them: leave it, UHD says what it misses)
+    if str(found) != os.environ.get("UHD_IMAGES_DIR"):
+        _point(found)
     return found
 
 def firmware_missing() -> bool:
     """No directory UHD would look in has the B2xx firmware: UHD can't even find such a radio"""
-    return not any((p / FIRMWARE).is_file() for p in [*_asked(), cache_dir(), *SYSTEM_DIRS])
+    return not any((p / FIRMWARE).is_file() for p in _search_dirs())
 
 def point_at_firmware():
     """With the firmware but no FPGA image yet in the cache: let discovery find the firmware there"""
-    global _ours
     if find() is None and not _asked() and (cache_dir() / FIRMWARE).is_file():
-        os.environ["UHD_IMAGES_DIR"] = _ours = str(cache_dir())
+        _point(cache_dir())
 
 def prepare(lib, args: str):
     """Before opening a B2xx: with PYSDRLIB_IMAGES=auto, fetch what it lacks. lib: the extension (to learn the model)"""

@@ -64,25 +64,20 @@ class FileSink:
         self.gain = None if gain is None else float(gain)
         if extra and not self.sigmf:
             raise ValueError("extra is SigMF metadata: this isn't a SigMF recording")
-        self.extra = {}
-        for key, value in (extra or {}).items():
+        self.extra = dict(extra or {})
+        for key in self.extra:
             _own_field(key)
-            self.extra[key] = value
         self.append = append
         self.clip = clip
         self.scale = scale   # samples come with full scale at +-1, like a device's (see Formats.unscale)
-        self.count = 0    # samples written through this sink
-        self.clipped = 0  # samples that were saturated (clip=True only)
         self.context = None   # how the radio received (RxContext), for SigMF
         self.rate = rate
         self._rate_from_meta = False  # `rate` came from an RxMeta, so it is this recording's alone
         self._opened = False
         self.hw = hw
         self.captures = [(0, freq)]   # (first sample, frequency) (SigMF)
-        self.annotations = []
         self._datetime = None
-        self._last_index = None       # the stream index after the last RxMeta written
-        self._rate_warned = False
+        self._start_over()
         self.f = None
         if context is not None:
             self.set_context(context)
@@ -130,12 +125,15 @@ class FileSink:
             if self.sigmf:
                 self._datetime = _sigmf.now()
                 self._write_meta()
+
     def _start_over(self):
-        """The file was truncated again: nothing said about what it held stands (the frequency now does)"""
-        self.count = self.clipped = 0
-        self.captures = [(0, self.freq)]
+        """An empty file, new or truncated again: nothing said about what it held stands (the frequency now does)"""
+        self.count = 0     # samples written through this sink
+        self.clipped = 0   # samples that were saturated (clip=True only)
+        self.lost = 0      # samples missing from the stream, as the RxMetas written say
+        self.captures = [(0, self.freq)]   # (first sample, frequency) (SigMF)
         self.annotations = []
-        self._last_index = None
+        self._last_index = None            # the stream index after the last RxMeta written
         self._rate_warned = False
         if self._rate_from_meta:
             self.rate, self._rate_from_meta = None, False
@@ -193,9 +191,11 @@ class FileSink:
             self.retune(meta.freq)
         if self._last_index is not None and meta.index > self._last_index:
             lost = meta.index - self._last_index   # between blocks: dropped, or skipped by a flush
+            self.lost += lost
             self.annotations.append({"core:sample_start": self.count, "core:comment": f"{lost} samples missing before"})
         for offset, n in meta.gaps:
             if offset or self._last_index is None:
+                self.lost += n
                 self.annotations.append({"core:sample_start": self.count + offset, "core:comment": f"{n} samples lost before"})
         # (a gap inside the block moves the index on too: it isn't a jump before the next one. One at offset 0 is before
         # meta.index, already counted above)
@@ -257,11 +257,11 @@ class FileSink:
             if nan.any():
                 parts = np.where(nan, 0, parts).astype(parts.dtype, copy=False)
                 bad |= nan
+        if not bad.any():   # (the usual case, and far cheaper than counting samples)
+            return arr, 0
         if is_complex:
             bad = bad.reshape(-1, 2).any(axis=1)
         nbad = int(bad.sum())
-        if nbad == 0:
-            return arr, 0
         out = np.clip(parts, lo, hi)
         return (out.view(arr.dtype) if is_complex else out), nbad
 

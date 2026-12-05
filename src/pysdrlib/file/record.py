@@ -163,7 +163,6 @@ def configure_and_record(dev, args):
 
 def _record(dev, args):
     """`pysdrlib.record` as the options say, showing its progress; Ctrl-C ends it"""
-    _check_stop(args)
     fmt = _format(args)
     last = []
 

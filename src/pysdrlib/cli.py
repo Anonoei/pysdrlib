@@ -54,18 +54,9 @@ def main(argv=None):
     if remote is None and argv and argv[0] in REMOTE_COMMANDS:
         raise SystemExit(NO_REMOTE)
     args = build_parser().parse_args(argv)
-    if args.mode == "build":   # needs no pyzmq
-        raise SystemExit(build.run(args))
-    if args.mode == "play":
-        raise SystemExit(play.run(args))
-    if args.mode == "record":
-        raise SystemExit(record.run(args))
-    if args.mode == "images":
-        raise SystemExit(images.run(args))
-    if args.mode == "udev":
-        raise SystemExit(udev.run(args))
-    if args.mode == "update":
-        raise SystemExit(_update.run(args))
+    local = {"build": build, "play": play, "record": record, "images": images, "udev": udev, "update": _update}
+    if args.mode in local:   # none of them needs pyzmq
+        raise SystemExit(local[args.mode].run(args))
     remote.run(args)
 
 

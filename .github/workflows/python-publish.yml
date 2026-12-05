@@ -19,7 +19,7 @@ jobs:
   build_wheels:
     name: Build wheels on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: ${{ matrix.os == 'windows-latest' && 120 || 60 }}   # vcpkg compiles Boost, uncached here
     strategy:
       fail-fast: false
       matrix:

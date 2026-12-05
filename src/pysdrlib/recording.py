@@ -101,7 +101,6 @@ def record(sdr, path, fmt=None, *, samples=None, seconds=None, size=None, gain=N
         rate = sdr.get_rx_sample_rate(channel) or 1e6
         if sigmf:   # (the chain, reference and gains: only SigMF keeps them)
             sink.set_context(sdr.get_rx_context(channel))
-        following = None   # the stream index the next block should start at
         start = time.monotonic()
         with sink:
             while limit is None or out.samples < limit:
@@ -110,11 +109,7 @@ def record(sdr, path, fmt=None, *, samples=None, seconds=None, size=None, gain=N
                 count = CHUNK_SAMPLES if limit is None else min(CHUNK_SAMPLES, limit - out.samples)
                 x, m = sdr.read(count, timeout=timeout + count / rate, meta=True, channel=channel)
                 sink.write(x, meta=m)
-                inside = sum(n for at, n in m.gaps if at)   # (a gap at 0 is before m.index: part of the jump)
-                out.lost += inside + (sum(n for at, n in m.gaps if not at) if following is None
-                                      else max(0, m.index - following))
-                following = m.index + m.count + inside
-                out.samples, out.clipped = sink.count, sink.clipped
+                out.samples, out.clipped, out.lost = sink.count, sink.clipped, sink.lost
                 out.bytes = sink.count * sink.fmt.bytes
                 out.elapsed = time.monotonic() - start
                 done = [out.samples / limit] if limit else []

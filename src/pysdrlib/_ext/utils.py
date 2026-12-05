@@ -183,11 +183,15 @@ class VendorLibrary:
             dirs = dirs[:1]
         return next((d for d in dirs if writable(d)), None)
 
+    def _first_file(self, directory: Path):
+        """The first of `files` that `directory` holds, or None"""
+        return next((directory / f for f in self.files if (directory / f).exists()), None)
+
     def find_cached(self):
         """Path of a previously built library, or None: the first copy built from these sources, else the first copy"""
         found = []
         for directory in self.cache_dirs():
-            library = next((directory / f for f in self.files if (directory / f).exists()), None)
+            library = self._first_file(directory)
             if library is not None:
                 found.append(library)
         return next((p for p in found if not self.is_stale(p)), found[0] if found else None)
@@ -226,8 +230,7 @@ class VendorLibrary:
 
     def find_bundled(self):
         """The copy the installed wheel carries, or None (also for one left over from other sources)"""
-        directory = PATH_BUNDLED / self.name
-        found = next((directory / f for f in self.files if (directory / f).exists()), None)
+        found = self._first_file(PATH_BUNDLED / self.name)
         return None if found is None or self.is_stale(found) else found
 
     def prefers_system(self) -> bool:
@@ -235,26 +238,36 @@ class VendorLibrary:
         asked = {a.strip().lower() for a in os.environ.get("PYSDRLIB_SYSTEM_LIBS", "").split(",") if a.strip()}
         return bool(asked & {"1", "all", "yes", "true", self.name.lower(), (self.driver or self.name).lower()})
 
-    def candidates(self) -> list:
+    def candidates(self):
         """The copies there are, as (kind, path or system name), in the order they are tried: kind is "system",
-        "bundled", "cached" (built from these sources) or "stale" (built from older ones)"""
-        system = ctypes.util.find_library(self.name)
-        system = [("system", system)] if system else []
+        "bundled", "cached" (built from these sources) or "stale" (built from older ones). Lazily: asking the system
+        runs other programs, so it is left until its turn comes"""
+        def system():
+            name = ctypes.util.find_library(self.name)
+            if name:
+                yield "system", name
+        fresh, old = [], []
         cached = self.find_cached()
-        stale = cached is not None and self.is_stale(cached)
-        fresh = [("cached", str(cached))] if cached is not None and not stale else []
-        old = [("stale", str(cached))] if stale else []
-        bundled = self.find_bundled()
-        if bundled is None:
-            return system + fresh + old
-        bundled = [("bundled", str(bundled))]
-        if self.prefers_system():
-            return system + fresh + bundled + old
-        return fresh + bundled + system + old
+        if cached is not None:
+            if self.is_stale(cached):
+                old.append(("stale", str(cached)))
+            else:
+                fresh.append(("cached", str(cached)))
+        found = self.find_bundled()
+        if found and not self.prefers_system():
+            yield from fresh
+            yield "bundled", str(found)
+            yield from system()
+        else:
+            yield from system()
+            yield from fresh
+            if found:
+                yield "bundled", str(found)
+        yield from old
 
     def locate(self):
         """The copy `load` would take, as (kind, path) (see `candidates`), else None"""
-        return next(iter(self.candidates()), None)
+        return next(self.candidates(), None)
 
     def not_built(self) -> str:
         """What to tell a user whose driver needs this library and it is not there"""
@@ -301,7 +314,7 @@ class VendorLibrary:
             except OSError as exc:   # (Windows can't replace a library a program has loaded)
                 raise RuntimeError(f"Could not cache the built {self.name} in {target} ({exc}): close any program using "
                                    f"it and build again. {self.help}") from exc
-        found = next((target / f for f in self.files if (target / f).exists()), None)
+        found = self._first_file(target)
         if found is None:
             raise RuntimeError(f"Could not find the built {self.name} in {target}. {self.help}")
         return found
