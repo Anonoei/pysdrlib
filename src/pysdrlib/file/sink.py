@@ -185,6 +185,11 @@ class FileSink:
         self.close()
 
     @property
+    def is_open(self) -> bool:
+        """Whether the file is open (`open`, until `close`)"""
+        return self.f is not None
+
+    @property
     def freq(self):
         """The frequency of the samples being written now (SigMF: the last capture's)"""
         return self.captures[-1][1]

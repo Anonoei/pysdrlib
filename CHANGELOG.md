@@ -18,6 +18,8 @@ PyPI.
 - `FileSink(extra=...)` takes `core:` fields it doesn't write itself, such as `core:author`.
 - `pysdrlib record`, `client rx` and `client watch` take `--description`.
 - Complex unsigned 32-bit samples: `cui32` and `cui32_be` (SigMF `cu32`).
+- The unit parsers read small prefixes when the unit follows ("500 mHz", "25 uHz"), so what `format` prints reads back.
+- `FileSink.is_open`.
 
 ## 0.7.1 (2026-12-04)
 

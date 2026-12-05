@@ -505,6 +505,13 @@ class TestOwnMetadata:
         with pytest.raises(ValueError):
             FileSink(tmp_path / "r.sigmf", "cf32", extra={key: 1})
 
+    def test_is_open(self, tmp_path):
+        out = FileSink(tmp_path / "o.cf32")
+        assert not out.is_open
+        with out:
+            assert out.is_open
+        assert not out.is_open
+
     def test_description(self, tmp_path):
         out = FileSink(tmp_path / "r.sigmf", "cf32", rate=1e6, description="roof antenna")
         for _ in range(2):   # (it stands when the sink starts the file over)

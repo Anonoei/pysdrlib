@@ -90,6 +90,32 @@ def test_small_times_read_back():
         assert units.parse_time(units.format(seconds, "s")) == pytest.approx(seconds, rel=1e-12)
 
 
+@pytest.mark.parametrize("function, text, value", [
+    (units.parse_hz, "500 mHz", 0.5), (units.parse_hz, "25 uHz", 25e-6), (units.parse_hz, "25µHz", 25e-6),
+    (units.parse_hz, "-3 nHz", -3e-9), (units.parse_hz, "100 MHz", 100e6),
+    (units.parse_time, "25 us", 25e-6), (units.parse_time, "25 µs", 25e-6), (units.parse_time, "25 μs", 25e-6),
+])
+def test_parse_small(function, text, value):
+    assert function(text) == pytest.approx(value, rel=1e-15)
+
+
+@pytest.mark.parametrize("function, text", [
+    (units.parse_hz, "100m"), (units.parse_hz, "100mhz"), (units.parse_hz, "5u"), (units.parse_size, "5 uB"),
+    (units.parse_db, "3 mdB"), (units.parse_count, "5m"),
+])
+def test_small_prefixes_need_their_unit(function, text):
+    with pytest.raises(units.UnitError):
+        function(text)
+
+
+def test_what_is_printed_reads_back():
+    baud = units.Quantity("a symbol rate", unit="Bd", minimum=0)
+    for value in (0.5, 2.5e-5, 3e-9, 4800.0312):
+        assert units.parse_hz(units.format(value, "Hz")) == pytest.approx(value, rel=1e-12)
+        assert baud(units.format(value, "Bd")) == pytest.approx(value, rel=1e-12)
+    assert units.format(0.5, "Bd") == "500 mBd" and units.format(0.5, "bit/s") == "0.5 bit/s"
+
+
 def test_a_project_can_extend_one_without_changing_it():
     age = units.parse_time.extend(suffixes={"day": 86400}, expected="an age")
     assert age("2day") == 172800 and age("5m") == 300

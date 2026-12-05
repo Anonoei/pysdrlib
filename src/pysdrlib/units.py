@@ -19,6 +19,9 @@ was expected:
 The prefixes are `k` (or `K`), `M` and `G` (sizes: also `T`). A unit is optional and in any case ("MHz", "Mhz"), but
 a prefix is not: `m` is milli, never mega. In a time, `m` is minutes (as is `min`) and `ms` milliseconds.
 
+The small prefixes `format` prints (`m`, `u` or `µ`, `n`) are read when the unit follows, written as it is: "500 mHz",
+"25 us". Alone they are refused ("100m" is not a frequency), as is "100mhz".
+
 ## Extending them
 
 Each `parse_*` is a `Quantity`. `extend` gives a new one that takes more, leaving the original (and pysdrlib's own command
@@ -40,6 +43,13 @@ PREFIXES = {"": 1, "k": 10**3, "K": 10**3, "M": 10**6, "G": 10**9}
 
 class UnitError(ValueError, argparse.ArgumentTypeError):
     """Text that isn't the quantity asked for (a ValueError; argparse shows its message)"""
+
+_SMALL = {"m": -3, "u": -6, "µ": -6, "μ": -6, "n": -9}   # (the micro sign, and the Greek letter)
+
+def _takes_small(unit):
+    """Whether values in `unit` take m, µ and n: not dB, bytes, bits, % or ppm, nor a value without a unit"""
+    low = unit.lower()
+    return bool(unit) and not (low.startswith(("db", "%", "ppm", "bit")) or unit == "B" or unit.startswith("B/"))
 
 _NUMBER = re.compile(r"\s*([+-]?(?:\d+(?:_\d+)*(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*(.*?)\s*", re.DOTALL)
 
@@ -78,6 +88,11 @@ class Quantity:
         for prefix, factor in sorted(self.prefixes.items(), key=lambda p: -len(p[0])):   # (the empty one last)
             if suffix.startswith(prefix) and suffix[len(prefix):].lstrip().lower() in ("", self.unit.lower()):
                 return factor
+        # what `format` prints below 1: only with the unit, exactly, so a slip for M isn't read as a thousandth
+        if len(self.prefixes) > 1 and _takes_small(self.unit):
+            for prefix, power in _SMALL.items():
+                if suffix.startswith(prefix) and suffix[len(prefix):].lstrip() == self.unit:
+                    return Decimal(1).scaleb(power)
         return None
 
     def __call__(self, value):
@@ -109,7 +124,7 @@ parse_hz = Quantity("a number such as 2.4e6 or 2.4M Hz", "Hz")
 parse_count = Quantity("a whole number, 0 or more", minimum=0, kind=int, whole=True)
 #: A duration in seconds, 0 or more: "10", "500ms", "30s", "5m" or "5min", "2h", and us, µs, ns
 parse_time = Quantity("a time such as 10, 500ms, 30s, 5m or 2h", prefixes={}, minimum=0,
-                      suffixes={"s": 1, "ms": "0.001", "us": "0.000001", "µs": "0.000001", "ns": "0.000000001",
+                      suffixes={"s": 1, "ms": "0.001", "us": "0.000001", "µs": "0.000001", "μs": "0.000001", "ns": "0.000000001",
                                 "m": 60, "min": 60, "h": 3600})
 #: A size in bytes, 0 or more: "4096", "500MB", "2G" (powers of 1000), "512MiB" (of 1024). A fraction of a byte is dropped
 parse_size = Quantity("a size such as 500MB, 2GB or 512MiB", "B", prefixes={**PREFIXES, "T": 10**12}, minimum=0, kind=int,
@@ -118,9 +133,7 @@ parse_size = Quantity("a size such as 500MB, 2GB or 512MiB", "B", prefixes={**PR
 #: Decibels: "20", "-3 dB"
 parse_db = Quantity("decibels such as 20 or 20dB", "dB", prefixes={})
 
-_SMALL = {"m": -3, "u": -6, "µ": -6, "n": -9}   # (printed only: to the parsers `m` is minutes, or nothing)
 _POWERS = {"G": 9, "M": 6, "k": 3, "": 0, "m": -3, "µ": -6, "n": -9}   # (largest first)
-_NEVER_SMALL = ("db", "b", "%", "ppm")   # units (their start, any case) that take no m, µ or n
 
 def _scaled(value, power):
     return value / 10 ** power if power >= 0 else value * 10 ** -power
@@ -135,7 +148,7 @@ def _pick(value, unit, precision):
     for name, below in zip(names, names[1:4]):   # (G, M, k)
         if rounded(_POWERS[below]) >= 1000:
             return name
-    small = unit and not unit.lower().startswith(_NEVER_SMALL) and value != 0 and math.isfinite(value)
+    small = _takes_small(unit) and value != 0 and math.isfinite(value)
     if not small or rounded(0) >= 1:
         return ""
     return next((name for name in ("m", "µ") if rounded(_POWERS[name]) >= 1), "n")
@@ -144,8 +157,8 @@ def format(value: float, unit: str = "", precision: int | None = None, prefix: s
            sign: bool = False, compact: bool = False) -> str:
     """`value` with the largest prefix that leaves at least 1 before the point: "433.92 MHz", "250 k" without a unit
 
-    Below 1, a value with a unit takes m, µ or n: "12.5 ms", "25 µs". Not zero, nor dB, bytes, % or ppm. The `parse_*`
-    functions don't read these, except `parse_time`.
+    Below 1, a value with a unit takes m, µ or n: "12.5 ms", "25 µs". Not zero, nor dB, bytes, bits, % or ppm. The parsers
+    read these back.
 
     precision: decimal places after the prefix, zeros kept, for measured values and columns: 3 gives "751.123 MHz".
     None: as many as the value has, up to 12 significant digits.
@@ -157,7 +170,7 @@ def format(value: float, unit: str = "", precision: int | None = None, prefix: s
         prefix = _pick(value, unit, precision)
     elif prefix not in PREFIXES and prefix not in _SMALL:
         raise ValueError(f"prefix is one of {', '.join(map(repr, [*PREFIXES, *_SMALL]))}, not {prefix!r}")
-    prefix = {"K": "k", "u": "µ"}.get(prefix, prefix)
+    prefix = {"K": "k", "u": "µ", "μ": "µ"}.get(prefix, prefix)
     spec = ("+" if sign else "") + (".12g" if precision is None else f".{precision}f")
     number = f"{_scaled(value, _POWERS[prefix]):{spec}}"
     if compact:
