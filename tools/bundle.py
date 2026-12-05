@@ -42,6 +42,10 @@ NEEDS = {"uhd": ("libusb", "boost"), "extio": ("libusb", "fftw")}   # the rest: 
 HIDDEN = ("libusb-1.0.a", "libfftw3f.a", "libboost_chrono.a", "libboost_filesystem.a", "libboost_thread.a",
           "libboost_atomic.a", "libboost_system.a")
 # What a bundled library may still ask of the host: glibc and the C++ runtime
+# Smaller libraries, per driver. libuhd exports 2000 C++ symbols the extension never uses: hiding all but its C API
+# (uhd_*) lets the linker drop what only they reached, and LTO takes more. A fifth smaller, and a B210 streams the same
+# (measured to 32 MS/s). driver: (compile flags, link flags, version script)
+TRIM = {"uhd": ("-flto=auto", "-flto=auto", "{ global: uhd_*; local: *; };\n")}
 ALLOWED = ("libc.so", "libm.so", "libdl.so", "librt.so", "libpthread.so", "libstdc++.so", "libgcc_s.so", "ld-linux")
 
 
@@ -130,12 +134,17 @@ def needed(library: Path) -> list:
 
 def bundle(driver: str, lib, work: Path, prefix: Path):
     """Build `lib` against the static dependencies and put it, its stamp and the licences in OUT"""
+    cflags, ldflags, exports = TRIM.get(driver, ("", "", ""))
+    if exports:
+        script = work / f"{driver}.map"
+        script.write_text(exports)
+        ldflags += f" -Wl,--version-script={script}"
+    cflags = f"-I{prefix}/include -ffunction-sections -fdata-sections {cflags}".strip()
     env = {"PYSDRLIB_CACHE": str(work / "vendor"),
            "PKG_CONFIG_LIBDIR": str(prefix / "lib" / "pkgconfig"), "PKG_CONFIG_PATH": "",   # ours only, not the host's
            "CMAKE_PREFIX_PATH": str(prefix), "Boost_ROOT": str(prefix),
-           "CFLAGS": f"-I{prefix}/include -ffunction-sections -fdata-sections",
-           "CXXFLAGS": f"-I{prefix}/include -ffunction-sections -fdata-sections",
-           "LDFLAGS": f"-L{prefix}/lib -Wl,--exclude-libs,{':'.join(HIDDEN)} -Wl,--gc-sections -pthread"}
+           "CFLAGS": cflags, "CXXFLAGS": cflags,
+           "LDFLAGS": f"-L{prefix}/lib -Wl,--exclude-libs,{':'.join(HIDDEN)} -Wl,--gc-sections -pthread {ldflags}".rstrip()}
     old = {k: os.environ.get(k) for k in env}
     os.environ.update(env)
     try:
