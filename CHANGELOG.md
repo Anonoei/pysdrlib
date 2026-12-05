@@ -7,6 +7,10 @@ PyPI.
 
 ### Changed
 
+- A server closes a radio a client opened once nobody has controlled or watched it for `--lease` seconds, also after
+  `detach()`. Devices hosted with `--open` stay.
+- Remote sessions are closed when the client's process ends. Opening a device also makes SIGTERM and SIGHUP (where the
+  program has no handler of its own) raise `SystemExit`, so that local and remote devices are closed.
 - `pysdrlib.shm.stream.stream_dir()` and `manifest_path()`, and `ShmStream.path` and `.directory`, are `pathlib.Path`s,
   not strings. `pysdrlib.scaffold.files()` is keyed by `Path`s too.
 - `pysdrlib.uhd.images.download()` is gone: use `pysdrlib images uhd` (or `pysdrlib.images.fetch`).
@@ -44,8 +48,8 @@ PyPI.
 
 ### Fixed
 
-- A server asked to open a radio it already has open (one a client left) says which device that is and how
-  to take it over, instead of only the driver's "Resource busy".
+- A server no longer keeps a radio busy after the client that opened it has gone (a later client got "Resource busy"),
+  and a client asking for a radio nobody is using gets it.
 - The RX-888 library builds on 64-bit ARM Linux.
 - A B2xx's two-channel stream started after a sample rate change could fail with `ERROR_CODE_ALIGNMENT`.
 - A vendor library that is there but won't load says why, instead of "not installed and has not been built".

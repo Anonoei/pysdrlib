@@ -112,12 +112,16 @@ def _parse_bind(bind: str):
     return scheme, host, (None if port in ("*", "0", "") else int(port))
 
 
+LEASE = 15.0    # seconds: how long a silent controller keeps control, and an unused device of a client stays open
+
+
 class DeviceWorker:
     """One hosted device: its control socket, RX stream socket, and ownership state"""
     program = None      # name the controller gave for the program it runs (see `Server.open_device`), None if not told
     need = None         # what that program said it needs ...
     want = None         # ... and would like (see `choose`)
     unit = None         # the `DeviceInfo` of the radio it hosts, when it was picked from the attached ones
+    transient = False   # opened for a client: closed once nobody controls it or listens (see `Server._expire_leases`)
 
     def __init__(self, server: "Server", dev_id: str, dtype: str, device, wire="native", shm=True, shm_samples=None):
         self.id = dev_id
@@ -130,6 +134,7 @@ class DeviceWorker:
         self._last_status = None                # what `status` last saw, shown while the device is busy
         self.token = None                       # controller token, None if uncontrolled
         self.last_seen = time.monotonic()
+        self.last_used = self.last_seen         # when it last had a controller or a subscriber
         self.streaming = threading.Event()
         self._stop = threading.Event()
         self._seq = 0                           # numbers the blocks sent (a client sees a gap as blocks lost) ...
@@ -193,6 +198,14 @@ class DeviceWorker:
             self.token = secrets.token_hex(16)
             self.last_seen = time.monotonic()
             return self.token
+
+    def in_use(self) -> bool:
+        """Whether anyone controls it or listens to it"""
+        return self.token is not None or any(list(self._subs.values()))
+
+    def abandoned(self) -> bool:
+        """Whether it was opened for a client, and nobody is left using it"""
+        return self.transient and not self.in_use()
 
     def is_controller(self, token) -> bool:
         """Whether `token` is the current controller's"""
@@ -762,7 +775,7 @@ class RelayWorker(DeviceWorker):
 
 
 class Server:
-    def __init__(self, bind="tcp://127.0.0.1:5555", port_range=None, devices=None, lease=15.0, wire="native", shm=True,
+    def __init__(self, bind="tcp://127.0.0.1:5555", port_range=None, devices=None, lease=LEASE, wire="native", shm=True,
                  shm_samples=None, scan_interval=0.0, frontends=None, advertise=False, name=None, kind="server",
                  stats_interval=0.0, max_devices=MAX_DEVICES, client_args=None):
         """
@@ -831,6 +844,11 @@ class Server:
     def _socket(self, kind):
         sock = self._ctx.socket(kind)
         sock.setsockopt(zmq.LINGER, 0)
+        # A client whose machine vanished must not stay "connected" (and so keep a radio open) for ever
+        sock.setsockopt(zmq.TCP_KEEPALIVE, 1)
+        sock.setsockopt(zmq.TCP_KEEPALIVE_IDLE, 15)
+        sock.setsockopt(zmq.TCP_KEEPALIVE_INTVL, 5)
+        sock.setsockopt(zmq.TCP_KEEPALIVE_CNT, 3)
         return sock
 
     def _bind(self, sock, name) -> str:
@@ -1016,15 +1034,31 @@ class Server:
         now = time.monotonic()
         for w in list(self.workers.values()):
             w.last_seen = min(now, w.last_seen + busy)
+            w.last_used = min(now, w.last_used + busy)
 
     def _expire_leases(self):
-        if self.lease <= 0:
-            return
+        """Take control from controllers gone silent, and close what was opened for a client and is no longer used"""
         now = time.monotonic()
+        grace = self.lease if self.lease > 0 else LEASE
         for w in list(self.workers.values()):
-            if w.token is not None and now - w.last_seen > self.lease:
+            if self.lease > 0 and w.token is not None and now - w.last_seen > self.lease:
                 self.log.warning("%s: controller lease expired after %.0f s of silence", w.id, now - w.last_seen)
                 w.release(wait=False)
+            if w.in_use():
+                w.last_used = now
+            elif w.transient and now - w.last_used > grace:
+                self.log.info("%s: closing it, unused for %.0f s since the client that opened it", w.id, now - w.last_used)
+                self._close_worker(w)
+
+    def _close_worker(self, worker):
+        """Stop hosting a device. Closing joins the driver's threads, and a wedged radio can take that a long time. This
+        runs on the C2 thread, so don't let it stop the server answering anyone: return after CLOSE_WAIT regardless."""
+        self.workers.pop(worker.id, None)
+        closer = threading.Thread(target=worker.close, name=f"pysdrlib-{worker.id}-close", daemon=True)
+        closer.start()
+        closer.join(CLOSE_WAIT)
+        if closer.is_alive():
+            self.log.warning("%s: still closing after %.0fs; continuing in the background", worker.id, CLOSE_WAIT)
 
     # --- C2 ops --- #
     def types(self):
@@ -1062,17 +1096,7 @@ class Server:
                                reason="no_type")
         module = devices.get(dtype)
         device = module.Device(*init_args, **(init_kwargs or {}))
-        try:
-            device.open(*args, **(kwargs or {}))
-        except Exception as e:
-            # The driver can only say "busy" or "not found": say it when this server is what has every such radio
-            units = [u for u in self.available() if u["driver"] == dtype]
-            if units and all(u["hosted"] for u in units):
-                held = ", ".join(u["hosted"] for u in units)
-                raise err.Busy(f"every {dtype} here is already open on this server, as {held}: use that one "
-                               f"(`connect(address, {dtype!r}, reuse=True)` takes one nobody controls, "
-                               f"`connect(address, id)` attaches). The driver said: {e}") from e
-            raise
+        device.open(*args, **(kwargs or {}))
         serial = (unit.serial if unit is not None else None) or device.caps.info.get("serial")
         chains, ports, order, where = self.frontends.entry_for(dtype, serial,
                                                                unit.label if unit is not None else module.Device.NAME)
@@ -1100,6 +1124,38 @@ class Server:
         if controlled:
             worker.need, worker.want = need or None, want or None
         return worker, token
+
+    def _open_type(self, dtype, init_args, init_kwargs, args, kwargs, wire=None, program=None):
+        """A client's open of a device type. When that fails because of a radio nobody is using, the client gets it:
+        a device left by a client is closed and opened again as asked, any other is taken over. -> (worker, token)"""
+        def attempt():
+            return self.open_device(dtype, init_args, init_kwargs, args, kwargs, controlled=True, wire=wire,
+                                    program=program, client=True)
+        try:
+            return attempt()
+        except Exception as e:
+            error = e
+        left = [w for w in self.workers.values() if w.type == dtype and w.abandoned()]
+        for w in left:
+            self.log.info("%s: closing it, left by its client and in the way of %s", w.id, program or "another")
+            self._close_worker(w)
+        if left:
+            try:
+                return attempt()
+            except Exception as e:
+                error = e
+        # Open already, with nobody in control (hosted by the operator, or someone is still watching)
+        for w in self.workers.values():
+            if w.type == dtype and w.token is None and not isinstance(w, RelayWorker) and not (args or kwargs or init_kwargs):
+                self.log.info("%s: taken over by %s", w.id, program or "a client")
+                return w, w.claim(program)
+        # The driver can only say "busy" or "not found": say it when this server is what has every such radio
+        units = [u for u in self.available() if u["driver"] == dtype]
+        if units and all(u["hosted"] for u in units):
+            held = ", ".join(u["hosted"] for u in units)
+            raise err.Busy(f"every {dtype} here is in use on this server, as {held}: `connect(address, id)` watches one. "
+                           f"The driver said: {error}") from error
+        raise error
 
     # --- choosing a radio --- #
     def _hosted_serials(self):
@@ -1373,6 +1429,7 @@ class Server:
         if op == "open":
             program = _program(msg.get("program"))
             granted = None
+            hosted = set(self.workers)
             if any(msg.get(k) is not None for k in ("serial", "label", "need", "want", "pick")) or msg.get("type") is None:
                 worker, token, granted = self.open_matching(
                     msg.get("type"), msg.get("serial"), msg.get("label"), msg.get("need"), msg.get("want"), program,
@@ -1380,9 +1437,11 @@ class Server:
                     args=msg.get("args", []), kwargs=msg.get("kwargs"))
                 self.log.info("%s: %s opened by %s", worker.id, worker.capabilities.get("name"), program or "a client")
             else:
-                worker, token = self.open_device(
+                worker, token = self._open_type(
                     msg.get("type"), msg.get("init_args", []), msg.get("init_kwargs"),
-                    msg.get("args", []), msg.get("kwargs"), controlled=True, wire=msg.get("wire"), program=program, client=True)
+                    msg.get("args", []), msg.get("kwargs"), wire=msg.get("wire"), program=program)
+            if worker.id not in hosted:     # not one taken over: it goes when its client does
+                worker.transient = True
             return {"device": worker.id, "token": token, "lease": self.lease, "endpoints": worker.endpoints,
                     "type": worker.type, "granted": granted}
         if op == "attach":
@@ -1405,14 +1464,7 @@ class Server:
             return {"lease": self.lease}
         if op == "close":
             worker = self._controller(msg)
-            del self.workers[worker.id]
             self.log.info("%s: closed by its controller", worker.id)
-            # Closing joins the driver's threads, and a wedged radio can take that a long time. This runs on the
-            # C2 thread, so don't let it stop the server answering anyone: reply after CLOSE_WAIT regardless.
-            closer = threading.Thread(target=worker.close, name=f"pysdrlib-{worker.id}-close", daemon=True)
-            closer.start()
-            closer.join(CLOSE_WAIT)
-            if closer.is_alive():
-                self.log.warning("%s: still closing after %.0fs; continuing in the background", worker.id, CLOSE_WAIT)
+            self._close_worker(worker)
             return None
         raise ValueError(f"unknown op {op!r}")

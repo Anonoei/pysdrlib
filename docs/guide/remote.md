@@ -44,6 +44,11 @@ one.
 A controller the server stops hearing from (longer than `--lease`) loses control: it logs that, `is_controller` turns
 False and `write` raises `err.NotController`. `sdr.claim()` takes control again if nobody else has.
 
+A radio a client opened is closed when that client's session ends. The client closes it itself when its program exits,
+fails, or gets Ctrl+C, SIGTERM or SIGHUP. If it is killed outright or its machine vanishes, the server closes the radio
+once nobody has controlled or watched it for `--lease` seconds, and sooner if another client asks for it. Devices the
+server was started with (`--open`) stay.
+
 ## Letting the server pick
 
 ```python

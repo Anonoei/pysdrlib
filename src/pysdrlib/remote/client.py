@@ -19,6 +19,7 @@ import inspect
 import socket
 import threading
 import time
+import weakref
 
 import numpy as np
 import zmq
@@ -27,6 +28,7 @@ from .. import err
 from .. import logger
 from ..base import caps as _caps
 from ..base import convert
+from ..base import device as _device
 from ..base.device import Device
 from ..base.stream import RxContext
 from ..base.watchdog import StreamStats
@@ -293,6 +295,7 @@ class RemoteDevice(Device):
             self.capabilities = self._ctrl.request("capabilities")
             self._subscribe()
             self.state["open"] = True
+            _device._opened(self)
             self.refresh()
         except BaseException:
             if self.token and self._target[1] is None:   # opened for us: don't leave it running with nobody to close it
@@ -372,7 +375,8 @@ class RemoteDevice(Device):
 
     def detach(self):
         """Disconnect without closing the hosted device (`close` closes it, if this client controls it). A controller
-        gives up control first, which stops what it had running, as `release` does"""
+        gives up control first, which stops what it had running, as `release` does. The server closes a device a client opened
+        once nobody is left on it for its lease"""
         self._ensure_open("detach")
         try:
             if self.token:
@@ -381,7 +385,13 @@ class RemoteDevice(Device):
             self._teardown()
             self.state.update(open=False, rx=False, tx=False)
 
+    def _end_session(self):
+        """Close what this client opened; only leave what it attached to"""
+        if self.state["open"]:
+            self.close() if self._target[1] is None else self.detach()
+
     def _teardown(self):
+        _device._OPEN.pop(self, None)
         self._closing = True   # a read under way on another thread stops, and lets go of the receive state
         self._beat_stop.set()
         if self._beat is not None:
@@ -407,20 +417,25 @@ class RemoteDevice(Device):
         if not lease or lease <= 0:
             return
         stop = self._beat_stop = threading.Event()   # (its own: an older heartbeat must stay stopped)
-        def beat(period=lease / 3):
-            ch = _Channel(self.address, self.timeout)
+        # Weakly: a device dropped without `close` must stop saying it is there, so the server frees the radio
+        def beat(ref=weakref.ref(self), period=lease / 3, address=self.address, timeout=self.timeout, log=self.log):
+            ch = _Channel(address, timeout)
             try:
                 while not stop.wait(period):
-                    token = self.token
+                    dev = ref()
+                    if dev is None:
+                        break
+                    token = dev.token
                     if token is None:
                         break
                     try:
-                        ch.request("ping", device=self.id, token=token)
+                        ch.request("ping", device=dev.id, token=token)
                     except (err.NotController, err.NoDevice) as e:
-                        self._lost_control(token, e)
+                        dev._lost_control(token, e)
                         break
                     except Exception as e:
-                        self.log.warning("heartbeat failed: %s", e)
+                        log.warning("heartbeat failed: %s", e)
+                    dev = None      # not held while waiting
             finally:
                 ch.close()
         self._beat = threading.Thread(target=beat, name="pysdrlib-heartbeat", daemon=True)

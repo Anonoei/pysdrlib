@@ -45,13 +45,21 @@ A hosted device has at most **one controller** and any number of **viewers**.
 | Change settings, start/stop, transmit | yes | no |
 
 - Connecting to a device *type* (`pysdrlib.connect(addr, "hackrf")`) starts a new device and makes you its controller.
-  `reuse=True` first takes over a hosted one nobody controls (a client that died without closing leaves its device open).
+  If the radio is open already and nobody is using it, you get that one. `reuse=True` takes over a hosted one nobody
+  controls before opening another.
 - Connecting to a hosted device *id* (`pysdrlib.connect(addr, "hackrf-0")`) attaches you as a viewer; `claim=True` also
   takes control if it is free. (`pysdrlib.device("remote", addr, ...)` is the same without choosing for you.)
   `sdr.claim()` takes control if nobody has it, and `sdr.release()` gives it back.
-- `pysdrlib server --open hackrf` hosts a device at startup with no controller until a client claims it.
+- A device a client opened lasts as long as that client's session. Once it has had no controller and no viewer for
+  `--lease` seconds, the server closes it.
+- `pysdrlib server --open hackrf` hosts a device at startup, with no controller until a client claims it; leaving it
+  does not close it. (A controller's `close()` does.)
+- A client closes its session however its process ends: normally, on an exception, Ctrl+C, SIGTERM or SIGHUP (it closes
+  what it opened and detaches from what it attached to). Nothing can catch SIGKILL or a power cut: the server then
+  frees the radio by the rules above, as it does for a `RemoteDevice` dropped without `close()`.
 - A controller must keep talking to the server (the client sends heartbeats itself). One that is silent for `--lease`
-  seconds (default 15) loses control: receiving and transmitting stop, the device stays open and can be claimed again.
+  seconds (default 15) loses control: receiving and transmitting stop. While it is still connected, or someone else is,
+  the device stays open and can be claimed again.
   Time the server spends on a request that holds it up (a radio slow to open) counts against nobody.
 - A client that finds it has lost control (a heartbeat or a call is refused) says so in its log and is a viewer from then
   on: `is_controller` is False, `write` raises `err.NotController`, `claim()` takes control again if it is free
