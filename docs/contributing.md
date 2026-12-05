@@ -40,7 +40,8 @@ libusb, FFTW and Boost itself, pinned by checksum.
 ### Windows x86_64
 
 Windows is not supported yet: its wheels carry no radio extensions. This is what a trial build needed (Windows 11): every
-driver's extension linked, imported and ran `find()` with no radio attached. Nothing has streamed on Windows.
+driver's extension linked, imported and ran `find()` with no radio attached. Only the HackRF has streamed: received up to 20 MS/s
+with no samples lost (Windows bound WinUSB to it by itself); transmit is untried.
 
 #### Required on the host
 
@@ -73,7 +74,8 @@ Versions used: libusb 1.0.30, pthreads (PThreads4W) 3.0.0, fftw3 3.3.11, Boost 1
 | UHD | libusb, Boost, pkgconf |
 | RX-888 | fftw3, pkgconf, and Cypress's CyUSB3 driver to reach the radio |
 
-To use a radio, Windows also needs a driver bound to it: WinUSB (installed with Zadig) for the libusb radios.
+To use a radio, Windows also needs a driver bound to it: WinUSB for the libusb radios (installed with
+Zadig where Windows doesn't do it itself).
 
 #### What the trial needed
 
