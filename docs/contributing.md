@@ -37,6 +37,14 @@ the dev extras come with `python tools/builder.py -s`.
 and C++ compiler, `make`, `cmake` 3.24 or newer, `pkg-config` and `patch`, and no vendor `-dev` packages: it downloads
 libusb, FFTW and Boost itself, pinned by checksum.
 
+To build the wheels as CI does, in its `manylinux_2_28` container, a host needs Docker or Podman
+(`CIBW_CONTAINER_ENGINE=podman`), `cibuildwheel` (`pip install cibuildwheel`) and network access; the container has the
+rest. aarch64 on an x86_64 host also needs QEMU's user emulation, and is far slower.
+
+```sh
+CIBW_BUILD="cp312-manylinux_x86_64" cibuildwheel --platform linux
+```
+
 ### Windows x86_64
 
 Windows is not supported yet: its wheels carry no radio extensions. This is what a trial build needed (Windows 11): every
