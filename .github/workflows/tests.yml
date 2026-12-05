@@ -105,7 +105,7 @@ jobs:
       - uses: actions/checkout@v6
       - uses: pypa/cibuildwheel@v3.3.1
         env:
-          CIBW_BUILD: cp312-manylinux*
+          CIBW_BUILD: cp312-${{ runner.os == 'Windows' && 'win_amd64' || 'manylinux*' }}
         with:
           output-dir: wheelhouse
       - name: Install on a bare image and load every library

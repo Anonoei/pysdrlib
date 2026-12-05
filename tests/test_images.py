@@ -91,7 +91,7 @@ def test_the_command(server, capsys):
     assert run("b210") == 0 and images.have("b210")
     assert run("--list") == 0
     out = capsys.readouterr().out
-    assert re.search(r"uhd\s+fw\s+missing", out) and re.search(r"uhd\s+b210\s+/", out)
+    assert re.search(r"uhd\s+fw\s+missing", out) and re.search(r"uhd\s+b210\s+" + re.escape(str(images.directory("uhd"))), out)
     assert run("--all") == 0 and all(images.have(n) for n in images.IMAGES)
     assert run("nothing") == 1
 

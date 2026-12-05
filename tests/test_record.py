@@ -94,7 +94,7 @@ def test_status_lines_where_asked_for(tmp_path, capsys):
     assert "20 kS" in err and "160 kB" in err and "100%" in err and "dBFS" in err and "\x1b" not in err
 
 
-def test_a_status_line_is_redrawn_on_a_terminal_and_makes_way_for_warnings():
+def test_a_status_line_is_redrawn_on_a_terminal_and_makes_way_for_warnings(monkeypatch):
     import io
     import warnings
     from pysdrlib.status import Status
@@ -103,6 +103,8 @@ def test_a_status_line_is_redrawn_on_a_terminal_and_makes_way_for_warnings():
         def isatty(self):
             return True
 
+    # (on Windows only a real console is told to redraw: this one takes the codes)
+    monkeypatch.setattr("pysdrlib.status.redraws", lambda stream: True)
     stream, seen = Terminal(), []
     with warnings.catch_warnings():
         warnings.simplefilter("always")
@@ -187,7 +189,7 @@ def test_names_stay_text():
     assert _setting("rate=5M") == ("rate", 5e6)
 
 
-def test_a_log_message_makes_way_too():
+def test_a_log_message_makes_way_too(monkeypatch):
     import io
     import logging
     from pysdrlib.status import Status
@@ -196,6 +198,7 @@ def test_a_log_message_makes_way_too():
         def isatty(self):
             return True
 
+    monkeypatch.setattr("pysdrlib.status.redraws", lambda stream: True)
     stream = Terminal()
     before = logging.getLogRecordFactory()
     with Status(lambda: "working", stream=stream) as status:
