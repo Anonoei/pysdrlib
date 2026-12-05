@@ -180,13 +180,13 @@ class TestStaleCache:
         inputs = lib.stamp_inputs()
         assert any(p.name == "CMakeLists.txt" for p in inputs)
         assert any(p.name == "PROVENANCE" for p in inputs), "the vendored snapshot's PROVENANCE names its upstream commit"
-        assert all((utils.PATH_MOD / p) in inputs for p in lib.inputs)
         assert all(p.is_file() for p in inputs)
 
     def test_changing_an_input_changes_the_fingerprint(self, lib, tmp_path, monkeypatch):
-        shim = tmp_path / "shim.cpp"
+        shim = tmp_path / "shim" / "shim.cpp"
+        shim.parent.mkdir()
         shim.write_text("int a;")
-        monkeypatch.setattr(lib, "inputs", (*lib.inputs, shim))   # absolute: PATH_MOD / abs is abs
+        monkeypatch.setattr(lib, "source", tmp_path)
         before = lib.fingerprint()
         shim.write_text("int b;")
         assert lib.fingerprint() != before

@@ -167,7 +167,6 @@ class VendorLibrary:
     missing_hints: tuple = ()       # in an ImportError: the extension loaded but this library didn't
     driver: str = ""                # the driver it belongs to: what `pysdrlib build` takes
     note: str = ""                  # about building it ("takes several minutes")
-    inputs: tuple = ()              # pysdrlib's own sources compiled into it (paths under PATH_MOD), e.g. a link-time shim
 
     def cache_dirs(self):
         """Where a built library may live, preferred first: next to the package (dev checkouts), then the user cache. With
@@ -197,13 +196,13 @@ class VendorLibrary:
         return next((p for p in found if not self.is_stale(p)), found[0] if found else None)
 
     # A built copy is only as current as what it was built from: the vendored snapshot (its PROVENANCE names the upstream
-    # commit), the CMake project, and any of pysdrlib's own sources compiled in. Their hash is stamped beside the library
+    # commit), the CMake project, and any of pysdrlib's own sources beside it (`shim/`). Their hash is stamped beside the library
     # when it is built; a copy whose stamp differs (or has none) is stale and is rebuilt when building is allowed.
     def stamp_inputs(self):
         """The files whose content decides what gets built"""
         found = [p for p in (self.source / "CMakeLists.txt", self.source / "PROVENANCE", self.source.parent / "PROVENANCE")
                  if p.is_file()]
-        return found + [PATH_MOD / p for p in self.inputs]
+        return found + sorted(p for p in (self.source / "shim").rglob("*") if p.is_file())
 
     def fingerprint(self) -> str:
         """Hash of `stamp_inputs` (a missing input counts too, so removing one changes it)"""
@@ -388,7 +387,7 @@ def import_device(package: str, module: str, attr: str, library: VendorLibrary):
 
 # ------------------------------------------------------------------ the extensions (for setup.py)
 # All C++ lives under here: include/ is shared, and each device (and samples) has a folder of its own
-NATIVE = Path("src/pysdrlib/_native")   # relative to the repository root, as setup.py wants them
+NATIVE = Path("csrc/pysdrlib_native")   # relative to the repository root, as setup.py wants them
 
 # No fused multiply-add: the conversion must round exactly as the numpy reference does, on every CPU. And no
 # FP traps, which nothing uses and which stop the encoder's clamps from being vectorised.
@@ -413,7 +412,7 @@ def pybind_extension(device: str, header_dir, header, extra_sources=(), include_
     loaded at import time. Windows can't leave them so: there it links against the DLL's import library
     (`import_library`), and the DLL is loaded first all the same. `extra_sources`: more files in the device's folder (a C shim). `include_dirs`: more header directories
     (generated headers). Sources are `<device>_pybind.cpp` and `<device>_device.{cpp,hpp}` in
-    `src/pysdrlib/_native/<device>`, compiled against the vendor's `header` in `header_dir` (repo-relative).
+    `csrc/pysdrlib_native/<device>`, compiled against the vendor's `header` in `header_dir` (repo-relative).
     A device with no vendor library (tcpiq) passes None for both: nothing is left undefined, so it builds everywhere.
     `libraries`: system libraries to link (e.g. ws2_32 on Windows)."""
     from pybind11.setup_helpers import Pybind11Extension

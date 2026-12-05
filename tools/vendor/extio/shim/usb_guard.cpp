@@ -17,7 +17,7 @@
 //    container) that context never learns of it, and the first open failed. Open again: a new context looks afresh.
 //
 // The streaming wrappers mirror `struct streaming`, which is private to streaming.c. It is from the snapshot named in
-// src/pysdrlib/extio/vendor/PROVENANCE: when bumping ExtIO_sddc, check that struct is still laid out as below.
+// extio/vendor/PROVENANCE: when bumping ExtIO_sddc, check that struct is still laid out as below.
 #include <chrono>
 #include <cstdio>
 #include <thread>

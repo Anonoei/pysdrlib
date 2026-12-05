@@ -1,7 +1,7 @@
 #pragma once
 
 // Generic, device-agnostic pieces shared by every C++ driver wrapper.
-// Device-specific wrappers live in their own folder next to this one: _native/<device>/.
+// Device-specific wrappers live in their own folder next to this one: csrc/pysdrlib_native/<device>/.
 
 #include <algorithm>
 #include <array>

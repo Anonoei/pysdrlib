@@ -17,10 +17,10 @@ then fill in each `TODO`, checking as you go with `pysdrlib.testing`.
 | `<name>/__init__.py` | Its docstring (the radio's page in the docs: what it is, specs, what to install), `Device = <class>` and `find()` |
 | `<name>/lib/__init__.py` | The compiled extension's import (its error classes, `lib.err`, come from the extension) |
 | `_ext/<name>.py` | `LIB` (how the vendor library is found or built) and `get()` (the extension, for setup.py) |
-| `_native/<name>/` | `<name>_device.hpp/.cpp` (the wrapper) and `<name>_pybind.cpp` (its Python binding) |
+| `csrc/pysdrlib_native/<name>/` | `<name>_device.hpp/.cpp` (the wrapper) and `<name>_pybind.cpp` (its Python binding) |
 | `tests/devices.py` | A `Spec`, which puts the driver under every contract test |
 
-Nothing else is edited: `pysdrlib.devices.ls()` finds a driver by its `Device = ...` line, and setup.py builds every
+`csrc/` and `tests/` are at the top of the checkout, the rest is in `src/pysdrlib/`. Nothing else is edited: `pysdrlib.devices.ls()` finds a driver by its `Device = ...` line, and setup.py builds every
 `_ext/<name>.py` whose `get()` returns an extension. (Until it does, the driver is left out of the build.)
 
 ## 1. Describe the radio: `CAPS`
@@ -85,7 +85,7 @@ this from CAPS, so a driver never validates its own limits. `_set_gain_stage` sn
 
 ## 3. The extension (C++)
 
-`_native/<name>/` wraps the vendor's C API in a `HardwareDevice` (`include/hardware_wrapper.hpp`) and binds it with
+`csrc/pysdrlib_native/<name>/` wraps the vendor's C API in a `HardwareDevice` (`include/hardware_wrapper.hpp`) and binds it with
 `hw::bind_device` (`include/hardware_pybind.hpp`), which adds everything devices share: start and stop, the queue,
 statistics. Your code:
 
@@ -98,13 +98,13 @@ statistics. Your code:
   `tx_died()`, so a writer never waits on a dead stream. Start, stop and close take `life_`;
 - exposes the device's controls (`set_freq`, `set_sample_rate`...) as methods, bound in `<name>_pybind.cpp`.
 
-The error codes you throw are listed once, in `<name>_pybind.cpp`'s `hw::register_errors(m, "MyRadioError", {{code, "NAME", "doc"}, ...})`: it makes the Python classes (`lib.err.NAME`, all subclasses of `MyRadioError`) and raises the right one for each code. `_native/rtl_sdr/` (a vendor callback) and
-`_native/uhd/` (several channels, transmit) are complete examples.
+The error codes you throw are listed once, in `<name>_pybind.cpp`'s `hw::register_errors(m, "MyRadioError", {{code, "NAME", "doc"}, ...})`: it makes the Python classes (`lib.err.NAME`, all subclasses of `MyRadioError`) and raises the right one for each code. `csrc/pysdrlib_native/rtl_sdr/` (a vendor callback) and
+`csrc/pysdrlib_native/uhd/` (several channels, transmit) are complete examples.
 
 The extension is built **without linking** the vendor library: its symbols resolve when `_ext/<name>.py`'s `LIB` loads
 the library at first import (installed, or built before by `pysdrlib build <name>` from the vendored sources with cmake, no
 network). Importing never builds it. Vendored
-sources go in `<name>/vendor/`, written by `tools/vendor.py` from a recipe in `tools/vendor/<name>/` (`vendor.toml`: the upstream repo, a tag or commit, and which files to keep; `mode = "copy"` for a small library, the default traces a build of the whole upstream tree), so the repository holds only what the build uses. Give `LIB.help` a message a user can act on, `LIB.driver` your driver's name (it is what `pysdrlib build <name>` takes), and `LIB.note` a warning if building is slow.
+sources go in `<name>/vendor/`, written by `tools/vendor.py` from a recipe in `tools/vendor/<name>/` (`vendor.toml`: the upstream repo, a tag or commit, and which files to keep; `mode = "copy"` for a small library, the default traces a build of the whole upstream tree), so the repository holds only what the build uses. Sources of your own that the library compiles in (a fix at link time) go in the recipe's `shim/`, which is copied into the snapshot. Give `LIB.help` a message a user can act on, `LIB.driver` your driver's name (it is what `pysdrlib build <name>` takes), and `LIB.note` a warning if building is slow.
 
 ## 4. Finding units: `find()`
 

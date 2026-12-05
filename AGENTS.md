@@ -26,7 +26,7 @@ public signatures in one file).
 | `base/formats.py`, `base/convert.py` | Sample formats on disk and wire (`cf32`, `ci16`, `cu8`...), raw-to-complex64 conversion |
 | `<driver>/` | `rtl_sdr`, `hackrf`, `uhd` (B210, X310, X410), `bladerf`, `extio` (RX-888), `tcpiq`: `__init__.py` (docstring = the radio's page, `Device`, `find`), `<module>.py` (the class), `lib/` (the extension import), `vendor/` (the vendored library) |
 | `_ext/<driver>.py` | `LIB` (how the vendor library is found or built) and `get()` (the extension, for setup.py); `_ext/build.py` is `pysdrlib build` |
-| `_native/<driver>/` | C++: `<name>_device.hpp/.cpp` (the wrapper) and `<name>_pybind.cpp`; `_native/include/` is shared (queue, shm ring) |
+| `csrc/pysdrlib_native/<driver>/` | C++: `<name>_device.hpp/.cpp` (the wrapper) and `<name>_pybind.cpp`; `csrc/pysdrlib_native/include/` is shared (queue, shm ring) |
 | `sim/` | A simulated radio on the real native streaming path: tones, noise, bursts, channels, drops/stalls on demand; with `air=` it transmits into and hears an air |
 | `air/` | `Air` (a name and its settings) and the `TxChannel`/`RxChannel` a device attaches to transmit into it or receive from it, across processes (each transmit channel a `shm` stream) |
 | `file/` | `File`, `FileSink`, SigMF, `Replay` (`open("file", path=...)`: a recording as a radio, and transmit into a file) |

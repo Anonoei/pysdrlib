@@ -1,6 +1,6 @@
 """The ring: complex64 samples in a named shared-memory segment, one writer and any number of readers
 
-The ring itself is C++ (`_native/include/hardware_shm.hpp`, the ShmRing class in `pysdrlib/base/lib/_samples`), correct
+The ring itself is C++ (`csrc/pysdrlib_native/include/hardware_shm.hpp`, the ShmRing class in `pysdrlib/base/lib/_samples`), correct
 across processes; this maps the memory and cleans up. `ShmStream` (in `stream`) adds the manifest that names it; a
 `pysdrlib server` uses the ring alone, and tells its clients the segment's name (see `pysdrlib.remote.protocol`).
 

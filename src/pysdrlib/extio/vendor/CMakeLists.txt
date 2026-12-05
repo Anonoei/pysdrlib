@@ -31,7 +31,7 @@ if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64)$" AND NOT APPLE)
 endif()
 
 set(CORE ${CMAKE_CURRENT_SOURCE_DIR}/ExtIO_sddc/Core)
-set(NATIVE ${CMAKE_CURRENT_SOURCE_DIR}/../../_native/extio)
+set(SHIM ${CMAKE_CURRENT_SOURCE_DIR}/shim)   # pysdrlib's own, from tools/vendor/extio/shim/
 
 if(NOT MSVC)
     add_subdirectory(ExtIO_sddc/Core)   # -> SDDC_CORE (static)
@@ -45,7 +45,7 @@ if(NOT MSVC)
     endif()
     set(SDDC_SCOPE TARGET_DIRECTORY SDDC_CORE)
 
-    add_library(sddc_core SHARED ${NATIVE}/usb_guard.cpp)   # everything else is in SDDC_CORE
+    add_library(sddc_core SHARED ${SHIM}/usb_guard.cpp)   # everything else is in SDDC_CORE
     target_link_libraries(sddc_core PRIVATE "$<LINK_LIBRARY:WHOLE_ARCHIVE,SDDC_CORE>")
 else()
     # On MSVC Core builds its driver on Cypress's (arch/win32, CyAPI). pysdrlib builds the libusb one (arch/linux)
@@ -55,12 +55,12 @@ else()
     file(GLOB SRC ${CORE}/*.cpp ${CORE}/radio/*.cpp ${CORE}/pffft/*.cpp ${CORE}/arch/linux/*.c ${CORE}/arch/linux/*.cpp)
     include(${CORE}/bin2h.cmake)
     bin2h(SOURCE_FILE ${CORE}/../SDDC_FX3.img HEADER_FILE ${CMAKE_BINARY_DIR}/firmware.h VARIABLE_NAME firmware)
-    add_library(sddc_core SHARED ${SRC} ${NATIVE}/usb_guard.cpp)
+    add_library(sddc_core SHARED ${SRC} ${SHIM}/usb_guard.cpp)
     set_source_files_properties(${CORE}/fft_mt_r2iq_avx.cpp PROPERTIES COMPILE_OPTIONS /arch:AVX)
     set_source_files_properties(${CORE}/fft_mt_r2iq_avx2.cpp PROPERTIES COMPILE_OPTIONS /arch:AVX2)
     set_source_files_properties(${CORE}/fft_mt_r2iq_avx512.cpp PROPERTIES COMPILE_OPTIONS /arch:AVX512)
     # msvc/: the unistd.h and __attribute__ the C code expects. streaming.c uses C11 atomics
-    target_include_directories(sddc_core PRIVATE ${NATIVE}/msvc ${CMAKE_BINARY_DIR} ${LIBUSB_INCLUDE_DIRS} ${LIBFFTW_INCLUDE_DIRS})
+    target_include_directories(sddc_core PRIVATE ${SHIM}/msvc ${CMAKE_BINARY_DIR} ${LIBUSB_INCLUDE_DIRS} ${LIBFFTW_INCLUDE_DIRS})
     target_compile_definitions(sddc_core PRIVATE _CRT_SECURE_NO_WARNINGS _USE_MATH_DEFINES NOMINMAX)
     file(GLOB C_SRC ${CORE}/arch/linux/*.c)   # (per file: Visual Studio's generator has no per-language options)
     set_source_files_properties(${C_SRC} PROPERTIES COMPILE_OPTIONS "/std:c11;/experimental:c11atomics;/FImsvc_compat.h")

@@ -7,7 +7,7 @@ src/pysdrlib/_libs/
 *.c
 # the vendored snapshots (tools/vendor.py) keep their C sources
 !src/pysdrlib/**/vendor/**/*.c
-!src/pysdrlib/_native/**/*.c
+!csrc/**/*.c
 
 # Byte-compiled / optimized / DLL files
 __pycache__/

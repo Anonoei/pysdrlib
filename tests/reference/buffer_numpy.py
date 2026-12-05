@@ -1,5 +1,5 @@
 """The original pure-numpy RotatingBuffer, kept ONLY as a test oracle for the C++ ring
-(src/pysdrlib/_native/include/hardware_ring.hpp). Not shipped, not imported by the library."""
+(csrc/pysdrlib_native/include/hardware_ring.hpp). Not shipped, not imported by the library."""
 from threading import Lock
 
 import numpy as np

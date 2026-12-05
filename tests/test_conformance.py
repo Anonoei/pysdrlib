@@ -133,26 +133,26 @@ def test_camel_case():
 def test_scaffold_writes_the_listed_files_and_never_overwrites(tmp_path):
     written = scaffold.new_driver("probe_radio", root=tmp_path)
     rel = {p.relative_to(tmp_path).as_posix() for p in written}
-    assert rel == {"probe_radio/__init__.py", "probe_radio/probe_radio.py",
-                   "probe_radio/lib/__init__.py",
-                   "_ext/probe_radio.py", "_native/probe_radio/probe_radio_device.hpp",
-                   "_native/probe_radio/probe_radio_device.cpp", "_native/probe_radio/probe_radio_pybind.cpp"}
+    package, native = "src/pysdrlib/", "csrc/pysdrlib_native/probe_radio/probe_radio_"
+    assert rel == {package + "probe_radio/__init__.py", package + "probe_radio/probe_radio.py",
+                   package + "probe_radio/lib/__init__.py", package + "_ext/probe_radio.py",
+                   native + "device.hpp", native + "device.cpp", native + "pybind.cpp"}
     for path in written:
         text = path.read_text()
         assert "@" not in text.replace("@property", "").replace("@staticmethod", ""), path   # every token filled in
         if path.suffix == ".py":
             py_compile.compile(str(path), doraise=True)
-    assert "class ProbeRadio(NativeDevice)" in (tmp_path / "probe_radio/probe_radio.py").read_text()
+    assert "class ProbeRadio(NativeDevice)" in (tmp_path / "src/pysdrlib/probe_radio/probe_radio.py").read_text()
     with pytest.raises(FileExistsError):
         scaffold.new_driver("probe_radio", root=tmp_path)
 
 def test_python_only_scaffold_has_no_extension_files(tmp_path):
     rel = {p.relative_to(tmp_path).as_posix() for p in scaffold.new_driver("probe_py", native=False, root=tmp_path)}
-    assert rel == {"probe_py/__init__.py", "probe_py/probe_py.py"}
+    assert rel == {"src/pysdrlib/probe_py/__init__.py", "src/pysdrlib/probe_py/probe_py.py"}
 
 def test_unfinished_native_driver_is_left_out_of_the_build(tmp_path):
     scaffold.new_driver("probe_radio", root=tmp_path)
-    get = (tmp_path / "_ext/probe_radio.py").read_text().split("def get()")[1]
+    get = (tmp_path / "src/pysdrlib/_ext/probe_radio.py").read_text().split("def get()")[1]
     assert get.split("# return")[0].rstrip().endswith("return None")   # the real line is commented out until it compiles
 
 def _load_generated(tmp_path, name, native):
@@ -160,7 +160,7 @@ def _load_generated(tmp_path, name, native):
     scaffold.new_driver(name, native=native, root=tmp_path)
     sys.modules.pop(f"pysdrlib.{name}", None)
     pkg = types.ModuleType(f"pysdrlib.{name}")
-    pkg.__path__ = [str(tmp_path / name)]
+    pkg.__path__ = [str(tmp_path / "src" / "pysdrlib" / name)]
     pkg.__package__ = f"pysdrlib.{name}"
     sys.modules[pkg.__name__] = pkg
     if native:
@@ -198,7 +198,7 @@ def test_generated_python_driver_passes_the_checker(tmp_path):
 def test_command_line(tmp_path, capsys):
     assert scaffold.main(["cli_probe", "--python-only", "--root", str(tmp_path)]) == 0
     out = capsys.readouterr().out.replace("\\", "/")
-    assert "created cli_probe/cli_probe.py" in out and "check_package" in out
+    assert "created src/pysdrlib/cli_probe/cli_probe.py" in out and "check_package" in out
     assert scaffold.main(["cli_probe", "--python-only", "--root", str(tmp_path)]) == 1   # exists
     assert "already exists" in capsys.readouterr().err
 

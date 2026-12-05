@@ -15,7 +15,7 @@ class RotatingBuffer(_samples.Ring):
 
     Capacity is set with `reset(size)`; size it for the longest gap between reads.
 
-    The ring is C++ (`_native/include/hardware_ring.hpp`), the same one a native device's streaming thread fills.
+    The ring is C++ (`csrc/pysdrlib_native/include/hardware_ring.hpp`), the same one a native device's streaming thread fills.
     """
     @property
     def samples(self):

@@ -331,7 +331,7 @@ def test_open_by_driver_name_and_serial(monkeypatch, spec):
     assert d.state["open"]
 
 def test_ls_lists_drivers_only():
-    assert "_native" not in pysdrlib.devices.ls() and "sim" in pysdrlib.devices.ls()
+    assert "_ext" not in pysdrlib.devices.ls() and "sim" in pysdrlib.devices.ls()
 
 # ---------------------------------------------------------------- splitting a total gain, relative gain
 def test_hackrf_total_gain_is_reached(monkeypatch):

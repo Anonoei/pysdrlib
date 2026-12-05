@@ -46,7 +46,7 @@ NOT_DRIVERS = ("file", "remote")
 
 def _has_device(path: pathlib.Path) -> bool:
     """The package declares `Device = <class>` in its __init__.py (read, not imported: importing a driver may build its
-    vendor library). One without (a stub, `base`, `_native`...) isn't a device package."""
+    vendor library). One without (a stub, `base`, `_ext`...) isn't a device package."""
     init = path / "__init__.py"
     if path.name.startswith(("_", ".")) or not init.is_file():
         return False

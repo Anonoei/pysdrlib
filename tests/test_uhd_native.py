@@ -1,4 +1,4 @@
-"""The UHD driver's C++ (`_native/uhd/uhd_device.cpp`: its receive and transmit threads, hardware time, close) and the
+"""The UHD driver's C++ (`csrc/pysdrlib_native/uhd/uhd_device.cpp`: its receive and transmit threads, hardware time, close) and the
 transmit queue under it, built over a stand-in for the UHD shim (fake_uhd/shim.cpp): no libuhd and no radio. Builds
 with the C++ compiler, so it takes a while; skipped without one, without pybind11, and on Windows.
 """
@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 TESTS = Path(__file__).parent
-NATIVE = TESTS.parent / "src" / "pysdrlib" / "_native"
+NATIVE = TESTS.parent / "csrc" / "pysdrlib_native"
 COMPILER = shutil.which(os.environ.get("CXX", "c++"))
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32" or not COMPILER, reason="needs a C++ compiler (not on Windows)")

@@ -16,7 +16,7 @@ from pysdrlib.base.device import Device
 
 SRC = Path(__file__).resolve().parents[1] / "src" / "pysdrlib"
 GENERIC = [*(SRC / "base").glob("*.py"), *(SRC / "file").glob("*.py"),
-           *SRC.glob("*.py"), *(SRC / "_native" / "include").glob("hardware_*.hpp")]
+           *SRC.glob("*.py"), *(SRC.parents[1] / "csrc" / "pysdrlib_native" / "include").glob("hardware_*.hpp")]
 
 # Names that only make sense for particular hardware
 VENDOR_NAMES = [

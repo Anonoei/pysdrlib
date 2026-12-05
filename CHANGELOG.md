@@ -29,6 +29,9 @@ PyPI.
 - **Breaking:** `pysdrlib client tx --tx-gain` reads a gain as `--rx-gain` does: a fraction, or decibels written
   `30dB`. A bare number above 1, which meant dB, is refused.
 - The base of pysdrlib's exceptions is public: `err.Error` (was `err._Error`).
+- For contributors: the extensions' C++ moved from `src/pysdrlib/_native/` to `csrc/pysdrlib_native/` (outside the
+  installed package), the RX-888 library's own fixes to `tools/vendor/extio/shim/`, and `scaffold --root` is now the
+  checkout, not the package.
 
 ### Added
 

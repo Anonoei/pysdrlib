@@ -12,7 +12,7 @@ from .device import Device
 from .watchdog import StreamStats, Watchdog
 
 class NativeDevice(Device):
-    """A Device driven by a compiled extension (pybind11, see `_native/include/hardware_pybind.hpp`).
+    """A Device driven by a compiled extension (pybind11, see `csrc/pysdrlib_native/include/hardware_pybind.hpp`).
 
     The extension's device object, `self.device`, streams on a thread of its own. That thread converts the
     raw samples to complex64 (with the device's sample format) and queues them, all in C++ and without the

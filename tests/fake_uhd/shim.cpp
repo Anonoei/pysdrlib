@@ -1,4 +1,4 @@
-// A stand-in for _native/uhd/uhd_shim.c, so the real uhd_device.cpp and uhd_pybind.cpp run without UHD or a radio (see
+// A stand-in for csrc/pysdrlib_native/uhd/uhd_shim.c, so the real uhd_device.cpp and uhd_pybind.cpp run without UHD or a radio (see
 // test_uhd_native.py). The radio is lossless, and its clock is exact. FAKE_RXFAIL / FAKE_TXFAIL: the receive / transmit
 // calls that work before one fails. FAKE_TXPART: a send takes only this many samples, as one that timed out does. As a
 // B2xx does, the first stream of several channels after one of a single channel fails to line them up

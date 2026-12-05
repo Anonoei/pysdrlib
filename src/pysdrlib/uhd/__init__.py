@@ -120,7 +120,7 @@ for info in pysdrlib.find(addresses=["192.168.10.2"]):     # network radios are 
 - **Not measured.** `RETUNE_SAMPLES` and `RETUNE_SETTLE` are estimates, and nothing here was timed on a radio.
 
 ## Libraries
-`pysdrlib/_native/uhd/uhd_shim.c` is a plain-C face on UHD's C API: `<uhd/uhd.h>` pulls in UHD's C++ headers and Boost when
+`csrc/pysdrlib_native/uhd/uhd_shim.c` is a plain-C face on UHD's C API: `<uhd/uhd.h>` pulls in UHD's C++ headers and Boost when
 included from C++, so only the shim sees UHD and the extension builds without Boost. libuhd itself is the wheel's bundled copy, or in an install from
 source the system one if installed, else built (`pysdrlib build uhd`) from a trimmed snapshot of UHD's sources in `uhd/vendor/` (the B2xx, X300/X310 and X410; no network
 or Python needed, just cmake, a C++17 compiler, Boost and libusb). `tools/vendor.py` regenerates the snapshot from upstream.
