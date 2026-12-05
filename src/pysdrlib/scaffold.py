@@ -416,30 +416,32 @@ PYBIND11_MODULE(_@NAME@, m) {
 '''
 
 def files(name, cls, native=True, out_of_tree=False):
-    """{path relative to the pysdrlib package (or, out of tree, to the folder that holds the new project): text} of a
+    """{Path relative to the pysdrlib package (or, out of tree, to the folder that holds the new project): text} of a
     new driver"""
     names = {"NAME": name, "CLASS": cls, "UPPER": name.upper(), "DIST": name.replace("_", "-")}
     if out_of_tree:
-        project = f"pysdrlib-{names['DIST']}"
+        project = Path(f"pysdrlib-{names['DIST']}")
+        package = project / "src" / f"pysdrlib_{name}"
         out = {
-            f"{project}/pyproject.toml": PYPROJECT_OUT,
-            f"{project}/README.md": README_OUT,
-            f"{project}/src/pysdrlib_{name}/__init__.py": INIT_OUT,
-            f"{project}/src/pysdrlib_{name}/{name}.py": DEVICE_OUT,
-            f"{project}/tests/test_{name}.py": TEST_OUT,
+            project / "pyproject.toml": PYPROJECT_OUT,
+            project / "README.md": README_OUT,
+            package / "__init__.py": INIT_OUT,
+            package / f"{name}.py": DEVICE_OUT,
+            project / "tests" / f"test_{name}.py": TEST_OUT,
         }
         return {path: _fill(text, names) for path, text in out.items()}
+    driver, native_dir = Path(name), Path("_native") / name
     out = {
-        f"{name}/__init__.py": DOC + (INIT if native else INIT_PY),
-        f"{name}/{name}.py": DEVICE if native else DEVICE_PY,
+        driver / "__init__.py": DOC + (INIT if native else INIT_PY),
+        driver / f"{name}.py": DEVICE if native else DEVICE_PY,
     }
     if native:
         out.update({
-            f"{name}/lib/__init__.py": LIB_INIT,
-            f"_ext/{name}.py": EXT,
-            f"_native/{name}/{name}_device.hpp": HPP,
-            f"_native/{name}/{name}_device.cpp": CPP,
-            f"_native/{name}/{name}_pybind.cpp": PYBIND,
+            driver / "lib" / "__init__.py": LIB_INIT,
+            Path("_ext") / f"{name}.py": EXT,
+            native_dir / f"{name}_device.hpp": HPP,
+            native_dir / f"{name}_device.cpp": CPP,
+            native_dir / f"{name}_pybind.cpp": PYBIND,
         })
     return {path: _fill(text, names) for path, text in out.items()}
 

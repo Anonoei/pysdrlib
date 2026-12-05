@@ -2,7 +2,6 @@
 `pysdrlib.open("file", path=..., tx_path=...)`"""
 import collections
 import dataclasses
-import os
 import threading
 import time
 from pathlib import Path
@@ -21,16 +20,16 @@ from . import sigmf as _sigmf
 def _same_file(a, b):
     """The two paths name one file (by any spelling or link; one that doesn't exist yet: by the path it resolves to)"""
     try:
-        return os.path.samefile(a, b)
+        return Path(a).samefile(b)
     except OSError:
-        return os.path.normcase(os.path.realpath(a)) == os.path.normcase(os.path.realpath(b))
+        return Path(a).resolve() == Path(b).resolve()   # (Windows paths compare without regard to case)
 
-def _check_not_the_recording(f, tx_path):
-    """ValueError if transmitting to `tx_path` would overwrite the recording `File` `f` plays (or its metadata)"""
+def _check_not_the_recording(f, tx_path, name="tx_path", doing="transmitting"):
+    """ValueError if writing to `tx_path` would overwrite the recording `File` `f` plays (or its metadata)"""
     reads = [f.path] + ([_sigmf.paths(f.path)[1]] if f.meta is not None else [])
     writes = _sigmf.paths(tx_path) if _sigmf.is_sigmf(tx_path) else (Path(tx_path),)
     if any(_same_file(r, w) for r in reads for w in writes):
-        raise ValueError(f"tx_path={str(tx_path)!r} is the recording being played ({f.path}): transmitting would erase it")
+        raise ValueError(f"{name}={str(tx_path)!r} is the recording being played ({f.path}): {doing} would erase it")
 
 class Replay(NativeDevice):
     """A recording, received like a radio: the same `read`, `stream`, `RxMeta` and drop reporting, from a thread that

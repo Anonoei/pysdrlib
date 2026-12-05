@@ -3,7 +3,7 @@
 | Driver | Class | Radios | Link |
 | --- | --- | --- | --- |
 | `uhd` | `B210` | B200, B210, B200mini, B205mini | USB 3 |
-| `x310` | `X310` | X300, X310 | 1/10 GbE, PCIe |
+| `x310` | `X310` | X300, X310 | 1/10 GbE, PCIe (Linux) |
 | `x410` | `X410` | X410 | 10/25/100 GbE |
 
 The sections below describe the B2xx; [X310 and X410](#x310-and-x410) says what differs.
@@ -30,9 +30,10 @@ sdr.start_tx(); sdr.write(tone)            # complex64, full scale is +-1; sdr.g
 | Extras | `sensors()` (lo_locked, temp, rssi, ref_locked), `time()`/`set_time()`, `open(args="type=b200,...")` |
 
 ## Setup
-Build libuhd if the system has none: `pysdrlib build uhd`. A B2xx loads an FPGA image each time it powers up:
-`uhd_images_downloader -t b2xx`, `apt install uhd-host`, or `UHD_IMAGES_DIR` (a third-party board may need its maker's
-image). The first open is slow: through a server, allow a longer `timeout`. On Linux, add a udev rule if you don't have
+A Linux wheel carries libuhd (from source: `pysdrlib build uhd`). A B2xx also needs images from the host: USB firmware
+before it can be found, and an FPGA image each time it powers up. `pysdrlib images` fetches the ones the attached radio
+needs (`pysdrlib.images`; `PYSDRLIB_IMAGES=auto` fetches on open); a system's UHD images work too, and `UHD_IMAGES_DIR`
+points at your own (a third-party board may need its maker's image). The first open is slow: through a server, allow a longer `timeout`. On Linux, add a udev rule if you don't have
 permission to use it, and replug it:
 ```text title="/etc/udev/rules.d/60-usrp-b2xx.rules"
 SUBSYSTEM=="usb", ATTRS{idVendor}=="2500", MODE="0660", TAG+="uaccess"
@@ -87,6 +88,8 @@ and reopen the device. Single-channel streams were not affected.
 
 ## X310 and X410
 
+The libuhd pysdrlib carries and builds drives these as well as the B2xx.
+
 **Experimental.** These classes were written from UHD's documentation and tested on a fake driver, not on a radio: expect
 to find things wrong (the first `open` says so). Reports are welcome.
 
@@ -100,9 +103,9 @@ for info in pysdrlib.find(addresses=["192.168.10.2"]):     # network radios are 
     print(info.driver, info.label)                          # "x310 UHD X310 3125A1F"
 ```
 
-- **Needs a libuhd that has these radios.** Install your system's UHD (`apt install libuhd-dev uhd-host`, `pacman -S
-  libuhd`...); the copy `pysdrlib build uhd` makes is B2xx only. pysdrlib finds the system library first. The FPGA image
-  on the radio must match your UHD (`uhd_image_loader`, `uhd_images_downloader`): UHD says so when it doesn't.
+- **The FPGA image on the radio must match the libuhd** (4.9.0.0 for pysdrlib's copy): UHD says so when it doesn't.
+  `pysdrlib images` doesn't fetch or flash these; use UHD's `uhd_images_downloader` and `uhd_image_loader`, or load your
+  system's libuhd instead to match the image on the radio (`PYSDRLIB_SYSTEM_LIBS=uhd`).
 - **Finding.** `pysdrlib.find()` never touches a network: it lists B2xx on USB. Give `addresses=` to also ask those
   hosts. `pysdrlib.open("x310", addr=...)` and `open_args` (`serial`, `addr`, `args="master_clock_rate=184.32e6"`) go into
   UHD's device address.
@@ -117,19 +120,22 @@ for info in pysdrlib.find(addresses=["192.168.10.2"]):     # network radios are 
 
 ## Libraries
 `pysdrlib/_native/uhd/uhd_shim.c` is a plain-C face on UHD's C API: `<uhd/uhd.h>` pulls in UHD's C++ headers and Boost when
-included from C++, so only the shim sees UHD and the extension builds without Boost. libuhd itself is the system one if
-installed, else built (`pysdrlib build uhd`) from a trimmed snapshot of UHD's sources in `uhd/vendor/` (B200 family only: the X series needs a system libuhd, which would about double the snapshot; no network
+included from C++, so only the shim sees UHD and the extension builds without Boost. libuhd itself is the wheel's bundled copy, or in an install from
+source the system one if installed, else built (`pysdrlib build uhd`) from a trimmed snapshot of UHD's sources in `uhd/vendor/` (the B2xx, X300/X310 and X410; no network
 or Python needed, just cmake, a C++17 compiler, Boost and libusb). `tools/vendor.py` regenerates the snapshot from upstream.
 
 - How-to [pysdr USRP](https://pysdr.org/content/usrp.html)
 - Stand-alone implementation: [uhd](https://github.com/EttusResearch/uhd)
 """
+from .. import logger
 from .._ext import uhd as ext, utils
 
 B210 = utils.import_device(__name__, ".uhd", "B210", ext.LIB)
 X310 = utils.import_device(__name__, ".uhd", "X310", ext.LIB)
 X410 = utils.import_device(__name__, ".uhd", "X410", ext.LIB)
 Device = B210
+
+_log = logger.new("uhd")
 
 def _driver_of(address: dict):
     """The driver a UHD device address (its type, product...) is listed under, or None for a radio pysdrlib has no class for"""
@@ -148,7 +154,11 @@ def find(addresses=None):
     or a list of them), as UHD finds them by asking that address"""
     from ..devices import DeviceInfo
     from . import images, lib
+    from .. import images as _images
     images.configure()
+    images.point_at_firmware()
+    if images.firmware_missing() and _images.usb_attached("2500"):
+        _log.warning("a USRP is attached on USB, but UHD can't see a B2xx without its firmware: %s", images.HELP)
     if isinstance(addresses, str):
         addresses = [addresses]
     queries = ["type=b200"] + [f"addr={a}" for a in addresses or ()]   # not UHD's own search: it broadcasts on every network

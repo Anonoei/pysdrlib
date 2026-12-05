@@ -112,7 +112,7 @@ def test_no_regression_vs_baseline(results):
     path = Path(__file__).resolve().parents[1] / ".benchmarks" / "baseline.json"
     if not path.exists():
         pytest.skip("no baseline; run tools/bench/run.py --update-baseline")
-    base = json.load(open(path))
+    base = json.loads(path.read_text())
     cur = {"meta": {}, "results": results}
     bad = [r for r in suite.compare(base, cur, 0.35) if r[1] == "regression"]
     assert not bad, "\n".join(f"{n}: {b:.4g} -> {c:.4g} ({ch:+.0%})" for n, _, b, c, ch in bad)

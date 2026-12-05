@@ -5,6 +5,7 @@ Each rig delivers exact samples, so the tests know which ones a read must return
 the `_rx_*` hooks, a transport) belongs in RIGS. The viewer tests at the end add programs that watch a hosted radio, at
 different points in its life. No hardware, driver library or compiled extension is needed.
 """
+import threading
 import time
 
 import numpy as np
@@ -425,3 +426,18 @@ def test_a_viewer_can_take_over_from_a_controller_that_leaves(started):
     x, m = viewer.read(1000, timeout=2, meta=True)
     started.check(x, m, 0)
     assert m.freq == RETUNED
+
+
+def test_get_samples_waits_up_to_its_timeout_for_the_first_samples(started):
+    before = time.monotonic()
+    assert not len(started.reader.get_samples(timeout=0.05))
+    assert time.monotonic() - before >= 0.04
+    later = threading.Timer(0.1, started.deliver, (1000,))
+    later.start()
+    try:
+        x = started.reader.get_samples(timeout=5)
+    finally:
+        later.join()
+    assert time.monotonic() - before < 4
+    np.testing.assert_array_equal(x, ramp(0, len(x)))
+    assert len(x)

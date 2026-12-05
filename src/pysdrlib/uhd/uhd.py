@@ -40,11 +40,14 @@ class USRP(NativeDevice):
     def _open(self, serial_number=None, args="", addr=None):
         """serial_number: the unit with this serial. addr: its network address (a radio on a network). args: UHD device
         address string (e.g. "type=b200,master_clock_rate=16e6")"""
-        if type(self).LOADS_IMAGES and images.configure() is None:
-            self.log.warning(images.HELP)
         parts = [f"serial={serial_number}" if serial_number is not None else "",
                  f"addr={addr}" if addr else "", args]
+        # a B2xx is asked for as one: else UHD asks every kind of radio it knows, probing the network for X series
+        if type(self).LOADS_IMAGES and "type=" not in args:
+            parts.insert(0, "type=b200")
         args = ",".join(x for x in parts if x)
+        if type(self).LOADS_IMAGES and images.prepare(lib, args) is None:
+            self.log.warning(images.HELP)
         self._clock_given = "master_clock_rate" in args
         try:
             return lib.uhd.open(args)
@@ -417,8 +420,7 @@ class _XSeries(USRP):
     stages) and what the frontends fitted allow (frequency and gain ranges), read from the radio when it is opened.
 
     EXPERIMENTAL: written from UHD's documentation and tested on a fake driver, not on hardware. Rates are rounded by UHD
-    to what the master clock gives; read back what was set. Needs a libuhd that has these radios (a system one: the copy
-    pysdrlib builds is B2xx only)."""
+    to what the master clock gives; read back what was set. The FPGA image on the radio must match the libuhd."""
     CAN_TRANSMIT = True
     _warned = False
 

@@ -53,7 +53,7 @@ jobs:
       - name: Run tests
         env:
           PYSDRLIB_BUILD: auto
-        run: python -m pytest -v
+        run: python -m pytest -v -n auto --durations=10
 
   package:
     # The wheel built from the sdist has to install into a clean environment and stream from the simulated radio
@@ -71,7 +71,7 @@ jobs:
       - name: Install system libraries
         run: |
           sudo apt-get update
-          sudo apt-get install -y libusb-1.0-0-dev libfftw3-dev libboost-chrono-dev libboost-filesystem-dev libboost-thread-dev
+          sudo apt-get install -y libusb-1.0-0-dev libfftw3-dev libboost-chrono-dev libboost-filesystem-dev libboost-serialization-dev libboost-thread-dev
       - run: python -m pip install --upgrade pip build twine
       - name: Build sdist, then the wheel from the sdist
         run: python -m build
@@ -90,6 +90,53 @@ jobs:
             env PYSDRLIB_CACHE=/tmp/vendor-libs /tmp/clean/bin/pysdrlib build --all --force
           # each one is in the cache that was named, complete (the stamp is written last)
           for name in rtlsdr hackrf uhd bladeRF sddc_core; do test -s "/tmp/vendor-libs/$name/$name.stamp"; done
+
+  # The wheel as it is released. On Linux it is then tried on an image with no vendor, -dev or libusb package: it needs
+  # nothing from them
+  bundled:
+    name: Bundled libraries (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: ${{ matrix.os == 'windows-latest' && 120 || 60 }}   # vcpkg compiles Boost
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, windows-latest]
+    steps:
+      - uses: actions/checkout@v6
+      # Windows: what vcpkg compiled, kept between runs (Boost takes most of the job otherwise)
+      - name: Cache vcpkg's builds
+        if: runner.os == 'Windows'
+        uses: actions/cache@v4
+        with:
+          path: vcpkg-cache
+          key: vcpkg-${{ runner.os }}-${{ hashFiles('tools/bundle.py') }}
+          restore-keys: vcpkg-${{ runner.os }}-
+      - run: mkdir -p vcpkg-cache
+        shell: bash
+      # Linux: libusb, FFTW and Boost as tools/bundle.py built them, and their sources. The container writes there
+      # through /host; bundle.py rebuilds one whose pinned source or recipe has changed
+      - name: Cache the dependencies built in the container
+        if: runner.os == 'Linux'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ runner.temp }}/bundle/prefix
+            ${{ runner.temp }}/bundle/*.tar.*
+          key: bundle-${{ matrix.os }}-${{ hashFiles('tools/bundle.py') }}
+          restore-keys: bundle-${{ matrix.os }}-
+      - uses: pypa/cibuildwheel@v3.3.1
+        env:
+          VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}/vcpkg-cache
+          PYSDRLIB_BUNDLE_WORK: ${{ runner.os == 'Linux' && format('/host{0}/bundle', runner.temp) || '' }}
+          CIBW_ENVIRONMENT_PASS_LINUX: PYSDRLIB_BUNDLE_WORK
+          CIBW_BUILD: cp312-${{ runner.os == 'Windows' && 'win_amd64' || 'manylinux*' }}
+        with:
+          output-dir: wheelhouse
+      - name: Install on a bare image and load every library
+        if: runner.os == 'Linux'
+        run: |
+          docker run --rm -v "$PWD:/src:ro" python:3.12-slim sh -c \
+            'pip install -q /src/wheelhouse/*.whl && cd /tmp && python /src/tools/check_bundled.py'
 
   docs:
     # Same build as deploy-docs (strict), so a broken docstring cross-reference or snippet path fails the pull request

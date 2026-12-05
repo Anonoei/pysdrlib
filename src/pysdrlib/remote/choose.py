@@ -26,6 +26,7 @@ This module is pure functions of `pysdrlib.base.caps.Capabilities`: no sockets, 
 import math
 
 from ..base import caps as _caps
+from .. import units
 
 FIELDS = ("freq", "rate", "bandwidth", "channels", "tx")
 
@@ -87,13 +88,6 @@ def normalize(spec, what="need"):
 
 def _span(value):
     return (value, value) if not isinstance(value, (list, tuple)) else (value[0], value[1])
-
-
-def _fmt(hz):
-    for unit, div in (("GHz", 1e9), ("MHz", 1e6), ("kHz", 1e3)):
-        if abs(hz) >= div:
-            return f"{hz / div:g} {unit}"
-    return f"{hz:g} Hz"
 
 
 def _merged(ranges):
@@ -197,7 +191,7 @@ def _freq_granted(caps, value, direction="rx"):
 def _reach_text(caps, direction):
     out = []
     for c in _chains(caps, direction):
-        text = ", ".join(f"{_fmt(a)}-{_fmt(b)}" for a, b in _merged(_reach(caps, c)))
+        text = ", ".join(f"{units.format(a, 'Hz')}-{units.format(b, 'Hz')}" for a, b in _merged(_reach(caps, c)))
         out.append(text + (f" via {c.name or c.antenna or c.port}" if c is not IDENTITY and (c.name or c.antenna or c.port) else ""))
     return "; ".join(out)
 
@@ -218,18 +212,18 @@ def problems(caps, spec) -> list:
     out = []
     if "freq" in spec:
         lo, hi = _span(spec["freq"])
-        wanted = _fmt(lo) if lo == hi else f"{_fmt(lo)}-{_fmt(hi)}"
+        wanted = units.format(lo, "Hz") if lo == hi else f"{units.format(lo, 'Hz')}-{units.format(hi, 'Hz')}"
         if not _freq_ok(caps, spec["freq"]):
             out.append(f"cannot tune {wanted} (tunes {_reach_text(caps, 'rx')})")
         if spec.get("tx") and caps.channels.get("tx", 0) and not _freq_ok(caps, spec["freq"], "tx"):
             out.append(f"cannot transmit on {wanted} (transmits {_reach_text(caps, 'tx')})")
     if "rate" in spec and caps.rates and _caps.at_least(caps.rates, spec["rate"]) is None:
         # a faster radio will do (the client decimates), a slower one is of no use
-        out.append(f"top sample rate is {_fmt(_widest(caps.rates))}, not {_fmt(spec['rate'])}")
+        out.append(f"top sample rate is {units.format(_widest(caps.rates), 'Hz')}, not {units.format(spec['rate'], 'Hz')}")
     if "bandwidth" in spec:
         top = _bandwidth_limit(caps)
         if top is not None and spec["bandwidth"] > top:
-            out.append(f"sees at most {_fmt(top)}, not {_fmt(spec['bandwidth'])}")
+            out.append(f"sees at most {units.format(top, 'Hz')}, not {units.format(spec['bandwidth'], 'Hz')}")
     if "channels" in spec and caps.channels.get("rx", 1) < spec["channels"]:
         out.append(f"has {caps.channels.get('rx', 1)} receive channel(s), not {spec['channels']}")
     if spec.get("tx") and not caps.channels.get("tx", 0):

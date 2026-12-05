@@ -12,7 +12,7 @@ def test_the_help_lists_every_command(capsys):
     with pytest.raises(SystemExit) as exit:
         cli.main(["-h"])
     out = capsys.readouterr().out
-    assert exit.value.code == 0 and all(name in out for name in ("build", "server", "relay", "client"))
+    assert exit.value.code == 0 and all(name in out for name in ("build", "server", "relay", "client", "record"))
 
 
 def test_build_runs_without_pyzmq(monkeypatch, capsys):

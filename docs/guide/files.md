@@ -57,7 +57,44 @@ pysdrlib play capture.sigmf --serve tcp://0.0.0.0:5555 --loop    host it: client
 
 `--fast` plays as fast as it can be read, and `--interval S` sets how often a line is printed. Serving needs pyzmq.
 
+## Weak signals in integer formats
+
+`FileSink("weak.sigmf", "ci8", scale=True, digital_gain=50, ...)` stores the samples multiplied by 50, so a weak signal uses
+more than a few of the format's levels. The factor is kept in the metadata (`pysdrlib:gain`), and
+`File("weak.sigmf", scale=True)` and replay divide it out. Other SigMF readers see the multiplied values. Raise the
+radio's gain first: this one can't recover what the radio didn't resolve.
+
+## Recording from Python
+
+`pysdrlib.record` is what the command below runs, on any opened and configured device:
+
+```python
+done = pysdrlib.record(sdr, "capture.sigmf", "ci8", seconds=10, gain="auto", headroom_db=6,
+                       extra={"myapp:site": "roof"})
+```
+
+See [`pysdrlib.recording`](../api/recording.md) for its stops and progress. `FileSink.annotate` marks samples with a
+project's own notes.
+
 ## Recording from the command line
+
+```
+pysdrlib record hackrf --freq 100e6 --rate 10e6 -t 5 -f ci8 -o capture.sigmf
+pysdrlib record hackrf --freq 433.92e6 --rate 2e6 --rx-gain auto --headroom 6 -t 10 -o capture.sigmf
+```
+
+Numbers take units, here and in `client` and `play`: `--freq 433.92M --rate 250k -n 1M -t 5min --size 2GB`. A
+recording stops at the first of `-n`, `-t` and `--size` (the sample file's size). Your own programs can read them the
+same way, with [`pysdrlib.units`](../api/units.md).
+
+`record` takes a radio attached here: a driver name, and `--serial` or `--label` to pick a unit. `--rx-gain` is a
+fraction of the gain range, decibels (`30dB`), or `auto`: [`find_gain`](controls.md) measures the signal present before recording starts
+and sets the highest gain that doesn't clip, less `--headroom` dB. A burst that misses that measurement isn't seen.
+
+While it records, a line on stderr shows the time, samples, size, progress, the newest block's peak level, and what
+was clipped or lost. It shows on a terminal; `--status` writes it every 5 s elsewhere, and `--no-status` turns it off.
+
+A radio of a server records with the same options:
 
 ```
 pysdrlib client tcp://host:5555 rx hackrf --freq 100e6 --rate 10e6 -t 5 -f ci8 -o capture.sigmf

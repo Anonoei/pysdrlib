@@ -1,4 +1,7 @@
 """Ownership, restarts, relays and client arguments of a remote device, each where it once went wrong (the sim device)"""
+import gc
+import signal
+import subprocess
 import sys
 import threading
 import time
@@ -28,19 +31,23 @@ def server():
 
 @pytest.fixture
 def opened():
-    """`opened(RemoteDevice(...))` opens it, and whatever is still open at the end is closed"""
+    """`opened(RemoteDevice(...))` opens it, and whatever is still open at the end is closed. A test with a server of its
+    own calls `opened.close_all()` while that still runs: closing against a stopped one waits out the timeout"""
     made = []
     def make(dev, **kwargs):
         dev.open(**kwargs)
         made.append(dev)
         return dev
+    def close_all():
+        for dev in reversed(made):
+            if dev.state["open"]:
+                try:
+                    dev.close()
+                except (err._Error, TimeoutError):
+                    pass
+    make.close_all = close_all
     yield make
-    for dev in reversed(made):
-        if dev.state["open"]:
-            try:
-                dev.close()
-            except (err._Error, TimeoutError):
-                pass
+    close_all()
 
 
 def controller(opened, server, transport="zmq", rate=2e6, **kw):
@@ -145,6 +152,7 @@ def test_a_slow_open_does_not_expire_another_controllers_lease(monkeypatch, open
         opened(RemoteDevice(s.endpoint, "sim", timeout=10))
         time.sleep(0.5)
         assert s.workers[first.id].token == first.token is not None
+        opened.close_all()
 
 
 class TestLostControl:
@@ -157,6 +165,7 @@ class TestLostControl:
             worker = s.workers[dev.id]
             worker.release()
             yield s, dev, worker
+            opened.close_all()
 
     def test_the_heartbeat_finds_out(self, lost):
         _, dev, _ = lost
@@ -219,6 +228,7 @@ class TestOpenAgain:
             dev.transport = "auto"
             opened(dev)
             assert dev.is_controller
+            opened.close_all()
 
 
 # --- streams that start again --- #
@@ -388,6 +398,7 @@ def relayed(opened):
             yield far, near, dev
             if dev.state["open"]:
                 dev.detach()
+            opened.close_all()
 
 
 class TestRelay:
@@ -441,3 +452,147 @@ class TestRelay:
             dev.stop_rx()
             time.sleep(0.6)   # (the relay's watcher sees it)
             view.flush()
+
+
+# --- a radio goes when the session that opened it does --- #
+@pytest.fixture
+def short():
+    with Server("tcp://127.0.0.1:0", devices=["sim"], lease=0.4) as s:
+        yield s
+
+
+def drop(dev):
+    """As a client that was killed: nothing is said to the server, and its sockets close"""
+    dev._teardown()
+    dev.state.update(open=False, rx=False, tx=False)
+
+
+@pytest.mark.parametrize("how", [drop, RemoteDevice.detach], ids=["killed", "detached"])
+def test_a_device_is_closed_once_its_client_has_gone(short, how):
+    dev = pysdrlib.connect(short.endpoint, "sim")
+    device = short.workers[dev.id].device
+    time.sleep(1)
+    assert short.workers                    # its client is still there
+    how(dev)
+    assert wait_for(lambda: not short.workers and not device.state["open"])
+
+
+def test_a_client_object_dropped_without_close_lets_the_device_go(short):
+    dev = pysdrlib.connect(short.endpoint, "sim")
+    del dev
+    gc.collect()
+    assert wait_for(lambda: not short.workers)
+
+
+def test_a_viewer_keeps_it_until_it_leaves(short, opened):
+    dev = pysdrlib.connect(short.endpoint, "sim")
+    viewer = opened(RemoteDevice(short.endpoint, id=dev.id))
+    dev.detach()
+    time.sleep(1)
+    assert short.workers
+    viewer.close()
+    assert wait_for(lambda: not short.workers)
+
+
+def test_a_device_the_operator_hosts_stays(short):
+    worker, _ = short.open_device("sim", init_kwargs=SIM)
+    sdr = pysdrlib.connect(short.endpoint, worker.id, claim=True)
+    sdr.detach()
+    time.sleep(1)
+    assert list(short.workers) == [worker.id]
+
+
+def exclusive(monkeypatch, server):
+    """As real hardware: one `sim` can be open at a time"""
+    real = sim_mod.Device._open
+    def only_one(self, *args, **kwargs):
+        if any(w.device.state["open"] for w in server.workers.values()):
+            raise err.NoDevice("Resource busy")
+        return real(self, *args, **kwargs)
+    monkeypatch.setattr(sim_mod.Device, "_open", only_one)
+
+
+def test_a_radio_left_by_a_client_goes_to_the_next_at_once(server, monkeypatch, opened):
+    exclusive(monkeypatch, server)
+    first = pysdrlib.connect(server.endpoint, "sim")
+    left = server.workers[first.id].device
+    drop(first)
+    assert wait_for(lambda: not next(iter(server.workers.values()))._subs.get(first.id.encode())
+                    and not next(iter(server.workers.values()))._subs.get(b"shm:" + first.id.encode()))
+    next(iter(server.workers.values())).release()      # (this server's lease never expires)
+    sdr = opened(RemoteDevice(server.endpoint, "sim", init_kwargs={"channels": 2}))
+    assert sdr.is_controller and sdr.caps.channels["rx"] == 2 and not left.state["open"] and len(server.workers) == 1
+
+
+def test_a_radio_the_operator_hosts_is_given_to_a_client_that_asks_for_its_type(server, monkeypatch, opened):
+    exclusive(monkeypatch, server)
+    worker, _ = server.open_device("sim", init_kwargs=SIM)
+    sdr = pysdrlib.connect(server.endpoint, "sim")
+    assert sdr.id == worker.id and sdr.is_controller
+    sdr.detach()
+    assert not worker.transient
+
+
+def test_a_radio_in_use_is_named(server, monkeypatch):
+    attached(monkeypatch, UNIT)
+    server.scan()
+    exclusive(monkeypatch, server)
+    worker, _ = server.open_device("sim", init_kwargs=SIM, unit=UNIT, controlled=True)
+    with pytest.raises(err.Busy, match=f"in use on this server, as {worker.id}.*Resource busy"):
+        pysdrlib.connect(server.endpoint, "sim")
+
+
+CLIENT = """
+import sys, time, pysdrlib
+sdr = pysdrlib.connect(sys.argv[1], "sim")
+sdr.start_rx()
+sdr.read(4096, timeout=5)
+print("ready", flush=True)
+if sys.argv[2] == "wait":
+    time.sleep(60)
+elif sys.argv[2] == "raise":
+    raise RuntimeError("the script failed")
+"""
+
+
+def run_client(endpoint, how="wait"):
+    process = subprocess.Popen([sys.executable, "-c", CLIENT, endpoint, how], stdout=subprocess.PIPE, text=True)
+    assert process.stdout.readline() == "ready\n"
+    return process
+
+
+@pytest.mark.parametrize("how", ["end", "raise"] + ([] if sys.platform == "win32" else ["SIGINT", "SIGTERM", "SIGHUP"]))
+def test_a_client_process_closes_its_session_however_it_ends(how):
+    # no lease expiry to speak of: only the client's own close can free it in time
+    with Server("tcp://127.0.0.1:0", devices=["sim"], lease=60) as s:
+        process = run_client(s.endpoint, "wait" if how.startswith("SIG") else how)
+        if how.startswith("SIG"):
+            process.send_signal(getattr(signal, how))
+        process.wait(30)
+        assert wait_for(lambda: not s.workers)
+
+
+def test_a_killed_client_process_loses_its_device(short):
+    process = run_client(short.endpoint)
+    process.kill()
+    process.wait(30)
+    assert wait_for(lambda: not short.workers)
+
+
+def test_a_type_clients_may_not_open_is_not_handed_over(monkeypatch):
+    with Server("tcp://127.0.0.1:0", lease=0) as s:
+        worker, _ = s.open_device("sim", init_kwargs=SIM)
+        monkeypatch.setattr(s, "types", lambda: [])
+        with pytest.raises(err.NoDevice, match="not available"):
+            RemoteDevice(s.endpoint, "sim").open()
+        assert worker.token is None and list(s.workers) == [worker.id]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+def test_sigterm_with_nothing_open_ends_the_process_as_before():
+    code = ("import os, signal, pysdrlib\n"
+            "sdr = pysdrlib.open('sim'); sdr.close()\n"
+            "try:\n    os.kill(os.getpid(), signal.SIGTERM)\n"
+            "except SystemExit:\n    pass\n"
+            "raise RuntimeError('still here')")
+    assert subprocess.run([sys.executable, "-c", code], timeout=30).returncode == -signal.SIGTERM

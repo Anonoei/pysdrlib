@@ -12,6 +12,10 @@ public signatures in one file).
 | --- | --- |
 | `pysdrlib/__init__.py` | Re-exports: `find`, `open`, `device`, `connect`, `register`, `discover`, `Device`, `Capabilities`, `Range`, `Setting`, `RxMeta`, `RxContext`, `Event`, `File`, `FileSink`, `Formats`, `err`, `warn` |
 | `devices.py` | The driver registry (`ls`, `get`; entry points `pysdrlib.drivers`), `find`, `open`, `device`, `connect`, `register`, `DeviceInfo` |
+| `images.py` | `pysdrlib images`: pinned FPGA/firmware downloads (update with a vendored UHD or libbladeRF bump) |
+| `units.py` | Frequencies, counts, times, sizes and dB as people write them (`Quantity`, `parse_*`, `format`), public for downstream |
+| `recording.py`, `status.py` | `pysdrlib.record` (what `pysdrlib record` runs); the progress line. Both public |
+| `__init__.py` imports | Lazy (`_EXPORTS`): a new export goes there, in the `TYPE_CHECKING` block and `__all__` |
 | `targets.py` | `discover()` and target strings (`"hackrf@SERIAL"`, `"host/hackrf-0"`) |
 | `base/device.py` | `Device`: the API every driver presents, and the generic logic (gain fractions and splitting, range checks, `read`/`stream`/`sweep`, drop and stall reporting) |
 | `base/native.py` | `NativeDevice`: a `Device` over a compiled extension that streams on its own thread without the GIL |
@@ -70,7 +74,7 @@ python tools/builder.py -s         # pip install -e '.[dev]' (test and docs extr
 python tools/builder.py -c         # compile the extensions in place
 python tools/builder.py -t         # pytest (no hardware needed)
 python tools/builder.py -d         # docs site into site/ (+ llms.txt, llms-full.txt)
-pytest                            # skips are fine, failures are not
+pytest -n auto                    # in parallel (what CI runs): skips are fine, failures are not
 PYSDRLIB_HW=1 pytest              # plus hardware tests, each skipping if its radio is absent
 pytest -m benchmark               # timing checks (deselected by default)
 python tools/bench/run.py --quick # sample-path overhead table (--check: against this machine's baseline)
@@ -83,6 +87,9 @@ python examples/quickstart.py     # every example runs on the simulated radio
 
 - Tests run without hardware: drivers run over fakes of their extensions, and everything else over `sim`. Hardware
   tests are opt-in and skip per device.
+- A wheel carries the vendor libraries (`tools/bundle.py` -> `pysdrlib/_libs/`, checked by `tools/check_bundled.py`):
+  all of them on Linux, all but the RX-888's on Windows, where the extensions link their import libraries. Source
+  installs build them with `pysdrlib build`. Building the wheels: Build requirements in `docs/contributing.md`.
 - Importing a driver never builds anything. A missing library fails with a message naming `pysdrlib build`
   (`PYSDRLIB_BUILD=auto` builds on first use).
 - `find()` probes no network unless given `addresses=`. USB radios come first, and network/PCIe radios are opt-in. No

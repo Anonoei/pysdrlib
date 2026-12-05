@@ -19,6 +19,7 @@ import inspect
 import socket
 import threading
 import time
+import weakref
 
 import numpy as np
 import zmq
@@ -27,6 +28,7 @@ from .. import err
 from .. import logger
 from ..base import caps as _caps
 from ..base import convert
+from ..base import device as _device
 from ..base.device import Device
 from ..base.stream import RxContext
 from ..base.watchdog import StreamStats
@@ -38,6 +40,7 @@ DEFAULT_TIMEOUT = 5.0
 PULL_LIMIT = 256   # blocks taken from the socket per call (its receive high-water mark)
 QUEUE_SECONDS = 0.5   # [s] of samples waiting past which a read that needs no more takes nothing in
 STALE_LIMIT = 512     # blocks of the last stream that may still arrive after a new one is announced in a reply
+FIND_GAIN_SECONDS = 30.0   # how much longer than `timeout` a server may take over `find_gain`
 STALL_TIMEOUT = 2.0   # seconds without samples before `read` asks the server why (RemoteDevice.stall_timeout)
 PROBE_TIMEOUT = 2.0   # seconds to wait for its answer before the server counts as gone
 
@@ -77,19 +80,21 @@ class _Channel:
     def request(self, op, **fields):
         return self.exchange(op, **fields).get("result")
 
-    def exchange(self, op, **fields) -> dict:
-        """`request`, returning the whole reply (its `result`, and the `stream` change a call made)"""
+    def exchange(self, op, wait=None, **fields) -> dict:
+        """`request`, returning the whole reply (its `result`, and the `stream` change a call made). wait: seconds to
+        wait for it (default: the channel's timeout)"""
         with self._lock:
             if self.sock.closed:
                 raise err.NotOpen(f"the connection to {self.endpoint} is closed")
             self._id += 1
             req_id = self._id
             self.sock.send(protocol.pack({"id": req_id, "op": op, **fields}))
-            deadline = time.monotonic() + self.timeout
+            wait = self.timeout if wait is None else wait
+            deadline = time.monotonic() + wait
             while True:
                 left = deadline - time.monotonic()
                 if left <= 0 or not self.sock.poll(int(left * 1000) + 1):
-                    raise TimeoutError(f"no reply from {self.endpoint} to `{op}` within {self.timeout}s")
+                    raise TimeoutError(f"no reply from {self.endpoint} to `{op}` within {wait}s")
                 msg = protocol.unpack(self.sock.recv())
                 if msg.get("id") == req_id:  # drop late replies to timed out requests
                     break
@@ -290,6 +295,7 @@ class RemoteDevice(Device):
             self.capabilities = self._ctrl.request("capabilities")
             self._subscribe()
             self.state["open"] = True
+            _device._opened(self)
             self.refresh()
         except BaseException:
             if self.token and self._target[1] is None:   # opened for us: don't leave it running with nobody to close it
@@ -369,7 +375,8 @@ class RemoteDevice(Device):
 
     def detach(self):
         """Disconnect without closing the hosted device (`close` closes it, if this client controls it). A controller
-        gives up control first, which stops what it had running, as `release` does"""
+        gives up control first, which stops what it had running, as `release` does. The server closes a device a client opened
+        once nobody is left on it for its lease"""
         self._ensure_open("detach")
         try:
             if self.token:
@@ -378,7 +385,13 @@ class RemoteDevice(Device):
             self._teardown()
             self.state.update(open=False, rx=False, tx=False)
 
+    def _end_session(self):
+        """Close what this client opened; only leave what it attached to"""
+        if self.state["open"]:
+            self.close() if self._target[1] is None else self.detach()
+
     def _teardown(self):
+        _device._OPEN.pop(self, None)
         self._closing = True   # a read under way on another thread stops, and lets go of the receive state
         self._beat_stop.set()
         if self._beat is not None:
@@ -404,20 +417,25 @@ class RemoteDevice(Device):
         if not lease or lease <= 0:
             return
         stop = self._beat_stop = threading.Event()   # (its own: an older heartbeat must stay stopped)
-        def beat(period=lease / 3):
-            ch = _Channel(self.address, self.timeout)
+        # Weakly: a device dropped without `close` must stop saying it is there, so the server frees the radio
+        def beat(ref=weakref.ref(self), period=lease / 3, address=self.address, timeout=self.timeout, log=self.log):
+            ch = _Channel(address, timeout)
             try:
                 while not stop.wait(period):
-                    token = self.token
+                    dev = ref()
+                    if dev is None:
+                        break
+                    token = dev.token
                     if token is None:
                         break
                     try:
-                        ch.request("ping", device=self.id, token=token)
+                        ch.request("ping", device=dev.id, token=token)
                     except (err.NotController, err.NoDevice) as e:
-                        self._lost_control(token, e)
+                        dev._lost_control(token, e)
                         break
                     except Exception as e:
-                        self.log.warning("heartbeat failed: %s", e)
+                        log.warning("heartbeat failed: %s", e)
+                    dev = None      # not held while waiting
             finally:
                 ch.close()
         self._beat = threading.Thread(target=beat, name="pysdrlib-heartbeat", daemon=True)
@@ -500,6 +518,8 @@ class RemoteDevice(Device):
         if not protocol.is_readonly(method):
             self.__dict__.pop("_kept_ports", None)
         token = self.token
+        if method == "find_gain":   # many reads: seconds at a low sample rate
+            extra["wait"] = self.timeout + FIND_GAIN_SECONDS
         try:
             reply = self._control().exchange("call", method=method, args=list(args), kwargs=kwargs, token=token, **extra)
         except err.NotController:
@@ -961,8 +981,7 @@ class RemoteDevice(Device):
         for the first block. See `read` for exact counts, several channels and stream metadata"""
         self._ensure_open("get_samples")
         channel = self._rx_channels[0]
-        if not self._queued(channel):
-            self._pull(timeout)
+        self._rx_wait(1, timeout)   # (not one `_pull`: a message with no samples, a retune's, would end the wait)
         self._pull(0)
         if self._shm_mode:
             x = self._take_all(channel)

@@ -28,6 +28,9 @@ import contextlib
 import dataclasses
 import functools
 import itertools
+import os
+import signal
+import threading
 import time
 import weakref
 from typing import Any
@@ -40,21 +43,35 @@ from .. import err
 from . import caps as _caps
 from .stream import Event, RxContext, RxMeta, RxStream, sample_time
 
-_OPEN = weakref.WeakSet()   # the devices that are open (see `_close_open_devices`)
+_OPEN = weakref.WeakKeyDictionary()    # open device -> the process that opened it (see `_close_open_devices`)
+# signals that end a process without running its exit handlers (Ctrl+C raises `KeyboardInterrupt`, which does)
+_SIGNALS = tuple(getattr(signal, name) for name in ("SIGTERM", "SIGHUP", "SIGBREAK") if hasattr(signal, name))
 
 def _close_open_devices():
-    """At exit: stop and close the devices still open. A script that dies mid-stream (an exception, Ctrl+C) otherwise
-    leaves a radio streaming, and some (a USRP B210) then refuse to start again until they are reset"""
-    for dev in list(_OPEN):
+    """At exit: close the devices still open. A script that dies mid-stream otherwise leaves a radio streaming (some, as a
+    USRP B210, then refuse to start again until reset), or a server holding one for it"""
+    for dev, pid in list(_OPEN.items()):
+        if pid != os.getpid():      # a forked child leaves its parent's devices alone
+            continue
         try:
-            if dev.state["rx"]:
-                dev.stop_rx()
-            if dev.state["tx"]:
-                dev.stop_tx()
-            if dev.state["open"]:
-                dev.close()
-        except Exception:
-            pass
+            dev._end_session()
+        except Exception as exc:
+            dev.log.warning("could not close at exit: %s", exc)
+
+def _exit_on_signal(signum, frame):
+    signal.signal(signum, signal.SIG_DFL)   # a second one ends the process, should closing hang
+    if os.getpid() not in list(_OPEN.values()):   # nothing of this process's to close (it is all closed, or a forked
+        signal.raise_signal(signum)               # child's parent's): as if there were no handler
+        return
+    raise SystemExit(128 + signum)
+
+def _opened(dev):
+    """Note a device as open, so that it is closed however the process ends (short of SIGKILL, which nothing can catch)"""
+    _OPEN[dev] = os.getpid()
+    if threading.current_thread() is threading.main_thread():    # only it may set handlers
+        for signum in _SIGNALS:
+            if signal.getsignal(signum) == signal.SIG_DFL:      # a program's own handling is left alone
+                signal.signal(signum, _exit_on_signal)
 
 atexit.register(_close_open_devices)
 
@@ -190,7 +207,7 @@ class Device:
         self.device = self._open(*args, **kwargs)
         self.state["open"] = True
         self._caps = None
-        _OPEN.add(self)
+        _opened(self)
         try:
             self._select_as_reported()
             if type(self).TUNE_AT_OPEN:
@@ -279,7 +296,12 @@ class Device:
         self._close()
         self.state.update(open=False, rx=False, tx=False)
         self._caps = None
-        _OPEN.discard(self)
+        _OPEN.pop(self, None)
+
+    def _end_session(self):
+        """What the process ending does to an open device"""
+        if self.state["open"]:
+            self.close()
 
     def __enter__(self):
         if not self.state["open"]:   # `with pysdrlib.open(...) as sdr` is open already
@@ -334,11 +356,14 @@ class Device:
         self._ensure_open("stop_rx")
         self._stop_rx()
         self.state["rx"] = False
-    def get_samples(self) -> np.ndarray:
-        """The low-level call: whatever has arrived since the last call (any number, possibly none, without waiting). Most
+    def get_samples(self, timeout=0.0) -> np.ndarray:
+        """The low-level call: whatever has arrived since the last call (any number, possibly none). Waits up to `timeout`
+        seconds for the first samples (default: not at all). Most
         code wants `read` (an exact count, waiting for it, with the stream's metadata) or `stream` (blocks until you stop)"""
         # self.log.trace("get_samples()")
         self._ensure_open("get_samples")
+        if timeout > 0:
+            self._rx_wait(1, timeout)
         x, first = self._rx_take_all()
         if len(x):   # handed out: the next `read` follows on, rather than reporting them lost
             self._rx_next[self._rx_channels[0]] = first + len(x)

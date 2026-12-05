@@ -9,7 +9,7 @@ prefix = "UHD"                    # variable prefix in the generated sources.cma
 build_prefix = "uhd"              # where the trace wrapper puts upstream's binary dir, under the trace build dir
 # Copied whether or not the build reads them: licenses, what the flat CMakeLists include()s, and the public headers (libuhd's
 # own build never reads uhd.h, the C API header pysdrlib's extension compiles against)
-always = ["LICENSE.md", "host/LICENSE", "host/cmake/Modules/CMakeRC.cmake", "host/include/**"]
+always = ["LICENSE.md", "host/LICENSE", "host/cmake/Modules/CMakeRC.cmake", "host/include/**", "host/lib/rc/**", "host/lib/deps/rpclib/**", "host/lib/transport/nirio/nirio_driver_iface_unsupported.cpp"]
 # Files configure_file() renders with host/compiler-specific content, so a snapshot keeps the template and the flat
 # CMakeLists renders it again: <path in the build dir, after build_prefix> = <template, relative to the upstream root>
 [configured]

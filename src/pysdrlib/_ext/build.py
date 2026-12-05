@@ -5,8 +5,10 @@
     pysdrlib build --all            # every library that is missing, or stale (built from older sources)
     pysdrlib build uhd --force      # build it again, even where one is installed or built before
 
-Drivers need their vendor's library (libhackrf, libuhd...). Use the one you installed, or build the copy that comes with
-pysdrlib: it is built out of the source tree with cmake into a cache, and nothing is installed system-wide. Importing
+Drivers need their vendor's library (libhackrf, libuhd...). A Linux wheel carries them all ("bundled"), so there is
+nothing to do; `--force` builds your own, which then takes the bundled one's place, and `PYSDRLIB_SYSTEM_LIBS` loads the
+installed one instead ("1", or names such as "uhd,hackrf"). An install from source has none bundled: use the one you
+installed, or build the copy that comes with pysdrlib: it is built out of the source tree with cmake into a cache, and nothing is installed system-wide. Importing
 a driver never builds anything by itself (UHD alone takes minutes): it says to run this. `PYSDRLIB_BUILD=auto` in the
 environment restores building on first use.
 

@@ -32,7 +32,7 @@ On a client, `dropped_blocks` is the network: try a narrower wire format (`--wir
 | `StreamStalled` | The radio stopped delivering | Restart the stream, or reopen |
 | `Lost` | The radio or server is gone | Reopen |
 | `Dropped` | Lost samples, with `on_drop="raise"` | The exception carries the block |
-| `Busy` | Controlled by another client, or half-duplex | Wait, or attach as a viewer |
+| `Busy` | Controlled by another client, every such radio on a server is in use, or half-duplex | Wait, or attach as a viewer |
 | `NotController` | A viewer tried to change something | `sdr.claim()` |
 | `UnknownFormat` | A file's format isn't known | `File(path, "ci16")` |
 | `ProtocolError`, `RemoteError` | Client/server mismatch or failure | Same version on both |

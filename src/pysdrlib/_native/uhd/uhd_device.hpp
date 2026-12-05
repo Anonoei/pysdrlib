@@ -115,6 +115,7 @@ private:
     std::string rx_error_, tx_error_;
     std::vector<size_t> rx_channels_{0}, tx_channels_{0};
     size_t rx_streamed_ = 0;   // channels of the last receive stream (0: none yet)
+    double rx_multi_rate_ = 0.0;   // the rate of the last one of several channels
     // Serialises control calls with the streaming threads' use of the same handle during open/close
     mutable std::mutex ctl_;
 };

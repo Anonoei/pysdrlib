@@ -53,11 +53,14 @@ tests (`PYSDRLIB_HW=1 pytest -m hardware -k bladerf`) pass, and a reader keeps u
 Two-channel streaming and transmitting (zeros at -89 dB) were checked for plumbing only; no RF was measured on TX.
 
 ## Libraries
-libbladeRF is the system one if installed (`apt install libbladerf2`), else built (`pysdrlib build bladerf`) from a trimmed
+A Linux wheel carries libbladeRF. From source it is the system one if installed (`apt install libbladerf2`), else built (`pysdrlib build bladerf`) from a trimmed
 snapshot of bladeRF's sources in `bladerf/vendor/` (no network or Python needed, just cmake, a C compiler, `patch` and libusb).
 The AD9361 driver it uses is Analog Devices' no-OS, a git submodule of bladeRF that its release tarball lacks: the snapshot
 includes it. `tools/vendor.py` regenerates the snapshot from upstream. USB access needs libbladeRF's udev rules
-(`88-nuand-bladerf2.rules`), or root.
+(`pysdrlib udev`), or root.
+
+A bladeRF whose flash holds no FPGA image loads one from the host: `pysdrlib images bladerf` fetches them
+(`pysdrlib.images`; `BLADERF_SEARCH_DIR` points at your own).
 
 - How-to [pysdr BladeRF](https://pysdr.org/content/bladerf.html)
 - Stand-alone implementation: [bladeRF](https://github.com/Nuand/bladeRF)

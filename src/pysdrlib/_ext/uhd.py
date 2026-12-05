@@ -4,10 +4,12 @@ The extension uses UHD's C API and is compiled WITHOUT linking libuhd (only the 
 packaging never builds or needs the library and wheels build anywhere. libuhd is found or built on the user's
 machine when `pysdrlib build uhd` is run (or, with PYSDRLIB_BUILD=auto, the first time
 `pysdrlib.uhd` is imported); see `utils.VendorLibrary`. The bundled copy is a trimmed snapshot of
-UHD's sources (see tools/vendor.py), built for the B2xx family only (B200/B210/B200mini). Building it takes a minute or
+UHD's sources (see tools/vendor.py), built for the B2xx family, the X300/X310 and the X410. Building it takes a minute or
 more and needs cmake, a C++17 compiler, Boost and libusb; it needs no network and no Python.
 """
 import os
+
+from pathlib import Path
 
 from . import utils
 
@@ -15,7 +17,10 @@ from . import utils
 # errors unless the user chose a level (the variable, or `pysdrlib server --uhd-log`)
 os.environ.setdefault("UHD_LOG_CONSOLE_LEVEL", "warning")
 
-VENDOR = "src/pysdrlib/uhd/vendor"   # relative to the repository root, for setup.py
+VENDOR = Path("src/pysdrlib/uhd/vendor")   # relative to the repository root, for setup.py
+
+# USB radios `pysdrlib udev` writes rules for: (what it is, vendor id, product id pattern or None for all)
+UDEV = (("Ettus USRP B2xx", "2500", None),)
 
 LIB = utils.VendorLibrary(
     driver="uhd", note="takes a minute or more",
@@ -34,5 +39,5 @@ load_library = LIB.load
 
 def get():
     # uhd.h includes uhd/version.hpp, which UHD's build generates: the snapshot keeps that copy under generated/
-    return utils.pybind_extension("uhd", f"{VENDOR}/src/host/include", "uhd.h", extra_sources=("uhd_shim.c",),
-                                  include_dirs=[f"{VENDOR}/generated/include"])
+    return utils.pybind_extension("uhd", VENDOR / "src/host/include", "uhd.h", extra_sources=("uhd_shim.c",),
+                                  include_dirs=[VENDOR / "generated/include"])

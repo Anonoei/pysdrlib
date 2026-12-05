@@ -16,4 +16,9 @@ Radios, in the order they are planned:
 Also open: the bladeRF 1.0 (x40, x115), and transmit on the bladeRF 2.0 checked on the air (so far only the plumbing
 is tested).
 
+**RX-888 on Windows**, the one radio the Windows wheels leave out. On Windows, ExtIO_sddc builds against Cypress's CyAPI,
+which needs Cypress's own kernel driver instead of the WinUSB the other radios use. The likely route is to build its
+Linux libusb code against WinUSB: it assumes Unix in places and has not been tried with MSVC, so start with a compile
+spike, then check on a radio that it keeps up its sample rate.
+
 A driver for any of these can also live outside pysdrlib: see [Drivers of your own](guide/custom-drivers.md).

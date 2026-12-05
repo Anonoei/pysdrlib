@@ -5,9 +5,10 @@ the one declared (a TCP stream). `InvalidValue`: a value was clamped or snapped 
 """
 import os
 import warnings
+from pathlib import Path
 
 # Each warning is attributed to the first line outside pysdrlib (the caller's `read`, `set_rx_gain`...), not to here
-_HERE = (os.path.dirname(os.path.abspath(__file__)) + os.sep,)
+_HERE = (f"{Path(__file__).absolute().parent}{os.sep}",)   # (a prefix, so with the separator a Path drops)
 
 class _Warning(UserWarning):
     """pysdrlib warning"""

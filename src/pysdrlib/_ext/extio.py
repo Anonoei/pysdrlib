@@ -5,7 +5,12 @@ it. `libsddc_core` (ExtIO_sddc's Core, built as a shared library) is found or bu
 machine when `pysdrlib build extio` is run (or, with PYSDRLIB_BUILD=auto, the first time
 `pysdrlib.extio` is imported); see `utils.VendorLibrary`.
 """
+from pathlib import Path
+
 from . import utils
+
+# USB radios `pysdrlib udev` writes rules for: (what it is, vendor id, product id pattern or None for all)
+UDEV = (("RX-888, before and after its firmware", "04b4", "00f1|00f3"),)
 
 LIB = utils.VendorLibrary(
     driver="extio",
@@ -13,7 +18,7 @@ LIB = utils.VendorLibrary(
     source=utils.PATH_MOD / "extio" / "vendor",   # CMake project wrapping the vendored ExtIO_sddc/Core
     files=("libsddc_core.so", "libsddc_core.dylib"),
     missing_hints=("sddc",),
-    inputs=("_native/extio/usb_guard.cpp",),   # linked into the library (see the vendor CMakeLists.txt)
+    inputs=(Path("_native/extio/usb_guard.cpp"),),   # linked into the library (see the vendor CMakeLists.txt)
     help=("Install cmake, a C++17 compiler and the libusb-1.0 and fftw3f development files (e.g. "
           "`apt install cmake libusb-1.0-0-dev libfftw3-dev`) so pysdrlib can build its bundled copy."),
 )
@@ -22,4 +27,4 @@ mk_lib = LIB.build
 load_library = LIB.load
 
 def get():
-    return utils.pybind_extension("extio", "src/pysdrlib/extio/vendor/ExtIO_sddc/Core", "RadioHandler.h")
+    return utils.pybind_extension("extio", Path("src/pysdrlib/extio/vendor/ExtIO_sddc/Core"), "RadioHandler.h")

@@ -5,7 +5,12 @@ packaging never builds or needs the library and wheels build anywhere. libhackrf
 the user's machine when `pysdrlib build hackrf` is run (or, with PYSDRLIB_BUILD=auto, the first time
 `pysdrlib.hackrf` is imported); see `utils.VendorLibrary`.
 """
+from pathlib import Path
+
 from . import utils
+
+# USB radios `pysdrlib udev` writes rules for: (what it is, vendor id, product id pattern or None for all)
+UDEV = (("HackRF One", "1d50", "6089"),)
 
 LIB = utils.VendorLibrary(
     driver="hackrf",
@@ -23,4 +28,4 @@ mk_lib = LIB.build
 load_library = LIB.load
 
 def get():
-    return utils.pybind_extension("hackrf", "src/pysdrlib/hackrf/vendor/libhackrf/src", "hackrf.h")
+    return utils.pybind_extension("hackrf", Path("src/pysdrlib/hackrf/vendor/libhackrf/src"), "hackrf.h")

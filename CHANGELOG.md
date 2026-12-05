@@ -3,6 +3,63 @@
 What changed in each release, newest first. Each release is tagged `vX.Y.Z` on GitHub, and the same version is on
 PyPI.
 
+## 0.7.0 (2026-12-04)
+
+### Changed
+
+- Installing from source compiles the extensions in parallel.
+- A server closes a radio a client opened once nobody has controlled or watched it for `--lease` seconds, also after
+  `detach()`. Devices hosted with `--open` stay.
+- Remote sessions are closed when the client's process ends. Opening a device also makes SIGTERM and SIGHUP (where the
+  program has no handler of its own) raise `SystemExit`, so that local and remote devices are closed.
+- `pysdrlib.shm.stream.stream_dir()` and `manifest_path()`, and `ShmStream.path` and `.directory`, are `pathlib.Path`s,
+  not strings. `pysdrlib.scaffold.files()` is keyed by `Path`s too.
+- `pysdrlib.uhd.images.download()` is gone: use `pysdrlib images uhd` (or `pysdrlib.images.fetch`).
+- Linux wheels carry every vendor library, built with libusb, FFTW and Boost inside, so using a radio needs no compiler
+  and no vendor package. The bundled copy is used even where the system has one: `PYSDRLIB_SYSTEM_LIBS=1` (or names,
+  `uhd,hackrf`) loads the system's instead.
+- The bundled and `pysdrlib build` UHD drives the USRP X300/X310 and X410 too, not only the B2xx, so they need no system
+  UHD (their drivers are still experimental, untried on a radio). It is built for size except where samples pass, and
+  building it from source now also needs Boost.Serialization.
+- On the command line a value with a prefix or unit is now a number: `--set`, `--arg`, `--init` and `server --open`
+  give `5G` as 5000000000. Names (`serial`, `name`, `path`, `host`, antennas...) stay text.
+
+### Added
+
+- Windows (x86_64) wheels have radios: HackRF, RTL-SDR, bladeRF and USRP (B2xx; X300/X310 over Ethernet, not PCIe; X410), with their libraries inside. The RX-888 is
+  not ported. Only the HackRF's receive has been tried on a radio. A radio needs the WinUSB driver (Zadig).
+- `pysdrlib udev` prints the udev rules USB radios need, and `sudo pysdrlib udev --install` writes them.
+- `pysdrlib images` fetches the USRP B2xx and bladeRF images, hash-checked, with no vendor package: what the attached
+  radios need, by name, all, or from files you have (`--from`). `PYSDRLIB_IMAGES=auto` lets opening a radio fetch them.
+- `pysdrlib.units` parses and prints frequencies, counts, times, sizes and decibels (`parse_hz("433.92M")`,
+  `parse_time("5min")`, `parse_size("2GB")`), usable as argparse types, and extensible (`Quantity`, `.extend`).
+- The command line takes them: `--freq 433.92M --rate 250k -n 1M -t 5min`, and `--rx-gain 30dB` sets decibels.
+- `--size` (`record`, `client rx` and `watch`) stops a recording at a file size.
+- `record`, `client rx`, `watch` and `tx` show their progress on a terminal (`--status` / `--no-status`).
+- `pysdrlib.record(sdr, path, ...)` records from Python, with the stops, auto gain and progress of the command;
+  `pysdrlib.status.Status` is its progress line.
+- `FileSink(extra=...)` and `FileSink.annotate` add a project's own SigMF metadata.
+- `import pysdrlib` imports each part when first used, so `pysdrlib.units` and `pysdrlib.status` load without numpy.
+- `pysdrlib record` records from a radio attached here, with the options of `pysdrlib client ADDRESS rx`.
+- `--rx-gain auto` (`record` and `client rx`) sets the gain with `find_gain` before recording; `--headroom DB` backs off
+  from what it finds.
+- `FileSink(digital_gain=k)` stores a SigMF recording's samples multiplied by `k`, kept as `pysdrlib:gain` (SigMF extension
+  1.3.0); `File(..., scale=True)` and replay divide it out.
+- Closing a SigMF recording that was given no sample rate logs a warning.
+
+### Fixed
+
+- A server no longer keeps a radio busy after the client that opened it has gone (a later client got "Resource busy"),
+  and a client asking for a radio nobody is using gets it.
+- The RX-888 library builds on 64-bit ARM Linux.
+- A B2xx's two-channel stream started after a sample rate change could fail with `ERROR_CODE_ALIGNMENT`.
+- A vendor library that is there but won't load says why, instead of "not installed and has not been built".
+- A UHD images directory without the B2xx firmware is no longer taken for a complete one.
+- `client tx --tx-gain` takes decibels, as documented: it was passed on as a fraction of the range.
+- `get_samples` takes `timeout` on every device, not only a server's, and a server's waits for samples: it returned
+  early, empty, when something else arrived first.
+- A server's `find_gain` is given longer than other calls, so it no longer times out at low sample rates.
+
 ## 0.6.3 (2026-12-01)
 
 ### Added

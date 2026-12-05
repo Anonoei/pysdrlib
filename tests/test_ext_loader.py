@@ -23,6 +23,12 @@ def lib(ext):
     return ext.LIB
 
 
+@pytest.fixture(autouse=True)
+def nothing_bundled(tmp_path, monkeypatch):
+    """A checkout where tools/bundle.py has run carries libraries: not part of these tests"""
+    monkeypatch.setattr(utils, "PATH_BUNDLED", tmp_path / "no-libs")
+
+
 @pytest.fixture
 def cache(lib, tmp_path, monkeypatch):
     """Isolated cache locations: (package cache, user cache)"""
@@ -86,6 +92,17 @@ class TestExtensionBuild:
         assert ext.get().optional == (sys.platform == "win32")
         monkeypatch.setattr(utils.sys, "platform", "win32")
         assert ext.get().optional is True
+
+    def test_links_the_bundled_import_library_on_windows(self, ext, monkeypatch, tmp_path):
+        driver = ext.__name__.rsplit(".", 1)[1]
+        name = ext.LIB.name
+        (tmp_path / name).mkdir()
+        (tmp_path / name / f"{name}.lib").touch()
+        monkeypatch.setattr(utils, "PATH_BUNDLED", tmp_path)
+        monkeypatch.setattr(utils.sys, "platform", "win32")
+        extension = utils.import_library(driver) and ext.get()
+        assert extension.extra_link_args == [str(tmp_path / name / f"{name}.lib")]
+        assert extension.optional is False
 
     def test_macos_resolves_symbols_at_load_time(self, ext, monkeypatch):
         monkeypatch.setattr(utils.sys, "platform", "darwin")
@@ -473,3 +490,54 @@ class TestAtomicCache:
         monkeypatch.setattr(utils.os, "replace", locked)
         with pytest.raises(RuntimeError, match="close any program"):
             lib.build()
+
+
+class TestBrokenCopy:
+    def test_a_copy_that_will_not_load_says_why(self, lib, cache, no_system_library, monkeypatch):
+        monkeypatch.delenv("PYSDRLIB_BUILD", raising=False)
+        cached_copy(lib, lib.cache_dirs()[0])
+        def refuse(path):
+            raise OSError("libboost_thread.so.1.83: cannot open shared object file")
+        monkeypatch.setattr(utils, "load_global", refuse)
+        with pytest.raises(RuntimeError, match=r"could not be loaded.*libboost_thread.*--force"):
+            lib.load()
+
+
+class TestBundled:
+    @pytest.fixture
+    def bundled(self, lib, tmp_path, monkeypatch):
+        monkeypatch.setattr(utils, "PATH_BUNDLED", tmp_path / "_libs")
+        monkeypatch.delenv("PYSDRLIB_SYSTEM_LIBS", raising=False)
+        monkeypatch.delenv("PYSDRLIB_BUILD", raising=False)
+        monkeypatch.setattr(utils.ctypes.util, "find_library", lambda name: "libsystem.so")
+        return cached_copy(lib, tmp_path / "_libs" / lib.name)
+
+    def test_it_beats_the_system_library(self, lib, cache, bundled, loaded):
+        assert lib.load() == f"bundled {bundled}" and loaded == [str(bundled)]
+        assert lib.locate() == ("bundled", str(bundled))
+
+    @pytest.mark.parametrize("value", ["1", "all", "NAME", "other, NAME"])
+    def test_the_system_library_when_asked_for(self, lib, cache, bundled, loaded, monkeypatch, value):
+        monkeypatch.setenv("PYSDRLIB_SYSTEM_LIBS", value.replace("NAME", lib.name))
+        assert lib.load() == "system library libsystem.so"
+
+    def test_asking_for_another_librarys_changes_nothing(self, lib, cache, bundled, loaded, monkeypatch):
+        monkeypatch.setenv("PYSDRLIB_SYSTEM_LIBS", "other")
+        assert lib.load() == f"bundled {bundled}"
+
+    def test_a_copy_the_user_built_beats_it_and_a_stale_one_does_not(self, lib, cache, bundled, loaded):
+        built = cached_copy(lib, cache[0])
+        assert lib.load() == f"cached {built}"
+        lib.stamp_path(cache[0]).write_text("older\n")
+        assert lib.load() == f"bundled {bundled}"
+
+    def test_one_from_other_sources_is_ignored(self, lib, cache, bundled, loaded):
+        lib.stamp_path(bundled.parent).write_text("older\n")
+        assert lib.load() == "system library libsystem.so"
+
+    def test_the_system_library_if_it_will_not_load(self, lib, cache, bundled, monkeypatch):
+        def load(path):
+            if path == str(bundled):
+                raise OSError("no")
+        monkeypatch.setattr(utils, "load_global", load)
+        assert lib.load() == "system library libsystem.so"

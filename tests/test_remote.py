@@ -470,6 +470,14 @@ class TestCli:
         with pytest.raises(SystemExit, match="unknown format"):
             cli(["client", server.endpoint, "rx", "sim", "-n", "10", "-f", "cx99", "-o", str(raw)])
 
+    def test_rx_with_auto_gain(self, server, tmp_path, capsys):
+        out = tmp_path / "auto.sigmf"
+        cli(["client", server.endpoint, "--timeout", "2", "rx", "sim", "--rate", "1e6", "--rx-gain", "auto",
+             "--headroom", "6", "-n", "20000", "-o", str(out)])
+        assert "auto gain:" in capsys.readouterr().out
+        f = pysdrlib.File(out)
+        assert f.max_samp == 20_000 and f.meta.context.gains
+
     def test_open_arguments(self, tmp_path, capsys):
         """--arg (client) and --open TYPE:KEY=VALUE (server) reach the device's open(): here a recording"""
         from pysdrlib.remote import cli as rcli

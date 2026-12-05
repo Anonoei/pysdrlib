@@ -10,10 +10,11 @@ import tempfile
 import uuid
 import warnings
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 PATH_MOD = Path(__file__).parent.parent
 PATH_LIB = PATH_MOD / "_ext" / "cache"
+PATH_BUNDLED = PATH_MOD / "_libs"   # the libraries a wheel carries (tools/bundle.py builds them)
 
 class _StaleLibrary(UserWarning):
     """A cached vendor library was built from older sources than the installed pysdrlib's"""
@@ -34,8 +35,17 @@ def is_installed(lib_name):
 
 
 # ------------------------------------------------------------------ vendor libraries, found or built on the host
-# A device's compiled extension leaves the vendor library's symbols undefined (packaging never builds or
-# links it). `VendorLibrary.load` makes them available when the device package is first imported:
+# A device's compiled extension leaves the vendor library's symbols undefined (it is never linked in; on Windows it
+# names the DLL, which loading it first satisfies).
+# `VendorLibrary.load` makes them available when the device package is first imported. A wheel carries a copy
+# (bundled), tried in this order:
+#
+#     1. a copy the user built from the vendored sources since (`pysdrlib build <driver> --force`)
+#     2. the bundled one
+#     3. the system library
+#
+# PYSDRLIB_SYSTEM_LIBS puts the system library first ("1" or "all", or names: "uhd,hackrf"). Without a bundled copy (an
+# install from source):
 #
 #     1. the system library, if installed
 #     2. a copy previously built from the vendored sources
@@ -80,7 +90,7 @@ def cgroup_memory() -> list:
             cache = ("total_inactive_file", "total_active_file")
         else:
             continue
-        parts = [p for p in path.split("/") if p not in ("", "..")]
+        parts = [p for p in PurePosixPath(path).parts if p not in ("/", "..")]
         for depth in range(len(parts), -1, -1):    # a container may show its own group as the root: look at every level
             group = root.joinpath(*parts[:depth])
             try:    # "max" (no limit) isn't a number
@@ -141,7 +151,7 @@ def _replace(path: Path, write):
     temp = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
     try:
         write(temp)
-        os.replace(temp, path)
+        temp.replace(path)
     finally:
         temp.unlink(missing_ok=True)
 
@@ -173,11 +183,15 @@ class VendorLibrary:
             dirs = dirs[:1]
         return next((d for d in dirs if writable(d)), None)
 
+    def _first_file(self, directory: Path):
+        """The first of `files` that `directory` holds, or None"""
+        return next((directory / f for f in self.files if (directory / f).exists()), None)
+
     def find_cached(self):
         """Path of a previously built library, or None: the first copy built from these sources, else the first copy"""
         found = []
         for directory in self.cache_dirs():
-            library = next((directory / f for f in self.files if (directory / f).exists()), None)
+            library = self._first_file(directory)
             if library is not None:
                 found.append(library)
         return next((p for p in found if not self.is_stale(p)), found[0] if found else None)
@@ -214,16 +228,46 @@ class VendorLibrary:
         """True if the library can be loaded without building it (installed, or built before, even if stale)"""
         return self.locate() is not None
 
-    def locate(self):
-        """("system", name) if installed, ("cached", path) if built from these sources, ("stale", path) if built from
-        older ones, else None"""
-        system = ctypes.util.find_library(self.name)
-        if system:
-            return "system", system
+    def find_bundled(self):
+        """The copy the installed wheel carries, or None (also for one left over from other sources)"""
+        found = self._first_file(PATH_BUNDLED / self.name)
+        return None if found is None or self.is_stale(found) else found
+
+    def prefers_system(self) -> bool:
+        """PYSDRLIB_SYSTEM_LIBS asks for the host's copy before the bundled one"""
+        asked = {a.strip().lower() for a in os.environ.get("PYSDRLIB_SYSTEM_LIBS", "").split(",") if a.strip()}
+        return bool(asked & {"1", "all", "yes", "true", self.name.lower(), (self.driver or self.name).lower()})
+
+    def candidates(self):
+        """The copies there are, as (kind, path or system name), in the order they are tried: kind is "system",
+        "bundled", "cached" (built from these sources) or "stale" (built from older ones). Lazily: asking the system
+        runs other programs, so it is left until its turn comes"""
+        def system():
+            name = ctypes.util.find_library(self.name)
+            if name:
+                yield "system", name
+        fresh, old = [], []
         cached = self.find_cached()
-        if cached is None:
-            return None
-        return ("stale" if self.is_stale(cached) else "cached"), str(cached)
+        if cached is not None:
+            if self.is_stale(cached):
+                old.append(("stale", str(cached)))
+            else:
+                fresh.append(("cached", str(cached)))
+        found = self.find_bundled()
+        if found and not self.prefers_system():
+            yield from fresh
+            yield "bundled", str(found)
+            yield from system()
+        else:
+            yield from system()
+            yield from fresh
+            if found:
+                yield "bundled", str(found)
+        yield from old
+
+    def locate(self):
+        """The copy `load` would take, as (kind, path) (see `candidates`), else None"""
+        return next(self.candidates(), None)
 
     def not_built(self) -> str:
         """What to tell a user whose driver needs this library and it is not there"""
@@ -238,9 +282,10 @@ class VendorLibrary:
         msg = str(exc).lower()
         return any(s in msg for s in ("undefined symbol", "symbol not found", "dll load failed", *self.missing_hints))
 
-    def build(self) -> Path:
+    def build(self, cmake_args=(), also=()) -> Path:
         """Build from the vendored sources out of tree (the package is never modified) and cache the
-        result. Returns the library's path. Raises RuntimeError with instructions."""
+        result. Returns the library's path. Raises RuntimeError with instructions.
+        cmake_args: more arguments for CMake's configure step. also: more of its output to keep (globs)"""
         if shutil.which("cmake") is None:
             raise RuntimeError(f"{self.name} was not found and building it needs `cmake`, which is not on PATH. {self.help}")
         if not (self.source / "CMakeLists.txt").exists():
@@ -254,13 +299,14 @@ class VendorLibrary:
 
         jobs = build_jobs()
         print(f"{self.name}: compiling with {jobs} job(s) (CMAKE_BUILD_PARALLEL_LEVEL sets it)", flush=True)
-        with tempfile.TemporaryDirectory(prefix=f"pysdrlib-{self.name}-") as tmp:
+        # (on Windows the compiler's helpers can still hold the folder when it is done with: that is no failure)
+        with tempfile.TemporaryDirectory(prefix=f"pysdrlib-{self.name}-", ignore_cleanup_errors=True) as tmp:
             try:
-                subprocess.check_call(["cmake", "-S", str(self.source), "-B", tmp, "-DCMAKE_BUILD_TYPE=Release"])
+                subprocess.check_call(["cmake", "-S", str(self.source), "-B", tmp, "-DCMAKE_BUILD_TYPE=Release", *cmake_args])
                 subprocess.check_call(["cmake", "--build", tmp, "--config", "Release", "--parallel", str(jobs)])
             except (subprocess.CalledProcessError, OSError) as exc:
                 raise RuntimeError(f"Building {self.name} failed ({exc}). {self.help}") from exc
-            built = [p for glob in (self.build_globs or self.files) for p in Path(tmp).rglob(glob)]
+            built = [p for glob in (*(self.build_globs or self.files), *also) for p in Path(tmp).rglob(glob)]
             if not built:
                 raise RuntimeError(f"The {self.name} build produced no library. {self.help}")
             try:
@@ -268,7 +314,7 @@ class VendorLibrary:
             except OSError as exc:   # (Windows can't replace a library a program has loaded)
                 raise RuntimeError(f"Could not cache the built {self.name} in {target} ({exc}): close any program using "
                                    f"it and build again. {self.help}") from exc
-        found = next((target / f for f in self.files if (target / f).exists()), None)
+        found = self._first_file(target)
         if found is None:
             raise RuntimeError(f"Could not find the built {self.name} in {target}. {self.help}")
         return found
@@ -286,32 +332,30 @@ class VendorLibrary:
         _replace(stamp, lambda temp: temp.write_text(text))
 
     def load(self, build=None) -> str:
-        """Make the library's symbols available to the extension; returns a description of what was loaded. Builds the
-        bundled copy only if neither a system nor a cached library can be loaded, and only when `build` is true (None:
+        """Make the library's symbols available to the extension; returns a description of what was loaded: the first
+        of `candidates` that loads. Builds the vendored sources only if none does, and only when `build` is true (None:
         when PYSDRLIB_BUILD is "auto"); otherwise a missing library is a RuntimeError saying how to build it."""
-        system = ctypes.util.find_library(self.name)
-        if system:
-            try:
-                load_global(system)
-                return f"system library {system}"
-            except OSError:
-                pass
         if build is None:
             build = os.environ.get("PYSDRLIB_BUILD", "").lower() in ("auto", "1", "yes", "true")
-        cached = self.find_cached()
-        stale = cached is not None and self.is_stale(cached)
-        if cached is not None and not (stale and build):   # a stale copy is rebuilt when allowed, else used with a warning
+        broken = []   # copies that are there but don't load (a host library they need was upgraded, say)
+        for kind, found in self.candidates():
+            if kind == "stale" and build:   # rebuilt when allowed, else used with a warning
+                continue
             try:
-                load_global(cached)
-                if stale:
-                    driver = self.driver or self.name
-                    warnings.warn(f"{cached} was built from older sources than this pysdrlib's: run "
-                                  f"`pysdrlib build {driver} --force` (or set PYSDRLIB_BUILD=auto) to rebuild it", _StaleLibrary,
-                                  skip_file_prefixes=(os.path.dirname(os.path.dirname(os.path.abspath(__file__))) + os.sep,))
-                return f"{'stale' if stale else 'cached'} {cached}"
-            except OSError:
-                pass
+                load_global(found)
+            except OSError as exc:
+                broken.append(f"{found}: {exc}")
+                continue
+            if kind == "stale":
+                driver = self.driver or self.name
+                warnings.warn(f"{found} was built from older sources than this pysdrlib's: run "
+                              f"`pysdrlib build {driver} --force` (or set PYSDRLIB_BUILD=auto) to rebuild it", _StaleLibrary,
+                              skip_file_prefixes=(f"{PATH_MOD.absolute()}{os.sep}",))
+            return f"system library {found}" if kind == "system" else f"{kind} {found}"
         if not build:
+            if broken:
+                raise RuntimeError(f"{self.name} is there but could not be loaded ({'; '.join(broken)}). Run "
+                                   f"`pysdrlib build {self.driver or self.name} --force` to build it again. {self.help}")
             raise RuntimeError(self.not_built())
         built = self.build()
         try:
@@ -344,39 +388,58 @@ def import_device(package: str, module: str, attr: str, library: VendorLibrary):
 
 # ------------------------------------------------------------------ the extensions (for setup.py)
 # All C++ lives under here: include/ is shared, and each device (and samples) has a folder of its own
-NATIVE = "src/pysdrlib/_native"
+NATIVE = Path("src/pysdrlib/_native")   # relative to the repository root, as setup.py wants them
 
 # No fused multiply-add: the conversion must round exactly as the numpy reference does, on every CPU. And no
 # FP traps, which nothing uses and which stop the encoder's clamps from being vectorised.
 FP_FLAGS = [] if sys.platform == "win32" else ["-ffp-contract=off", "-fno-trapping-math"]
 
+def _posix(*paths) -> list:
+    """Paths as setuptools takes them: strings, with forward slashes"""
+    return [Path(p).as_posix() for p in paths]
+
+
+def import_library(device: str):
+    """The import library of the DLL tools/bundle.py built for a driver, which its extension links against on Windows,
+    or None (not built: the extension can't be)"""
+    name = importlib.import_module(f"pysdrlib._ext.{device}").LIB.name
+    path = PATH_BUNDLED / name / f"{name}.lib"
+    return path if path.is_file() else None
+
+
 def pybind_extension(device: str, header_dir, header, extra_sources=(), include_dirs=(), libraries=()):
     """The pybind11 Extension for `pysdrlib.<device>.lib._<device>` (setup.py). Does no building and
     does not link the vendor library: its symbols stay undefined and are resolved when the library is
-    loaded at import time. `extra_sources`: more files in the device's folder (a C shim). `include_dirs`: more header directories
+    loaded at import time. Windows can't leave them so: there it links against the DLL's import library
+    (`import_library`), and the DLL is loaded first all the same. `extra_sources`: more files in the device's folder (a C shim). `include_dirs`: more header directories
     (generated headers). Sources are `<device>_pybind.cpp` and `<device>_device.{cpp,hpp}` in
     `src/pysdrlib/_native/<device>`, compiled against the vendor's `header` in `header_dir` (repo-relative).
     A device with no vendor library (tcpiq) passes None for both: nothing is left undefined, so it builds everywhere.
     `libraries`: system libraries to link (e.g. ws2_32 on Windows)."""
     from pybind11.setup_helpers import Pybind11Extension
 
-    src, shared = f"{NATIVE}/{device}", f"{NATIVE}/include"
+    src, shared = NATIVE / device, NATIVE / "include"
     vendor = header_dir is not None
+    headers = [Path(header_dir)] if vendor else []
+    windows = sys.platform == "win32"
+    link = import_library(device) if vendor and windows else None
     return Pybind11Extension(
         name=f"pysdrlib.{device}.lib._{device}",
-        sources=[f"{src}/{device}_pybind.cpp", f"{src}/{device}_device.cpp", *(f"{src}/{f}" for f in extra_sources)],
-        include_dirs=[*([header_dir] if vendor else []), *include_dirs, shared, src],
-        depends=[f"{src}/{device}_device.hpp", *([f"{header_dir}/{header}"] if vendor else []),
-                 f"{shared}/hardware_wrapper.hpp", f"{shared}/hardware_pybind.hpp",
-                 f"{shared}/hardware_format.hpp", f"{shared}/hardware_convert.hpp", f"{shared}/hardware_rx.hpp",
-                 f"{shared}/hardware_ring.hpp", f"{shared}/hardware_tx.hpp"],
+        sources=_posix(src / f"{device}_pybind.cpp", src / f"{device}_device.cpp", *(src / f for f in extra_sources)),
+        include_dirs=_posix(*headers, *include_dirs, shared, src),
+        depends=_posix(src / f"{device}_device.hpp", *(d / header for d in headers),
+                       *(shared / f"hardware_{part}.hpp"
+                         for part in ("wrapper", "pybind", "format", "convert", "rx", "ring", "tx"))),
         libraries=list(libraries),
-        # macOS leaves them undefined with a flag; Windows can't at all: skip the extension there rather
-        # than fail the whole build (importing the device then explains it). Elsewhere errors are fatal.
-        extra_link_args=["-undefined", "dynamic_lookup"] if vendor and sys.platform == "darwin" else [],
+        # windows.h defines min and max as macros, which std::min and std::max then trip over
+        define_macros=[("NOMINMAX", None)] if windows else [],
+        # macOS leaves them undefined with a flag. Windows without the import library can't link: skip the extension
+        # there rather than fail the whole build (importing the device then explains it). Elsewhere errors are fatal.
+        extra_link_args=[str(link)] if link else
+                        ["-undefined", "dynamic_lookup"] if vendor and sys.platform == "darwin" else [],
         extra_compile_args=FP_FLAGS,
         cxx_std=17,
-        optional=vendor and sys.platform == "win32",
+        optional=vendor and windows and link is None,
     )
 
 
@@ -386,14 +449,13 @@ def samples_extension():
     devices' it is always built and always works."""
     from pybind11.setup_helpers import Pybind11Extension
 
-    src, shared = f"{NATIVE}/samples", f"{NATIVE}/include"
+    src, shared = NATIVE / "samples", NATIVE / "include"
     return Pybind11Extension(
         name="pysdrlib.base.lib._samples",
-        sources=[f"{src}/samples_pybind.cpp"],
-        include_dirs=[shared],
-        depends=[f"{shared}/hardware_format.hpp", f"{shared}/hardware_convert.hpp", f"{shared}/hardware_ring.hpp",
-                 f"{shared}/hardware_shm.hpp", f"{shared}/hardware_wrapper.hpp", f"{shared}/hardware_pybind.hpp",
-                 f"{shared}/hardware_rx.hpp", f"{shared}/hardware_tx.hpp"],
+        sources=_posix(src / "samples_pybind.cpp"),
+        include_dirs=_posix(shared),
+        depends=_posix(*(shared / f"hardware_{part}.hpp"
+                         for part in ("format", "convert", "ring", "shm", "wrapper", "pybind", "rx", "tx"))),
         extra_compile_args=FP_FLAGS,
         cxx_std=17,
     )

@@ -18,7 +18,7 @@ pysdrlib server --bind tcp://0.0.0.0:5555
 | `--advertise` | Announce on the [local network](remote.md#finding-servers) |
 | `--open TYPE:KEY=VALUE,...` | Open a device (or a [recording](files.md)) at startup |
 | `--allow-arg TYPE:KEY,...` | Extra `open()` arguments clients may pass |
-| `--lease S` | Seconds a silent controller keeps control (default 15) |
+| `--lease S` | Seconds a silent controller keeps control, and an unused radio of a client stays open (default 15) |
 | `-v` | Debug log |
 
 `pysdrlib server --help` lists the rest.

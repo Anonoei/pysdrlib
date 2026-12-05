@@ -2,7 +2,7 @@
 import numpy as np
 import pytest
 
-from devices import BY_NAME, UHD_FAKE, FakeDevice
+from devices import BY_NAME, UHD_FAKE, FakeDevice, fake_lib
 
 pytest.importorskip("pysdrlib.uhd", exc_type=ImportError)
 
@@ -201,16 +201,24 @@ class TestTransmit:
 class TestImages:
     def test_an_existing_image_is_used_as_is(self, tmp_path, monkeypatch):
         (tmp_path / "usrp_b210_fpga.bin").write_bytes(b"custom")
+        (tmp_path / "usrp_b200_fw.hex").write_bytes(b"custom")
         monkeypatch.setenv("UHD_IMAGES_DIR", str(tmp_path))
         monkeypatch.setattr(images, "SYSTEM_DIRS", ())
         assert images.configure() == tmp_path
 
+    @pytest.mark.parametrize("only", ["usrp_b210_fpga.bin", "usrp_b200_fw.hex"])
+    def test_it_takes_both_the_firmware_and_an_fpga_image(self, tmp_path, only):
+        (tmp_path / only).write_bytes(b"x")
+        assert not images.has_images(tmp_path)
+
     def test_nothing_is_downloaded_on_its_own(self, tmp_path, monkeypatch):
+        from pysdrlib import images as downloads
         monkeypatch.delenv("UHD_IMAGES_DIR", raising=False)
+        monkeypatch.delenv("PYSDRLIB_IMAGES", raising=False)
         monkeypatch.setattr(images, "SYSTEM_DIRS", ())
         monkeypatch.setattr(images, "cache_dir", lambda: tmp_path / "none")
-        monkeypatch.setattr(images, "download", lambda: pytest.fail("images must not be downloaded implicitly"))
-        assert images.configure() is None
+        monkeypatch.setattr(downloads, "fetch", lambda *a, **k: pytest.fail("images must not be downloaded implicitly"))
+        assert images.prepare(None, "") is None
 
 
 def test_config_limits_are_the_b210s():
@@ -299,3 +307,16 @@ class TestSharedMasterClock:
         sdr.set_tx_sample_rate(5e6)
         sdr.set_rx_sample_rate(1e6)   # moves the clock: the corrected TX rate must be asked for again, and fits
         assert sdr.get_tx_sample_rate() == pytest.approx(5e6)
+
+
+@pytest.mark.parametrize("kwargs, asked", [({}, "type=b200"), ({"serial": "A1"}, "type=b200,serial=A1"),
+                                           ({"args": "type=b200,name=x"}, "type=b200,name=x")])
+def test_a_b2xx_is_opened_as_one(monkeypatch, kwargs, asked):
+    """Without a type, UHD asks every driver it has, the network's included"""
+    spec = BY_NAME["uhd"]
+    lib, seen = fake_lib(spec, None), []
+    opened = lib.uhd.open
+    lib.uhd.open = lambda args: seen.append(args) or opened(args)
+    monkeypatch.setattr(spec.device_module, "lib", lib)
+    spec.device_class().open(**kwargs)
+    assert seen == [asked]

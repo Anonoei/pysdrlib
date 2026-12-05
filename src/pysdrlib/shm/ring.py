@@ -21,10 +21,12 @@ across processes; this maps the memory and cleans up. `ShmStream` (in `stream`) 
 - The writer is the process that made it: in a forked child, `close_stream` does nothing and `destroy` only unmaps.
 """
 import os
+import shutil
 import re
 import secrets
 import threading
 from multiprocessing import shared_memory
+from pathlib import Path
 
 from ..base.lib import samples as _samples
 
@@ -33,12 +35,14 @@ MIN_CAPACITY = 1 << 18   # samples
 MAX_CAPACITY = 1 << 24
 
 
+SHM = Path("/dev/shm")   # where Linux keeps shared memory segments
+
 def fit_capacity(wanted: int, floor: int = MIN_CAPACITY) -> int:
     """`wanted` samples, held to what the machine can map: a segment is only filled as it is written, so one larger than
     /dev/shm has room for would crash the writer when it runs out. Returns 0 if not even the smallest ring fits"""
     wanted = min(MAX_CAPACITY, max(floor, int(wanted)))
     try:
-        free = os.statvfs("/dev/shm").f_bavail * os.statvfs("/dev/shm").f_frsize
+        free = shutil.disk_usage(SHM).free
     except (OSError, AttributeError):   # no /dev/shm to ask (macOS, Windows): the system decides
         return wanted
     fits = int(free * 0.8 - _samples.shm_segment_size(0)) // 8

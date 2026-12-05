@@ -6,6 +6,7 @@ import os
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -49,14 +50,14 @@ def test_a_streams_serial_is_its_name(d):
 class TestPublishing:
     def test_the_manifest_says_what_is_published(self, d):
         with ShmStream("t.ch1", Fs=250e3, cf=433.92e6, directory=d, bw=200e3) as out:
-            m = json.load(open(os.path.join(d, "t.ch1.json")))
+            m = json.loads((Path(d) / "t.ch1.json").read_text())
             assert m["format"] == stream.FORMAT and m["name"] == "t.ch1" and m["segment"] == out.writer.name
             assert (m["Fs"], m["cf"], m["gen"], m["pid"]) == (250e3, 433.92e6, 0, os.getpid())
             assert m["info"] == {"bw": 200e3} and m["wall_time"] is None
             out.publish(ramp(0, 10), 5, wall_time=1.7e9)
             m = stream.read_manifest(out.path)
             assert (m["wall_time"], m["wall_index"]) == (1.7e9, 5)
-        assert not os.path.exists(os.path.join(d, "t.ch1.json"))
+        assert not (Path(d) / "t.ch1.json").exists()
         assert stream.streams(d) == []
 
     @pytest.mark.parametrize("name", ["a/b", "a@b", "", ".hidden", "a b"])
@@ -65,16 +66,16 @@ class TestPublishing:
             ShmStream(name, Fs=1e6, cf=1e8, directory=d)
 
     def test_a_name_published_by_a_running_process_is_taken(self, d):
-        os.makedirs(d)
-        with open(os.path.join(d, "t.ch1.json"), "w") as f:   # pid 1 is always running
+        Path(d).mkdir(parents=True)
+        with (Path(d) / "t.ch1.json").open("w") as f:   # pid 1 is always running
             json.dump({"format": 1, "name": "t.ch1", "segment": "psdr-none", "gen": 4, "Fs": 1, "cf": 1, "pid": 1}, f)
         with pytest.raises(FileExistsError):
             ShmStream("t.ch1", Fs=1e6, cf=1e8, directory=d)
 
     def test_a_name_left_by_a_dead_process_is_reused_at_the_next_generation(self, d):
-        os.makedirs(d)
+        Path(d).mkdir(parents=True)
         dead = subprocess.run([sys.executable, "-c", "import os; print(os.getpid())"], capture_output=True, text=True)
-        with open(os.path.join(d, "t.ch1.json"), "w") as f:
+        with (Path(d) / "t.ch1.json").open("w") as f:
             json.dump({"format": 1, "name": "t.ch1", "segment": "psdr-none", "gen": 4, "Fs": 1, "cf": 1,
                        "pid": int(dead.stdout)}, f)
         assert stream.streams(d) == [] and len(stream.streams(d, live=False)) == 1
@@ -82,8 +83,8 @@ class TestPublishing:
             assert out.gen == 5 and out.writer.ring.stream_id == 5
 
     def test_a_manifest_of_another_format_is_not_read(self, d):
-        os.makedirs(d)
-        with open(os.path.join(d, "x.json"), "w") as f:
+        Path(d).mkdir(parents=True)
+        with (Path(d) / "x.json").open("w") as f:
             json.dump({"format": 2, "name": "x", "segment": "s", "pid": os.getpid()}, f)
         assert stream.streams(d) == []
 
@@ -434,12 +435,12 @@ if pid == 0:
     os._exit(0)
 status = os.waitpid(pid, 0)[1]
 assert status == 0, status
-assert os.path.exists(out.path) and not out.writer.ring.closed and not bare.ring.closed
+assert out.path.exists() and not out.writer.ring.closed and not bare.ring.closed
 for w in (out.writer, bare):
     ring.ShmReader(w.name).close()       # the segment is still there
 out.publish(np.zeros(10, np.complex64), 0, wall_time=1.0)
 out.close(); bare.destroy()
-assert not os.path.exists(out.path)
+assert not out.path.exists()
 print("ok")
 """
 
@@ -491,8 +492,8 @@ class TestWindows:
         assert fake.closed == 3
 
     def test_a_dead_publishers_name_is_free(self, d, monkeypatch):
-        os.makedirs(d)
-        with open(os.path.join(d, "t.ch1.json"), "w") as f:
+        Path(d).mkdir(parents=True)
+        with (Path(d) / "t.ch1.json").open("w") as f:
             json.dump({"format": 1, "name": "t.ch1", "segment": "psdr-none", "gen": 4, "Fs": 1, "cf": 1, "pid": 999}, f)
         fake = FakeKernel32({})
         monkeypatch.setattr(stream, "_WINDOWS", True)
@@ -512,7 +513,7 @@ class TestWindows:
                     raise PermissionError(13, "Access is denied")
                 real_replace(src, dst)
             def busy_open(path, *a, **k):
-                if str(path) == out.path:
+                if str(path) == str(out.path):
                     calls["open"] += 1
                     if calls["open"] < 3:
                         raise PermissionError(13, "Access is denied")

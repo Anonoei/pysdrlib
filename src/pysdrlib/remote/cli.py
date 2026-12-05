@@ -6,11 +6,14 @@
     pysdrlib client tcp://host:5555 rx <driver> --freq 100e6 --rate 10e6 -o out.cfile -t 5
     pysdrlib client tcp://host:5555 rx --serial <serial> --program myapp -o out.cfile -t 5
     pysdrlib client tcp://host:5555 rx --need freq=433e6 --need rate=2e6 --freq 433.92e6 --rate 10e6 -o out.cfile -t 5
+    pysdrlib client tcp://host:5555 rx <driver> --freq 433.92e6 --rate 2e6 --rx-gain auto --headroom 6 -o out.sigmf -t 10
     pysdrlib client tcp://host:5555 watch <driver>-0 -o out.cfile -t 5
     pysdrlib client tcp://host:5555 rx <driver> --freq 433.92e6 --rate 2e6 -f ci8 -o capture.sigmf -t 10
     pysdrlib client tcp://host:5555 tx <driver> -i out.cfile --freq 915e6 --rate 2e6 --tx-gain 0 --tx-wire int8
     pysdrlib client tcp://host:5555 set <driver>-0 rx_freq=101e6 rx_lna_gain=16
     pysdrlib relay tcp://host:5555 <driver>-0 --bind tcp://127.0.0.1:5556      # programs here share one connection to it
+
+`pysdrlib record` (see `pysdrlib.file.record`) records from a radio attached here, with the same options.
 
 Recordings are raw complex64 (GNU Radio `.cfile`) by default; `-f` picks another format (ci16, ci8, cu8...), and an
 output ending in `.sigmf` (or `--sigmf`) records SigMF, with the rate, frequency, retunes and lost samples in its
@@ -23,15 +26,12 @@ import sys
 import time
 
 from ..base.antennas import format_antenna
+from .. import units
+from ..recording import CHUNK_SAMPLES
+from ..status import Status, short
+from ..file import record as file_record
+from ..file.record import _apply, _number, _setting
 
-def _number(text):
-    """'100e6' -> 100000000.0, '16' -> 16, anything else stays a string"""
-    for kind in (int, float):
-        try:
-            return kind(text)
-        except ValueError:
-            pass
-    return text
 
 def _port_range(text):
     low, _, high = text.partition("-")
@@ -54,15 +54,15 @@ def add_parsers(sub):
     s.add_argument("--max-devices", type=int, default=32, help="devices the server hosts at once (default %(default)s)")
     s.add_argument("--frontends", metavar="FILE", help="JSON (or TOML) file saying what sits between each radio and the air (LNB or converter LO, tx chain, antenna), so clients ask for over-the-air frequencies; see pysdrlib.remote.frontends")
     s.add_argument("--wire", "--rx-wire", dest="wire", default="native", help="default RX wire format: native (device's own sample layout, default), complex64, int8, int16, ...")
-    s.add_argument("--lease", type=float, default=15.0, help="seconds a silent controller keeps control, 0 = forever (default %(default)s)")
+    s.add_argument("--lease", type=units.parse_time, default=15.0, help="seconds a silent controller keeps control, 0 = forever (default %(default)s)")
     s.add_argument("--no-shm", dest="shm", action="store_false", help="don't offer clients on this machine the samples in shared memory")
     s.add_argument("--advertise", action="store_true", help="announce this server on the local network (mDNS) so `pysdrlib discover` finds it; needs a --bind others can reach")
     s.add_argument("--advertise-name", metavar="NAME", help="the name to announce (default: this machine's host name)")
-    s.add_argument("--scan-interval", type=float, default=10.0, help="seconds between looks at which radios are attached, logging ones that appear or vanish, 0 = only at startup (default %(default)s)")
+    s.add_argument("--scan-interval", type=units.parse_time, default=10.0, help="seconds between looks at which radios are attached, logging ones that appear or vanish, 0 = only at startup (default %(default)s)")
     s.add_argument("--uhd-log", metavar="LEVEL", help="how much of UHD's own console log to show: trace, debug, info, warning, error, fatal or off "
                    "(default: warning, or UHD_LOG_CONSOLE_LEVEL if set)")
     s.add_argument("--log-timestamps", action="store_true", help="prefix log lines with a time (default off: journald adds one)")
-    s.add_argument("--stats-interval", type=float, default=60.0, metavar="S",
+    s.add_argument("--stats-interval", type=units.parse_time, default=60.0, metavar="S",
                    help="seconds between log lines per streaming device: rate published, subscribers, drops; 0 = none (default %(default)s)")
     s.add_argument("-v", "--verbose", action="store_true", help="also log debug detail")
 
@@ -74,22 +74,22 @@ def add_parsers(sub):
                    help="take control of the far device: if it is free (auto, default), insist (yes), or only watch it (no)")
     y.add_argument("--name", help="the id the device has here (default: the far device's)")
     y.add_argument("--bind", default="tcp://127.0.0.1:5556", help="where local programs connect (default %(default)s)")
-    y.add_argument("--timeout", type=float, default=5.0, help="seconds the far server may take to answer")
-    y.add_argument("--stats-interval", type=float, default=60.0, metavar="S", help="seconds between stats log lines; 0 = none (default %(default)s)")
-    y.add_argument("--lease", type=float, default=15.0, help="seconds a silent local controller keeps control, 0 = forever (default %(default)s)")
+    y.add_argument("--timeout", type=units.parse_time, default=5.0, help="seconds the far server may take to answer")
+    y.add_argument("--stats-interval", type=units.parse_time, default=60.0, metavar="S", help="seconds between stats log lines; 0 = none (default %(default)s)")
+    y.add_argument("--lease", type=units.parse_time, default=15.0, help="seconds a silent local controller keeps control, 0 = forever (default %(default)s)")
     y.add_argument("--no-shm", dest="shm", action="store_false", help="don't offer programs on this machine the samples in shared memory")
     y.add_argument("-v", "--verbose", action="store_true")
     y.add_argument("--advertise", action="store_true", help="announce this relay on the local network (mDNS) so `pysdrlib discover` finds it; needs a --bind others can reach")
     y.add_argument("--advertise-name", metavar="NAME", help="the name to announce (default: this machine's host name)")
 
     d = sub.add_parser("discover", help="list the pysdrlib servers announcing themselves on the local network")
-    d.add_argument("--timeout", type=float, default=2.0, help="seconds to listen (default %(default)s)")
+    d.add_argument("--timeout", type=units.parse_time, default=2.0, help="seconds to listen (default %(default)s)")
     d.add_argument("--list", action="store_true", help="also ask each server what it has (as `client ADDRESS list`)")
     d.add_argument("--all-versions", action="store_true", help="also show servers speaking another protocol version")
 
     c = sub.add_parser("client", help="talk to a pysdrlib server")
     c.add_argument("address", help="server C2 endpoint, e.g. tcp://host:5555")
-    c.add_argument("--timeout", type=float, default=5.0)
+    c.add_argument("--timeout", type=units.parse_time, default=5.0)
     cmd = c.add_subparsers(dest="cmd", required=True)
 
     cmd.add_parser("list", help="device types and hosted devices")
@@ -104,19 +104,12 @@ def add_parsers(sub):
     r = cmd.add_parser("rx", help="open a new device, configure it and record")
     r.add_argument("type", nargs="?", help="device type, e.g. hackrf (optional with --serial, --label or --need: any radio that fits)")
     _choose_args(r)
-    _record_args(r)
+    file_record.add_rx_args(r)
     r.add_argument("--rx-wire", "--wire", dest="rx_wire", help="RX wire format for this device (default: the server's)")
-    r.add_argument("--init", action="append", default=[], metavar="KEY=VALUE", help="device constructor argument (repeatable)")
-    r.add_argument("--arg", action="append", default=[], metavar="KEY=VALUE",
-                   help="argument to the device's open(), e.g. path=cap.sigmf for `file`, host=... for `tcpiq` (repeatable)")
-    r.add_argument("--freq", type=_number)
-    r.add_argument("--rate", type=_number)
-    r.add_argument("--rx-gain", type=_number)
-    r.add_argument("--set", action="append", default=[], metavar="KEY=VALUE", help="device specific setter, e.g. rx_lna_gain=16 (repeatable)")
 
     w = cmd.add_parser("watch", help="record from an already hosted device without controlling it")
     w.add_argument("device")
-    _record_args(w)
+    file_record._record_args(w)
 
     st = cmd.add_parser("set", help="change settings on a hosted device (takes control briefly)")
     st.add_argument("device")
@@ -127,9 +120,10 @@ def add_parsers(sub):
     _choose_args(t)
     t.add_argument("-i", "--input", required=True, help="file of raw complex64 to transmit")
     t.add_argument("--tx-wire", default="native", help="TX wire format: native (device's own sample layout, default), complex64, int8, int16, ...")
-    t.add_argument("--freq", type=_number)
-    t.add_argument("--rate", type=_number)
-    t.add_argument("--tx-gain", type=_number, help="total TX gain in dB (default: the device's)")
+    t.add_argument("--freq", type=units.parse_hz, help="Hz, e.g. 915M")
+    t.add_argument("--rate", type=units.parse_hz, help="samples/s, e.g. 2M")
+    t.add_argument("--tx-gain", type=units.parse_db, help="total TX gain in dB (default: the device's)")
+    file_record.add_status_arg(t)
     t.add_argument("--loop", action="store_true", help="repeat the file until Ctrl+C")
     t.add_argument("--set", action="append", default=[], metavar="KEY=VALUE", help="device specific setter, e.g. tx_if_gain=0 (repeatable)")
     t.add_argument("--init", action="append", default=[], metavar="KEY=VALUE", help="device constructor argument (repeatable)")
@@ -158,34 +152,6 @@ def _choice(args, **want):
         raise SystemExit("give a device type, or --serial, --label, --need, --freq or --rate to choose a radio")
     return dict(program=args.program, serial=args.serial, label=args.label, need=need or None, want=want or None)
 
-def _record_args(p):
-    p.add_argument("-o", "--output", required=True,
-                   help="file to record to; a name ending in .sigmf records SigMF (NAME.sigmf-data and NAME.sigmf-meta)")
-    p.add_argument("-f", "--format", default="cf32",
-                   help="sample format of the file (default %(default)s: two float32, a GNU Radio .cfile): see pysdrlib.Formats, "
-                        "e.g. ci16, ci8, cu8; integer formats saturate at full scale")
-    p.add_argument("--sigmf", action="store_true", help="record SigMF whatever the output's name")
-    p.add_argument("-n", "--samples", type=int, help="stop after this many samples")
-    p.add_argument("-t", "--time", type=float, help="stop after this many seconds")
-
-def _value(text):
-    """A command line value: a number, true/false, none, or the text"""
-    lower = text.strip().lower()
-    if lower in ("true", "false"):
-        return lower == "true"
-    if lower == "none":
-        return None
-    return _number(text)
-
-def _setting(item):
-    key, eq, value = item.partition("=")
-    if not eq:
-        raise SystemExit(f"expected KEY=VALUE, got {item!r}")
-    key = key.strip()
-    if key in ("serial", "serial_number", "addr") and value.strip().lower() != "none":
-        return key, value.strip()   # text, even when it is all digits ("00000001")
-    return key, _value(value)
-
 def _open_spec(spec):
     """`TYPE[:KEY=VALUE,...]` -> (type, {key: value})"""
     dtype, _, rest = spec.partition(":")
@@ -199,64 +165,35 @@ def _need(item):
         value = [_number(low), _number(high)]
     return key, value
 
-def _apply(dev, settings):
-    for key, value in settings:
-        name = key if key.startswith("set_") else f"set_{key}"
-        print(f"{name}({value}) -> {getattr(dev, name)(value)}")
-
-def _record(dev, args):
-    """Record the stream to `args.output` until -n samples or -t seconds (or Ctrl-C). The RxMeta of every block goes to
-    the sink: a SigMF recording gets the rate, frequency, retunes and lost samples"""
-    from ..file import FileSink
-    from ..file.sigmf import is_sigmf
-    from ..base import Formats
-    if args.samples is None and args.time is None:
-        raise SystemExit("give a stop condition: -n SAMPLES and/or -t SECONDS")
-    try:
-        fmt = Formats.get(args.format)
-    except KeyError as e:
-        raise SystemExit(f"error: {e.args[0]}")
-    rate = dev.get_rx_sample_rate() or 1e6
-    total = 0
-    start = time.monotonic()
-    sigmf = bool(args.sigmf) or is_sigmf(args.output)
-    context = dev.get_rx_context() if sigmf else None   # (the chain, reference and gains: only SigMF keeps them)
-    sink = FileSink(args.output, fmt.name, clip=True, scale=True, sigmf=sigmf, hw=dev.id, context=context)
-    with sink:
-        try:
-            while args.samples is None or total < args.samples:
-                if args.time is not None and time.monotonic() - start >= args.time:
-                    break
-                count = CHUNK_SAMPLES if args.samples is None else min(CHUNK_SAMPLES, args.samples - total)
-                x, m = dev.read(count, timeout=args.timeout + count / rate, meta=True)
-                sink.write(x, meta=m)
-                total += len(x)
-        except KeyboardInterrupt:
-            pass
-    lost = f" ({dev.dropped_blocks} blocks dropped)" if dev.dropped_blocks else ""
-    clipped = f", {sink.clipped:,} clipped" if sink.clipped else ""
-    print(f"wrote {total:,} samples to {sink.path}{' (SigMF)' if sink.sigmf else ''}{clipped}{lost}")
-
-CHUNK_SAMPLES = 65536
-
 def _transmit(dev, args):
     import numpy as np
     total = 0
+    rate = dev.get_tx_sample_rate()
+
+    def line():
+        sent = f"{short(total, 'S')} sent" + (f" ({total / rate:.1f} s)" if rate else "")
+        if args.loop:
+            return f"{sent}, pass {total // in_file + 1}"
+        return f"{sent}  {min(total / in_file, 1.0):4.0%}"
+
     try:
         with open(args.input, "rb") as f:
             if not f.seek(0, 2):
                 raise SystemExit(f"{args.input} is empty")
+            in_file = max(1, f.tell() // np.dtype(np.complex64).itemsize)
             f.seek(0)
             dev.start_tx()
             try:
-                while True:
-                    samples = np.fromfile(f, dtype=np.complex64, count=CHUNK_SAMPLES)
-                    if not samples.size:
-                        if not args.loop:
-                            break
-                        f.seek(0)
-                        continue
-                    total += dev.write(samples)
+                with Status(line, args.status) as status:
+                    while True:
+                        samples = np.fromfile(f, dtype=np.complex64, count=CHUNK_SAMPLES)
+                        if not samples.size:
+                            if not args.loop:
+                                break
+                            f.seek(0)
+                            continue
+                        total += dev.write(samples)
+                        status.update()
                 # write() returns once queued: let the device send what is still pending before stopping
                 deadline = time.monotonic() + 10
                 while time.monotonic() < deadline:
@@ -457,22 +394,17 @@ def run_client(args):
         with RemoteDevice(args.address, id=args.device, timeout=args.timeout) as dev:
             print(json.dumps(dev.capabilities, indent=2))
     elif args.cmd == "rx":
+        file_record.check(args)
         dev = RemoteDevice(args.address, args.type, timeout=args.timeout, wire=args.rx_wire,
                            init_kwargs=dict(_setting(i) for i in args.init),
                            **_choice(args, freq=args.freq, rate=args.rate))
         dev.open(**dict(_setting(a) for a in args.arg))
         with dev:
-            dev.initialize(cf=args.freq, Fs=args.rate, rx_gain=args.rx_gain)
-            _apply(dev, [_setting(s) for s in args.set])
-            print(f"{dev.id}: cf={dev.get_rx_freq():,.0f} Fs={dev.get_rx_sample_rate():,.0f} wire={dev.wire}")
-            dev.start_rx()
-            try:
-                _record(dev, args)
-            finally:
-                dev.stop_rx()
+            file_record.configure_and_record(dev, args)
     elif args.cmd == "watch":
+        file_record.check_output(args)
         with RemoteDevice(args.address, id=args.device, timeout=args.timeout) as dev:
-            _record(dev, args)
+            file_record._record(dev, args)
     elif args.cmd == "set":
         with RemoteDevice(args.address, id=args.device, timeout=args.timeout) as dev:
             dev.claim()
@@ -486,7 +418,7 @@ def run_client(args):
                            **_choice(args, freq=args.freq, rate=args.rate))
         dev.open(**dict(_setting(a) for a in args.arg))
         with dev:
-            dev.initialize(cf=args.freq, Fs=args.rate, tx_gain=args.tx_gain)
+            dev.initialize(cf=args.freq, Fs=args.rate, tx_gain_db=args.tx_gain)
             _apply(dev, [_setting(x) for x in args.set])
             print(f"{dev.id}: cf={dev.get_rx_freq():,.0f} Fs={dev.get_rx_sample_rate():,.0f} tx_wire={dev.tx_wire_name}")
             _transmit(dev, args)
@@ -503,7 +435,7 @@ def run(args):
         raise SystemExit(f"error: {e}")
     except Exception as e:
         from .. import err
-        if isinstance(e, err._Error):
+        if isinstance(e, (err._Error, ValueError)):
             raise SystemExit(f"error: {e}")
         raise
 

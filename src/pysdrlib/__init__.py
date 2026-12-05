@@ -1,5 +1,7 @@
 """pysdrlib: Python wrappers for hardware SDRs. Every radio has the same API, and samples are always `complex64`.
 
+`import pysdrlib` is quick: each name and submodule is imported when first used.
+
 Guides (installing, receiving, controls, files, remote radios, drivers of your own): https://anonoei.github.io/pysdrlib/
 
 | Module | What it is |
@@ -14,28 +16,62 @@ Guides (installing, receiving, controls, files, remote radios, drivers of your o
 | `pysdrlib.sim` | A simulated radio that needs no hardware |
 | `pysdrlib.file` | `pysdrlib.File` and `pysdrlib.FileSink`: read and write sample files; a recording played back as a radio |
 | `pysdrlib.remote` | Use a radio on another machine over ZeroMQ (`pip install pysdrlib[remote]`) |
+| `pysdrlib.recording` | `pysdrlib.record`: a radio to a file |
+| `pysdrlib.units`, `pysdrlib.status` | Quantities as people write them; a progress line |
 | `pysdrlib.err`, `pysdrlib.warn` | Exceptions and warnings |
 | `pysdrlib.testing`, `pysdrlib.contributing`, `pysdrlib.scaffold` | Adding a driver for a new radio: the checks, the guide, the skeleton |
 """
 
-__version__ = "0.6.3"
+__version__ = "0.7.0"
 __author__ = "Anonoei <to+dev@an0.us>"
 
-from . import err
-from . import warn
-from .base.formats import Formats
-from .base.device import Device
-from . import devices
-from .file import File, FileSink
+import importlib
+from typing import TYPE_CHECKING
 
-from .devices import device, find, open, connect, register, DeviceInfo
-from .targets import discover, Radio
-from .base.caps import Capabilities, Range, Setting
-from .base.stream import RxMeta, RxContext, Event
+# Imported when first used, so `from pysdrlib import units` (say) doesn't wait for numpy and the rest
+_EXPORTS = {name: module for module, names in (
+    (".base.formats", ("Formats",)),
+    (".base.device", ("Device",)),
+    (".file", ("File", "FileSink")),
+    (".devices", ("device", "find", "open", "connect", "register", "DeviceInfo")),
+    (".targets", ("discover", "Radio")),
+    (".base.caps", ("Capabilities", "Range", "Setting")),
+    (".base.stream", ("RxMeta", "RxContext", "Event")),
+    (".recording", ("record", "Recording")),
+) for name in names}
+
+if TYPE_CHECKING:
+    from . import err, warn, devices, units, status, images
+    from .base.formats import Formats
+    from .base.device import Device
+    from .file import File, FileSink
+    from .devices import device, find, open, connect, register, DeviceInfo
+    from .targets import discover, Radio
+    from .base.caps import Capabilities, Range, Setting
+    from .base.stream import RxMeta, RxContext, Event
+    from .recording import record, Recording
+
+def __getattr__(name):
+    if name in _EXPORTS:
+        value = getattr(importlib.import_module(_EXPORTS[name], __name__), name)
+    elif not name.startswith("__"):   # a submodule: `pysdrlib.err`, `pysdrlib.units`, `pysdrlib.sim`
+        try:
+            value = importlib.import_module(f".{name}", __name__)
+        except ModuleNotFoundError as e:
+            if e.name != f"{__name__}.{name}":
+                raise
+            raise AttributeError(f"module {__name__!r} has no attribute {name!r}") from None
+    else:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    globals()[name] = value
+    return value
+
+def __dir__():
+    return sorted(set(globals()) | set(__all__))
 
 __all__ = [
     "err", "warn", "devices",
-    "Device", "Formats", "File", "FileSink",
+    "Device", "Formats", "File", "FileSink", "units", "status", "images", "record", "Recording",
     "device", "find", "open", "connect", "register", "DeviceInfo", "discover", "Radio",
     "Capabilities", "Range", "Setting", "RxMeta", "RxContext", "Event",
 ]

@@ -28,7 +28,16 @@ It compiles as many files at once as there are processors and memory for (1 GiB 
 `CMAKE_BUILD_PARALLEL_LEVEL=N` sets the number, if a build still runs out of memory.
 `find()` only asks the drivers whose library is there.
 
-Prebuilt `librtlsdr` / `libhackrf` / `libextio_sdcc` / `libuhd` / `libbladeRF` packages can be installed instead of
+A Linux wheel from PyPI (x86_64 and aarch64) carries every one of these libraries built, so there is nothing to build
+or install: `pysdrlib build` shows them as `bundled`. A Windows wheel carries them too, for every radio but the RX-888
+(on Windows, only the HackRF's receive has been tried on a radio, and an X300/X310 is reached over Ethernet, not PCIe). Windows needs Microsoft's
+[Visual C++ Redistributable](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist), which most PCs have;
+a radio there needs the WinUSB driver bound to it,
+with [Zadig](https://zadig.akeo.ie/) where Windows doesn't do it by itself. The bundled copy is used even where the system has its own;
+`PYSDRLIB_SYSTEM_LIBS=1` (or names, `uhd,hackrf`) loads the system's first. The rest of
+this section is for an install from source, and for macOS.
+
+Prebuilt `librtlsdr` / `libhackrf` / `libsddc_core` / `libuhd` / `libbladeRF` packages can be installed instead of
 building them.
 
 !!! warning
@@ -37,7 +46,7 @@ building them.
 ## Build dependencies
 
 Building needs `cmake`, a C++17 compiler, `pkg-config` and `libusb`, plus **fftw** for the RX-888, **boost** for UHD or
-`patch` for the bladeRF:
+`patch` for the bladeRF (part of the compiler packages below on most systems; install `patch` where it isn't):
 
 | System | Command |
 | --- | --- |
@@ -54,12 +63,15 @@ Each driver's page says what the radio needs beyond its library:
 
 - [RTL-SDR](../api/rtl_sdr.md): a udev rule, and the kernel's DVB driver (the bundled build detaches it).
 - [RX-888](../api/extio.md): a udev rule; the driver uploads the firmware.
-- [USRP B2xx](../api/uhd.md): UHD's FPGA images (`uhd_images_downloader -t b2xx`, or `apt install uhd-host`, or
-  `UHD_IMAGES_DIR`). pysdrlib never downloads one itself. The X310 and X410 on a network need a system libuhd.
-- [HackRF](../api/hackrf.md), [bladeRF](../api/bladerf.md): the library only.
+- [USRP B2xx](../api/uhd.md): UHD's firmware and FPGA images. `pysdrlib images` fetches the ones the attached radio
+  needs ([`pysdrlib.images`](../api/images.md)); `PYSDRLIB_IMAGES=auto` lets opening it do that. The X310 and X410 on a
+  network need an FPGA image on the radio that matches the libuhd.
+- [bladeRF](../api/bladerf.md): an FPGA image, only if none is in the radio's flash (`pysdrlib images bladerf`).
+- [HackRF](../api/hackrf.md): nothing more.
 - [TCP IQ](../api/tcpiq.md), [sim](../api/sim.md), [file](../api/file.md): nothing.
 
-USB access: the udev rules on those pages use `TAG+="uaccess"` (whoever is logged in at the machine). For a service or
+USB access: on Linux `pysdrlib udev` prints the rules every USB radio needs, and `sudo pysdrlib udev --install` writes
+them ([`pysdrlib.udev`](../api/udev.md)). The udev rules on those pages use `TAG+="uaccess"` (whoever is logged in at the machine). For a service or
 an SSH login, grant a group instead (`GROUP="plugdev", MODE="0660"`). Reload with `sudo udevadm control
 --reload-rules` and replug. In a container, the rules go on the host.
 

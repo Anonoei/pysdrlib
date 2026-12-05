@@ -277,7 +277,7 @@ def connect(address: Optional[str] = None, device: Optional[str] = None, *, clai
     device: a device type the server can open, or the id of a device it hosts (`pysdrlib client ADDRESS list` shows both).
         Left out, the server picks any radio that fits `serial`, `label`, `need` and `want`.
     claim: for a hosted device, take control of it (`err.Busy` if someone has it).
-    reuse: for a type, take over a hosted device of that type nobody controls (one a client left open) before opening a new one.
+    reuse: for a type, take over a hosted device of that type nobody controls before opening a new one.
     kwargs: the rest go to `pysdrlib.remote.client.RemoteDevice` (`transport`, `timeout`, `wire`, `init_kwargs`...), among
     them the ones that say who you are and what you need, so the server can pick a radio:
 
@@ -297,7 +297,7 @@ def connect(address: Optional[str] = None, device: Optional[str] = None, *, clai
         sdr = pysdrlib.connect(device="<driver>")      # a server that has one attached
         sdr.address                                     # the server it is on
 
-    A radio attached comes before one a client left open, and a server on this machine before another; a server that
+    A radio attached comes before one already open with nobody in control, and a server on this machine before another; a server that
     fails to open it is passed over for the next. `discover_timeout` (default 2) is how many seconds to listen for servers.
     """
     try:

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pysdrlib"
-version = "0.6.3"
+version = "0.7.0"
 description = "wrapper for hardware SDRs"
 readme = "README.md"
 license = "GPL-3.0-or-later"
@@ -33,7 +33,7 @@ dependencies = ["numpy"]
 
 [project.optional-dependencies]
 remote = ["pyzmq", "zeroconf"]
-test = ["pytest", "pybind11>=2.13", "setuptools>=77.0", "pysdrlib[remote]"]
+test = ["pytest", "pytest-xdist", "pybind11>=2.13", "setuptools>=77.0", "pysdrlib[remote]"]
 docs = ["zensical>=0.1.3", "mkdocstrings-python>=2.0"]
 # setuptools, numpy and pybind11: build_ext -i runs without build isolation; pybind11-stubgen: the extensions' .pyi
 dev = ["pysdrlib[remote,test,docs]", "twine", "build", "bumpver", "setuptools>=77.0", "numpy", "pybind11>=2.13",
@@ -51,7 +51,7 @@ Source = "https://github.com/anonoei/pysdrlib"
 
 
 [tool.bumpver]
-current_version = "0.6.3"
+current_version = "0.7.0"
 version_pattern = "MAJOR.MINOR.PATCH"
 commit_message = "bump version {old_version} -> {new_version}"
 tag_message = "{new_version}"
@@ -71,10 +71,18 @@ push = false
 
 
 [tool.cibuildwheel]
-# glibc Linux and 64-bit Windows only; the wheels hold no vendor library, so each just needs to import
+# glibc Linux and 64-bit Windows only. A wheel carries the vendor libraries (tools/bundle.py; no RX-888 on Windows)
 build = "cp312-* cp313-* cp314-*"
 skip = "*-musllinux_* *-win32"
 test-command = 'python -c "import pysdrlib; from pysdrlib.base.lib import _samples"'
+
+[tool.cibuildwheel.linux]
+before-all = "yum install -y --disablerepo=epel patch pkgconfig && /opt/python/cp312-cp312/bin/python {project}/tools/bundle.py --work ${PYSDRLIB_BUNDLE_WORK:-/tmp/bundle}"
+test-command = 'python -c "from pysdrlib.base.lib import _samples" && python {project}/tools/check_bundled.py'
+
+[tool.cibuildwheel.windows]
+before-all = 'python {project}\tools\bundle.py'
+test-command = 'python -c "from pysdrlib.base.lib import _samples" && python {project}\tools\check_bundled.py'
 
 
 [tool.pytest.ini_options]
@@ -83,4 +91,4 @@ markers = [
     "hardware: needs a physical device (set PYSDRLIB_HW=1)",
     "benchmark: performance checks, slow and timing sensitive (run with `pytest -m benchmark`)",
 ]
-addopts = "-m 'not benchmark'"
+addopts = "--strict-markers --strict-config --dist=worksteal -m 'not benchmark'"

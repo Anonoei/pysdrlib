@@ -9,7 +9,6 @@ The `hardware` group streams from whichever supported devices are plugged in (se
 """
 import gc
 import io
-import os
 import platform
 import statistics
 import subprocess
@@ -20,6 +19,7 @@ from datetime import datetime, timezone
 from typing import Callable, Optional
 
 import numpy as np
+from pathlib import Path
 
 N = 131072            # complex samples in one HackRF USB transfer (256 KiB)
 MAX_RATE = 20e6       # HackRF's maximum sample rate; the headline "can we keep up" yardstick
@@ -150,12 +150,12 @@ def meta(quick, hardware):
     def git(*args):
         try:
             return subprocess.check_output(["git", *args], text=True, stderr=subprocess.DEVNULL,
-                                           cwd=os.path.dirname(__file__)).strip()
+                                           cwd=Path(__file__).parent).strip()
         except (OSError, subprocess.CalledProcessError):
             return None
     cpu = platform.processor()
     try:
-        with open("/proc/cpuinfo") as f:
+        with Path("/proc/cpuinfo").open() as f:
             cpu = next(l.split(":", 1)[1].strip() for l in f if l.startswith("model name"))
     except (OSError, StopIteration):
         pass

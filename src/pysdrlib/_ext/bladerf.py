@@ -6,9 +6,14 @@ is run (or, with PYSDRLIB_BUILD=auto, the first time `pysdrlib.bladerf` is impor
 copy is a trimmed snapshot of bladeRF's sources (see tools/vendor.py); building it takes under a minute and needs cmake, a C
 compiler, `patch` and libusb. It needs no network and no Python.
 """
+from pathlib import Path
+
 from . import utils
 
-VENDOR = "src/pysdrlib/bladerf/vendor"   # relative to the repository root, for setup.py
+VENDOR = Path("src/pysdrlib/bladerf/vendor")   # relative to the repository root, for setup.py
+
+# USB radios `pysdrlib udev` writes rules for: (what it is, vendor id, product id pattern or None for all)
+UDEV = (("bladeRF", "2cf0", None),)
 
 LIB = utils.VendorLibrary(
     driver="bladerf",
@@ -26,4 +31,4 @@ mk_lib = LIB.build
 load_library = LIB.load
 
 def get():
-    return utils.pybind_extension("bladerf", f"{VENDOR}/host/libraries/libbladeRF/include", "libbladeRF.h")
+    return utils.pybind_extension("bladerf", VENDOR / "host/libraries/libbladeRF/include", "libbladeRF.h")

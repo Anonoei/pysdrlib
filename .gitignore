@@ -1,6 +1,8 @@
 data/
 
 src/pysdrlib/_ext/cache
+# Vendor libraries built for wheels (tools/bundle.py)
+src/pysdrlib/_libs/
 
 *.c
 # the vendored snapshots (tools/vendor.py) keep their C sources
@@ -43,3 +45,6 @@ docs/api/
 docs/llms.txt
 docs/llms-full.txt
 
+
+# Measurements from tools/dev/antenna_compare.py
+antenna_runs/

@@ -26,6 +26,45 @@ The same helper, with the same flags, is in RPPS and pyspecan.
 Releases are published by CI from a GitHub release tagged `vX.Y.Z`, and the site by `deploy-docs.yml` on every push to
 `main`.
 
+## Build requirements
+
+On Linux and macOS, what `pysdrlib build` needs is under [Build dependencies](guide/installing.md#build-dependencies);
+the dev extras come with `python tools/builder.py -s`.
+
+### The Linux wheels
+
+`python tools/bundle.py` builds the vendor libraries a Linux wheel carries (CI runs it under cibuildwheel). It needs a C
+and C++ compiler, `make`, `cmake` 3.24 or newer, `pkg-config` and `patch`, and no vendor `-dev` packages: it downloads
+libusb, FFTW and Boost itself, pinned by checksum.
+
+To build the wheels as CI does, in its `manylinux_2_28` container, a host needs Docker or Podman
+(`CIBW_CONTAINER_ENGINE=podman`), `cibuildwheel` (`pip install cibuildwheel`) and network access; the container has the
+rest. aarch64 on an x86_64 host also needs QEMU's user emulation, and is far slower.
+
+```sh
+CIBW_BUILD="cp312-manylinux_x86_64" cibuildwheel --platform linux
+```
+
+### The Windows wheels
+
+`python tools\bundle.py` builds the DLLs a Windows wheel carries, and their import libraries, which `setup.py` links
+each extension against. Then `pip wheel .` (or cibuildwheel) makes the wheel; without that step the radio extensions
+are left out. An install from source with `pysdrlib build` is not supported on Windows.
+
+| What | Version used | Notes |
+| --- | --- | --- |
+| Visual Studio Build Tools, C++ workload | 18 (MSVC 14.52) | with its CMake and the Windows SDK (10.0.26100) |
+| git | | to clone vcpkg |
+| Python | 3.14 (64-bit) | the wheel build installs `pybind11` and `numpy` itself |
+| [vcpkg](https://github.com/microsoft/vcpkg) | a recent clone | `bootstrap-vcpkg.bat`; set `VCPKG_ROOT` to it |
+
+`bundle.py` has vcpkg build what it needs, statically (`x64-windows-static-md`): libusb 1.0.30, PThreads4W 3.0.0 (bladeRF),
+Boost 1.92 (UHD) and pkgconf. With Ninja instead of Visual Studio's generator, run from a developer prompt
+(`vcvars64.bat`) and set `CMAKE_GENERATOR=Ninja`.
+
+The RX-888 is not ported: upstream reaches it through Cypress's CyUSB3 driver there (not libusb), and pysdrlib's
+wrapper compiles Linux's libusb crash guard, exports nothing for MSVC and counts devices with a function only Linux has.
+
 ## Tests
 
 `pytest` runs without hardware. Drivers are tested over fakes of their extensions (`tests/devices.py`: a `Spec` per
@@ -33,6 +72,8 @@ driver puts it under every contract test), and the rest over the simulated radio
 library isn't there are skipped.
 
 - `PYSDRLIB_HW=1 pytest` adds the hardware tests (marked `hardware`). Each skips when its radio isn't attached.
+- `pytest -n auto` runs the tests in parallel, as CI and `python tools/builder.py -t` do: half the cores (all of them
+  on CI), or `PYSDRLIB_TEST_WORKERS`. Plain `pytest` runs one at a time, which suits debugging a test.
 - `pytest -m benchmark` runs the timing-sensitive checks, which are left out by default.
 - `tests/test_examples.py` runs every script in `examples/`; `tests/test_docs.py` checks the docs are complete.
 

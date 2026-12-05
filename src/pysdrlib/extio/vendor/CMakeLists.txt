@@ -20,7 +20,23 @@ find_package(PkgConfig REQUIRED)
 pkg_check_modules(LIBUSB REQUIRED libusb-1.0)
 pkg_check_modules(LIBFFTW REQUIRED fftw3f)
 
+# Core knows x86_64 and "arm*" only, and its ARM branch is 32-bit's (`-mfpu`, HWCAP_NEON). 64-bit ARM takes that branch
+# under a name it accepts, then gets its own flags: NEON needs none there, and its capability bit is called ASIMD.
+set(SDDC_AARCH64 OFF)
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64)$" AND NOT APPLE)
+    set(SDDC_AARCH64 ON)
+    set(CMAKE_SYSTEM_PROCESSOR "arm-aarch64")
+endif()
+
 add_subdirectory(ExtIO_sddc/Core)   # -> SDDC_CORE (static)
+
+if(SDDC_AARCH64)
+    set_source_files_properties(ExtIO_sddc/Core/fft_mt_r2iq_neon.cpp TARGET_DIRECTORY SDDC_CORE PROPERTIES COMPILE_FLAGS "")
+    set_source_files_properties(ExtIO_sddc/Core/pffft/pf_mixer.cpp TARGET_DIRECTORY SDDC_CORE
+                                PROPERTIES COMPILE_FLAGS "-DPFFFT_ENABLE_NEON -Wno-strict-aliasing")
+    set_source_files_properties(ExtIO_sddc/Core/fft_mt_r2iq.cpp TARGET_DIRECTORY SDDC_CORE
+                                PROPERTIES COMPILE_DEFINITIONS "HWCAP_NEON=HWCAP_ASIMD")
+endif()
 
 add_library(sddc_core SHARED ${CMAKE_CURRENT_SOURCE_DIR}/../../_native/extio/usb_guard.cpp)   # everything else is in SDDC_CORE
 target_include_directories(sddc_core PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})   # usb_guard.cpp includes ExtIO_sddc/... via the link here

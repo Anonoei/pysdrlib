@@ -11,28 +11,25 @@ import time
 
 import numpy as np
 
+from .. import units
+
 def add_arguments(sub):
     """Add the `play` command to the `pysdrlib` command's subparsers"""
     p = sub.add_parser("play", help="look at a recording, play it in real time, or serve it like a radio",
                        description=__doc__.split("\n\n")[0])
     p.add_argument("path", help="the recording: a SigMF one (NAME.sigmf, or either of its files), or a raw file")
     p.add_argument("--fmt", help="its sample format, for a raw file whose extension doesn't name one (see pysdrlib.Formats: cf32, ci16t, cui8...)")
-    p.add_argument("--rate", type=float, help="its sample rate, for a raw file (Hz)")
-    p.add_argument("--freq", type=float, help="its centre frequency (Hz; for SigMF: overrides the recording's)")
+    p.add_argument("--rate", type=units.parse_hz, help="its sample rate, for a raw file (Hz)")
+    p.add_argument("--freq", type=units.parse_hz, help="its centre frequency (Hz; for SigMF: overrides the recording's)")
     p.add_argument("--loop", action="store_true", help="start again at the end")
     p.add_argument("--info", action="store_true", help="say what the recording is, and don't play it")
-    p.add_argument("--interval", type=float, default=1.0, metavar="S", help="seconds between lines while playing (default %(default)s)")
+    p.add_argument("--interval", type=units.parse_time, default=1.0, metavar="S", help="seconds between lines while playing (default %(default)s)")
     p.add_argument("--fast", action="store_true", help="as fast as it can be read, not at the sample rate")
     p.add_argument("--serve", metavar="ENDPOINT", help="host it like a radio at this C2 endpoint (e.g. tcp://0.0.0.0:5555) until Ctrl+C")
     return p
 
 def _hz(f):
-    if f is None:
-        return "unknown"
-    for unit, scale in (("GHz", 1e9), ("MHz", 1e6), ("kHz", 1e3)):
-        if abs(f) >= scale:
-            return f"{f / scale:g} {unit}"
-    return f"{f:g} Hz"
+    return "unknown" if f is None else units.format(f, "Hz")
 
 def describe(f, rate):
     """Lines saying what a `File` is"""
@@ -45,6 +42,8 @@ def describe(f, rate):
             lines.append(f"  recorded {meta.datetime}" + (f" on {glob['core:hw']}" if glob.get("core:hw") else ""))
         lines.append(f"  {len(meta.captures)} capture(s): " + ", ".join(
             f"{_hz(fr)} from {start:,}" for start, fr in meta.captures[:8]) + (" ..." if len(meta.captures) > 8 else ""))
+        if meta.gain is not None:
+            lines.append(f"  samples stored multiplied by {meta.gain:g}")
         if meta.context is not None:
             lines.append("  received " + _received(meta.context))
         if meta.annotations:

@@ -21,6 +21,7 @@ struct ushim {
     int rx_calls = 0, tx_calls = 0;
     size_t rx_channels = 0;   // of the last receive stream
     bool unaligned = false, burst = false;
+    double multi_rate = 0;   // of the last stream of several channels
     long long tx_samples = 0, tx_wrong = 0;
 };
 
@@ -98,6 +99,10 @@ int ushim_set_iq_balance(ushim*, int, size_t) { return 0; }
 int ushim_channel_sensors(ushim*, int, size_t, char* o, size_t c) { return text(o, c, "a=1"); }
 int ushim_rx_open(ushim* s, const size_t*, size_t n, size_t* max) {
     if (s->rx_channels == 1 && n > 1) s->unaligned = true;
+    if (n > 1) {
+        if (s->multi_rate && s->multi_rate != s->rate[0]) s->unaligned = true;
+        s->multi_rate = s->rate[0];
+    }
     s->rx_channels = n;
     *max = 2000;
     return 0;

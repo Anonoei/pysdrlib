@@ -1,6 +1,28 @@
+import os
+import tempfile
+
+# Each xdist worker is one process: its math libraries stay at one thread, so `-n auto` doesn't oversubscribe. Before
+# anything imports numpy
+for _var in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
+    os.environ.setdefault(_var, "1")
+
 import pytest
 
 from devices import HW, SPECS, fake_lib
+
+# Each test process publishes and finds streams in a directory of its own, so parallel workers (`pytest -n`), and any
+# streams really running on this machine, can't see each other's. Subprocesses inherit it
+_streams = tempfile.TemporaryDirectory(prefix="pysdrlib-test-shm-", ignore_cleanup_errors=True)
+os.environ["PYSDRLIB_SHM_DIR"] = _streams.name
+
+
+@pytest.hookimpl(optionalhook=True)   # xdist's
+def pytest_xdist_auto_num_workers(config):
+    """`-n auto`: half the cores, so the machine stays usable while the suite runs; every core on CI (where `CI` is set,
+    as GitHub does). PYSDRLIB_TEST_WORKERS chooses"""
+    n = os.environ.get("PYSDRLIB_TEST_WORKERS")
+    cores = os.cpu_count() or 2
+    return int(n) if n else cores if os.environ.get("CI") else max(1, cores // 2)
 
 
 @pytest.fixture(params=SPECS, ids=lambda spec: spec.name)

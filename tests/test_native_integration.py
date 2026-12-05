@@ -54,7 +54,7 @@ class TestFile:
         assert captured.dtype == np.complex64 and len(captured) == 40 * len(SAMPLES)
 
         path = tmp_path / "capture.cf32"
-        with open(path, "wb") as f:
+        with Path(path).open("wb") as f:
             Formats.cf32.write(f, captured)
         capture = File()
         capture.set_path(path)
@@ -70,7 +70,7 @@ class TestFile:
         sdr.device.feed(spec.raw()[0] * 100)
         captured = sdr.get_samples()
         path = tmp_path / "capture.cf32"
-        with open(path, "wb") as f:
+        with Path(path).open("wb") as f:
             Formats.cf32.write(f, captured)
         capture = File()
         capture.set_path(path)
@@ -83,6 +83,7 @@ class TestFile:
 
 zmq = pytest.importorskip("zmq")
 from pysdrlib.remote import RemoteDevice, Server  # noqa: E402
+from pathlib import Path
 
 
 @pytest.fixture

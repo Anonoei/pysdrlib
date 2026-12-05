@@ -47,6 +47,7 @@ def run(built, name):
 @pytest.mark.parametrize("name", ["no_losses_with_a_date_for_a_time", "hw_time_follows_a_rate_change",
                                   "a_dead_transmit_thread_wakes_the_writer", "an_endless_timeout_waits",
                                   "a_receive_error_is_reported", "two_channels_stream_after_one",
+                                  "two_channels_stream_after_a_rate_change",
                                   "stop_and_close_from_several_threads"])
 def test_scenario(built, name):
     run(built, name)

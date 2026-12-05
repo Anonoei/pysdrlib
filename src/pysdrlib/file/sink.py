@@ -1,5 +1,6 @@
 """Write samples to a file in any of the Formats"""
 
+import math
 from pathlib import Path
 
 import numpy as np
@@ -11,6 +12,12 @@ from ..base.io import RangeError
 from . import sigmf as _sigmf
 
 _EPOCH_PLAUSIBLE = 946684800.0   # 2000-01-01: a radio's clock later than this was set to a date, not counting from 0
+
+def _own_field(key):
+    """A metadata name of the caller's own"""
+    namespace, colon, name = key.partition(":")
+    if not (namespace and colon and name) or namespace in ("core", "pysdrlib"):
+        raise ValueError(f"your own metadata is named namespace:name, not core: or pysdrlib:, so not {key!r}")
 
 class FileSink:
     """Counterpart of File: `FileSink(path, fmt)`, then `write(samples)`. `fmt` left out: the one the extension names
@@ -29,11 +36,18 @@ class FileSink:
     of the radio) and `context` (how it received: `Device.get_rx_context()`, kept as `pysdrlib:rx`; its rate, frequency
     and radio fill in those not given). The meta file is written on open and kept up to date by `flush` and `close`. `write(samples, meta=m)`
     with a device's `RxMeta` fills in the rate and frequency, starts a new capture at each retune, and annotates where
-    samples were lost; `retune(freq)` starts a capture by hand.
+    samples were lost; `retune(freq)` starts a capture by hand. Closing one that was given no rate logs a warning.
+
+    `digital_gain=k` (SigMF only) multiplies the samples by `k` before they are stored, so a weak signal uses more of an integer
+    format's range. It is saved as `pysdrlib:gain`, and `File(..., scale=True)` divides it out again. Samples that `k`
+    takes past full scale are out of range (see `clip`).
+
+    A project's own SigMF metadata: `extra={"myapp:site": "roof"}` adds global fields, each named in your namespace
+    ("namespace:name", not `core:` or `pysdrlib:`), and `annotate` marks a stretch of samples.
     """
     def __init__(self, path, fmt: str | None = None, append: bool = False, open: bool = False, clip: bool = False,
                  scale: bool = False, sigmf: bool | None = None, rate: float | None = None, freq: float | None = None, hw: str | None = None,
-                 context=None):
+                 context=None, digital_gain: float | None = None, extra: dict | None = None):
         self.log = logger.new("device.FileSink")
         self.sigmf = _sigmf.is_sigmf(path) if sigmf is None else bool(sigmf)
         self.path = _sigmf.paths(path)[0] if self.sigmf else Path(path)
@@ -42,28 +56,58 @@ class FileSink:
             raise ValueError(f"SigMF has no datatype for {self.fmt.name}")
         if self.sigmf and append:
             raise ValueError("appending to a SigMF recording is not supported")
+        if digital_gain is not None:
+            if not (math.isfinite(digital_gain) and digital_gain > 0):
+                raise ValueError(f"digital_gain is a factor above 0, not {digital_gain!r}")
+            if not self.sigmf:
+                raise ValueError("digital_gain needs a SigMF recording: only its metadata can say the samples were multiplied")
+        self.digital_gain = None if digital_gain is None else float(digital_gain)
+        if extra and not self.sigmf:
+            raise ValueError("extra is SigMF metadata: this isn't a SigMF recording")
+        self.extra = dict(extra or {})
+        for key in self.extra:
+            _own_field(key)
         self.append = append
         self.clip = clip
         self.scale = scale   # samples come with full scale at +-1, like a device's (see Formats.unscale)
-        self.count = 0    # samples written through this sink
-        self.clipped = 0  # samples that were saturated (clip=True only)
-        self.context = context   # how the radio received (RxContext), for SigMF
-        if context is not None:
-            rate = context.rate if rate is None else rate
-            freq = context.freq if freq is None else freq
-            hw = context.hw if hw is None else hw
+        self.context = None   # how the radio received (RxContext), for SigMF
         self.rate = rate
         self._rate_from_meta = False  # `rate` came from an RxMeta, so it is this recording's alone
         self._opened = False
         self.hw = hw
         self.captures = [(0, freq)]   # (first sample, frequency) (SigMF)
-        self.annotations = []
         self._datetime = None
-        self._last_index = None       # the stream index after the last RxMeta written
-        self._rate_warned = False
+        self._start_over()
         self.f = None
+        if context is not None:
+            self.set_context(context)
         if open:
             self.open()
+
+    def set_context(self, context):
+        """How the radio received (`Device.get_rx_context()`), kept in SigMF metadata. Its rate, frequency and radio
+        fill in those not given. Before anything is written"""
+        self.context = context
+        if self.rate is None:
+            self.rate = context.rate
+        if self.hw is None:
+            self.hw = context.hw
+        if len(self.captures) == 1 and self.captures[0][1] is None:
+            self.captures = [(0, context.freq)]
+
+    def annotate(self, comment=None, start=None, count=None, label=None, **fields):
+        """Mark samples in the SigMF metadata: from `start` (default: the next one written), `count` of them (None: not
+        said). comment and label are `core:`'s; fields are your own, as {"myapp:snr": 12} given with `**`"""
+        if not self.sigmf:
+            raise ValueError("annotations are SigMF metadata: this isn't a SigMF recording")
+        note = {"core:sample_start": int(self.count if start is None else start)}
+        for key, value in (("core:sample_count", count), ("core:label", label), ("core:comment", comment)):
+            if value is not None:
+                note[key] = value
+        for key, value in fields.items():
+            _own_field(key)
+            note[key] = value
+        self.annotations.append(note)
 
     def __str__(self):
         return f"FileSink ({self.count},{self.fmt.name}): {self.path}"
@@ -81,12 +125,15 @@ class FileSink:
             if self.sigmf:
                 self._datetime = _sigmf.now()
                 self._write_meta()
+
     def _start_over(self):
-        """The file was truncated again: nothing said about what it held stands (the frequency now does)"""
-        self.count = self.clipped = 0
-        self.captures = [(0, self.freq)]
+        """An empty file, new or truncated again: nothing said about what it held stands (the frequency now does)"""
+        self.count = 0     # samples written through this sink
+        self.clipped = 0   # samples that were saturated (clip=True only)
+        self.lost = 0      # samples missing from the stream, as the RxMetas written say
+        self.captures = [(0, self.freq)]   # (first sample, frequency) (SigMF)
         self.annotations = []
-        self._last_index = None
+        self._last_index = None            # the stream index after the last RxMeta written
         self._rate_warned = False
         if self._rate_from_meta:
             self.rate, self._rate_from_meta = None, False
@@ -101,6 +148,9 @@ class FileSink:
             self.f = None
             if self.sigmf:
                 self._write_meta()
+                if self.rate is None:
+                    self.log.warning("%s has no sample rate: give FileSink rate= or context=, or write() the RxMeta (meta=)",
+                                     self.path)
             if self.clipped:
                 self.log.warning("%d samples clipped writing %s", self.clipped, self.path)
 
@@ -141,9 +191,11 @@ class FileSink:
             self.retune(meta.freq)
         if self._last_index is not None and meta.index > self._last_index:
             lost = meta.index - self._last_index   # between blocks: dropped, or skipped by a flush
+            self.lost += lost
             self.annotations.append({"core:sample_start": self.count, "core:comment": f"{lost} samples missing before"})
         for offset, n in meta.gaps:
             if offset or self._last_index is None:
+                self.lost += n
                 self.annotations.append({"core:sample_start": self.count + offset, "core:comment": f"{n} samples lost before"})
         # (a gap inside the block moves the index on too: it isn't a jump before the next one. One at offset 0 is before
         # meta.index, already counted above)
@@ -166,6 +218,20 @@ class FileSink:
         arr = np.asarray(samples)
         if arr.ndim != 1:
             raise ValueError(f"write() takes 1-D samples, got shape {arr.shape}; flatten or write per channel")
+        if self.digital_gain is not None:
+            double = self.fmt.value.wide()
+            if arr.dtype.kind == "c":
+                kind = np.complex128 if double else np.complex64
+            else:
+                kind = np.float64 if double else np.float32
+            arr = arr.astype(kind, copy=False)
+            # (stored units of an unsigned format are about its middle, which stays where it is)
+            offset = 0 if self.scale else self.fmt.value.offset()
+            if offset:
+                middle = kind(offset * (1 + 1j) if arr.dtype.kind == "c" else offset)
+                arr = (arr - middle) * kind(self.digital_gain) + middle
+            else:
+                arr = arr * kind(self.digital_gain)
         if self.scale:
             arr = self.fmt.unscale(arr)
         nclipped = 0
@@ -198,11 +264,11 @@ class FileSink:
             if nan.any():
                 parts = np.where(nan, 0, parts).astype(parts.dtype, copy=False)
                 bad |= nan
+        if not bad.any():   # (the usual case, and far cheaper than counting samples)
+            return arr, 0
         if is_complex:
             bad = bad.reshape(-1, 2).any(axis=1)
         nbad = int(bad.sum())
-        if nbad == 0:
-            return arr, 0
         out = np.clip(parts, lo, hi)
         return (out.view(arr.dtype) if is_complex else out), nbad
 
@@ -215,5 +281,6 @@ class FileSink:
 
     def _write_meta(self):
         captures = [c for k, c in enumerate(self.captures) if k == 0 or c[0] < max(self.count, 1)]
-        _sigmf.write(self.path, self.fmt, self.rate, captures, self._datetime, self.annotations,
-                     {"core:hw": self.hw} if self.hw else None, self.context)
+        extra = {**self.extra, **({"core:hw": self.hw} if self.hw else {})}
+        annotations = sorted(self.annotations, key=lambda a: a["core:sample_start"])   # (as SigMF wants them)
+        _sigmf.write(self.path, self.fmt, self.rate, captures, self._datetime, annotations, extra, self.context, self.digital_gain)
