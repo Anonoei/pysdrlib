@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pysdrlib"
-version = "0.7.0"
+version = "0.7.1"
 description = "wrapper for hardware SDRs"
 readme = "README.md"
 license = "GPL-3.0-or-later"
@@ -51,7 +51,7 @@ Source = "https://github.com/anonoei/pysdrlib"
 
 
 [tool.bumpver]
-current_version = "0.7.0"
+current_version = "0.7.1"
 version_pattern = "MAJOR.MINOR.PATCH"
 commit_message = "bump version {old_version} -> {new_version}"
 tag_message = "{new_version}"
@@ -71,7 +71,7 @@ push = false
 
 
 [tool.cibuildwheel]
-# glibc Linux and 64-bit Windows only. A wheel carries the vendor libraries (tools/bundle.py; no RX-888 on Windows)
+# glibc Linux and 64-bit Windows only. A wheel carries the vendor libraries (tools/bundle.py)
 build = "cp312-* cp313-* cp314-*"
 skip = "*-musllinux_* *-win32"
 test-command = 'python -c "import pysdrlib; from pysdrlib.base.lib import _samples"'

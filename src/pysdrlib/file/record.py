@@ -86,9 +86,9 @@ def _record_args(p):
     """What to write, and when to stop"""
     p.add_argument("-o", "--output", required=True,
                    help="file to record to; a name ending in .sigmf records SigMF (NAME.sigmf-data and NAME.sigmf-meta)")
-    p.add_argument("-f", "--format", default="cf32",
-                   help="sample format of the file (default %(default)s: two float32, a GNU Radio .cfile): see pysdrlib.Formats, "
-                        "e.g. ci16, ci8, cu8; integer formats saturate at full scale")
+    p.add_argument("-f", "--format",
+                   help="sample format of the file (default: what its extension names, e.g. .cs16, else cf32: two float32, a "
+                        "GNU Radio .cfile): see pysdrlib.Formats, e.g. ci16, ci8, cu8; integer formats saturate at full scale")
     p.add_argument("--sigmf", action="store_true", help="record SigMF whatever the output's name")
     add_status_arg(p)
     p.add_argument("-n", "--samples", type=units.parse_count, help="stop after this many samples")
@@ -116,6 +116,8 @@ def _check_stop(args):
 def _format(args):
     from ..base import Formats
     try:
+        if args.format is None:
+            return Formats.from_extension(args.output) or Formats.get("cf32")
         return Formats.get(args.format)
     except KeyError as e:
         raise SystemExit(f"error: {e.args[0]}")

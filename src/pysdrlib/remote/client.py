@@ -364,9 +364,11 @@ class RemoteDevice(Device):
         """Disconnect. The controller also closes the device on the server; a viewer just detaches."""
         self._ensure_open("close")
         try:
-            if self.token:
+            # (given up first, as in `release`: a heartbeat answered while the server closes must not read as control lost)
+            token, self.token = self.token, None
+            if token:
                 try:
-                    self._c2.request("close", device=self.id, token=self.token)
+                    self._c2.request("close", device=self.id, token=token)
                 except (err.NotController, err.NoDevice) as e:   # it isn't ours to close any more
                     self.log.warning("%s was not closed on the server: %s", self.id, e)
         finally:

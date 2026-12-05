@@ -1,4 +1,4 @@
-// Works around upstream bugs in Core's Linux FX3 handler, most of which would crash or hang the interpreter. Applied with the linker's --wrap (see CMakeLists.txt).
+// Works around upstream bugs in Core's Linux FX3 handler, most of which would crash or hang the interpreter. CMakeLists.txt compiles upstream's definitions as real_*, so callers get these.
 //
 //  - It never initializes `devidx`, only fx3handler::Enumerate() does and that dereferences a null
 //    list when the device can't be opened. Only one device is supported, so always open the first.
@@ -21,9 +21,19 @@
 #include <chrono>
 #include <cstdio>
 #include <thread>
+#ifdef _MSC_VER
+#include <intrin.h>
+#endif
 
 #include "ExtIO_sddc/Core/arch/linux/usb_device.h"
 #include "ExtIO_sddc/Core/arch/linux/usb_device_internals.h"
+
+// Core's ADC clock settings, for the extension (extio_device.cpp)
+extern uint32_t adcnominalfreq, N2_BANDSWITCH;
+extern "C" void pysdrlib_adc_clock(uint32_t *adc_rate, uint32_t *bandswitch) {
+    *adc_rate = adcnominalfreq;
+    *bandswitch = N2_BANDSWITCH;
+}
 
 namespace {
 
@@ -49,10 +59,16 @@ struct streaming_mirror {
     void *callback_context;
     uint8_t **frames;
     struct libusb_transfer **transfers;
-    int active_transfers;   // C11 atomic_int: same size and alignment as int; only accessed with __atomic builtins
+    int active_transfers;   // C11 atomic_int: same size and alignment as int; only accessed atomically
 };
 
-int active(const streaming_mirror *s) { return __atomic_load_n(&s->active_transfers, __ATOMIC_SEQ_CST); }
+int active(const streaming_mirror *s) {
+#ifdef _MSC_VER
+    return _InterlockedOr(reinterpret_cast<volatile long *>(const_cast<int *>(&s->active_transfers)), 0);
+#else
+    return __atomic_load_n(&s->active_transfers, __ATOMIC_SEQ_CST);
+#endif
+}
 
 // Looks with a context of its own, so it sees what is attached now
 bool attached(uint16_t product) {
@@ -74,41 +90,48 @@ bool attached(uint16_t product) {
 
 extern "C" {
 
-usb_device_t *__real_usb_device_open(int index, const char *image, uint32_t size);
-int __real_usb_device_control(usb_device_t *t, uint8_t request, uint16_t value,
-                              uint16_t index, uint8_t *data, uint16_t length, int read);
-int __real_streaming_stop(void *s);
-void __real_streaming_close(void *s);
+usb_device_t *real_usb_device_open(int index, const char *image, uint32_t size);
+int real_usb_device_control(usb_device_t *t, uint8_t request, uint16_t value,
+                            uint16_t index, uint8_t *data, uint16_t length, int read);
+int real_streaming_stop(void *s);
+void real_streaming_close(void *s);
 
-usb_device_t *__wrap_usb_device_open(int, const char *image, uint32_t size) {
+#ifdef _WIN32
+int LIBUSB_CALL guarded_kernel_driver_active(libusb_device_handle *handle, int interface_number) {
+    const int ret = libusb_kernel_driver_active(handle, interface_number);
+    return ret == LIBUSB_ERROR_NOT_SUPPORTED ? 0 : ret;
+}
+#endif
+
+usb_device_t *usb_device_open(int, const char *image, uint32_t size) {
     const bool booting = attached(FX3_BOOTLOADER);
-    usb_device_t *t = __real_usb_device_open(0, image, size);
+    usb_device_t *t = real_usb_device_open(0, image, size);
     if (t != nullptr || !booting) return t;
     for (int i = 0; i < REAPPEAR_POLLS && !attached(FX3_STREAMER); ++i) {
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }
-    return __real_usb_device_open(0, image, size);
+    return real_usb_device_open(0, image, size);
 }
 
-int __wrap_usb_device_control(usb_device_t *t, uint8_t request, uint16_t value,
+int usb_device_control(usb_device_t *t, uint8_t request, uint16_t value,
                               uint16_t index, uint8_t *data, uint16_t length, int read) {
     if (t == nullptr) return -1;
     if (request == STOPFX3 && !read) {
         const uint8_t type = LIBUSB_ENDPOINT_OUT | LIBUSB_REQUEST_TYPE_VENDOR | LIBUSB_RECIPIENT_DEVICE;
         return libusb_control_transfer(t->dev_handle, type, request, value, index, data, length, SHORT_COMMAND_MS) < 0 ? -1 : 0;
     }
-    return __real_usb_device_control(t, request, value, index, data, length, read);
+    return real_usb_device_control(t, request, value, index, data, length, read);
 }
 
-int __wrap_usb_device_handle_events(usb_device_t *t) {
+int usb_device_handle_events(usb_device_t *t) {
     struct timeval slice = {0, 100000};
     return libusb_handle_events_timeout_completed(t->context, &slice, &t->completed);
 }
 
-int __wrap_streaming_stop(void *stream) {
+int streaming_stop(void *stream) {
     auto *s = static_cast<streaming_mirror *>(stream);
     if (s == nullptr) return -1;
-    if (s->callback == nullptr) return __real_streaming_stop(stream);   // synchronous: nothing in flight
+    if (s->callback == nullptr) return real_streaming_stop(stream);   // synchronous: nothing in flight
     s->status = STATUS_CANCELLED;   // the callback stops resubmitting
     for (uint32_t i = 0; i < s->num_frames; ++i) {
         libusb_cancel_transfer(s->transfers[i]);   // LIBUSB_ERROR_NOT_FOUND: already back
@@ -126,11 +149,11 @@ int __wrap_streaming_stop(void *stream) {
     return 0;
 }
 
-void __wrap_streaming_close(void *stream) {
+void streaming_close(void *stream) {
     auto *s = static_cast<streaming_mirror *>(stream);
     if (s == nullptr) return;
     if (s->callback != nullptr && active(s) > 0) return;   // libusb still owns a transfer: freeing it would corrupt memory
-    __real_streaming_close(stream);
+    real_streaming_close(stream);
 }
 
 }

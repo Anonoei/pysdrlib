@@ -27,6 +27,11 @@ SUBSYSTEM=="usb", ATTRS{idVendor}=="04b4", ATTRS{idProduct}=="00f1|00f3", MODE="
 ```
 
 Run `sudo udevadm control --reload-rules` to reload udev rules
+
+On Windows (the wheel carries the library), bind the WinUSB driver with [Zadig](https://zadig.akeo.ie/), twice: to the
+radio as it powers up (`04B4:00F3`), and again to what it turns into once pysdrlib has loaded its firmware
+(`04B4:00F1`), so the first open on a new machine fails. Cypress's driver, which other SDDC software installs, is not
+used. Not yet tried with a radio on Windows.
 """
 from .._ext import extio as ext, utils
 

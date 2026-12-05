@@ -1,4 +1,7 @@
 
+import threading
+import weakref
+
 from ..base.native import NativeDevice
 from ..base import convert
 from ..base.caps import Capabilities, GainStage, Range, Setting
@@ -7,6 +10,11 @@ from .. import err, warn
 from . import images, lib
 
 TIME_SOURCES = ("none", "internal", "external", "gpsdo")
+
+# The units this process has open, by serial. UHD hands the same radio to a second open in one process, and each owner's
+# settings then change the other's stream unseen: the driver refuses it, as another process's open is refused
+_HELD = weakref.WeakValueDictionary()
+_HELD_LOCK = threading.Lock()
 
 class USRP(NativeDevice):
     """What every USRP has in common through UHD: opening one by serial or address, the per-channel controls, clock and
@@ -49,14 +57,48 @@ class USRP(NativeDevice):
         if type(self).LOADS_IMAGES and images.prepare(lib, args) is None:
             self.log.warning(images.HELP)
         self._clock_given = "master_clock_rate" in args
+        with _HELD_LOCK:
+            return self._open_unheld(serial_number, args)
+
+    def _close(self):
         try:
-            return lib.uhd.open(args)
+            super()._close()
+        finally:
+            with _HELD_LOCK:
+                for serial, owner in list(_HELD.items()):
+                    if owner is self:
+                        del _HELD[serial]
+
+    def _open_unheld(self, serial_number, args):
+        """The device for the address `args`, of a unit this process hasn't open already: `err.Busy` otherwise"""
+        def busy(serial):
+            return err.Busy(f"{type(self).MODEL} {serial} is open already in this process: close it, or share that object")
+        if _HELD:   # (looked at before opening: that would already be a hand on the radio)
+            asked = dict(p.split("=", 1) for p in args.split(",") if "=" in p).get("serial")
+            if asked in _HELD:
+                raise busy(asked)
+            if asked is None and type(self).LOADS_IMAGES:   # any unit will do: one that is free
+                found = [d.get("serial") for d in lib.uhd.find(args)]
+                free = [s for s in found if s and s not in _HELD]
+                if found and not free:
+                    raise busy(", ".join(map(str, found)))
+                if free:
+                    args = f"serial={free[0]},{args}"
+        try:
+            handle = lib.uhd.open(args)
         except lib.err.NOT_FOUND as exc:
             raise err.NoDevice(f"No {type(self).MODEL} found" + (f" for {args!r}" if args else "") + "!") from exc
         except lib.err.UHDError as exc:
             if "image" in str(exc).lower():
                 raise err.NoDevice(f"{exc}. {images.HELP}") from exc
             raise
+        serial = handle.info().get("mboard_serial")
+        if serial:
+            if serial in _HELD:     # (reached another way: by its address, say)
+                handle.close()
+                raise busy(serial)
+            _HELD[serial] = self
+        return handle
 
     def _tune_as_reported(self):
         pinned = getattr(self, "_mcr_pinned", False)

@@ -88,7 +88,7 @@ python examples/quickstart.py     # every example runs on the simulated radio
 - Tests run without hardware: drivers run over fakes of their extensions, and everything else over `sim`. Hardware
   tests are opt-in and skip per device.
 - A wheel carries the vendor libraries (`tools/bundle.py` -> `pysdrlib/_libs/`, checked by `tools/check_bundled.py`):
-  all of them on Linux, all but the RX-888's on Windows, where the extensions link their import libraries. Source
+  all of them on Linux and Windows (where the extensions link their import libraries). Source
   installs build them with `pysdrlib build`. Building the wheels: Build requirements in `docs/contributing.md`.
 - Importing a driver never builds anything. A missing library fails with a message naming `pysdrlib build`
   (`PYSDRLIB_BUILD=auto` builds on first use).

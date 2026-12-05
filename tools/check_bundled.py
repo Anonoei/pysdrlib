@@ -23,8 +23,6 @@ def main() -> int:
         return 0
     from pysdrlib._ext import build
     drivers = list(build.libraries())
-    if sys.platform == "win32":
-        drivers.remove("extio")   # not ported (see tools/bundle.py)
     failed = 0
     for driver in drivers:
         # its own process, and every symbol bound at load: one left out fails here, not at the first call

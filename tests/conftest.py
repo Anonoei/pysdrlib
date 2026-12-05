@@ -1,4 +1,5 @@
 import os
+import sys
 import tempfile
 
 # Each xdist worker is one process: its math libraries stay at one thread, so `-n auto` doesn't oversubscribe. Before
@@ -29,6 +30,15 @@ def pytest_xdist_auto_num_workers(config):
 def spec(request):
     """Each hardware device in turn; contract tests take this and so run against all of them"""
     return request.param
+
+
+@pytest.fixture(autouse=True)
+def _no_usrp_held():
+    """A device a test left open must not make the next test's unit busy"""
+    yield
+    held = sys.modules.get("pysdrlib.uhd.uhd")
+    if held is not None:
+        held._HELD.clear()
 
 
 @pytest.fixture
