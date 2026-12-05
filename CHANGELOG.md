@@ -3,6 +3,21 @@
 What changed in each release, newest first. Each release is tagged `vX.Y.Z` on GitHub, and the same version is on
 PyPI.
 
+## 0.7.3 (unreleased)
+
+### Changed
+
+- `pysdrlib record`, `client rx` and `client watch` run until Ctrl-C when no `-n`, `-t` or `--size` is given.
+- `--rx-gain` refuses a fraction outside 0 to 1 when the command line is read.
+
+### Added
+
+- `pysdrlib record` takes a target ("server/<device>", "tcpiq://host:port", "<driver>@<serial>"). A device a server
+  already hosts is recorded as set, changed only as the options say, and stays hosted.
+- `pysdrlib.open` takes `tcpiq://host:port` and `tcpiq://:port`; `targets.is_target` and `targets.parse_tcpiq`.
+- `pysdrlib.options`: the options that name a radio and open it (`add_device_args`, `open_device`, `parse_setting`).
+- `units.parse_gain` reads a gain as `--rx-gain` takes it.
+
 ## 0.7.2 (2026-12-05)
 
 ### Changed

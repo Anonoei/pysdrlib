@@ -8,6 +8,7 @@
     units.parse_size("2GB")         # 2000000000 bytes ("512MiB")
     units.parse_rate("10 MB/s")     # 10000000.0 bytes/s ("80 Mbps" too)
     units.parse_db("-3 dB")         # -3.0
+    units.parse_gain("30dB")        # ("db", 30.0) ("0.5": a fraction of the range, or "auto")
     units.format(433.92e6, "Hz")    # "433.92 MHz"
     units.format(3672.123e6, "Hz", precision=3, prefix="M")   # "3672.123 MHz"
 
@@ -45,7 +46,7 @@ import re
 from decimal import Decimal
 
 __all__ = ["UnitError", "Quantity", "PREFIXES", "parse_hz", "parse_count", "parse_time", "parse_size", "parse_rate",
-           "parse_db", "format"]
+           "parse_db", "parse_gain", "format"]
 
 PREFIXES = {"": 1, "k": 10**3, "K": 10**3, "M": 10**6, "G": 10**9}
 
@@ -161,6 +162,29 @@ parse_size = _Size("a size such as 500MB, 2GB or 512MiB", "B", prefixes={**PREFI
 parse_rate = _Rate("a data rate such as 10 MB/s or 80 Mbps", prefixes={}, minimum=0)
 #: Decibels: "20", "-3 dB"
 parse_db = Quantity("decibels such as 20 or 20dB", "dB", prefixes={})
+
+def parse_gain(text):
+    """A gain as people write it: a fraction of the device's range ("0.5" -> 0.5), "auto" (itself), or decibels written
+    with their unit ("30dB" -> ("db", 30.0)). A number is a fraction. Raises `UnitError`"""
+    error = UnitError(f"expected a fraction of the gain range (0 to 1), decibels such as 30dB, or auto, not {text!r}")
+    if isinstance(text, str):
+        text = text.strip()
+        if text.lower() == "auto":
+            return "auto"
+        if text.lower().endswith("db"):
+            try:
+                return "db", parse_db(text)
+            except UnitError:
+                raise error from None
+    if isinstance(text, bool):
+        raise error
+    try:
+        fraction = float(text)
+    except (TypeError, ValueError):
+        raise error from None
+    if not 0.0 <= fraction <= 1.0:
+        raise error
+    return fraction
 
 _POWERS = {"G": 9, "M": 6, "k": 3, "": 0, "m": -3, "µ": -6, "n": -9}   # (largest first)
 

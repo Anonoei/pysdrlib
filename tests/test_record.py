@@ -1,6 +1,8 @@
 """`pysdrlib record`: a radio attached here to a file, on the simulated one"""
+import signal
 import sys
 import subprocess
+import time
 import numpy as np
 import pytest
 
@@ -37,7 +39,6 @@ def test_records_raw_with_a_gain_and_a_setting(tmp_path, capsys):
 
 
 @pytest.mark.parametrize("args, message", [
-    (("sim",), "stop condition"),
     (("sim", "-n", "10", "-f", "cx99"), "unknown format"),
     (("sim", "--size", "1"), "holds no"),
     (("sim", "-n", "10", "--headroom", "3"), "--headroom"),
@@ -70,13 +71,31 @@ def test_a_description(tmp_path, capsys):
     assert not (tmp_path / "d.cf32").exists()
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="sends SIGINT")
+def test_records_until_interrupted(tmp_path):
+    out = tmp_path / "a.sigmf"
+    data = tmp_path / "a.sigmf-data"
+    proc = subprocess.Popen([sys.executable, "-c", "from pysdrlib.cli import main; main()", "record", "sim",
+                             "--rate", "1M", "-o", str(out)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        deadline = time.monotonic() + 30
+        while not (data.exists() and data.stat().st_size) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        proc.send_signal(signal.SIGINT)
+        text, errors = proc.communicate(timeout=30)
+    finally:
+        proc.kill()
+    assert proc.returncode == 0, errors
+    assert "wrote" in text and pysdrlib.File(out).max_samp == data.stat().st_size // 8 > 0
+
+
 def test_the_options_take_units():
     args = cli.build_parser().parse_args(["record", "sim", "--freq", "1200.36M", "--rate", "250k", "-n", "1M", "-t", "5min",
                                           "--size", "2MB", "--rx-gain", "30dB", "-o", "x"])
     assert (args.freq, args.rate, args.samples, args.time) == (1_200_360_000, 250_000, 1_000_000, 300)
     assert args.size == 2_000_000 and args.rx_gain == ("db", 30.0)
-    from pysdrlib.file.record import _setting
-    assert _setting("rx_freq=2.4G") == ("rx_freq", 2.4e9) and _setting("name=100m") == ("name", "100m")
+    from pysdrlib.options import parse_setting
+    assert parse_setting("rx_freq=2.4G") == ("rx_freq", 2.4e9) and parse_setting("name=100m") == ("name", "100m")
     for bad in (["--freq", "100m"], ["-t", "5w"], ["-n", "1.5"], ["--rx-gain", "high"]):
         with pytest.raises(SystemExit):
             cli.build_parser().parse_args(["record", "sim", *bad, "-o", "x"])
@@ -194,10 +213,10 @@ def test_mistakes_are_messages(tmp_path, args):
 
 
 def test_names_stay_text():
-    from pysdrlib.file.record import _setting
+    from pysdrlib.options import parse_setting
     for key in ("name", "path", "serial", "host", "rx_antenna"):
-        assert _setting(f"{key}=5G") == (key, "5G")
-    assert _setting("rate=5M") == ("rate", 5e6)
+        assert parse_setting(f"{key}=5G") == (key, "5G")
+    assert parse_setting("rate=5M") == ("rate", 5e6)
 
 
 def test_a_log_message_makes_way_too(monkeypatch):

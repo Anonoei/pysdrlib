@@ -30,7 +30,8 @@ from .. import units
 from ..recording import CHUNK_SAMPLES
 from ..status import Status, short
 from ..file import record as file_record
-from ..file.record import _apply, _number, _setting
+from ..file.record import _apply
+from ..options import parse_setting, parse_value
 
 
 def _port_range(text):
@@ -155,14 +156,14 @@ def _choice(args, **want):
 def _open_spec(spec):
     """`TYPE[:KEY=VALUE,...]` -> (type, {key: value})"""
     dtype, _, rest = spec.partition(":")
-    return dtype.strip(), dict(_setting(item) for item in rest.split(",") if item.strip())
+    return dtype.strip(), dict(parse_setting(item) for item in rest.split(",") if item.strip())
 
 def _need(item):
     """`--need KEY=VALUE`: freq may be a span `LOW:HIGH` (Hz); tx is true or false (checked by `choose.normalize`)"""
-    key, value = _setting(item)
+    key, value = parse_setting(item)
     if isinstance(value, str) and ":" in value:
         low, _, high = value.partition(":")
-        value = [_number(low), _number(high)]
+        value = [parse_value(low), parse_value(high)]
     return key, value
 
 def _transmit(dev, args):
@@ -396,9 +397,9 @@ def run_client(args):
     elif args.cmd == "rx":
         file_record.check(args)
         dev = RemoteDevice(args.address, args.type, timeout=args.timeout, wire=args.rx_wire,
-                           init_kwargs=dict(_setting(i) for i in args.init),
+                           init_kwargs=dict(parse_setting(i) for i in args.init),
                            **_choice(args, freq=args.freq, rate=args.rate))
-        dev.open(**dict(_setting(a) for a in args.arg))
+        dev.open(**dict(parse_setting(a) for a in args.arg))
         with dev:
             file_record.configure_and_record(dev, args)
     elif args.cmd == "watch":
@@ -409,17 +410,17 @@ def run_client(args):
         with RemoteDevice(args.address, id=args.device, timeout=args.timeout) as dev:
             dev.claim()
             try:
-                _apply(dev, [_setting(s) for s in args.settings])
+                _apply(dev, [parse_setting(s) for s in args.settings])
             finally:
                 dev.release()
     elif args.cmd == "tx":
         dev = RemoteDevice(args.address, args.type, timeout=args.timeout, tx_wire=args.tx_wire,
-                           init_kwargs=dict(_setting(i) for i in args.init),
+                           init_kwargs=dict(parse_setting(i) for i in args.init),
                            **_choice(args, freq=args.freq, rate=args.rate))
-        dev.open(**dict(_setting(a) for a in args.arg))
+        dev.open(**dict(parse_setting(a) for a in args.arg))
         with dev:
             dev.initialize(cf=args.freq, Fs=args.rate, tx_gain_db=args.tx_gain)
-            _apply(dev, [_setting(x) for x in args.set])
+            _apply(dev, [parse_setting(x) for x in args.set])
             print(f"{dev.id}: cf={dev.get_rx_freq():,.0f} Fs={dev.get_rx_sample_rate():,.0f} tx_wire={dev.tx_wire_name}")
             _transmit(dev, args)
 

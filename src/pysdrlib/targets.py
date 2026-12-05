@@ -15,6 +15,7 @@ A target is `[server/]device`:
 | `radiohost/<driver>` | any radio of that driver the server has (or can open) |
 | `tcp://10.0.0.5/<driver>@<serial>` | the same with a scheme |
 | `ipc:///run/pysdrlib/c2/sim-0` | over a local socket (its path ends at the last `/`, so an ipc target names a device) |
+| `tcpiq://host:port`, `tcpiq://:port` | raw I/Q over TCP (the `tcpiq` driver): connect to a sender, or listen for one |
 
 A server is `host`, `host:port` (port 5555 when left out) or a ZeroMQ endpoint (`tcp://...`, `ipc://...`).
 `PYSDRLIB_SERVERS` lists the servers `discover` asks by default, separated by commas or whitespace.
@@ -22,6 +23,7 @@ A server is `host`, `host:port` (port 5555 when left out) or a ZeroMQ endpoint (
 import concurrent.futures
 import os
 import re
+import urllib.parse
 from dataclasses import dataclass, field
 from typing import Optional
 
@@ -82,6 +84,26 @@ def short(server: str) -> str:
         rest = server[len("tcp://"):]
         return rest[:-len(f":{DEFAULT_PORT}")] if rest.endswith(f":{DEFAULT_PORT}") else rest
     return server
+
+
+def is_target(text) -> bool:
+    """Whether a string `pysdrlib.open` takes is a target ("<driver>@<serial>", "server/<device>", "tcpiq://host:port")
+    rather than a driver's name"""
+    return isinstance(text, str) and ("/" in text or "@" in text)
+
+
+def parse_tcpiq(text: str) -> dict:
+    """"tcpiq://host:port" (a sender to connect to) or "tcpiq://:port" (listen for one) -> the `tcpiq` driver's open
+    arguments. Raises ValueError for anything else"""
+    parts = urllib.parse.urlsplit(str(text))
+    try:
+        port = parts.port
+    except ValueError:
+        port = None
+    if parts.scheme != "tcpiq" or port is None or parts.path.strip("/") or parts.query or "@" in parts.netloc:
+        raise ValueError(f"{text!r} is not tcpiq://host:port (a sender to connect to) or tcpiq://:port (listen for one)")
+    where = {"host": parts.hostname} if parts.hostname else {"listen": True}
+    return {**where, "port": port}
 
 
 def parse_target(text: str) -> Target:

@@ -1,14 +1,18 @@
-"""`pysdrlib record`: record from a radio attached here to a file
+"""`pysdrlib record`: record from a radio to a file
 
     pysdrlib record <driver> --freq 100e6 --rate 2e6 -o out.cfile -t 5
     pysdrlib record <driver> --freq 433.92e6 --rate 2e6 --rx-gain auto --headroom 6 -f ci8 -o capture.sigmf -t 10
     pysdrlib record --serial <serial> -o out.cfile -n 1000000
+    pysdrlib record radiohost/<driver>-0 -o out.cfile -t 5                # a server's radio, as it is set
+    pysdrlib record radiohost/<driver> --freq 100e6 --rate 2e6 -o out.cfile -t 5
+    pysdrlib record tcpiq://host:1234 --rate 2e6 -o out.cfile -t 5
     pysdrlib record <driver> --set rx_lna_gain=16 -o out.cfile -t 5
+    pysdrlib record <driver> --freq 100e6 --rate 2e6 -o out.cfile         # until Ctrl-C
 
 Recordings are raw complex64 (GNU Radio `.cfile`) by default; `-f` picks another format (ci16, ci8, cu8...), and an
 output ending in `.sigmf` (or `--sigmf`) records SigMF, with the rate, frequency, retunes and lost samples in its
-metadata. Numbers take units (`pysdrlib.units`): `--freq 433.92M --rate 250k -n 1M -t 5min --size 2GB`. A recording stops at the
-first of `-n`, `-t` and `--size` (the sample file's size). `--rx-gain` is a fraction of the gain range, decibels (`30dB`), or `auto`: `Device.find_gain` measures the signal there is before
+metadata. Numbers take units (`pysdrlib.units`): `--freq 433.92M --rate 250k -n 1M -t 5min --size 2GB`. A recording runs until Ctrl-C, or to the
+first of `-n`, `-t` and `--size` (the sample file's size) when given. `--rx-gain` is a fraction of the gain range, decibels (`30dB`), or `auto`: `Device.find_gain` measures the signal there is before
 recording starts and sets the highest gain that doesn't clip, less `--headroom` dB. A burst that misses the measurement
 isn't seen, so leave headroom for one.
 
@@ -18,53 +22,10 @@ import argparse
 
 import numpy as np
 
-from .. import units
+from .. import options, units
+from ..options import parse_setting
 from ..recording import _gain_timeout, record
 from ..status import Status, short
-
-def _number(text):
-    """'100e6', '100M', '100 MHz' -> 100000000.0, '16' -> 16, anything else stays a string"""
-    try:
-        return int(text)
-    except ValueError:
-        pass
-    try:
-        return units.parse_hz(text)
-    except ValueError:
-        return text
-
-def _rx_gain(text):
-    """--rx-gain: a fraction of the range, `auto`, or decibels written with their unit ("30dB": ("db", 30.0))"""
-    if text == "auto":
-        return text
-    try:
-        if text.strip().lower().endswith("db"):
-            return "db", units.parse_db(text)
-        return float(text)
-    except ValueError:
-        raise argparse.ArgumentTypeError(f"expected a fraction of the gain range (0 to 1), decibels such as 30dB, or "
-                                         f"auto, not {text!r}") from None
-
-def _value(text):
-    """A command line value: a number, true/false, none, or the text"""
-    lower = text.strip().lower()
-    if lower in ("true", "false"):
-        return lower == "true"
-    if lower == "none":
-        return None
-    return _number(text)
-
-# Arguments that are names, never quantities: "5G" is a stream's name, not 5e9
-_TEXT_KEYS = ("serial", "serial_number", "addr", "name", "path", "tx_path", "host", "args", "label", "air", "set_ports")
-
-def _setting(item):
-    key, eq, value = item.partition("=")
-    if not eq:
-        raise SystemExit(f"expected KEY=VALUE, got {item!r}")
-    key = key.strip()
-    if (key in _TEXT_KEYS or "antenna" in key or "port_name" in key) and value.strip().lower() != "none":
-        return key, value.strip()   # text, even when it is all digits ("00000001")
-    return key, _value(value)
 
 def _apply(dev, settings):
     for key, value in settings:
@@ -104,15 +65,11 @@ def add_rx_args(p):
                    help="argument to the device's open(), e.g. path=cap.sigmf for `file`, host=... for `tcpiq` (repeatable)")
     p.add_argument("--freq", type=units.parse_hz, help="Hz, e.g. 433.92M")
     p.add_argument("--rate", type=units.parse_hz, help="samples/s, e.g. 2.4M")
-    p.add_argument("--rx-gain", type=_rx_gain,
+    p.add_argument("--rx-gain", type=units.parse_gain,
                    help="fraction of the gain range (0 to 1), decibels (30dB), or `auto`: the highest gain at which the signal "
                         "there is now doesn't clip")
     p.add_argument("--headroom", type=units.parse_db, metavar="DB", help="with --rx-gain auto: set this many dB below the gain found")
     p.add_argument("--set", action="append", default=[], metavar="KEY=VALUE", help="device specific setter, e.g. rx_lna_gain=16 (repeatable)")
-
-def _check_stop(args):
-    if args.samples is None and args.time is None and args.size is None:
-        raise SystemExit("give a stop condition: -n SAMPLES, -t TIME and/or --size SIZE")
 
 def _format(args):
     from ..base import Formats
@@ -124,9 +81,8 @@ def _format(args):
         raise SystemExit(f"error: {e.args[0]}")
 
 def check_output(args):
-    """What is wrong with what to write and when to stop (`_record_args`)"""
+    """What is wrong with what to write (`_record_args`)"""
     from .sigmf import is_sigmf
-    _check_stop(args)
     fmt = _format(args)
     if args.size is not None and args.size < fmt.bytes:
         raise SystemExit(f"error: --size {args.size} bytes holds no {fmt.name} sample ({fmt.bytes} bytes)")
@@ -145,18 +101,36 @@ def check(args):
         if args.headroom < 0:
             raise SystemExit("error: --headroom is 0 dB or more")
     if gain == "auto":
-        for key, _ in (_setting(s) for s in args.set):
+        for key, _ in (parse_setting(s) for s in args.set):
             name = key.removeprefix("set_")
             if name.startswith("rx_") and "gain" in name:
                 raise SystemExit(f"error: --rx-gain auto would overwrite --set {key}: give one or the other")
+
+def _configure_hosted(dev, args, gain):
+    """A radio a server already had open: change only what the options give (`initialize` would put the gain back to
+    its default), controlling it only for that, or to start it"""
+    changes = args.freq is not None or args.rate is not None or args.rx_gain is not None or args.set
+    if changes or not dev.state["rx"]:
+        dev.claim()
+    if args.freq is not None:
+        dev.set_rx_freq(args.freq)
+    if args.rate is not None:
+        dev.set_rx_sample_rate(args.rate)
+    if isinstance(gain, tuple):
+        dev.set_rx_gain_db(gain[1])
+    elif gain is not None:
+        dev.set_rx_gain(gain)
 
 def configure_and_record(dev, args):
     """Configure the opened radio as the options say, then record it"""
     auto = args.rx_gain == "auto"
     gain = None if auto else args.rx_gain
     db = isinstance(gain, tuple)
-    dev.initialize(cf=args.freq, Fs=args.rate, rx_gain=None if db else gain, rx_gain_db=gain[1] if db else None)
-    _apply(dev, [_setting(s) for s in args.set])
+    if getattr(dev, "_target", (None, None))[1] is not None:   # (a server's, attached to by its id)
+        _configure_hosted(dev, args, gain)
+    else:
+        dev.initialize(cf=args.freq, Fs=args.rate, rx_gain=None if db else gain, rx_gain_db=gain[1] if db else None)
+    _apply(dev, [parse_setting(s) for s in args.set])
     wire = getattr(dev, "wire", None)   # (a server's radio)
     print(f"{getattr(dev, "id", None) or dev.NAME}: cf={dev.get_rx_freq():,.0f} Fs={dev.get_rx_sample_rate():,.0f}"
           + (f" wire={wire}" if wire else ""))
@@ -202,36 +176,11 @@ def _record(dev, args):
 
 def add_arguments(sub):
     """Add the `record` command to the `pysdrlib` command's subparsers"""
-    p = sub.add_parser("record", help="record from a radio attached here", description=__doc__.split("\n\n")[0])
-    p.add_argument("type", nargs="?", help="device type (optional with --serial or --label)")
-    p.add_argument("--serial", help="open the unit with this serial number")
-    p.add_argument("--label", help="open a unit whose label contains this")
+    p = sub.add_parser("record", help="record from a radio to a file", description=__doc__.split("\n\n")[0])
+    options.add_device_args(p, dest="type", settings=False)   # (add_rx_args has --init and --arg)
     add_rx_args(p)
     p.add_argument("--timeout", type=units.parse_time, default=5.0,
                    help="seconds the radio may be late with samples (default %(default)s)")
-
-def _open(args):
-    """The radio the options name, opened"""
-    from .. import devices
-    init = dict(_setting(i) for i in args.init)
-    open_args = dict(_setting(a) for a in args.arg)
-    name = args.type
-    if args.label is not None or name is None:
-        if args.label is None and args.serial is None:
-            raise SystemExit("error: give a device type, or --serial or --label to choose a radio")
-        found = [info for info in devices.find(name)
-                 if (args.label is None or args.label.lower() in info.label.lower())
-                 and (args.serial is None or (info.serial or "").lower().endswith(args.serial.lower()))]
-        if not found:
-            wanted = " ".join(f"--{k} {v}" for k, v in (("label", args.label), ("serial", args.serial)) if v is not None)
-            raise SystemExit(f"error: no {name or 'radio'} attached matches {wanted}")
-        name = found[0].driver
-        open_args = {**found[0].open_args, **open_args}
-    elif args.serial is not None:
-        open_args["serial"] = args.serial
-    dev = devices.device(name, **init)
-    dev.open(**open_args)
-    return dev
 
 def run(args):
     """`pysdrlib record`; errors exit with a message instead of a traceback"""
@@ -239,11 +188,13 @@ def run(args):
     check(args)
     try:
         try:
-            dev = _open(args)
+            dev = options.open_device(args, args.type)
         except TypeError as e:   # an --init or --arg the driver doesn't take
             raise SystemExit(f"error: {e}")
-        with dev:
+        try:
             configure_and_record(dev, args)
+        finally:
+            dev._end_session()   # closes what was opened here; a server's radio that was hosted already stays
     except (err._Error, OSError, ValueError, ImportError) as e:
         raise SystemExit(f"error: {e}")
     return 0
