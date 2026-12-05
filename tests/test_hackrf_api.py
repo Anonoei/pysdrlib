@@ -7,6 +7,7 @@ from devices import BY_NAME
 # A device whose vendor library cannot be built here (missing system packages) is skipped, not failed
 pytest.importorskip("pysdrlib.hackrf", exc_type=ImportError)
 
+from pysdrlib import units
 from pysdrlib import err
 from pysdrlib.hackrf import Device as HackRF
 
@@ -75,15 +76,15 @@ class TestSpecificGainPublic:
 
 class TestTotalGain:
     def test_rx_default_programs_the_lna_and_vga(self, sdr):
-        sdr.set_rx_gain_db()
+        sdr.set_rx_gain()
         assert calls(sdr, "set_lna_gain") == [(config.stage("rx", "IF").default,)]
         assert calls(sdr, "set_vga_gain") == [(config.stage("rx", "BB").default,)]
 
     def test_tx_uses_the_amp_only_when_the_txvga_cannot_supply_it(self, sdr):
-        sdr.set_tx_gain_db(45)   # the TXVGA reaches 47 dB on its own: the amp is switched off, whatever it was
+        sdr.set_tx_gain(units.dB(45))   # the TXVGA reaches 47 dB on its own: the amp is switched off, whatever it was
         assert calls(sdr, "set_amp_enable") == [(False,)] and calls(sdr, "set_txvga_gain")[-1] == (45,)
         sdr.device.calls.clear()
-        sdr.set_tx_gain_db(58)   # max: the 11 dB amp plus 47 dB of TXVGA
+        sdr.set_tx_gain(units.dB(58))   # max: the 11 dB amp plus 47 dB of TXVGA
         assert calls(sdr, "set_amp_enable") == [(True,)] and calls(sdr, "set_txvga_gain") == [(47,)]
 
 
@@ -155,7 +156,7 @@ class TestOneAmplifier:
     """The RF amp is one switch for both directions: each keeps its own setting, applied when it streams"""
 
     def test_transmit_settings_do_not_undo_the_receive_amp(self, sdr):
-        sdr.initialize(freq=915e6, rate=10e6, rx_gain_db={"RF": 11})   # initialize sets the TX defaults (amp off) after
+        sdr.initialize(freq=915e6, rate=10e6, rx_gain={"RF": units.dB(11)})   # initialize sets the TX defaults (amp off) after
         sdr.start_rx()
         assert calls(sdr, "set_amp_enable")[-1] == (True,) and sdr.get_rx_gain_db("RF") == 11
 

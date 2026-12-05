@@ -53,7 +53,7 @@ class Recording:
     lost: int = 0
     gain: Optional[float] = None
 
-def record(sdr, path, fmt=None, *, samples=None, seconds=None, size=None, gain=None, gain_db=None, headroom_db=0.0,
+def record(sdr, path, fmt=None, *, samples=None, seconds=None, size=None, gain=None, headroom_db=0.0,
            channel=0, timeout=5.0, sigmf=None, extra=None, description=None,
            progress=None) -> Recording:
     """Record `channel` of an opened, configured device to `path`, until the first of `samples`, `seconds` or `size` (the
@@ -63,16 +63,14 @@ def record(sdr, path, fmt=None, *, samples=None, seconds=None, size=None, gain=N
     sigmf: write SigMF (None: when the name says so), with the rate, frequency, retunes, lost samples and how the radio
     received. extra: more SigMF global fields, and description: what the recording is, both as
     `FileSink`'s.
-    gain: a fraction of the gain range, or "auto": `find_gain` on the signal there is now, less `headroom_db`. gain_db:
-    decibels instead. Neither: the gain stays.
+    gain: as `set_rx_gain` takes it: a fraction of the gain range, `units.dB(30)`, or "auto" (`find_gain` on the signal
+    there is now, less `headroom_db`). None: the gain stays.
     timeout: seconds the radio may be late with samples.
 
     Starts receiving if the device wasn't, and stops it again. An exception (Ctrl-C too) ends the recording, with the
     file closed, and is raised"""
     if samples is None and seconds is None and size is None and progress is None:
         raise ValueError("give a stop: samples, seconds, size, or a progress that returns True")
-    if gain is not None and gain_db is not None:
-        raise ValueError("give gain (a fraction, or 'auto') or gain_db, not both")
     if headroom_db and gain != "auto":
         raise ValueError("headroom_db goes with gain='auto'")
     sigmf = is_sigmf(path) if sigmf is None else bool(sigmf)
@@ -94,8 +92,6 @@ def record(sdr, path, fmt=None, *, samples=None, seconds=None, size=None, gain=N
         out.gain = sdr.find_gain(channel=channel, headroom_db=headroom_db, timeout=_gain_timeout(sdr, channel, timeout))
     elif gain is not None:   # (flush: what a running stream has queued was received at the old gain)
         sdr.set_rx_gain(gain, channel=channel, flush=True)
-    elif gain_db is not None:
-        sdr.set_rx_gain_db(gain_db, channel=channel, flush=True)
     # (a server's device someone else controls: only they can start it, and `read` says so)
     started = not sdr.state["rx"] and getattr(sdr, "is_controller", True)
     if started:

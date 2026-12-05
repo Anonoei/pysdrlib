@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 
 import pysdrlib
+from pysdrlib import units
 from pysdrlib.sim import Sim
 from pysdrlib.air import Air, airs
 
@@ -96,7 +97,7 @@ def test_a_transmission_outlives_stop_tx(air):
 
 def test_noise_and_gain_still_apply(air):
     tx, rx = pair(air, rx_cf=100e6, rx_fs=1e6, block=4096, gain_ref=10)
-    rx.set_rx_gain_db(16)   # 6 dB over the reference: twice the amplitude, clipped at full scale
+    rx.set_rx_gain(units.dB(16))   # 6 dB over the reference: twice the amplitude, clipped at full scale
     tx.set_tx_freq(100e6)
     tx.set_tx_sample_rate(1e6)
     tx.start_tx()
@@ -330,7 +331,7 @@ def test_tx_gain(air):
     tx.set_tx_freq(100e6)
     tx.set_tx_sample_rate(1e6)
     tx.start_tx()
-    assert tx.set_tx_gain_db(27) == 27 and tx.set_tx_pa_gain(27) == 27   # 20 dB below full scale
+    assert tx.set_tx_gain(units.dB(27)) is not None and tx.get_tx_gain_db() == 27 and tx.set_tx_pa_gain(27) == 27   # 20 dB below full scale
     tx.write(np.full(4096, 0.9 + 0j, np.complex64))
     assert abs(np.abs(heard(rx, 1)).mean() - 0.09) < 0.01
     tx.close()

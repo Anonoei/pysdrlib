@@ -7,6 +7,11 @@ PyPI.
 
 ### Changed
 
+- **Breaking:** one gain value, accepted by `set_rx_gain`, `set_tx_gain`, `initialize` and `record`: a fraction,
+  `units.dB(30)` or (to receive) `"auto"`. `set_rx_gain_db`/`set_tx_gain_db` set one stage only (`stage` is needed);
+  `initialize`'s `rx_gain_db`/`tx_gain_db` and `record`'s `gain_db` are gone. `set_rx_gain` returns the gain in
+  effect as it was asked for: a `units.dB` for a `units.dB`, else the fraction. `units.parse_gain` returns a `units.dB` for decibels
+  (was `("db", 30.0)`).
 - **Breaking:** frequency and sample rate are `freq` and `rate` everywhere: `initialize(freq=, rate=)`,
   `set_rx_sample_rate(rate)`, `ShmStream(name, rate, freq)` and its `.rate`/`.freq`, the air's channels, and a
   server's device status (were `cf` and `Fs`). Positional order is unchanged. A driver's hooks take `rate` too.

@@ -116,7 +116,7 @@ class @CLASS@(NativeDevice):
         self.device.set_freq(int(freq))
 
     # --- gain: one hook per stage in CAPS applies it (set_rx_main_gain is made from CAPS) --- #
-    # `set_rx_gain_db(total)` splits a total across the stages; `set_rx_gain(fraction)` is the same by fraction; the stage setter sets one.
+    # `set_rx_gain(units.dB(total))` splits a total across the stages; `set_rx_gain(fraction)` is the same by fraction; the stage setter sets one.
     # Return the dB actually set where the hardware chose another, else nothing (never a status code: it'd be taken as the gain)
     def _set_rx_main_gain(self, gain, channel=0):
         self.device.set_rx_gain(float(gain))

@@ -6,6 +6,7 @@ from devices import BY_NAME, FakeDevice
 # A device whose vendor library cannot be built here (missing system packages) is skipped, not failed
 pytest.importorskip("pysdrlib.rtl_sdr", exc_type=ImportError)
 
+from pysdrlib import units
 from pysdrlib import err
 from pysdrlib.rtl_sdr import Device as RTLSDR
 
@@ -59,8 +60,8 @@ class TestGain:
         assert calls(sdr, "set_rx_rf_gain")[-1] == (float(config.stage("rx", "RF").max),)
 
     def test_total_gain_is_the_tuner_gain(self, sdr):
-        assert sdr.set_rx_gain_db() == config.stage("rx", "RF").default and sdr.get_rx_gains_db() == {"RF": config.stage("rx", "RF").default}
-        assert sdr.set_rx_gain_db(40) == 40 and sdr.get_rx_gains_db() == {"RF": 40}
+        assert sdr.set_rx_gain() is not None and sdr.get_rx_gain_db() == config.stage("rx", "RF").default and sdr.get_rx_gains_db() == {"RF": config.stage("rx", "RF").default}
+        assert sdr.set_rx_gain(units.dB(40)) is not None and sdr.get_rx_gain_db() == 40 and sdr.get_rx_gains_db() == {"RF": 40}
         assert calls(sdr, "set_rx_rf_gain")[-1] == (40.0,)
 
     def test_agc(self, sdr):
@@ -103,7 +104,7 @@ class TestGainMode:
 
     def test_setting_a_gain_ends_automatic_gain(self, sdr):
         sdr.set_rx_gain_mode("auto")
-        sdr.set_rx_gain_db(20)
+        sdr.set_rx_gain(units.dB(20))
         assert sdr.get_rx_gain_mode() == "manual"
 
     def test_set_agc_is_the_gain_mode(self, sdr):

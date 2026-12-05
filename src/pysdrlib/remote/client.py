@@ -502,6 +502,20 @@ class RemoteDevice(Device):
             raise err.NotOpen(f"{self.id} was closed")
         return channel
 
+    # "auto" is `find_gain`, called as such: a server is given longer to answer it
+    def set_rx_gain(self, gain=None, stage=None, channel=0, flush=False):
+        if isinstance(gain, str) and gain == "auto" and stage is None:
+            return self.find_gain(channel=channel)
+        return self._call("set_rx_gain", gain, stage=stage, channel=channel, flush=flush)
+
+    def initialize(self, freq=None, rate=None, rx_gain=None, tx_gain=None):
+        auto = isinstance(rx_gain, str) and rx_gain == "auto"
+        self._call("initialize", freq=freq, rate=rate, rx_gain=None if auto else rx_gain, tx_gain=tx_gain)
+        if auto:
+            self.find_gain()
+
+    set_rx_gain.__doc__, initialize.__doc__ = Device.set_rx_gain.__doc__, Device.initialize.__doc__
+
     def _call(self, method, *args, **kwargs):
         self._ensure_open(method)
         if self.capabilities is not None and method not in self.capabilities.get("methods", {}):

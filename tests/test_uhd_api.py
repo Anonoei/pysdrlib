@@ -6,6 +6,7 @@ from devices import BY_NAME, UHD_FAKE, FakeDevice, fake_lib
 
 pytest.importorskip("pysdrlib.uhd", exc_type=ImportError)
 
+from pysdrlib import units
 from pysdrlib import err
 from pysdrlib.uhd import images
 from pysdrlib.uhd import Device as B210
@@ -73,8 +74,8 @@ class TestGain:
             assert sdr.set_rx_pga_gain(500) == config.stage("rx", "PGA").max
 
     def test_generic_gain_is_the_pga(self, sdr):
-        sdr.set_rx_gain_db(30)
-        sdr.set_tx_gain_db(None)
+        sdr.set_rx_gain(units.dB(30))
+        sdr.set_tx_gain()
         assert calls(sdr, "set_rx_gain")[-1] == (30.0, 0)
         assert calls(sdr, "set_tx_gain")[-1] == (float(config.stage("tx", "PGA").default), 0)
 

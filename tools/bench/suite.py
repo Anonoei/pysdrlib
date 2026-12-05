@@ -20,6 +20,7 @@ from typing import Callable, Optional
 
 import numpy as np
 from pathlib import Path
+from pysdrlib import units
 
 N = 131072            # complex samples in one HackRF USB transfer (256 KiB)
 MAX_RATE = 20e6       # HackRF's maximum sample rate; the headline "can we keep up" yardstick
@@ -330,7 +331,7 @@ def _(quick):
 @bench("device.set_rx_gain", "device")
 def _(quick):
     dev = _sim()
-    return Case(lambda: dev.set_rx_gain_db(60))
+    return Case(lambda: dev.set_rx_gain(units.dB(60)))
 
 
 @bench("device.get_samples_empty", "device")

@@ -38,7 +38,7 @@ class BladeRF(NativeDevice):
 
     The gain is one stage per direction, under libbladeRF's names: the receiver's `full` gain (`set_rx_full_gain`) and the
     transmitter's `dsa` (`set_tx_dsa_gain`, the digital step attenuator: 0 dB is full power, so its values are zero or
-    negative), or the generic `set_rx_gain_db`/`set_tx_gain_db` (decibels) and `set_rx_gain`/`set_tx_gain` (a fraction of
+    negative), or the generic `set_rx_gain_db`/`set_tx_gain_db` (one stage, in decibels) and `set_rx_gain`/`set_tx_gain` (a `units.dB`, or a fraction of
     the range).
     """
     TUNE_AT_OPEN = True

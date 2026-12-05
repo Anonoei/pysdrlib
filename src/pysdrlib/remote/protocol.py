@@ -54,11 +54,12 @@ import struct
 import numpy as np
 
 from .. import err
+from .. import units
 from ..base import convert
 
 COMPLEX64_LE = np.dtype("<c8")
 
-VERSION = 5   # 5: status says "freq" and "rate" (were "cf" and "Fs"). 4: stream events (FLAG_EVENT, "stream" in replies). Server and client must agree (checked at `hello`)
+VERSION = 5   # 5: status says "freq" and "rate" (were "cf" and "Fs"); gains in dB cross as units.dB. 4: stream events (FLAG_EVENT, "stream" in replies). Server and client must agree (checked at `hello`)
 
 # version, format kind, bits, storage, flags (FLAG_*), channel, seq, timestamp (server time.time()), nsamples, index
 # (stream index of the first sample; NO_INDEX on the TX stream, which needs none)
@@ -125,10 +126,16 @@ def pack(msg: dict) -> bytes:
     """JSON-encode a request or reply message"""
     return json.dumps(msg, default=jsonable, separators=(",", ":")).encode()
 
+def _decoded(obj):
+    """A `units.dB` sent as `{"__dB__": value}`"""
+    if len(obj) == 1 and "__dB__" in obj:
+        return units.dB(obj["__dB__"])
+    return obj
+
 def unpack(data: bytes) -> dict:
     """Decode a message. Raises `err.ProtocolError` if it isn't a JSON object"""
     try:
-        msg = json.loads(data)
+        msg = json.loads(data, object_hook=_decoded)
     except ValueError as e:
         raise err.ProtocolError(f"invalid message: {e}") from None
     if not isinstance(msg, dict):

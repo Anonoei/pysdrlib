@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 
 import pysdrlib
+from pysdrlib import units
 from pysdrlib import cli
 
 
@@ -94,7 +95,7 @@ def test_the_options_take_units():
     args = cli.build_parser().parse_args(["record", "sim", "--freq", "1200.36M", "--rate", "250k", "-n", "1M", "-t", "5min",
                                           "--size", "2MB", "--rx-gain", "30dB", "-o", "x"])
     assert (args.freq, args.rate, args.samples, args.time) == (1_200_360_000, 250_000, 1_000_000, 300)
-    assert args.size == 2_000_000 and args.rx_gain == ("db", 30.0)
+    assert args.size == 2_000_000 and args.rx_gain == units.dB(30)
     from pysdrlib.options import parse_setting
     assert parse_setting("rx_freq=2.4G") == ("rx_freq", 2.4e9) and parse_setting("name=100m") == ("name", "100m")
     for bad in (["--freq", "100m"], ["-t", "5w"], ["-n", "1.5"], ["--rx-gain", "high"]):
@@ -170,7 +171,7 @@ def test_progress_can_stop_it_and_a_stream_already_running_keeps_running(tmp_pat
         assert sdr.state["rx"] and done.samples == 65536 and done.fraction is None
 
 
-@pytest.mark.parametrize("kwargs", [{}, {"samples": 1, "gain": 0.5, "gain_db": 3}, {"samples": 1, "headroom_db": 3},
+@pytest.mark.parametrize("kwargs", [{}, {"samples": 1, "headroom_db": 3},
                                     {"size": 1}, {"samples": 1, "extra": {"myapp:a": 1}}])
 def test_record_refuses_before_touching_anything(tmp_path, kwargs):
     path = tmp_path / "a.cfile"
@@ -202,9 +203,9 @@ def test_a_gain_given_to_a_running_stream_flushes_the_old_samples(tmp_path, monk
         sdr.initialize(rate=1e6)
         sdr.start_rx()
         flushed = []
-        real = sdr.set_rx_gain_db
-        monkeypatch.setattr(sdr, "set_rx_gain_db", lambda g, **kw: flushed.append(kw["flush"]) or real(g, **kw))
-        pysdrlib.record(sdr, tmp_path / "a.cfile", gain_db=30, samples=10)
+        real = sdr.set_rx_gain
+        monkeypatch.setattr(sdr, "set_rx_gain", lambda g, **kw: flushed.append(kw["flush"]) or real(g, **kw))
+        pysdrlib.record(sdr, tmp_path / "a.cfile", gain=units.dB(30), samples=10)
         assert flushed == [True]
 
 

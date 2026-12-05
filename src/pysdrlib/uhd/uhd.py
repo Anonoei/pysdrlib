@@ -212,7 +212,7 @@ class B210(USRP):
     the streams need one rate per direction (caps.shared). Gain, filter and antenna are per channel.
 
     The gain is the AD9361's single programmable gain (PGA): `set_rx_pga_gain`/`set_tx_pga_gain`, or the generic
-    `set_rx_gain_db`/`set_tx_gain_db` (decibels) or `set_rx_gain`/`set_tx_gain` (a fraction of the range).
+    `set_rx_gain`/`set_tx_gain` (a fraction of the range, or `units.dB`).
     """
     NAME = "UHD B210"
     # 61.44 MS/s with one channel, 30.72 MS/s with two (USB 3 carries sc16 at that rate). The gain is the AD9361 PGA,
@@ -498,7 +498,7 @@ class X310(_XSeries):
         sdr.initialize(freq=2.4e9, rate=100e6)
         sdr.start_rx(channels=(0, 1))
 
-    One overall gain per channel: `set_rx_rf_gain` / `set_tx_rf_gain`, or the generic `set_rx_gain_db` / `set_tx_gain_db`.
+    One overall gain per channel: `set_rx_rf_gain` / `set_tx_rf_gain`, or the generic `set_rx_gain` / `set_tx_gain`.
     The link sets the rate: 10 GbE carries up to 200 MS/s of sc16, 1 GbE about 25 MS/s. Converting that to complex64
     on the host is what limits Python at high rates."""
     NAME = "UHD X310"
@@ -524,7 +524,7 @@ class X410(_XSeries):
         sdr.initialize(freq=3.5e9, rate=200e6)
         sdr.start_rx(channels=(0, 1, 2, 3))
 
-    One overall gain per channel: `set_rx_rf_gain` / `set_tx_rf_gain`, or the generic `set_rx_gain_db` / `set_tx_gain_db`.
+    One overall gain per channel: `set_rx_rf_gain` / `set_tx_rf_gain`, or the generic `set_rx_gain` / `set_tx_gain`.
     Converting 400 MS/s to complex64 on the host is more than Python keeps up with: expect `warn.Dropped` there."""
     NAME = "UHD X410"
     DRIVER = "x410"

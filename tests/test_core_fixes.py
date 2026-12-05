@@ -9,6 +9,7 @@ import time
 import numpy as np
 import pytest
 
+from pysdrlib import units
 from pysdrlib import Device, err
 from pysdrlib.base import device as device_mod
 from pysdrlib.base.caps import Capabilities, Chain, GainStage, Range
@@ -271,7 +272,7 @@ class TestStageGains:
         s = sim()
         s.start_rx()
         deliver(s, 5)
-        s.set_rx_gain_db(50)
+        s.set_rx_gain(units.dB(50))
         deliver(s, 5)
         _, m = s.read(8000, timeout=1, meta=True)
         assert [(e.offset, e.value) for e in m.events] == [(5000, 50)]
@@ -300,11 +301,12 @@ class TestStageGains:
         deliver(s, 1)
         _, m = s.read(6000, timeout=1, meta=True)
         assert [e.value for e in m.events] == [9.5, 11.5]
-        total = s.set_rx_gain_db(40)
+        s.set_rx_gain(units.dB(40))
+        total = s.get_rx_gain_db()
         assert total == sum(s.get_rx_gains_db().values()) == applied[-1] - 0.5 + s.get_rx_gain_db("BB")
 
-    @pytest.mark.parametrize("call", [lambda s: s.set_tx_gain_db(10), lambda s: s.set_tx_gain(0.5),
-                                      lambda s: s.set_tx_gain_db(), lambda s: s.set_tx_gain_db(1, stage="PA")])
+    @pytest.mark.parametrize("call", [lambda s: s.set_tx_gain(units.dB(10)), lambda s: s.set_tx_gain(0.5),
+                                      lambda s: s.set_tx_gain(), lambda s: s.set_tx_gain_db(1, stage="PA")])
     def test_transmit_gain_on_a_receiver_is_not_supported(self, call, recwarn):
         s = sim()
         with pytest.raises(err.NotSupported):

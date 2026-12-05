@@ -63,7 +63,7 @@ has, as `caps.Setting`s a user reaches with `set_setting`), `GAIN_RESERVE` and `
 across stages), `TUNE_AT_OPEN` (True for a radio: `open` sets the receive rate and frequency `get_rx_*` report, as the
 radio powers on with its own).
 
-**Two layers of API stay in step.** The generic calls (`set_rx_gain` as a fraction of the range, `set_rx_gain_db` in decibels, which split a total over the stages)
+**Two layers of API stay in step.** The generic calls (`set_rx_gain`, as a fraction of the range or `units.dB`, which split a total over the stages)
 work on every device. Each stage also has its own setter (`set_rx_amp_gain`) under the hardware's name. You provide only
 CAPS's declaration of the stage and `_set_<dir>_<stage>_gain`, which applies it; the setter is made from them.
 

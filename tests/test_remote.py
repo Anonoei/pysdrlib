@@ -8,6 +8,7 @@ import pytest
 zmq = pytest.importorskip("zmq")
 
 import pysdrlib
+from pysdrlib import units
 from pysdrlib import err
 from pysdrlib.base import convert
 from pysdrlib.remote import Client, RemoteDevice, Server, protocol
@@ -102,7 +103,7 @@ class TestRemoteDevice:
         dev.initialize()
         assert dev.set_rx_if_gain(12) == 12          # not defined on RemoteDevice: resolved from capabilities
         assert "set_rx_if_gain" in dir(dev)
-        assert dev.set_rx_gain_db(30) == 30 and dev.get_rx_gains_db() == {"IF": 30, "BB": 0}   # generic layer still works alongside
+        assert dev.set_rx_gain(units.dB(30)) is not None and dev.get_rx_gain_db() == 30 and dev.get_rx_gains_db() == {"IF": 30, "BB": 0}   # generic layer still works alongside
         with pytest.raises(AttributeError):
             dev.set_nonexistent_gain(1)
 
@@ -1096,3 +1097,15 @@ def test_a_controller_reading_by_port_asks_the_server_once(monkeypatch):
                 d.stop_rx()
                 d.start_rx(ports="A")             # a viewer asks every time: it isn't the one changing it
                 assert viewer.get_rx_ports() == ("A",)
+
+
+def test_gain_values_cross_to_a_server():
+    assert protocol.unpack(protocol.pack({"gain": [units.dB(3)]})) == {"gain": [units.dB(3)]}
+    with Server("tcp://127.0.0.1:0", devices=["sim"]) as s:
+        with RemoteDevice(s.endpoint, "sim") as dev:
+            dev.initialize(rx_gain={"IF": units.dB(8)})
+            assert dev.get_rx_gain_db("IF") == 8
+            assert dev.set_rx_gain(units.dB(30)) == units.dB(30)
+            assert dev.get_rx_gain_db() == 30
+            assert 0 <= dev.set_rx_gain("auto") <= 1
+            dev.initialize(rx_gain="auto")

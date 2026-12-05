@@ -3,8 +3,9 @@ raises `err.NoDevice`.
 
 ```python
 import pysdrlib
+from pysdrlib import units
 sdr = pysdrlib.open("bladerf")                # or pysdrlib.find("bladerf")[0].open()
-sdr.set_rx_freq(915e6); sdr.set_rx_sample_rate(10e6); sdr.set_rx_gain_db(30)
+sdr.set_rx_freq(915e6); sdr.set_rx_sample_rate(10e6); sdr.set_rx_gain(units.dB(30))
 sdr.start_rx(); x = sdr.read(1_000_000)       # complex64
 
 sdr.start_tx(); sdr.write(tone)               # complex64, full scale is +-1; sdr.get_tx_stats()

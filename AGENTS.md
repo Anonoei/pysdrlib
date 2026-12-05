@@ -45,9 +45,9 @@ public signatures in one file).
   control takes `channel=0`. `start_rx(channels=(0, 1))` with `read(n, channel=(0, 1))` returns `(2, n)`.
 - `sdr.caps` says what the radio can do. A control it lacks raises `err.NotSupported`. Out-of-range values are
   clamped, or raise with `sdr.strict = True`.
-- **Two gain layers, both kept.** The generic `set_rx_gain(fraction)` (portable, 0-1) and `set_rx_gain_db(total |
-  stage=)`, *and* each driver's own per-stage setters (`set_rx_lna_gain`...), generated from `CAPS` stage names. Never
-  remove one for the other.
+- **Two gain layers, both kept.** The generic `set_rx_gain(gain)` takes one value: a fraction of the range (portable,
+  0-1), `units.dB(30)` or `"auto"`. *And* each driver's own per-stage setters (`set_rx_lna_gain`...), generated from
+  `CAPS` stage names, with `set_rx_gain_db(db, stage)`. Never remove one for the other.
 - **Samples are `complex64` everywhere.** Drivers convert in C++. Never introduce a `complex128` intermediate.
 - Transmit: `start_tx()`, then `write(complex64 at full scale ±1)`. `write` blocks on a bounded queue and
   `get_tx_stats()` counts underruns.

@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 import pysdrlib
+from pysdrlib import units
 from pysdrlib import devices, err
 
 pytest.importorskip("pysdrlib.uhd", exc_type=ImportError)
@@ -187,8 +188,8 @@ class TestSeries:
         sdr = opened(cls, addr="a")
         assert set(sdr.caps.gains["rx"]) == {"RF"} and set(sdr.caps.gains["tx"]) == {"RF"}
         assert sdr.set_rx_rf_gain(12) == 12 and sdr.device.of("set_rx_gain")[-1] == (12.0, 0)
-        assert sdr.set_tx_gain_db(5, channel=1) == 5 and sdr.device.of("set_tx_gain")[-1] == (5.0, 1)
-        assert sdr.set_rx_gain_db(20) == 20 and sdr.device.of("set_rx_gain")[-1] == (20.0, 0)
+        assert sdr.set_tx_gain(units.dB(5), channel=1) is not None and sdr.get_tx_gain_db(channel=1) == 5 and sdr.device.of("set_tx_gain")[-1] == (5.0, 1)
+        assert sdr.set_rx_gain(units.dB(20)) is not None and sdr.get_rx_gain_db() == 20 and sdr.device.of("set_rx_gain")[-1] == (20.0, 0)
 
     def test_the_gain_is_clamped_to_the_radios_range(self, cls, opened):
         sdr = opened(cls, addr="a")

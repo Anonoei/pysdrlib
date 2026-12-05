@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 
 import pysdrlib
+from pysdrlib import units
 from pysdrlib import RxMeta, err
 from pysdrlib.base import caps as caps_mod
 from pysdrlib.sim import Sim
@@ -232,7 +233,7 @@ class TestCapabilities:
             driver.set_rx_gain_db(1, stage="no such stage")
 
     def test_total_gain_is_the_sum_of_the_stages(self, driver):
-        driver.set_rx_gain_db(20)
+        driver.set_rx_gain(units.dB(20))
         assert driver.get_rx_gain_db() == sum(v for v in (driver.get_rx_gain_db(n) for n in driver.rx_gain_stages()) if v is not None)
 
     def test_strict(self, driver, spec):
@@ -297,7 +298,7 @@ def test_rtl_sdr_gain_table_and_agc(monkeypatch):
     d.device._returns = {**d.device._returns, "gains": lambda: [0.0, 0.9, 1.4, 2.7, 29.7, 32.8, 49.6]}   # not the spec's dict
     d._caps = None
     assert d.caps.gains["rx"]["RF"].values[-1] == 49.6
-    assert d.set_rx_gain_db(30) == 29.7 and d.device.of("set_rx_rf_gain")[-1] == (29.7,)
+    assert d.set_rx_gain(units.dB(30)) is not None and d.get_rx_gain_db() == 29.7 and d.device.of("set_rx_rf_gain")[-1] == (29.7,)
     assert d.rx_gain_modes() == ["manual", "auto"]
     d.set_rx_gain_mode("auto")
     assert d.device.of("set_agc")[-1] == (True,) and d.get_rx_gain_mode() == "auto"
@@ -339,13 +340,13 @@ def test_hackrf_total_gain_is_reached(monkeypatch):
     d = spec.device_class()
     d.open()
     for total in range(0, 114):
-        d.set_rx_gain_db(total)
+        d.set_rx_gain(units.dB(total))
         got = d.get_rx_gain_db()
         assert got <= total and total - got <= 2, (total, got, d.split_rx_gain_db(total))  # within the 2 dB VGA step
         # the 11 dB amp only when the LNA and VGA can't come within their 2 dB step (above 104 dB)
         assert (d.get_rx_gain_db("RF") == 11) == (total >= 105), (total, d.split_rx_gain_db(total))
         assert d.split_rx_gain_db(total) == d.split_rx_gain_db(total)   # deterministic
-    d.set_rx_gain_db(30)
+    d.set_rx_gain(units.dB(30))
     assert d.get_rx_gain_db() == 30 and d.device.of("set_amp_enable")[-1] == (False,)
     # the vendor's advice: IF and baseband about equal in dB (the LNA moves in 8 dB steps), the IF capped at 40
     for total in range(0, 81, 2):
@@ -367,7 +368,7 @@ def test_relative_gain(name, monkeypatch):
     assert abs(half - 0.5) < 0.06 and d.get_rx_gain_db() == pytest.approx(r.lo + 0.5 * (r.hi - r.lo), abs=3)
     stage = next(iter(d.rx_gain_stages()))
     assert d.set_rx_gain(1.0, stage=stage) == pytest.approx(1.0)
-    with pytest.raises(err.InvalidValue, match=r"set_rx_gain_db\(1\.5\)"):   # never clamped: it is nearly always dB, and clamping is full gain
+    with pytest.raises(err.InvalidValue, match=r"units\.dB\(1\.5\)"):   # never clamped: it is nearly always dB, and clamping is full gain
         d.set_rx_gain(1.5)
     with pytest.raises(err.InvalidValue):
         d.set_rx_gain(-0.1)
@@ -420,3 +421,22 @@ def test_decibels_given_to_set_gain_are_refused_on_a_transmitter_too(driver, spe
     with pytest.raises(err.InvalidValue):
         driver.set_tx_gain(40)
     assert driver.get_tx_gain_db() == before
+
+
+def test_one_gain_value():
+    with pysdrlib.open("sim") as sdr:
+        sdr.initialize(rx_gain={"IF": units.dB(8), "BB": 0.0})
+        assert sdr.get_rx_gains_db() == {"IF": 8, "BB": 0}
+        got = sdr.set_rx_gain(units.dB(30))
+        assert got == units.dB(30) and float(got) == sdr.get_rx_gain_db() == 30
+        assert sdr.set_rx_gain(got) == got and got != 30 and got < units.dB(31)
+        assert sdr.set_rx_gain(units.dB(8), stage="IF") == units.dB(8)
+        assert isinstance(sdr.set_rx_gain(0.5), float)
+        with pytest.raises(TypeError):
+            got < 31
+        assert 0 <= sdr.set_rx_gain("auto") <= 1
+        sdr.initialize(rx_gain="auto")
+        for call in (lambda: sdr.set_rx_gain(("db", 30)), lambda: sdr.set_rx_gain("max"),
+                     lambda: sdr.set_rx_gain("auto", stage="IF"), lambda: sdr.set_rx_gain_db(30, None)):
+            with pytest.raises(err.InvalidValue):
+                call()

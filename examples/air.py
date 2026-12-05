@@ -5,6 +5,7 @@ import tempfile
 import numpy as np
 
 import pysdrlib
+from pysdrlib import units
 from pysdrlib.air import Air
 
 directory = tempfile.mkdtemp()   # (the example's own: an air's streams go in the shm directory)
@@ -19,7 +20,7 @@ rx.initialize(freq=433.90e6, rate=2e6)
 
 tx.set_tx_freq(433.92e6)                 # 20 kHz above the receiver
 tx.set_tx_sample_rate(250e3)             # at a rate of its own
-tx.set_tx_gain_db(41)                    # the "PA" stage: 47 dB is full scale, so 6 dB down
+tx.set_tx_gain(units.dB(41))             # the "PA" stage: 47 dB is full scale, so 6 dB down
 tx.start_tx()
 t = np.arange(25_000) / 250e3            # 100 ms of a 5 kHz tone
 tx.write((0.8 * np.exp(2j * np.pi * 5e3 * t)).astype(np.complex64))

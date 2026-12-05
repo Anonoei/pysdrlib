@@ -10,8 +10,9 @@ The sections below describe the B2xx; [X310 and X410](#x310-and-x410) says what 
 
 ```python
 import pysdrlib
+from pysdrlib import units
 sdr = pysdrlib.open("uhd")                 # or pysdrlib.find("uhd")[0].open()
-sdr.set_rx_freq(915e6); sdr.set_rx_sample_rate(10e6); sdr.set_rx_gain_db(40)
+sdr.set_rx_freq(915e6); sdr.set_rx_sample_rate(10e6); sdr.set_rx_gain(units.dB(40))
 sdr.start_rx(); x = sdr.read(1_000_000)    # complex64
 
 sdr.start_tx(); sdr.write(tone)            # complex64, full scale is +-1; sdr.get_tx_stats()
@@ -66,7 +67,7 @@ both rates where it can. Where it can't, the rate just set wins: the other direc
 **Two channels.** A B210 has two RX and two TX channels (frontends A and B; a B200 has one). Every control takes
 `channel`:
 ```python
-sdr.set_rx_gain_db(50, channel=1); sdr.set_rx_antenna("TX/RX", channel=1)
+sdr.set_rx_gain(units.dB(50), channel=1); sdr.set_rx_antenna("TX/RX", channel=1)
 sdr.set_tx_freq(915e6)                 # RX stays where it was
 sdr.start_rx(channels=(0, 1)); x = sdr.read(65536, channel=(0, 1))     # (2, 65536): the same instants
 sdr.start_tx(channels=(0, 1)); sdr.write(np.stack((a, b)))              # sent sample for sample together
@@ -96,7 +97,7 @@ to find things wrong (the first `open` says so). Reports are welcome.
 ```python
 sdr = pysdrlib.open("x310", addr="192.168.10.2")          # or "x410"
 sdr.initialize(freq=2.4e9, rate=100e6)
-sdr.set_rx_rf_gain(20)                                     # or set_rx_gain_db(20)
+sdr.set_rx_rf_gain(20)                                     # or set_rx_gain(units.dB(20))
 sdr.start_rx(channels=(0, 1)); x = sdr.read(65536, channel=(0, 1))
 
 for info in pysdrlib.find(addresses=["192.168.10.2"]):     # network radios are only looked for where you say

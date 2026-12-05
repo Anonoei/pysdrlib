@@ -419,7 +419,7 @@ def run_client(args):
                            **_choice(args, freq=args.freq, rate=args.rate))
         dev.open(**dict(parse_setting(a) for a in args.arg))
         with dev:
-            dev.initialize(freq=args.freq, rate=args.rate, tx_gain_db=args.tx_gain)
+            dev.initialize(freq=args.freq, rate=args.rate, tx_gain=None if args.tx_gain is None else units.dB(args.tx_gain))
             _apply(dev, [parse_setting(x) for x in args.set])
             print(f"{dev.id}: freq={dev.get_rx_freq():,.0f} rate={dev.get_rx_sample_rate():,.0f} tx_wire={dev.tx_wire_name}")
             _transmit(dev, args)

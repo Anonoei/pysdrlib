@@ -24,8 +24,11 @@ There are three ways to set gain, and they're meant for different code:
   radio. 40 dB is most of one radio's range and a third of another's, so code that should run on more than one kind
   of radio uses the fraction. A value outside 0-1 raises rather than being clamped: it is nearly always decibels
   given to the wrong call.
-- **`set_rx_gain_db(total)`** sets a total in dB, which the device splits across its stages.
-- **`set_rx_gain_db(db, stage="...")`** sets one stage, by the device's own names (`rx_gain_stages()`). Each
+- **`set_rx_gain(units.dB(30))`** (`from pysdrlib import units`) sets a total in dB, which the device splits across
+  its stages, and **`set_rx_gain("auto")`** the highest gain that doesn't clip. `initialize`, `record` and
+  `set_tx_gain` take the same values (no "auto" to transmit). `set_rx_gain` returns what is in effect in the same terms:
+  a `units.dB` for a `units.dB` (`float()` gives the number), else a fraction.
+- **`set_rx_gain_db(db, "...")`** sets one stage, by the device's own names (`rx_gain_stages()`). Each
   driver also keeps its own per-stage setters (`set_rx_lna_gain`, `set_rx_vga_gain`...) alongside the generic ones.
 
 `find_gain` sets the highest gain that doesn't clip. For a bursty signal, `count` has to span a burst:

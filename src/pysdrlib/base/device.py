@@ -6,7 +6,7 @@ Lifecycle and tuning (`open`, `initialize`, `set_rx_freq`, `set_rx_sample_rate`,
     sdr = pysdrlib.device("rtl_sdr"); sdr.open()
     sdr.caps.gains["rx"]                     # the device's own gain stages
     sdr.set_rx_gain(0.5)                     # gain as a fraction of this device's range: the same call on every radio
-    sdr.set_rx_gain_db(30)                   # ... or in dB: a total (split by the device) or one stage, set_rx_gain_db(12, stage="IF")
+    sdr.set_rx_gain(units.dB(30))            # ... or in dB (split by the device), "auto", or one stage, set_rx_gain_db(12, "IF")
     sdr.set_rx_bandwidth(1.5e6)              # analog filter, when the device has one
     sdr.set_freq_correction(14.8)            # ppm error of the device's reference
     sdr.set_setting("dither", True)          # anything else the device has (caps.settings)
@@ -40,6 +40,7 @@ import numpy as np
 from .. import logger
 from .. import warn
 from .. import err
+from .. import units
 from . import caps as _caps
 from .stream import Event, RxContext, RxMeta, RxStream, sample_time
 
@@ -273,13 +274,11 @@ class Device:
         self.set_rx_sample_rate(self.get_rx_sample_rate())
         for ch in range(self.caps.channels.get("rx") or 1):
             self.set_rx_freq(self.get_rx_freq(ch), channel=ch)
-    def initialize(self, freq=None, rate=None, rx_gain=None, tx_gain=None, rx_gain_db=None, tx_gain_db=None):
+    def initialize(self, freq=None, rate=None, rx_gain=None, tx_gain=None):
         """Tune the receiver (and the transmitter, where it has its own synthesizer) to `freq` and `rate`, and set the gains.
-        `rx_gain` and `tx_gain` are fractions of the device's range, as `set_rx_gain` takes; `rx_gain_db` and `tx_gain_db`
-        are decibels, as `set_rx_gain_db` takes. Each is a number for the total, None (the defaults), or a dict of
-        stages, `{"IF": 16, "BB": 20}` (see `rx_gain_stages()`; a stage not named keeps the device's). Not both for one direction"""
-        self.log.trace("initialize(freq=%s, rate=%s, rx_gain=%s, tx_gain=%s, rx_gain_db=%s, tx_gain_db=%s)",
-                       freq, rate, rx_gain, tx_gain, rx_gain_db, tx_gain_db)
+        Each gain is what `set_rx_gain` takes (a fraction, `units.dB(30)` or, to receive, "auto"), None (the defaults), or
+        a dict of stages, `{"IF": units.dB(16), "BB": 0.5}` (see `rx_gain_stages()`; a stage not named keeps the device's)"""
+        self.log.trace("initialize(freq=%s, rate=%s, rx_gain=%s, tx_gain=%s)", freq, rate, rx_gain, tx_gain)
         self._ensure_open("initialize")
         freq = self.set_rx_freq(freq)
         rate = self.set_rx_sample_rate(rate)
@@ -288,24 +287,20 @@ class Device:
             self.set_tx_freq(freq)
         if can_tx and self.caps.shared.get("rate") != "device":
             self.set_tx_sample_rate(rate)
-        rx_gain = self._initial_gain("rx", rx_gain, rx_gain_db)
-        tx_gain = self._initial_gain("tx", tx_gain, tx_gain_db) if can_tx else None
+        auto = isinstance(rx_gain, str) and rx_gain == "auto"   # measured once the radio is set up
+        rx_gain = self._initial_gain("rx", None if auto else rx_gain)
+        tx_gain = self._initial_gain("tx", tx_gain) if can_tx else None
         self._initialize(freq, rate, rx_gain, tx_gain)   # (the hook gets the total gains in dB)
+        if auto:
+            self.find_gain()
 
-    def _initial_gain(self, d, fraction, db):
-        """Set a direction's gain from initialize's arguments; returns the total in dB"""
-        if fraction is not None and db is not None:
-            raise ValueError(f"give {d}_gain (a fraction) or {d}_gain_db, not both")
-        if isinstance(db, dict):
-            for stage, value in db.items():
-                self._set_gain_db(d, value, stage, 0, False)
-        elif isinstance(fraction, dict):
-            for stage, value in fraction.items():
+    def _initial_gain(self, d, gain):
+        """Set a direction's gain from initialize's argument; returns the total in dB"""
+        if isinstance(gain, dict):
+            for stage, value in gain.items():
                 self._set_gain(value, d, stage, 0, False)
-        elif fraction is not None:
-            self._set_gain(fraction, d, None, 0, False)
         else:
-            self._set_gain_db(d, db, None, 0, False)
+            self._set_gain(gain, d, None, 0, False)
         return self._get_gain_db(d, None, 0)
 
     def close(self):
@@ -620,21 +615,28 @@ class Device:
         return self._ppm_accuracy
 
     # ------------------------------------------------------------------ gain
-    # A gain is a fraction of the device's range (set_rx_gain: the call for code that should run on any radio) or in
-    # decibels (set_rx_gain_db). Both take a `stage` (see `rx_gain_stages()`) to set one stage instead of the total, which the device
-    # splits across its stages. Receive and transmit are separate calls, as for frequency.
-    def set_rx_gain(self, fraction=None, stage=None, channel=0, flush=False):
-        """The receive gain, as a fraction of the device's range: 0.0 its least, 1.0 its most (linear in dB), of the total
-        or of one `stage`. None: the defaults. The same fraction is the same place in the range on every device, so this is
-        the call for code that should run on more than one kind of radio: 40 dB is most of one radio's gain range, and a
-        third of another's. It takes a fraction, not decibels (for those, `set_rx_gain_db`): a value outside 0-1 raises
-        `err.InvalidValue` rather than being clamped, because it is nearly always decibels given to the wrong call, and
-        clamping would set the most gain. flush: while receiving, discard what was received before the change and its
-        settling time (see `set_rx_freq`). Returns the fraction in effect"""
-        return self._set_gain(fraction, "rx", stage, channel, flush)
-    def set_tx_gain(self, fraction=None, stage=None, channel=0):
-        """The transmit gain, as a fraction of the device's range (see `set_rx_gain`). Returns the fraction in effect"""
-        return self._set_gain(fraction, "tx", stage, channel, False)
+    # set_rx_gain takes a fraction of the device's range (for code that should run on any radio), decibels (units.dB) or
+    # "auto". It takes a `stage` (see `rx_gain_stages()`) to set one stage instead of the total, which the device splits
+    # across its stages; set_rx_gain_db sets one stage, in decibels. Receive and transmit are separate calls, as for frequency.
+    def set_rx_gain(self, gain=None, stage=None, channel=0, flush=False):
+        """The receive gain, of the total or of one `stage`. `gain` is
+        - a number: a fraction of the device's range, 0.0 its least, 1.0 its most (linear in dB). The same fraction is the
+          same place in the range on every device, so it is what code for more than one kind of radio gives. A number
+          outside 0-1 raises `err.InvalidValue` rather than being clamped: it is nearly always meant as decibels
+        - `units.dB(30)`: decibels, which mean different things on different radios
+        - "auto": the highest gain that doesn't clip what is there now (`find_gain`; not for one stage)
+        - None: the defaults
+        flush: while receiving, discard what was received before the change and its settling time (see `set_rx_freq`).
+        Returns the gain in effect, as it was asked for: a `units.dB` for a `units.dB`, else the fraction"""
+        if isinstance(gain, str) and gain == "auto":
+            if stage is not None:
+                raise err.InvalidValue('set_rx_gain: "auto" sets the total gain, not one stage\'s')
+            return self.find_gain(channel=channel)
+        return self._set_gain(gain, "rx", stage, channel, flush)
+    def set_tx_gain(self, gain=None, stage=None, channel=0):
+        """The transmit gain: a fraction of the device's range, `units.dB(30)` or None (see `set_rx_gain`; there is no
+        "auto"). Returns the gain in effect: a `units.dB` for a `units.dB`, else the fraction"""
+        return self._set_gain(gain, "tx", stage, channel, False)
     def get_rx_gain(self, stage=None, channel=0):
         """The receive gain last set, as a fraction of the device's range (None before a gain was set); `get_rx_gain_db`
         has decibels"""
@@ -643,13 +645,16 @@ class Device:
         """The transmit gain last set, as a fraction of the device's range (None before a gain was set)"""
         return self._get_gain("tx", stage, channel)
 
-    def set_rx_gain_db(self, gain=None, stage=None, channel=0, flush=False):
-        """The receive gain in decibels: a total (the device splits it across its stages) or one `stage`'s. None: the
-        defaults. Decibels mean different things on different radios; for code that should run on any of them use
-        `set_rx_gain`. Returns the gain in effect (the total, or the stage's)"""
+    def set_rx_gain_db(self, gain, stage, channel=0, flush=False):
+        """One receive stage's gain in decibels (None: its default). The total is `set_rx_gain(units.dB(...))`.
+        Returns the stage's gain in effect"""
+        if stage is None:
+            raise err.InvalidValue("set_rx_gain_db sets one stage: for the total use set_rx_gain(units.dB(...))")
         return self._set_gain_db("rx", gain, stage, channel, flush)
-    def set_tx_gain_db(self, gain=None, stage=None, channel=0):
-        """The transmit gain in decibels (see `set_rx_gain_db`). Returns the gain in effect"""
+    def set_tx_gain_db(self, gain, stage, channel=0):
+        """One transmit stage's gain in decibels (see `set_rx_gain_db`). Returns the gain in effect"""
+        if stage is None:
+            raise err.InvalidValue("set_tx_gain_db sets one stage: for the total use set_tx_gain(units.dB(...))")
         return self._set_gain_db("tx", gain, stage, channel, False)
     def get_rx_gain_db(self, stage=None, channel=0):
         """The receive gain last set in decibels: a stage's, or the total of the stages (None before any was set)"""
@@ -673,12 +678,18 @@ class Device:
 
     def _set_gain(self, fraction, d, stage, channel, flush):
         self._ensure_open(f"set_{d}_gain")
+        if isinstance(fraction, units.dB):
+            self._set_gain_db(d, fraction.value, stage, channel, flush)
+            got = self._get_gain_db(d, stage, channel)
+            return None if got is None else units.dB(got)   # (None: no stages to say it with)
         gain = None
         if fraction is not None:
+            if isinstance(fraction, (str, bool, tuple)):
+                raise err.InvalidValue(f"set_{d}_gain takes a fraction (0 to 1) or units.dB(...), not {fraction!r}")
             lo, hi = self._gain_span(stage, self._direction(d, channel))
             if not 0.0 <= fraction <= 1.0:
                 raise err.InvalidValue(f"set_{d}_gain takes a fraction of the gain range, 0 to 1, not {fraction}: "
-                                       f"for decibels use set_{d}_gain_db({fraction})")
+                                       f"for decibels use units.dB({fraction})")
             gain = lo + fraction * (hi - lo)
         # A fraction lands between a stage's steps nearly always: rounding it to one is the call working, not a bad value
         quiet = getattr(self, "_quiet_gain_rounding", False)
@@ -1250,7 +1261,10 @@ class Device:
         def clipping(want, n, cache=True):
             """Set each channel's gain (dB), and the share of `n` samples clipping, by channel. With cache, a gain a
             channel already got is not read again (several settings asked for can come out the same)"""
-            got = {ch: self.set_rx_gain_db(g, channel=ch, flush=True) for ch, g in want.items()}
+            got = {}
+            for ch, g in want.items():
+                self.set_rx_gain(units.dB(g), channel=ch, flush=True)
+                got[ch] = self.get_rx_gain_db(channel=ch)
             if cache and all(got[ch] in measured[ch] for ch in channels):
                 return {ch: measured[ch][got[ch]] for ch in channels}
             if skip:
@@ -1300,7 +1314,7 @@ class Device:
                 gain = steps[ch][at[ch]]
                 if headroom_db:
                     gain = max([g for g in steps[ch] if g <= gain - headroom_db] or [steps[ch][0]])
-                self.set_rx_gain_db(gain, channel=ch, flush=True)
+                self.set_rx_gain(units.dB(gain), channel=ch, flush=True)
                 found[ch] = self.get_rx_gain(channel=ch)
         finally:
             self._quiet_gain_rounding = False
@@ -1764,7 +1778,7 @@ class Device:
         Handles the open check, the device's default, validation against the stage's limits declared
         in its caps, and then calls `setter(validated_gain, channel=channel)`. Returns the gain that was set: what
         `setter` returns, in dB, where the hardware chose another (None: the one it was given). While receiving, a
-        receive stage set on its own is marked in the stream, as `set_rx_gain_db` is (`RxMeta.events`).
+        receive stage set on its own is marked in the stream, as the total is (`RxMeta.events`).
         A stage the driver lists `values` for (uneven steps) snaps to the nearest of them.
         """
         label = f"{direction} {stage}".replace("_", " ")

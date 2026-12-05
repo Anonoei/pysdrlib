@@ -6,6 +6,7 @@ from devices import BY_NAME, BLADERF_FAKE, FakeDevice
 
 pytest.importorskip("pysdrlib.bladerf", exc_type=ImportError)
 
+from pysdrlib import units
 from pysdrlib import err
 from pysdrlib.bladerf import Device as BladeRF
 
@@ -65,8 +66,8 @@ class TestGain:
             assert sdr.set_rx_full_gain(500) == config.stage("rx", "FULL").max
 
     def test_generic_gain_is_the_one_stage(self, sdr):
-        sdr.set_rx_gain_db(30)
-        sdr.set_tx_gain_db(-20)
+        sdr.set_rx_gain(units.dB(30))
+        sdr.set_tx_gain(units.dB(-20))
         assert calls(sdr, "set_rx_gain_stage")[-1] == ("full", 30, 0)
         assert calls(sdr, "set_tx_gain_stage")[-1] == ("dsa", -20, 0)
 

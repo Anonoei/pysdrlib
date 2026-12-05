@@ -10,6 +10,7 @@ import types
 import pytest
 
 import pysdrlib
+from pysdrlib import units
 from pysdrlib import devices, err, scaffold, testing
 from pysdrlib.base.caps import Setting
 from pysdrlib.base.device import Device
@@ -191,7 +192,7 @@ def test_generated_python_driver_passes_the_checker(tmp_path):
     assert not testing.errors(testing.check_driver(module.ProbePy))
     sdr = module.ProbePy()
     sdr.open()
-    assert sdr.set_rx_freq(50e6) == 50e6 and sdr.set_rx_gain_db(10) == 10
+    assert sdr.set_rx_freq(50e6) == 50e6 and sdr.set_rx_gain(units.dB(10)) is not None and sdr.get_rx_gain_db() == 10
     sdr.close()
 
 def test_command_line(tmp_path, capsys):

@@ -10,6 +10,7 @@ import numpy as np
 import pytest
 
 import pysdrlib
+from pysdrlib import units
 from pysdrlib import err
 from pysdrlib.base import convert
 from pysdrlib.sim import Sim
@@ -202,12 +203,12 @@ class TestRealtime:
 
 class TestGain:
     def test_generic_gain_splits_across_stages(self, sim):
-        assert sim.set_rx_gain_db(60) == 60 and sim.get_rx_gains_db() == {"IF": 40, "BB": 20}   # the total back; the stages by name
+        assert sim.set_rx_gain(units.dB(60)) is not None and sim.get_rx_gain_db() == 60 and sim.get_rx_gains_db() == {"IF": 40, "BB": 20}   # the total back; the stages by name
         assert sim._gain == {"if": 40, "bb": 20}
 
     def test_generic_default(self, sim):
         want = {"IF": ConfigSim.stage("rx", "IF").default, "BB": ConfigSim.stage("rx", "BB").default}
-        assert sim.set_rx_gain_db() == sum(want.values()) and sim.get_rx_gains_db() == want
+        assert sim.set_rx_gain() is not None and sim.get_rx_gain_db() == sum(want.values()) and sim.get_rx_gains_db() == want
 
     def test_device_specific_stages(self, sim):
         assert sim.set_rx_if_gain(12) == 12
@@ -234,7 +235,7 @@ class TestGain:
         sim.set_rx_gain(0.5)       # (rounding a fraction is never an invalid value)
         sim.strict = False
         with pytest.warns(Warning, match="multiple of 2"):
-            sim.set_rx_gain_db(51)   # decibels asked for that can't be set: still said
+            sim.set_rx_gain(units.dB(51))   # decibels asked for that can't be set: still said
 
     def test_freq_and_rate_clamped(self, sim):
         with pytest.warns(Warning):
@@ -328,13 +329,13 @@ class TestBuiltSignal:
 
     def test_gain_ref_scales_and_clips(self):
         dev = self.make(tones=[(125_000, -20)], gain_ref=32)
-        dev.set_rx_gain_db(32)
+        dev.set_rx_gain(units.dB(32))
         dev.pump(1)
         assert np.abs(dev.get_samples()).max() == pytest.approx(0.1, abs=0.01)
-        dev.set_rx_gain_db(42)
+        dev.set_rx_gain(units.dB(42))
         dev.pump(1)
         assert np.abs(dev.get_samples()).max() == pytest.approx(0.316, abs=0.02)
-        dev.set_rx_gain_db(80)
+        dev.set_rx_gain(units.dB(80))
         dev.pump(1)
         x = dev.get_samples()
         assert np.abs(x.real).max() <= 1.0 and np.mean(np.abs(x.real) > 0.98) > 0.5   # the ADC clips
@@ -559,7 +560,7 @@ def test_a_flushed_gain_change_discards_the_block_being_made(monkeypatch):
     dev = Sim(realtime=False, block_samples=4096, tones=[(125_000, -20)], gain_ref=32)
     dev.open()
     dev.initialize(freq=100e6, rate=1e6)
-    dev.set_rx_gain_db(50)
+    dev.set_rx_gain(units.dB(50))
     dev.start_rx()
     built, go = threading.Event(), threading.Event()
     received = dev._received
@@ -572,7 +573,7 @@ def test_a_flushed_gain_change_discards_the_block_being_made(monkeypatch):
     block = threading.Thread(target=dev._deliver)
     block.start()
     assert built.wait(5)
-    change = threading.Thread(target=dev.set_rx_gain_db, args=(30,), kwargs={"flush": True})
+    change = threading.Thread(target=dev.set_rx_gain, args=(units.dB(30),), kwargs={"flush": True})
     change.start()
     change.join(0.3)    # (it may wait for the block: that is the fix)
     go.set()

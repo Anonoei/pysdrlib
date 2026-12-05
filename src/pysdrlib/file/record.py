@@ -119,20 +119,17 @@ def _configure_hosted(dev, args, gain):
         dev.set_rx_freq(args.freq)
     if args.rate is not None:
         dev.set_rx_sample_rate(args.rate)
-    if isinstance(gain, tuple):
-        dev.set_rx_gain_db(gain[1])
-    elif gain is not None:
+    if gain is not None:
         dev.set_rx_gain(gain)
 
 def configure_and_record(dev, args):
     """Configure the opened radio as the options say, then record it"""
     auto = args.rx_gain == "auto"
     gain = None if auto else args.rx_gain
-    db = isinstance(gain, tuple)
     if getattr(dev, "_target", (None, None))[1] is not None:   # (a server's, attached to by its id)
         _configure_hosted(dev, args, gain)
     else:
-        dev.initialize(freq=args.freq, rate=args.rate, rx_gain=None if db else gain, rx_gain_db=gain[1] if db else None)
+        dev.initialize(freq=args.freq, rate=args.rate, rx_gain=gain)
     _apply(dev, [parse_setting(s) for s in args.set])
     wire = getattr(dev, "wire", None)   # (a server's radio)
     print(f"{getattr(dev, "id", None) or dev.NAME}: freq={dev.get_rx_freq():,.0f} rate={dev.get_rx_sample_rate():,.0f}"
