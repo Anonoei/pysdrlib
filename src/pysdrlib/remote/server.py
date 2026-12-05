@@ -1062,7 +1062,17 @@ class Server:
                                reason="no_type")
         module = devices.get(dtype)
         device = module.Device(*init_args, **(init_kwargs or {}))
-        device.open(*args, **(kwargs or {}))
+        try:
+            device.open(*args, **(kwargs or {}))
+        except Exception as e:
+            # The driver can only say "busy" or "not found": say it when this server is what has every such radio
+            units = [u for u in self.available() if u["driver"] == dtype]
+            if units and all(u["hosted"] for u in units):
+                held = ", ".join(u["hosted"] for u in units)
+                raise err.Busy(f"every {dtype} here is already open on this server, as {held}: use that one "
+                               f"(`connect(address, {dtype!r}, reuse=True)` takes one nobody controls, "
+                               f"`connect(address, id)` attaches). The driver said: {e}") from e
+            raise
         serial = (unit.serial if unit is not None else None) or device.caps.info.get("serial")
         chains, ports, order, where = self.frontends.entry_for(dtype, serial,
                                                                unit.label if unit is not None else module.Device.NAME)

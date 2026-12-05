@@ -44,6 +44,8 @@ PyPI.
 
 ### Fixed
 
+- A server asked to open a radio it already has open (one a client left) says which device that is and how
+  to take it over, instead of only the driver's "Resource busy".
 - The RX-888 library builds on 64-bit ARM Linux.
 - A B2xx's two-channel stream started after a sample rate change could fail with `ERROR_CODE_ALIGNMENT`.
 - A vendor library that is there but won't load says why, instead of "not installed and has not been built".

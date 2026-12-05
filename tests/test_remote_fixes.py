@@ -449,3 +449,20 @@ class TestRelay:
             dev.stop_rx()
             time.sleep(0.6)   # (the relay's watcher sees it)
             view.flush()
+
+
+# --- a radio a client left open --- #
+def test_opening_a_radio_the_server_has_open_already_says_who_has_it(server, monkeypatch):
+    attached(monkeypatch, UNIT)
+    server.scan()
+    worker, _ = server.open_device("sim", init_kwargs=SIM, unit=UNIT)   # as one whose controller went silent
+    def busy(self, *args, **kwargs):
+        raise err.NoDevice("Resource busy")
+    monkeypatch.setattr(sim_mod.Device, "_open", busy)
+    with pytest.raises(err.Busy, match=f"already open on this server, as {worker.id}.*reuse=True.*Resource busy"):
+        pysdrlib.connect(server.endpoint, "sim")
+    dev = pysdrlib.connect(server.endpoint, "sim", reuse=True)
+    try:
+        assert dev.id == worker.id and dev.is_controller
+    finally:
+        dev.close()
