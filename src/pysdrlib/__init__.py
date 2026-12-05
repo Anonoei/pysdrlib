@@ -35,7 +35,7 @@ _EXPORTS = {name: module for module, names in (
     (".base.formats", ("Formats",)),
     (".base.device", ("Device",)),
     (".file", ("File", "FileSink")),
-    (".devices", ("device", "find", "open", "register", "DeviceInfo")),
+    (".devices", ("device", "find", "open", "capabilities", "register", "DeviceInfo")),
     (".targets", ("discover", "Radio")),
     (".base.caps", ("Capabilities", "Range", "Setting", "Chain")),
     (".base.convert", ("SampleFormat", "sample_format")),
@@ -49,7 +49,7 @@ if TYPE_CHECKING:
     from .base.formats import Formats
     from .base.device import Device
     from .file import File, FileSink
-    from .devices import device, find, open, register, DeviceInfo
+    from .devices import device, find, open, capabilities, register, DeviceInfo
     from .targets import discover, Radio
     from .base.caps import Capabilities, Range, Setting, Chain
     from .base.convert import SampleFormat, sample_format
@@ -89,6 +89,6 @@ def __dir__():
 __all__ = [
     "err", "warn", "devices", "options",
     "Device", "Formats", "File", "FileSink", "units", "status", "images", "record", "Recording", "clip_fraction",
-    "device", "find", "open", "register", "DeviceInfo", "discover", "Radio",
+    "device", "find", "open", "capabilities", "register", "DeviceInfo", "discover", "Radio",
     "Capabilities", "Range", "Setting", "Chain", "SampleFormat", "sample_format", "require", "RxMeta", "RxContext", "Event",
 ]

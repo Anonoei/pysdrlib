@@ -2,7 +2,7 @@
 
 A client says what it needs (`need`: below this it is of no use) and what it would like (`want`):
 
-    pysdrlib.connect(addr, program="pyspecan", need={"freq": 433e6, "rate": 2e6}, want={"freq": 433.92e6, "rate": 10e6})
+    pysdrlib.open("radiohost/", program="pyspecan", need={"freq": 433e6, "rate": 2e6}, want={"freq": 433.92e6, "rate": 10e6})
 
 Both are dicts with any of these keys:
 

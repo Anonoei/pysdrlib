@@ -66,6 +66,9 @@ radio's gain first: this one can't recover what the radio didn't resolve.
 
 ## Recording from Python
 
+`record(..., channel=(0, 1))` writes a file per channel (`cap-ch0.sigmf`, `cap-ch1.sigmf`), received together. Writing
+your own, `FileSink.missing(n)` records `n` lost samples where you have no `RxMeta` to say so.
+
 `pysdrlib.record` is what the command below runs, on any opened and configured device:
 
 ```python

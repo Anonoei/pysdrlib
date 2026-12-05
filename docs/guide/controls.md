@@ -5,6 +5,8 @@ have raises `err.NotSupported`.
 
 ## What a radio can do
 
+`pysdrlib.capabilities("<driver>")` or `("radiohost/<driver>-0")` says without opening it. An open one:
+
 ```python
 --8<-- "examples/controls.py:caps"
 ```
@@ -31,7 +33,8 @@ There are three ways to set gain, and they're meant for different code:
 - **`set_rx_gain_db(db, "...")`** sets one stage, by the device's own names (`rx_gain_stages()`). Each
   driver also keeps its own per-stage setters (`set_rx_lna_gain`, `set_rx_vga_gain`...) alongside the generic ones.
 
-`find_gain` sets the highest gain that doesn't clip. For a bursty signal, `count` has to span a burst:
+`find_gain` sets the highest gain that doesn't clip (`capture=n` also returns `n` samples received at it). For a
+bursty signal, `count` has to span a burst:
 
 ```python
 --8<-- "examples/controls.py:find-gain"

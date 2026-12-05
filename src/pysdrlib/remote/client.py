@@ -141,6 +141,11 @@ class Client:
         """What the server's devices (or the one with id `device`) have passed since hosted: see `Server.metrics`"""
         return self._c2.request("metrics", device=device)
 
+    def caps(self, device):
+        """The `Capabilities` of a device the server hosts (by id), or of a type it can open, without opening anything
+        (see `pysdrlib.capabilities`)"""
+        return _caps.from_json(self._c2.request("caps", device=device))
+
     def candidates(self, device=None, serial=None, label=None, need=None, want=None):
         """The server's radios that fit the request, best first, without opening any (see `Server.candidates`); raises
         `err.NoDevice` saying why when none do"""

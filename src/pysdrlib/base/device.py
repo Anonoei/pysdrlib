@@ -969,7 +969,7 @@ class Device:
     def _set_chain_of(self, d, channel, fields):
         self._ensure_open(f"set_{d}_chain")
         self._need_tx(d)
-        channel = self._direction(d, channel) and channel
+        self._direction(d, channel)   # (a channel it has)
         if {"direction", "channel"} & set(fields):
             raise TypeError(f"set_{d}_chain: direction and channel are which chain, not fields to set")
         chains = list(self.caps.chains)

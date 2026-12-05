@@ -192,6 +192,37 @@ def device(name: str, *args, **kwargs) -> Device:
     Call `open()` on it before use. `pysdrlib.open` is the shortcut that also finds and opens an attached radio"""
     return get(name).Device(*args, **kwargs)
 
+def capabilities(what):
+    """What a radio can do, without opening it: `what` is a driver name, a target ("server/<driver>" or
+    "server/<device>", one it hosts), a DeviceInfo or a `Radio`.
+
+        pysdrlib.capabilities("<driver>").rates
+        pysdrlib.capabilities("radiohost/<driver>-0").channels
+
+    For a radio not open, this is what its driver declares (and, on a server, the chains its frontends file gives every
+    radio of that driver): a particular unit may differ, as `sdr.caps` of the opened one says. Nothing is probed.
+    Raises `err.NoDevice` for a driver or device there isn't"""
+    from . import targets
+    if isinstance(what, targets.Radio):
+        what = what.target
+    if isinstance(what, DeviceInfo):
+        what = what.driver
+    if what.startswith("tcpiq://"):
+        what = "tcpiq"
+    if targets.is_target(what):
+        t = targets.parse_target(what)
+        if t.server is not None:
+            if t.device is None:
+                raise ValueError(f"{what!r} names no radio on that server")
+            try:
+                from .remote import Client
+            except ImportError as exc:
+                raise ImportError("asking a server needs pyzmq: pip install pysdrlib[remote]") from exc
+            with Client(t.server) as client:
+                return client.caps(t.device)
+        what = t.device
+    return get(what).Device().caps
+
 @dataclass(frozen=True)
 class DeviceInfo:
     """One attached radio. open_args: what `Device.open` needs to get this unit (its serial, or index)"""

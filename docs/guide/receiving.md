@@ -85,3 +85,9 @@ spike off the middle of each step; `skip` discards more samples after each retun
 
 Whole script: [`examples/receiving.py`](https://github.com/Anonoei/pysdrlib/blob/main/examples/receiving.py).
 Next: [controls and channels](controls.md).
+
+- `stream(n, stop=event)`: the loop ends soon after the `threading.Event` is set, also while a block is still arriving.
+- `stream(n, cut=True)`: a block ends where the frequency or rate changed, so each has one of each.
+- A stream of a replayed recording ends with it, after a shorter last block.
+- `sweep(..., gain="auto")` finds the gain at each step (or give a fraction or `units.dB`); with `meta=True`,
+  `RxMeta.gain_db` says what each step was received at.

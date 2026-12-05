@@ -1196,6 +1196,19 @@ class Server:
     def _matches(text, wanted):
         return wanted is None or (text is not None and str(wanted).lower() in str(text).lower())
 
+    def caps_of(self, name):
+        """The `Capabilities` of a hosted device (by id) or of a type (see `pysdrlib.capabilities`). Opens nothing"""
+        worker = self.workers.get(name)
+        if worker is not None:
+            with worker.lock:
+                return worker.device.caps
+        if name not in self.types():
+            raise err.NoDevice(f"no device or type {name!r} here (types: {', '.join(self.types()) or 'none'})")
+        caps = self._class_caps(name)
+        if caps is None:
+            raise err.NotSupported(f"what a {name} can do is known only once it is open")
+        return self.frontends.apply(caps, name)
+
     def _class_caps(self, dtype):
         """What a radio of this driver can do, before opening one (None if that cannot be told)"""
         try:
@@ -1434,6 +1447,8 @@ class Server:
         if op == "list":
             return {"types": self.types(), "devices": [w.status() for w in self.workers.values()],
                     "available": self.available()}
+        if op == "caps":
+            return self.caps_of(msg.get("device")).json()
         if op == "choose":
             return {"candidates": self.candidates(msg.get("type"), msg.get("serial"), msg.get("label"), msg.get("need"),
                                                   msg.get("want"))}

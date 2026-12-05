@@ -42,3 +42,16 @@ def test_remote_option():
     args = ap.parse_args(["--remote", "host", "other/sim"])
     with pytest.raises(SystemExit, match="--remote"):
         options.open_device(args, args.device)
+
+
+def test_capabilities_without_opening():
+    assert pysdrlib.capabilities("sim").channels["rx"] == 1
+    pytest.importorskip("zmq")
+    from pysdrlib.remote import Server
+    with Server("tcp://127.0.0.1:0", devices=["sim"], lease=30) as s:
+        assert pysdrlib.capabilities(f"{s.endpoint}/sim").rates
+        assert not s.workers
+        s.open_device("sim", kwargs={"channels": 2})
+        assert pysdrlib.capabilities(f"{s.endpoint}/sim-0").channels["rx"] == 2
+        with pytest.raises(err.NoDevice):
+            pysdrlib.capabilities(f"{s.endpoint}/nothing")
