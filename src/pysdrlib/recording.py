@@ -26,7 +26,6 @@ import numpy as np
 from .file.replay import _check_not_the_recording
 from .file.sigmf import is_sigmf, paths as _sigmf_paths
 from .file.sink import FileSink
-from .base.formats import Formats
 
 __all__ = ["record", "Recording"]
 
