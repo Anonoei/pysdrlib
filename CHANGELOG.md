@@ -7,6 +7,7 @@ PyPI.
 
 ### Changed
 
+- Installing from source compiles the extensions in parallel.
 - A server closes a radio a client opened once nobody has controlled or watched it for `--lease` seconds, also after
   `detach()`. Devices hosted with `--open` stay.
 - Remote sessions are closed when the client's process ends. Opening a device also makes SIGTERM and SIGHUP (where the

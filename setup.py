@@ -26,4 +26,6 @@ setup(
     package_data={"pysdrlib": ["_libs/**/*"]},
     exclude_package_data={"pysdrlib": ["_libs/*/*.lib"]},   # Windows import libraries: only the build needs them
     ext_modules=ext_modules,
+    # the extensions at once, as many as there are processors and memory for (`-j` and CMAKE_BUILD_PARALLEL_LEVEL override)
+    options={"build_ext": {"parallel": ext_utils.build_jobs()}},
 )

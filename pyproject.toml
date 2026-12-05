@@ -77,7 +77,7 @@ skip = "*-musllinux_* *-win32"
 test-command = 'python -c "import pysdrlib; from pysdrlib.base.lib import _samples"'
 
 [tool.cibuildwheel.linux]
-before-all = "yum install -y patch pkgconfig && /opt/python/cp312-cp312/bin/python {project}/tools/bundle.py --work ${PYSDRLIB_BUNDLE_WORK:-/tmp/bundle}"
+before-all = "yum install -y --disablerepo=epel patch pkgconfig && /opt/python/cp312-cp312/bin/python {project}/tools/bundle.py --work ${PYSDRLIB_BUNDLE_WORK:-/tmp/bundle}"
 test-command = 'python -c "from pysdrlib.base.lib import _samples" && python {project}/tools/check_bundled.py'
 
 [tool.cibuildwheel.windows]

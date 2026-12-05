@@ -262,6 +262,7 @@ def windows(drivers, libs, work: Path) -> None:
     run(*tool, *(f"{p}:{TRIPLET}" for p in packages), cwd=work)
     os.environ["PKG_CONFIG_PATH"] = str(installed / TRIPLET / "lib" / "pkgconfig")
     os.environ["PYSDRLIB_CACHE"] = str(work / "vendor")
+    os.environ.setdefault("CL", "/MP")      # MSBuild gives a project's files to one compiler, which else takes them in turn
     for driver in drivers:
         lib = libs[driver]
         name = f"{lib.name}.lib"
