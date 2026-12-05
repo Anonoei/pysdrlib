@@ -16,6 +16,7 @@ import argparse
 import hashlib
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -71,9 +72,33 @@ def source(name: str, work: Path) -> Path:
     return folder
 
 
+# The RX-888 driver does only power-of-two transforms: real to complex forward, and complex either way. FFTW's static
+# archive links what its codelet lists (codlist.c) register, so leaving the rest out of the lists leaves it out of the
+# library: about 40% smaller, the same speed and (to float rounding) the same results
+FFTW_RECIPE = "pow2-1"
+_CODELET = re.compile(r"(?:SOLVTAB\(X\(|XSIMD\()codelet_[a-z0-9]+_(\d+)")
+
+def prune_fftw(src: Path) -> int:
+    """Leave out of FFTW's codelet lists the sizes that aren't powers of two, and the inverse real and real-to-real
+    transforms. Returns how many were left out"""
+    removed = 0
+    for path in src.rglob("codlist.c"):
+        unused = path.relative_to(src).as_posix().startswith(("rdft/scalar/r2cb/", "rdft/scalar/r2r/"))
+        kept = []
+        for line in path.read_text().splitlines():
+            found = _CODELET.search(line)
+            if found and (unused or int(found[1]) & (int(found[1]) - 1)):
+                removed += 1
+                continue
+            kept.append(line)
+        path.write_text("\n".join(kept) + "\n")
+    return removed
+
+
 def build_dependency(name: str, work: Path, prefix: Path, jobs: int):
     done = prefix / f".{name}"
-    if done.is_file() and done.read_text() == SOURCES[name][1]:
+    stamp = SOURCES[name][1] + (f" {FFTW_RECIPE}" if name == "fftw" else "")
+    if done.is_file() and done.read_text() == stamp:
         return
     src = source(name, work)
     if name == "boost":
@@ -87,11 +112,15 @@ def build_dependency(name: str, work: Path, prefix: Path, jobs: int):
         else:
             simd = {"x86_64": ["--enable-sse2", "--enable-avx", "--enable-avx2"], "aarch64": ["--enable-neon"]}
             flags += ["--enable-float", "--disable-fortran", "--disable-doc", *simd.get(platform.machine(), [])]
-        with tempfile.TemporaryDirectory(dir=work) as build:
+        with tempfile.TemporaryDirectory(dir=work) as build, tempfile.TemporaryDirectory(dir=work) as edited:
+            if name == "fftw":   # (a copy: the unpacked source stays as downloaded)
+                src = Path(shutil.copytree(src, Path(edited) / src.name))
+                if not prune_fftw(src):
+                    sys.exit("error: FFTW's codelet lists are not as expected: update prune_fftw")
             run(src / "configure", *flags, cwd=build)
             run("make", f"-j{jobs}", cwd=build)
             run("make", "install", cwd=build)
-    done.write_text(SOURCES[name][1])
+    done.write_text(stamp)
 
 
 def needed(library: Path) -> list:
@@ -143,7 +172,8 @@ def licences(drivers, libs, work: Path):
         folder = source(name, work)
         for file in SOURCES[name][2]:
             shutil.copy2(folder / file, target / name / file)
-        (target / name / "SOURCE").write_text(f"{SOURCES[name][0]}\nsha256 {SOURCES[name][1]}\n")
+        changed = "built with codelets left out of its codlist.c files (pysdrlib's tools/bundle.py, prune_fftw)\n"
+        (target / name / "SOURCE").write_text(f"{SOURCES[name][0]}\nsha256 {SOURCES[name][1]}\n" + (changed if name == "fftw" else ""))
 
 
 def main(argv=None) -> int:
