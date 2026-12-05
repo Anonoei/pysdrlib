@@ -113,9 +113,22 @@ jobs:
           restore-keys: vcpkg-${{ runner.os }}-
       - run: mkdir -p vcpkg-cache
         shell: bash
+      # Linux: libusb, FFTW and Boost as tools/bundle.py built them, and their sources. The container writes there
+      # through /host; bundle.py rebuilds one whose pinned source or recipe has changed
+      - name: Cache the dependencies built in the container
+        if: runner.os == 'Linux'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ runner.temp }}/bundle/prefix
+            ${{ runner.temp }}/bundle/*.tar.*
+          key: bundle-${{ matrix.os }}-${{ hashFiles('tools/bundle.py') }}
+          restore-keys: bundle-${{ matrix.os }}-
       - uses: pypa/cibuildwheel@v3.3.1
         env:
           VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}/vcpkg-cache
+          PYSDRLIB_BUNDLE_WORK: ${{ runner.os == 'Linux' && format('/host{0}/bundle', runner.temp) || '' }}
+          CIBW_ENVIRONMENT_PASS_LINUX: PYSDRLIB_BUNDLE_WORK
           CIBW_BUILD: cp312-${{ runner.os == 'Windows' && 'win_amd64' || 'manylinux*' }}
         with:
           output-dir: wheelhouse
