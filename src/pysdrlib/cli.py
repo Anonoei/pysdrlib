@@ -6,7 +6,7 @@
     pysdrlib client tcp://host:5555 list                 use the radios of a server                  (pysdrlib.remote.cli)
     pysdrlib discover --list                             find servers on this network (mDNS)         (pysdrlib.remote.cli)
     pysdrlib play capture.sigmf [--serve ENDPOINT]       look at, play or serve a recording          (pysdrlib.file.play)
-    pysdrlib record <driver> -o out.sigmf -t 10          record from a radio here              (pysdrlib.file.record)
+    pysdrlib record <driver> -o out.sigmf -t 10          record from a radio to a file         (pysdrlib.file.record)
     pysdrlib images                                      fetch FPGA/firmware images           (pysdrlib.images)
     pysdrlib udev                                        the udev rules USB radios need       (pysdrlib.udev)
     pysdrlib update                                      install the latest release                  (pysdrlib._update)

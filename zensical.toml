@@ -35,6 +35,7 @@ nav = [
     "api/stream.md",
     "api/formats.md",
     "api/units.md",
+    "api/options.md",
     "api/images.md",
     "api/udev.md",
     "api/recording.md",

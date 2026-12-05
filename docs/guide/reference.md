@@ -13,7 +13,7 @@
 | `pysdrlib server` | [Host this machine's radios](server.md) |
 | `pysdrlib udev` | [Print or install the udev rules](../api/udev.md) |
 | `pysdrlib images [NAME]` | [Fetch FPGA and firmware images](../api/images.md) |
-| `pysdrlib record TYPE -o FILE` | [Record from a radio attached here](files.md#recording-from-the-command-line) |
+| `pysdrlib record TYPE -o FILE` | [Record from a radio to a file](files.md#recording-from-the-command-line) |
 | `pysdrlib client ADDRESS COMMAND` | [Use a server's radios](remote.md#command-line) |
 | `pysdrlib relay ADDRESS (DEVICE \| --open TYPE)` | [Share a far radio](remote.md#relaying-a-radio-on-another-machine) |
 | `pysdrlib discover [--list]` | [Find servers](remote.md#finding-servers) |

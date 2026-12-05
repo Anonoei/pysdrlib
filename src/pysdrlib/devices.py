@@ -372,6 +372,7 @@ def open(what, serial=None, **open_args) -> Device:
         pysdrlib.open("<driver>@<serial>")              # attached here, by (the end of) its serial
         pysdrlib.open("radiohost/<driver>-0")           # hosted by a server: attach to it
         pysdrlib.open("radiohost/<driver>@<serial>", program="pyspecan")   # attached to a server: open it there
+        pysdrlib.open("tcpiq://host:1234")              # raw I/Q from a sender ("tcpiq://:1234" listens for one)
 
     For a device on a server, the keywords go to `connect` (`claim`, `reuse`, `program`, `need`, `timeout`...); here,
     to `Device.open`"""
@@ -382,7 +383,10 @@ def open(what, serial=None, **open_args) -> Device:
         if serial is not None:
             open_args["serial"] = serial
         return what.open(**open_args)
-    if isinstance(what, str) and ("/" in what or "@" in what):
+    if isinstance(what, str) and what.startswith("tcpiq://"):
+        open_args = {**targets.parse_tcpiq(what), **open_args}
+        what = "tcpiq"
+    elif targets.is_target(what):
         t = targets.parse_target(what)
         serial = serial if serial is not None else t.serial
         if t.server is not None:

@@ -18,11 +18,12 @@ Guides (installing, receiving, controls, files, remote radios, drivers of your o
 | `pysdrlib.remote` | Use a radio on another machine over ZeroMQ (`pip install pysdrlib[remote]`) |
 | `pysdrlib.recording` | `pysdrlib.record`: a radio to a file |
 | `pysdrlib.units`, `pysdrlib.status` | Quantities as people write them; a progress line |
+| `pysdrlib.options` | The command line options that name a radio, for commands of your own |
 | `pysdrlib.err`, `pysdrlib.warn` | Exceptions and warnings |
 | `pysdrlib.testing`, `pysdrlib.contributing`, `pysdrlib.scaffold` | Adding a driver for a new radio: the checks, the guide, the skeleton |
 """
 
-__version__ = "0.7.2"
+__version__ = "0.7.3"
 __author__ = "Anonoei <to+dev@an0.us>"
 
 import importlib
@@ -41,7 +42,7 @@ _EXPORTS = {name: module for module, names in (
 ) for name in names}
 
 if TYPE_CHECKING:
-    from . import err, warn, devices, units, status, images
+    from . import err, warn, devices, options, units, status, images
     from .base.formats import Formats
     from .base.device import Device
     from .file import File, FileSink
@@ -70,7 +71,7 @@ def __dir__():
     return sorted(set(globals()) | set(__all__))
 
 __all__ = [
-    "err", "warn", "devices",
+    "err", "warn", "devices", "options",
     "Device", "Formats", "File", "FileSink", "units", "status", "images", "record", "Recording",
     "device", "find", "open", "connect", "register", "DeviceInfo", "discover", "Radio",
     "Capabilities", "Range", "Setting", "RxMeta", "RxContext", "Event",

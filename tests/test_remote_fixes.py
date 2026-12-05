@@ -114,9 +114,9 @@ class TestUnitArguments:
         assert not server.workers
 
     def test_the_command_line_keeps_a_serial_as_text(self):
-        assert cli._setting("serial=00000001") == ("serial", "00000001")
-        assert cli._setting("addr=none") == ("addr", None)
-        assert cli._setting("index=2") == ("index", 2)
+        assert cli.parse_setting("serial=00000001") == ("serial", "00000001")
+        assert cli.parse_setting("addr=none") == ("addr", None)
+        assert cli.parse_setting("index=2") == ("index", 2)
 
 
 class TestOpenArgumentsWhenChoosing:
