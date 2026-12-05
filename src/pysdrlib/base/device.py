@@ -1170,7 +1170,7 @@ class Device:
         _check_on_drop(on_drop)
         return RxStream(self, count, timeout, meta, channel, flush, on_drop, latest, stop, cut)
     def sweep(self, start, stop=None, step=None, count=65536, timeout=None, meta=False, channel=0, repeat=False,
-              offset=0.0, skip=0, on_drop=None, retries=3):
+              offset=0.0, skip=0, on_drop=None, retries=3, gain=None):
         """Step the receiver across frequencies, yielding (frequency, samples): `count` samples at each, all received
         after its retune and settling (`set_rx_freq(..., flush=True)`):
 
@@ -1184,7 +1184,9 @@ class Device:
         of the device's own settling (`caps.retune_settle`). repeat: sweep again and again, until the loop breaks.
         meta: yield (frequency, samples, RxMeta). on_drop: "raise" (as `read`'s), or "retry": capture a step again
         when samples were lost inside it, up to `retries` times, then raise err.Dropped. Starts receiving if it wasn't,
-        and stops it again when the sweep ends (or the loop breaks)"""
+        and stops it again when the sweep ends (or the loop breaks).
+        gain: what `set_rx_gain` takes, set before the sweep; "auto": `find_gain` at each step. With `meta`, each step's
+        `RxMeta.gain_db` is the total gain it was received at"""
         if on_drop not in (None, "raise", "retry"):
             raise ValueError(f"on_drop is None, 'raise' or 'retry', not {on_drop!r}")
         if stop is None:
@@ -1201,10 +1203,15 @@ class Device:
         if started:
             self.start_rx(channels=None if channel in self._rx_channels else (channel,))
         shift, shift_of = None, None
+        auto = isinstance(gain, str) and gain == "auto"
         try:
+            if gain is not None and not auto:
+                self.set_rx_gain(gain, channel=channel, flush=True)
             while True:
                 for f in freqs:
                     tuned = self.set_rx_freq(float(f) + offset, channel=channel, flush=True) - offset
+                    if auto:
+                        self.find_gain(channel=channel, timeout=timeout, skip=skip)
                     if skip:
                         self.read(int(skip), timeout=timeout, channel=channel)
                     for attempt in range(int(retries) + 1 if on_drop == "retry" else 1):
@@ -1224,6 +1231,8 @@ class Device:
                             shift = np.exp(2j * np.pi * up / m.rate * np.arange(count)).astype(np.complex64)
                         x *= shift   # bring it to the middle
                         m = dataclasses.replace(m, freq=m.freq - offset)
+                    if meta:
+                        m = dataclasses.replace(m, gain_db=self.get_rx_gain_db(channel=channel))
                     yield (tuned, x, m) if meta else (tuned, x)
                 if not repeat:
                     break
@@ -1231,7 +1240,7 @@ class Device:
             if started and self.state["rx"]:
                 self.stop_rx()
     def find_gain(self, channel=0, count=65536, max_clip=1e-4, clip_level=0.98, headroom_db=0.0, confirm=None,
-                  timeout=None, skip=0):
+                  timeout=None, skip=0, capture=None):
         """The highest receive gain at which the signal doesn't clip, found by bisecting the gains the device can set
         (clipping only grows with gain), and set. Returns it as a fraction of the gain range:
 
@@ -1245,7 +1254,9 @@ class Device:
         while that clips. headroom_db: back off this much below the gain found.
         Channels whose gain is one setting (`caps.shared["gain"]`) get the gain at which none clips.
         The gain mode is set to "manual" (an AGC would undo it). Starts receiving if it wasn't, and stops it again; when
-        already receiving, the channels must be among `rx_channels`. The result holds while the signal stays as it was"""
+        already receiving, the channels must be among `rx_channels`. The result holds while the signal stays as it was.
+        capture: also return this many samples received at the gain returned, as (gain, samples): if they clip, the gain
+        is stepped down and they are read again. For several channels, samples are (channels, count)"""
         multi = not np.isscalar(channel)
         channels = tuple(channel) if multi else (channel,)
         if self.state["rx"] and not set(channels) <= set(self.rx_channels):
@@ -1318,11 +1329,38 @@ class Device:
                     gain = max([g for g in steps[ch] if g <= gain - headroom_db] or [steps[ch][0]])
                 self.set_rx_gain(units.dB(gain), channel=ch, flush=True)
                 found[ch] = self.get_rx_gain(channel=ch)
+            if capture is not None:
+                x = self._checked_capture(found, int(capture), max_clip, clip_level, timeout, skip, multi)
         finally:
             self._quiet_gain_rounding = False
             if started and self.state["rx"]:
                 self.stop_rx()
-        return found if multi else found[channel]
+        found = found if multi else found[channel]
+        return found if capture is None else (found, x)
+
+    def _checked_capture(self, found, count, max_clip, clip_level, timeout, skip, multi):
+        """`find_gain(capture=)`: `count` samples of each channel of `found` ({channel: fraction}, updated), stepping down
+        the ones that clip and reading again. Receiving already"""
+        channels = tuple(found)
+        joint = multi and self.caps.shared.get("gain", "channel") != "channel"
+        steps = {ch: _gain_settings(self.caps.gains[self._direction("rx", ch)]) for ch in channels}
+        while True:
+            if skip:
+                self.read(int(skip), timeout=timeout, channel=channels if multi else channels[0])
+            x = self.read(count, timeout=timeout, channel=channels if multi else channels[0])
+            over = clip_fraction(np.atleast_2d(x), clip_level).tolist()
+            if joint:
+                over = [max(over)] * len(over)
+            lowered = False
+            for ch, share in zip(channels, over):
+                now = self.get_rx_gain_db(channel=ch)
+                below = [g for g in steps[ch] if g < now - 1e-6]
+                if share > max_clip and below:
+                    self.set_rx_gain(units.dB(below[-1]), channel=ch, flush=True)
+                    found[ch] = self.get_rx_gain(channel=ch)
+                    lowered = self.get_rx_gain_db(channel=ch) < now or lowered
+            if not lowered:
+                return x
 
     def read_available(self, channel=0, count=None):
         """What is queued for a channel now (up to `count`), without waiting: (samples, index of the first). Stops at a

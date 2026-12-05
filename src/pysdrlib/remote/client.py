@@ -515,6 +515,28 @@ class RemoteDevice(Device):
         if auto:
             self.find_gain()
 
+    def find_gain(self, channel=0, count=65536, max_clip=1e-4, clip_level=0.98, headroom_db=0.0, confirm=None,
+                  timeout=None, skip=0, capture=None):
+        """The gain is found on the server; a `capture` is read here, over the stream"""
+        args = dict(channel=channel, count=count, max_clip=max_clip, clip_level=clip_level, headroom_db=headroom_db,
+                    confirm=confirm, timeout=timeout, skip=skip)
+        found = self._call("find_gain", **args)
+        if capture is None:
+            return found
+        multi = not np.isscalar(channel)
+        found = {ch: found[str(ch)] if str(ch) in found else found[ch] for ch in channel} if multi else {channel: found}
+        started = not self.state["rx"]
+        if started:
+            self.start_rx(channels=None if tuple(found) == (0,) and 0 in self.rx_channels else tuple(found))
+        else:
+            self.flush()
+        try:
+            x = self._checked_capture(found, int(capture), max_clip, clip_level, timeout, skip, multi)
+        finally:
+            if started and self.state["rx"]:
+                self.stop_rx()
+        return (found if multi else found[channel]), x
+
     set_rx_gain.__doc__, initialize.__doc__ = Device.set_rx_gain.__doc__, Device.initialize.__doc__
 
     def _call(self, method, *args, **kwargs):

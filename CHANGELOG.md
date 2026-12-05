@@ -30,6 +30,8 @@ PyPI.
 
 ### Added
 
+- `sweep(gain=)`, with "auto" finding the gain at each step, and `RxMeta.gain_db`.
+- `find_gain(capture=n)` returns the gain and `n` samples received at it, stepping down if they clip.
 - `stream(stop=event)` ends its loop when the event is set. A stream of a replayed file now ends at the end of the
   recording, with a shorter last block, instead of raising `err.Timeout`.
 - `stream(cut=True)` splits blocks where the frequency or rate changed.

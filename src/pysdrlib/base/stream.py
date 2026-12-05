@@ -105,6 +105,7 @@ class RxMeta:
     time: Optional[float] = None
     events: tuple = ()
     hw_time: Optional[float] = None
+    gain_db: Optional[float] = None   # the total gain the block was received at, where the reader says (`sweep`)
 
     @property
     def dropped(self):
