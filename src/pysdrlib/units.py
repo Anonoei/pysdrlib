@@ -32,7 +32,7 @@ import math
 import re
 from decimal import Decimal
 
-__all__ = ["UnitError", "Quantity", "PREFIXES", "parse", "parse_hz", "parse_count", "parse_time", "parse_size",
+__all__ = ["UnitError", "Quantity", "PREFIXES", "parse_hz", "parse_count", "parse_time", "parse_size",
            "parse_db", "format"]
 
 PREFIXES = {"": 1, "k": 10**3, "K": 10**3, "M": 10**6, "G": 10**9}
@@ -101,10 +101,6 @@ class Quantity:
                 or (self.whole and not number.is_integer()):
             raise error
         return self.kind(number)
-
-def parse(value, unit: str = "") -> float:
-    """The number `value` holds ("2.4G", "433.92e6", "10_000"), with an optional prefix, then optionally `unit`"""
-    return Quantity(f"a number such as 2.4e6 or 2.4M{unit and ' ' + unit}", unit)(value)
 
 #: A frequency, bandwidth or sample rate in Hz: "433.92M", "2.4 GHz", 100e6
 parse_hz = Quantity("a number such as 2.4e6 or 2.4M Hz", "Hz")

@@ -18,7 +18,7 @@ def _prepare_images():
     if os.environ.get("BLADERF_SEARCH_DIR"):
         return
     if images.auto():
-        for name in (n for n, image in images.IMAGES.items() if image.family == "bladerf"):
+        for name in images._group("bladerf"):
             try:
                 images.fetch(name)
             except RuntimeError as exc:   # (a radio with its FPGA in flash needs none)

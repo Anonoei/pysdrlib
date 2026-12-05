@@ -59,7 +59,7 @@ pysdrlib play capture.sigmf --serve tcp://0.0.0.0:5555 --loop    host it: client
 
 ## Weak signals in integer formats
 
-`FileSink("weak.sigmf", "ci8", scale=True, gain=50, ...)` stores the samples multiplied by 50, so a weak signal uses
+`FileSink("weak.sigmf", "ci8", scale=True, digital_gain=50, ...)` stores the samples multiplied by 50, so a weak signal uses
 more than a few of the format's levels. The factor is kept in the metadata (`pysdrlib:gain`), and
 `File("weak.sigmf", scale=True)` and replay divide it out. Other SigMF readers see the multiplied values. Raise the
 radio's gain first: this one can't recover what the radio didn't resolve.

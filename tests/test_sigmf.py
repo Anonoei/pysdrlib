@@ -427,7 +427,7 @@ class TestReplaceOnWindows:
 class TestGain:
     def test_a_weak_signal_is_stored_larger_and_read_back_as_it_was(self, tmp_path):
         x = tone(1000, scale=0.01)
-        with FileSink(tmp_path / "g.sigmf", "ci8", rate=1e6, scale=True, gain=50) as out:
+        with FileSink(tmp_path / "g.sigmf", "ci8", rate=1e6, scale=True, digital_gain=50) as out:
             out.write(x)
         g = meta_of(tmp_path / "g.sigmf")["global"]
         assert g["pysdrlib:gain"] == 50 and "pysdrlib:rx" not in g
@@ -440,18 +440,18 @@ class TestGain:
             assert np.abs(f.next(1000)).max() == pytest.approx(0.5 * 128, abs=1)
 
     def test_samples_it_takes_past_full_scale_clip(self, tmp_path):
-        with FileSink(tmp_path / "g.sigmf", "ci16", rate=1e6, scale=True, clip=True, gain=4) as out:
+        with FileSink(tmp_path / "g.sigmf", "ci16", rate=1e6, scale=True, clip=True, digital_gain=4) as out:
             out.write(tone(100, scale=0.5))
         assert out.clipped
 
     @pytest.mark.parametrize("gain", [0, -1, float("inf"), float("nan")])
     def test_a_gain_that_is_no_factor(self, tmp_path, gain):
         with pytest.raises(ValueError, match="gain"):
-            FileSink(tmp_path / "g.sigmf", "ci8", gain=gain)
+            FileSink(tmp_path / "g.sigmf", "ci8", digital_gain=gain)
 
     def test_a_raw_file_cannot_keep_it(self, tmp_path):
         with pytest.raises(ValueError, match="SigMF"):
-            FileSink(tmp_path / "g.cs8", "ci8", gain=2)
+            FileSink(tmp_path / "g.cs8", "ci8", digital_gain=2)
 
 
 class TestNoRate:

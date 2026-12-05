@@ -13,7 +13,7 @@ class File:
 
     `fmt` names one of `pysdrlib.Formats` (e.g. `"cf32"`, `"ci8"`; see `pysdrlib.base.formats`). Samples are returned as stored,
     unless `scale=True`: then complex64 (or float32) with full scale at +-1, like a device's (see `Formats.scale`), and
-    a SigMF recording's `pysdrlib:gain` (`FileSink(gain=...)`) divided out.
+    a SigMF recording's `pysdrlib:gain` (`FileSink(digital_gain=...)`) divided out.
     Usable as a context manager, which opens and closes it:
 
         with File("capture.cfile", "cf32") as f:      # cf32: two float32 per sample

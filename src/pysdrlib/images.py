@@ -31,7 +31,7 @@ from . import logger
 from ._ext import utils
 from .status import Status, short
 
-__all__ = ["IMAGES", "Image", "directory", "have", "fetch", "install", "auto"]
+__all__ = ["directory", "have", "fetch", "install", "auto"]
 
 UHD_VERSION = "4.9.0.0"            # the vendored UHD these are the images of (its images/manifest.txt)
 BLADERF_FPGA = "v0.15.3"           # the newest FPGA the vendored libbladeRF (2024.05) knows
@@ -41,29 +41,29 @@ _NUAND = f"https://www.nuand.com/fpga/{BLADERF_FPGA}"
 _log = logger.new("images")
 
 @dataclass(frozen=True)
-class Image:
+class _Image:
     """One download: the family it belongs to, its URL and hash, and the files it holds"""
     family: str          # "uhd" or "bladerf"
     url: str
     sha256: str
     files: tuple
 
-IMAGES = {
-    "fw": Image("uhd", f"{_ETTUS}/uhd-7f7d016/b2xx_common_fw_default-g7f7d016.zip",
+_IMAGES = {
+    "fw": _Image("uhd", f"{_ETTUS}/uhd-7f7d016/b2xx_common_fw_default-g7f7d016.zip",
                  "22ac0e54cc90d53d8494d481439447a0c89b9bbaced6fabe24df260eda3ce3a3", ('usrp_b200_fw.hex', 'usrp_b200_bl.img')),
-    "b200": Image("uhd", f"{_ETTUS}/uhd-c37b318/b2xx_b200_fpga_default-gc37b318.zip",
+    "b200": _Image("uhd", f"{_ETTUS}/uhd-c37b318/b2xx_b200_fpga_default-gc37b318.zip",
                  "35542b8a2b6a6dfd3aa155c35364af85c2599cfb692b0cf94013c5342c945448", ('usrp_b200_fpga.bin',)),
-    "b210": Image("uhd", f"{_ETTUS}/uhd-c37b318/b2xx_b210_fpga_default-gc37b318.zip",
+    "b210": _Image("uhd", f"{_ETTUS}/uhd-c37b318/b2xx_b210_fpga_default-gc37b318.zip",
                  "ab1cdbe93090fdcf590a79cbe938749f8a5fbd7b45422b7833b8c841aa2106b4", ('usrp_b210_fpga.bin',)),
-    "b200mini": Image("uhd", f"{_ETTUS}/uhd-c37b318/b2xx_b200mini_fpga_default-gc37b318.zip",
+    "b200mini": _Image("uhd", f"{_ETTUS}/uhd-c37b318/b2xx_b200mini_fpga_default-gc37b318.zip",
                  "c1865c6e574cf453a688c6bfb8fe5e3646cd53458ae403cf11d3eeb7dc6a9918", ('usrp_b200mini_fpga.bin',)),
-    "b205mini": Image("uhd", f"{_ETTUS}/uhd-c37b318/b2xx_b205mini_fpga_default-gc37b318.zip",
+    "b205mini": _Image("uhd", f"{_ETTUS}/uhd-c37b318/b2xx_b205mini_fpga_default-gc37b318.zip",
                  "dce96120e3512d6e21bb061811c4021cbc90ac4d787248ad821337b7389ff3c4", ('usrp_b205mini_fpga.bin',)),
-    "xA4": Image("bladerf", f"{_NUAND}/hostedxA4.rbf",
+    "xA4": _Image("bladerf", f"{_NUAND}/hostedxA4.rbf",
                  "eaa415650b6b00e75f1e28c2a860d8f90577b1f4648b2f7b88a65745f464a6db", ("hostedxA4.rbf",)),
-    "xA5": Image("bladerf", f"{_NUAND}/hostedxA5.rbf",
+    "xA5": _Image("bladerf", f"{_NUAND}/hostedxA5.rbf",
                  "d02d07778dfec9b02447aec174c830a5d178448807bdd56830e7da7fceacf5aa", ("hostedxA5.rbf",)),
-    "xA9": Image("bladerf", f"{_NUAND}/hostedxA9.rbf",
+    "xA9": _Image("bladerf", f"{_NUAND}/hostedxA9.rbf",
                  "3222349aea26a304a0ecd31858cb3ae032f39ec49b81b2ee9c8a4c9ea1b8f4e7", ("hostedxA9.rbf",)),
 }
 
@@ -73,7 +73,7 @@ def directory(family: str) -> Path:
 
 def have(name: str) -> bool:
     """The files of image `name` are all in the cache"""
-    image = IMAGES[name]
+    image = _IMAGES[name]
     return all((directory(image.family) / f).is_file() for f in image.files)
 
 def auto() -> bool:
@@ -100,10 +100,10 @@ def _put(target: Path, content: bytes):
     utils._replace(target, lambda temp: temp.write_bytes(content))
 
 def fetch(name: str, force: bool = False, show=None) -> Path:
-    """Download image `name` (a key of `IMAGES`) into the cache, unless it is there. Returns the directory. Raises
+    """Download image `name` ("fw", "b210", "xA4"...: `pysdrlib images --list`) into the cache, unless it is there. Returns the directory. Raises
     RuntimeError when it can't be had or isn't what was pinned"""
     import zipfile   # (here: finding radios loads this module, and needs none of it)
-    image = IMAGES[name]
+    image = _IMAGES[name]
     target = directory(image.family)
     if have(name) and not force:
         return target
@@ -124,7 +124,7 @@ def fetch(name: str, force: bool = False, show=None) -> Path:
         _put(target / image.files[0], data)
     return target
 
-_FILES = {file: image.family for image in IMAGES.values() for file in image.files}
+_FILES = {file: image.family for image in _IMAGES.values() for file in image.files}
 
 def install(source) -> list:
     """Copy images you have into the cache: a file, a vendor's zip, or a directory of them, known by their names. They
@@ -164,14 +164,14 @@ def uhd_model(product: str) -> str | None:
     """The image name for a B2xx UHD calls `product` ("B210", "B205mini"...)"""
     model = product.lower()
     model = {"b206mini": "b205mini"}.get(model, model)
-    return model if model in IMAGES else None
+    return model if model in _IMAGES else None
 
 def _group(name: str) -> list:
-    if name in IMAGES:
+    if name in _IMAGES:
         return [name]
-    found = [key for key, image in IMAGES.items() if image.family == name]
+    found = [key for key, image in _IMAGES.items() if image.family == name]
     if not found:
-        raise RuntimeError(f"no images {name!r} (have: uhd, bladerf, {', '.join(IMAGES)})")
+        raise RuntimeError(f"no images {name!r} (have: uhd, bladerf, {', '.join(_IMAGES)})")
     return found
 
 def _attached(show) -> list:
@@ -213,11 +213,11 @@ def run(args) -> int:
             for name in install(args.source):
                 print(f"installed {name}")
         elif args.list:
-            for name, image in IMAGES.items():
+            for name, image in _IMAGES.items():
                 where = directory(image.family) if have(name) else "missing"
                 print(f"{image.family:<8} {name:<9} {where}")
         elif args.all or args.names:
-            names = list(IMAGES) if args.all else [n for name in args.names for n in _group(name)]
+            names = list(_IMAGES) if args.all else [n for name in args.names for n in _group(name)]
             for name in dict.fromkeys(names):
                 print(f"{name}: {fetch(name, force=args.force)}")
         else:

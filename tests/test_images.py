@@ -31,13 +31,13 @@ def zipped(**files):
 def server(monkeypatch):
     """Every image served from memory, with its hash pinned to what is served; the URLs asked for"""
     served, asked = {}, []
-    for key, image in images.IMAGES.items():
+    for key, image in images._IMAGES.items():
         if image.url.endswith(".zip"):
             data = zipped(**{f: f.encode() for f in image.files}, **{"extra.rpt": b"x", "../escape": b"x"})
         else:
             data = image.files[0].encode()
         served[image.url] = data
-        monkeypatch.setitem(images.IMAGES, key, replace(image, sha256=hashlib.sha256(data).hexdigest()))
+        monkeypatch.setitem(images._IMAGES, key, replace(image, sha256=hashlib.sha256(data).hexdigest()))
     monkeypatch.setattr(images, "_download", lambda url, show=None: asked.append(url) or served[url])
     return asked
 
@@ -54,7 +54,7 @@ def test_a_fetch_unpacks_only_the_files_expected_and_only_once(server, cache, tm
 
 
 def test_a_file_that_is_not_the_pinned_one_is_refused(server, monkeypatch):
-    monkeypatch.setitem(images.IMAGES, "xA4", replace(images.IMAGES["xA4"], sha256="0" * 64))
+    monkeypatch.setitem(images._IMAGES, "xA4", replace(images._IMAGES["xA4"], sha256="0" * 64))
     with pytest.raises(RuntimeError, match="not the file expected"):
         images.fetch("xA4")
     assert not images.have("xA4")
@@ -92,7 +92,7 @@ def test_the_command(server, capsys):
     assert run("--list") == 0
     out = capsys.readouterr().out
     assert re.search(r"uhd\s+fw\s+missing", out) and re.search(r"uhd\s+b210\s+" + re.escape(str(images.directory("uhd"))), out)
-    assert run("--all") == 0 and all(images.have(n) for n in images.IMAGES)
+    assert run("--all") == 0 and all(images.have(n) for n in images._IMAGES)
     assert run("nothing") == 1
 
 

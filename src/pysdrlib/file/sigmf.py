@@ -5,7 +5,7 @@ sample on, and when the recording started), and annotations (pysdrlib marks samp
 How the radio received is its own extension, `pysdrlib:rx` in the global object (an `RxContext`: the chain between the
 radio and the air with its LO and whether it inverts the spectrum, the reference correction and clock source, gains,
 antenna port), declared in `core:extensions` as optional: other readers skip it, `Meta.context` gives it back.
-`pysdrlib:gain` is the factor the stored samples were multiplied by (`FileSink(gain=...)`), given back as `Meta.gain`.
+`pysdrlib:gain` is the factor the stored samples were multiplied by (`FileSink(digital_gain=...)`), given back as `Meta.gain`.
 Sample numbers are counted from the first sample of the data file: `core:offset` (a recording split over files) is
 taken off the captures' and annotations' `core:sample_start`, in `Meta` (`Meta.raw` is the file as it is). When the
 first capture has no `core:datetime` but a later one does, the first sample's time is worked back from it at the sample

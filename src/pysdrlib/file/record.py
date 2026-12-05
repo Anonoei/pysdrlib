@@ -29,7 +29,7 @@ def _number(text):
     except ValueError:
         pass
     try:
-        return units.parse(text, "Hz")
+        return units.parse_hz(text)
     except ValueError:
         return text
 
