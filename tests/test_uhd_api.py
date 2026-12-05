@@ -320,3 +320,55 @@ def test_a_b2xx_is_opened_as_one(monkeypatch, kwargs, asked):
     monkeypatch.setattr(spec.device_module, "lib", lib)
     spec.device_class().open(**kwargs)
     assert seen == [asked]
+
+
+class TestOneOwner:
+    """UHD would hand a second open in this process the same radio"""
+    @pytest.fixture
+    def two(self, make_sdr, monkeypatch):
+        """Opens over fake units: `units` are the serials `find` lists, `opened` the addresses opened"""
+        import sys
+        first = make_sdr()
+        native = sys.modules[type(first).__module__].lib.uhd
+        units, opened = ["A1"], []
+        def open_(args=""):
+            opened.append(args)
+            serial = next((p[7:] for p in args.split(",") if p.startswith("serial=")), units[0])
+            return FakeDevice({**UHD_FAKE, "info": lambda: {"mboard_serial": serial}})
+        monkeypatch.setattr(native, "open", open_)
+        monkeypatch.setattr(native, "find", lambda args="": [{"serial": s} for s in units])
+        made = [first, type(first)()]
+        yield made, units, opened
+        for sdr in made:
+            if sdr.state["open"]:
+                sdr.close()
+
+    @pytest.mark.parametrize("kwargs", [{}, {"serial": "A1"}])
+    def test_a_unit_that_is_open_is_not_opened_again(self, two, kwargs):
+        (a, b), _, opened = two
+        a.open()
+        with pytest.raises(err.Busy, match="A1 is open already"):
+            b.open(**kwargs)
+        assert len(opened) == 1 and not b.state["open"]     # the radio was not touched
+        a.close()
+        b.open(**kwargs)
+        assert b.state["open"]
+
+    def test_another_unit_is_taken_instead(self, two):
+        (a, b), units, opened = two
+        units.append("B2")
+        a.open()
+        b.open()
+        assert "serial=B2" in opened[-1] and b.state["open"]
+
+    def test_the_same_unit_reached_another_way_is_closed_again(self, two, monkeypatch):
+        (a, b), units, _ = two
+        a.open()
+        units.clear()       # (not listed, as a network radio not named in the address)
+        units.append("")
+        import sys
+        native = sys.modules[type(a).__module__].lib.uhd
+        monkeypatch.setattr(native, "find", lambda args="": [])
+        monkeypatch.setattr(native, "open", lambda args="": FakeDevice({**UHD_FAKE, "info": lambda: {"mboard_serial": "A1"}}))
+        with pytest.raises(err.Busy, match="A1"):
+            b.open()

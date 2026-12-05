@@ -596,3 +596,17 @@ def test_sigterm_with_nothing_open_ends_the_process_as_before():
             "except SystemExit:\n    pass\n"
             "raise RuntimeError('still here')")
     assert subprocess.run([sys.executable, "-c", code], timeout=30).returncode == -signal.SIGTERM
+
+
+def test_a_heartbeat_answered_during_close_is_not_control_lost(server, monkeypatch):
+    sdr = pysdrlib.connect(server.endpoint, "sim")
+    lost, real = [], sdr._c2.request
+    def request(op, **kwargs):
+        res = real(op, **kwargs)
+        if op == "close":       # the heartbeat now hears there is no such device
+            sdr._lost_control(kwargs["token"], err.NoDevice("gone"))
+        return res
+    monkeypatch.setattr(sdr._c2, "request", request)
+    monkeypatch.setattr(sdr.log, "warning", lambda *args: lost.append(args))
+    sdr.close()
+    assert not lost and not server.workers

@@ -191,8 +191,13 @@ def fake_lib(spec, open_error=None):
     def open_(*args):
         if open_error:
             raise open_error
-        return FakeDevice(spec.fake_returns, spec.device_class.SAMPLE_FORMAT)
-    native = SimpleNamespace(open=open_, open_by_serial=open_, init=lambda: None)
+        returns = spec.fake_returns
+        if spec.name == "uhd":      # each open is of another unit: the driver refuses one it holds
+            from pysdrlib.uhd.uhd import _HELD
+            serial = next(s for s in ("ABC123", *(f"ABC123-{n}" for n in range(1, 100))) if s not in _HELD)
+            returns = {**returns, "info": lambda: {"mboard_serial": serial}}
+        return FakeDevice(returns, spec.device_class.SAMPLE_FORMAT)
+    native = SimpleNamespace(open=open_, open_by_serial=open_, init=lambda: None, find=lambda *args: [])
     return SimpleNamespace(**{spec.name: native, "err": spec.lib.err})
 
 

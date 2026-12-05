@@ -3,6 +3,14 @@
 What changed in each release, newest first. Each release is tagged `vX.Y.Z` on GitHub, and the same version is on
 PyPI.
 
+## 0.7.1 (unreleased)
+
+### Fixed
+
+- A USRP already open in this process is refused (`err.Busy`). UHD handed it out again, so two owners, such as two
+  clients of one server, changed each other's stream without knowing.
+- Closing a remote device no longer logs "no longer the controller" when a heartbeat arrives during the close.
+
 ## 0.7.0 (2026-12-04)
 
 ### Changed
