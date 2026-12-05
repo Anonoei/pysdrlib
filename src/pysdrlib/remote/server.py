@@ -1451,9 +1451,10 @@ class Server:
                 worker, token = self._open_type(
                     msg.get("type"), msg.get("init_args", []), msg.get("init_kwargs"),
                     msg.get("args", []), msg.get("kwargs"), wire=msg.get("wire"), program=program)
-            if worker.id not in hosted:     # not one taken over: it goes when its client does
+            added = worker.id not in hosted    # (not one taken over)
+            if added:     # it goes when its client does
                 worker.transient = True
-            return {"device": worker.id, "token": token, "lease": self.lease, "endpoints": worker.endpoints,
+            return {"device": worker.id, "added": added, "token": token, "lease": self.lease, "endpoints": worker.endpoints,
                     "type": worker.type, "granted": granted}
         if op == "attach":
             worker = self._worker(msg)

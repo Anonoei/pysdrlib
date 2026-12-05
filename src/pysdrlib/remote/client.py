@@ -204,6 +204,7 @@ class RemoteDevice(Device):
         self.id = id
         self._target = (device, id)   # what each `open` connects to (a closed device opens the same way again)
         self.token = None
+        self._added = False         # this client put the device on the server: `close` removes it
         self.capabilities = None
         self.server_version = None  # the server's pysdrlib (its hello)
         self.dropped_blocks = 0     # RX blocks lost between server and here (detected by sequence number)
@@ -271,6 +272,7 @@ class RemoteDevice(Device):
             return
         self.type, self.id = self._target
         self.capabilities = None
+        self._added = False
         self._gen, self._heard, self._stale, self._closing = None, False, None, False
         self._changes_seen.clear()   # (another device numbers its changes from the start again)
         self._drop_received()
@@ -283,6 +285,7 @@ class RemoteDevice(Device):
                                        init_args=self._init[0], init_kwargs=self._init[1], wire=self._wire,
                                        program=self.program, **self._choice)
                 self.token = res["token"]
+                self._added = bool(res.get("added"))
                 self.id = res["device"]
                 self.type = res.get("type", self.type)
                 self.granted = res.get("granted")
@@ -298,7 +301,7 @@ class RemoteDevice(Device):
             _device._opened(self)
             self.refresh()
         except BaseException:
-            if self.token and self._target[1] is None:   # opened for us: don't leave it running with nobody to close it
+            if self.token and self._added:   # opened for us: don't leave it running with nobody to close it
                 try:
                     self._c2.request("close", device=self.id, token=self.token)
                 except Exception as e:
@@ -361,8 +364,11 @@ class RemoteDevice(Device):
         self._pos.clear()
 
     def close(self):
-        """Disconnect. The controller also closes the device on the server; a viewer just detaches."""
+        """Disconnect. A device this client put on the server (by opening a type) is closed there, if this client still
+        controls it. Any other stays hosted: control of it is given up, which stops what it had running"""
         self._ensure_open("close")
+        if not self._added:
+            return self.detach()
         try:
             # (given up first, as in `release`: a heartbeat answered while the server closes must not read as control lost)
             token, self.token = self.token, None
@@ -376,7 +382,7 @@ class RemoteDevice(Device):
             self.state.update(open=False, rx=False, tx=False)
 
     def detach(self):
-        """Disconnect without closing the hosted device (`close` closes it, if this client controls it). A controller
+        """Disconnect without closing the hosted device (`close` closes one this client put there). A controller
         gives up control first, which stops what it had running, as `release` does. The server closes a device a client opened
         once nobody is left on it for its lease"""
         self._ensure_open("detach")
@@ -386,11 +392,6 @@ class RemoteDevice(Device):
         finally:
             self._teardown()
             self.state.update(open=False, rx=False, tx=False)
-
-    def _end_session(self):
-        """Close what this client opened; only leave what it attached to"""
-        if self.state["open"]:
-            self.close() if self._target[1] is None else self.detach()
 
     def _teardown(self):
         _device._OPEN.pop(self, None)

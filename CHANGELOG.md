@@ -7,6 +7,8 @@ PyPI.
 
 ### Changed
 
+- **Breaking:** `close()` on a server's device removes it only if this client put it there (opened its type, and not
+  taken over one already hosted). Otherwise it releases and detaches, also after `claim()`.
 - **Breaking:** `File` and `FileSink` scale by default: samples are as a device's, full scale ±1. `scale=False`
   reads and writes them as stored, which was the default.
 - **Breaking:** `File.next(count, partial=)` is now `File.read(count, start=None)`: at the end of the file it returns

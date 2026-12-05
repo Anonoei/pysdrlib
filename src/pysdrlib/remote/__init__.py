@@ -53,9 +53,11 @@ A hosted device has at most **one controller** and any number of **viewers**.
 - A device a client opened lasts as long as that client's session. Once it has had no controller and no viewer for
   `--lease` seconds, the server closes it.
 - `pysdrlib server --open hackrf` hosts a device at startup, with no controller until a client claims it; leaving it
-  does not close it. (A controller's `close()` does.)
-- A client closes its session however its process ends: normally, on an exception, Ctrl+C, SIGTERM or SIGHUP (it closes
-  what it opened and detaches from what it attached to). Nothing can catch SIGKILL or a power cut: the server then
+  does not close it.
+- `close()` removes a device only from the client that put it there (by opening its type). Any other client's `close()`
+  releases and detaches, whether or not it claimed it.
+- A client closes its session however its process ends: normally, on an exception, Ctrl+C, SIGTERM or SIGHUP (as `close()` does).
+  Nothing can catch SIGKILL or a power cut: the server then
   frees the radio by the rules above, as it does for a `RemoteDevice` dropped without `close()`.
 - A controller must keep talking to the server (the client sends heartbeats itself). One that is silent for `--lease`
   seconds (default 15) loses control: receiving and transmitting stop. While it is still connected, or someone else is,

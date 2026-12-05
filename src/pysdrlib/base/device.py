@@ -57,7 +57,8 @@ def _close_open_devices():
         if pid != os.getpid():      # a forked child leaves its parent's devices alone
             continue
         try:
-            dev._end_session()
+            if dev.state["open"]:
+                dev.close()
         except Exception as exc:
             dev.log.warning("could not close at exit: %s", exc)
 
@@ -317,11 +318,6 @@ class Device:
         self.state.update(open=False, rx=False, tx=False)
         self._caps = None
         _OPEN.pop(self, None)
-
-    def _end_session(self):
-        """What the process ending does to an open device"""
-        if self.state["open"]:
-            self.close()
 
     def __enter__(self):
         if not self.state["open"]:   # `with pysdrlib.open(...) as sdr` is open already

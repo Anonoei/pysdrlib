@@ -213,7 +213,8 @@ def run(args):
         try:
             configure_and_record(dev, args)
         finally:
-            dev._end_session()   # closes what was opened here; a server's radio that was hosted already stays
+            if dev.state["open"]:
+                dev.close()   # (a server's radio that was hosted already stays there)
     except (err.Error, OSError, ValueError, ImportError) as e:
         raise SystemExit(f"error: {e}")
     return 0

@@ -9,7 +9,7 @@
 
 A radio is a driver name or a target (`pysdrlib.targets`), or is chosen by `--serial` / `--label` among those attached.
 A device a server already hosts ("radiohost/<driver>-0") comes back attached as a viewer: `claim()` it to control it, and
-`detach()` rather than `close()` it afterwards. A type there ("radiohost/<driver>") is opened, and yours to close.
+`close()` leaves it hosted. A type there ("radiohost/<driver>") is opened, and `close()` removes it.
 `parse_setting` reads the KEY=VALUE of `--init`, `--arg` and a command's own settings.
 """
 from . import devices, targets, units

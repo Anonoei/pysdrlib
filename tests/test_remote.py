@@ -1109,3 +1109,25 @@ def test_gain_values_cross_to_a_server():
             assert dev.get_rx_gain_db() == 30
             assert 0 <= dev.set_rx_gain("auto") <= 1
             dev.initialize(rx_gain="auto")
+
+
+def test_close_removes_only_what_this_client_put_there():
+    with Server("tcp://127.0.0.1:0", devices=["sim"], lease=30) as s:
+        s.open_device("sim")                                   # the operator's
+        with Client(s.endpoint) as c:
+            def hosted():
+                return [d["id"] for d in c.list()]
+
+            dev = RemoteDevice(s.endpoint, id="sim-0")
+            dev.open()
+            dev.claim()
+            dev.close()                                        # claimed, not put there: released and left
+            assert hosted() == ["sim-0"] and not c.list()[0]["controlled"]
+            mine = RemoteDevice(s.endpoint, "sim")
+            mine.open()
+            mine.release()
+            mine.claim()
+            there = mine.id
+            assert there in hosted()
+            mine.close()
+            assert hosted() == ["sim-0"]
