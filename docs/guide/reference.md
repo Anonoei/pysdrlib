@@ -11,6 +11,7 @@
 | `pysdrlib update` | Install the latest release |
 | `pysdrlib play FILE` | Describe, play or serve a [recording](files.md#pysdrlib-play) |
 | `pysdrlib server` | [Host this machine's radios](server.md) |
+| `pysdrlib images [NAME]` | [Fetch FPGA and firmware images](../api/images.md) |
 | `pysdrlib record TYPE -o FILE` | [Record from a radio attached here](files.md#recording-from-the-command-line) |
 | `pysdrlib client ADDRESS COMMAND` | [Use a server's radios](remote.md#command-line) |
 | `pysdrlib relay ADDRESS (DEVICE \| --open TYPE)` | [Share a far radio](remote.md#relaying-a-radio-on-another-machine) |

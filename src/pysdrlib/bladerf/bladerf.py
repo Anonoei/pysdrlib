@@ -1,12 +1,32 @@
+import os
+
 from ..base.native import NativeDevice
 from ..base import convert
 from ..base.caps import Capabilities, GainStage, Range, Setting
-from .. import err
+from .. import err, images, logger
 
 from . import lib
 
 CLOCK_SOURCES = ("internal", "external")
 GAIN_MODE = lib.bladerf.GAIN_MODE   # the extension's enum (bound here: tests replace `lib.bladerf` with a fake)
+
+_log = logger.new("bladerf")
+
+def _prepare_images():
+    """Let libbladeRF find an FPGA image in pysdrlib's cache (it loads one only when the radio's flash holds none), unless
+    the user named a directory. With PYSDRLIB_IMAGES=auto they are fetched first: the size isn't known before open"""
+    if os.environ.get("BLADERF_SEARCH_DIR"):
+        return
+    if images.auto():
+        for name in ("xA4", "xA5", "xA9"):
+            try:
+                images.fetch(name)
+            except RuntimeError as exc:   # (a radio with its FPGA in flash needs none)
+                _log.warning("%s", exc)
+                break
+    cache = images.directory("bladerf")
+    if cache.is_dir():
+        os.environ["BLADERF_SEARCH_DIR"] = str(cache)
 
 class BladeRF(NativeDevice):
     """Nuand bladeRF 2.0 micro (xA4, xA9) through libbladeRF. Two channels each way: every control takes `channel`, and
@@ -59,6 +79,7 @@ class BladeRF(NativeDevice):
         """serial_number: the unit with this serial. args: a libbladeRF device string (e.g. "*:instance=1")"""
         if serial_number is not None:
             args = f"*:serial={serial_number}"
+        _prepare_images()
         try:
             device = lib.bladerf.open(args)
         except lib.err.NOT_FOUND as exc:

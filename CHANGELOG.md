@@ -5,6 +5,11 @@ PyPI.
 
 ## Unreleased
 
+### Added
+
+- `pysdrlib images` fetches the USRP B2xx and bladeRF images, hash-checked, with no vendor package: what the attached
+  radios need, by name, all, or from files you have (`--from`). `PYSDRLIB_IMAGES=auto` lets opening a radio fetch them.
+
 ### Changed
 
 - Linux wheels carry every vendor library, built with libusb, FFTW and Boost inside, so using a radio needs no compiler

@@ -7,6 +7,7 @@
     pysdrlib discover --list                             find servers on this network (mDNS)         (pysdrlib.remote.cli)
     pysdrlib play capture.sigmf [--serve ENDPOINT]       look at, play or serve a recording          (pysdrlib.file.play)
     pysdrlib record <driver> -o out.sigmf -t 10          record from a radio here              (pysdrlib.file.record)
+    pysdrlib images                                      fetch FPGA/firmware images           (pysdrlib.images)
     pysdrlib update                                      install the latest release                  (pysdrlib._update)
 
 `build`, `play`, `record` and `update` need nothing beyond pysdrlib (`play --serve` does); the others need pyzmq (`pip install pysdrlib[remote]`).
@@ -14,7 +15,7 @@
 import argparse
 import sys
 
-from . import _update
+from . import _update, images
 from ._ext import build
 from .file import play, record
 
@@ -35,6 +36,7 @@ def build_parser():
     build.add_arguments(sub)
     play.add_arguments(sub)
     record.add_arguments(sub)
+    images.add_arguments(sub)
     _update.add_arguments(sub)
     if remote is not None:
         remote.add_parsers(sub)
@@ -56,6 +58,8 @@ def main(argv=None):
         raise SystemExit(play.run(args))
     if args.mode == "record":
         raise SystemExit(record.run(args))
+    if args.mode == "images":
+        raise SystemExit(images.run(args))
     if args.mode == "update":
         raise SystemExit(_update.run(args))
     remote.run(args)

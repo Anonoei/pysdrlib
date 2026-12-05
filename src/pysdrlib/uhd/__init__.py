@@ -30,9 +30,10 @@ sdr.start_tx(); sdr.write(tone)            # complex64, full scale is +-1; sdr.g
 | Extras | `sensors()` (lo_locked, temp, rssi, ref_locked), `time()`/`set_time()`, `open(args="type=b200,...")` |
 
 ## Setup
-Build libuhd if the system has none: `pysdrlib build uhd`. A B2xx loads an FPGA image each time it powers up:
-`uhd_images_downloader -t b2xx`, `apt install uhd-host`, or `UHD_IMAGES_DIR` (a third-party board may need its maker's
-image). The first open is slow: through a server, allow a longer `timeout`. On Linux, add a udev rule if you don't have
+A Linux wheel carries libuhd (from source: `pysdrlib build uhd`). A B2xx also needs images from the host: USB firmware
+before it can be found, and an FPGA image each time it powers up. `pysdrlib images` fetches the ones the attached radio
+needs (`pysdrlib.images`; `PYSDRLIB_IMAGES=auto` fetches on open); a system's UHD images work too, and `UHD_IMAGES_DIR`
+points at your own (a third-party board may need its maker's image). The first open is slow: through a server, allow a longer `timeout`. On Linux, add a udev rule if you don't have
 permission to use it, and replug it:
 ```text title="/etc/udev/rules.d/60-usrp-b2xx.rules"
 SUBSYSTEM=="usb", ATTRS{idVendor}=="2500", MODE="0660", TAG+="uaccess"
@@ -127,12 +128,15 @@ or Python needed, just cmake, a C++17 compiler, Boost and libusb). `tools/vendor
 - How-to [pysdr USRP](https://pysdr.org/content/usrp.html)
 - Stand-alone implementation: [uhd](https://github.com/EttusResearch/uhd)
 """
+from .. import logger
 from .._ext import uhd as ext, utils
 
 B210 = utils.import_device(__name__, ".uhd", "B210", ext.LIB)
 X310 = utils.import_device(__name__, ".uhd", "X310", ext.LIB)
 X410 = utils.import_device(__name__, ".uhd", "X410", ext.LIB)
 Device = B210
+
+_log = logger.new("uhd")
 
 def _driver_of(address: dict):
     """The driver a UHD device address (its type, product...) is listed under, or None for a radio pysdrlib has no class for"""
@@ -151,7 +155,11 @@ def find(addresses=None):
     or a list of them), as UHD finds them by asking that address"""
     from ..devices import DeviceInfo
     from . import images, lib
+    from .. import images as _images
     images.configure()
+    images.point_at_firmware()
+    if images.firmware_missing() and _images.usb_attached("2500"):
+        _log.warning("a USRP is attached on USB, but UHD can't see a B2xx without its firmware: %s", images.HELP)
     if isinstance(addresses, str):
         addresses = [addresses]
     queries = ["type=b200"] + [f"addr={a}" for a in addresses or ()]   # not UHD's own search: it broadcasts on every network

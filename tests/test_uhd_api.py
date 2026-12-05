@@ -212,11 +212,13 @@ class TestImages:
         assert not images.has_images(tmp_path)
 
     def test_nothing_is_downloaded_on_its_own(self, tmp_path, monkeypatch):
+        from pysdrlib import images as downloads
         monkeypatch.delenv("UHD_IMAGES_DIR", raising=False)
+        monkeypatch.delenv("PYSDRLIB_IMAGES", raising=False)
         monkeypatch.setattr(images, "SYSTEM_DIRS", ())
         monkeypatch.setattr(images, "cache_dir", lambda: tmp_path / "none")
-        monkeypatch.setattr(images, "download", lambda: pytest.fail("images must not be downloaded implicitly"))
-        assert images.configure() is None
+        monkeypatch.setattr(downloads, "fetch", lambda *a, **k: pytest.fail("images must not be downloaded implicitly"))
+        assert images.prepare(None, "") is None
 
 
 def test_config_limits_are_the_b210s():

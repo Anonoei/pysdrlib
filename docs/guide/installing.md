@@ -59,9 +59,11 @@ Each driver's page says what the radio needs beyond its library:
 
 - [RTL-SDR](../api/rtl_sdr.md): a udev rule, and the kernel's DVB driver (the bundled build detaches it).
 - [RX-888](../api/extio.md): a udev rule; the driver uploads the firmware.
-- [USRP B2xx](../api/uhd.md): UHD's FPGA images (`uhd_images_downloader -t b2xx`, or `apt install uhd-host`, or
-  `UHD_IMAGES_DIR`). pysdrlib never downloads one itself. The X310 and X410 on a network need a system libuhd.
-- [HackRF](../api/hackrf.md), [bladeRF](../api/bladerf.md): the library only.
+- [USRP B2xx](../api/uhd.md): UHD's firmware and FPGA images. `pysdrlib images` fetches the ones the attached radio
+  needs ([`pysdrlib.images`](../api/images.md)); `PYSDRLIB_IMAGES=auto` lets opening it do that. The X310 and X410 on a
+  network need a system libuhd.
+- [bladeRF](../api/bladerf.md): an FPGA image, only if none is in the radio's flash (`pysdrlib images bladerf`).
+- [HackRF](../api/hackrf.md): nothing more.
 - [TCP IQ](../api/tcpiq.md), [sim](../api/sim.md), [file](../api/file.md): nothing.
 
 USB access: the udev rules on those pages use `TAG+="uaccess"` (whoever is logged in at the machine). For a service or

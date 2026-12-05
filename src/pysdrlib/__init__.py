@@ -41,7 +41,7 @@ _EXPORTS = {name: module for module, names in (
 ) for name in names}
 
 if TYPE_CHECKING:
-    from . import err, warn, devices, units, status
+    from . import err, warn, devices, units, status, images
     from .base.formats import Formats
     from .base.device import Device
     from .file import File, FileSink
@@ -71,7 +71,7 @@ def __dir__():
 
 __all__ = [
     "err", "warn", "devices",
-    "Device", "Formats", "File", "FileSink", "units", "status", "record", "Recording",
+    "Device", "Formats", "File", "FileSink", "units", "status", "images", "record", "Recording",
     "device", "find", "open", "connect", "register", "DeviceInfo", "discover", "Radio",
     "Capabilities", "Range", "Setting", "RxMeta", "RxContext", "Event",
 ]

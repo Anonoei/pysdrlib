@@ -40,11 +40,11 @@ class USRP(NativeDevice):
     def _open(self, serial_number=None, args="", addr=None):
         """serial_number: the unit with this serial. addr: its network address (a radio on a network). args: UHD device
         address string (e.g. "type=b200,master_clock_rate=16e6")"""
-        if type(self).LOADS_IMAGES and images.configure() is None:
-            self.log.warning(images.HELP)
         parts = [f"serial={serial_number}" if serial_number is not None else "",
                  f"addr={addr}" if addr else "", args]
         args = ",".join(x for x in parts if x)
+        if type(self).LOADS_IMAGES and images.prepare(lib, args) is None:
+            self.log.warning(images.HELP)
         self._clock_given = "master_clock_rate" in args
         try:
             return lib.uhd.open(args)
