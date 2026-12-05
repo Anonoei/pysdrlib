@@ -238,6 +238,6 @@ def run(args):
             raise SystemExit(f"error: {e}")
         with dev:
             configure_and_record(dev, args)
-    except (err._Error, OSError, ValueError) as e:
+    except (err._Error, OSError, ValueError, ImportError) as e:
         raise SystemExit(f"error: {e}")
     return 0

@@ -31,5 +31,8 @@
 | `PYSDRLIB_SHM_DIR=DIR` | Where shared-memory streams are listed (default: `pysdrlib-shm` in the temporary directory) |
 | `PYSDRLIB_HW=1` | Run the hardware [tests](../contributing.md#tests) |
 | `CMAKE_BUILD_PARALLEL_LEVEL=N` | Build jobs |
-| `UHD_IMAGES_DIR=DIR` | USRP FPGA images |
+| `UHD_IMAGES_DIR=DIR` | USRP firmware and FPGA images of your own |
+| `BLADERF_SEARCH_DIR=DIR` | bladeRF FPGA images of your own |
+| `PYSDRLIB_IMAGES=auto` | Fetch a radio's missing images when it is opened |
+| `PYSDRLIB_SYSTEM_LIBS=1` | Load the system's libraries before the wheel's (or names, `uhd,hackrf`) |
 | `UHD_LOG_CONSOLE_LEVEL` | UHD's console log level |

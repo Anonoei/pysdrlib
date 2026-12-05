@@ -486,3 +486,11 @@ class TestOwnMetadata:
             FileSink(tmp_path / "r.sigmf", "cf32", extra={key: 1})
         with FileSink(tmp_path / "r.sigmf", "cf32", rate=1e6) as out, pytest.raises(ValueError, match="namespace"):
             out.annotate(**{key: 1})
+
+
+def test_digital_gain_keeps_the_middle_of_an_unsigned_format(tmp_path):
+    with FileSink(tmp_path / "u.sigmf", "cu8", rate=1e6, digital_gain=2) as out:
+        out.write(np.array([128 + 127j, 130 + 128j], np.complex64))
+    with File(tmp_path / "u.sigmf", scale=True) as f:
+        stored = Formats.cui8.scale(np.array([128 + 127j, 130 + 128j], np.complex64))
+        np.testing.assert_allclose(f.next(2), stored, atol=1 / 128)

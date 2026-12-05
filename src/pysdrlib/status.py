@@ -22,7 +22,7 @@ __all__ = ["Status", "short", "redraws"]
 def redraws(stream):
     """Whether a line already written to `stream` can be redrawn: a terminal that takes ANSI codes (a Windows console is
     told to)"""
-    if not stream.isatty():
+    if stream is None or not stream.isatty():   # (None: no console, as under pythonw)
         return False
     if os.name != "nt":
         return True
@@ -50,7 +50,7 @@ class Status:
         self.line = line
         self.stream = stream or sys.stderr
         self.tty = redraws(self.stream)
-        self.show = self.tty if show is None else show
+        self.show = self.stream is not None and (self.tty if show is None else show)
         self.every = 0.2 if self.tty else every
         self.last = time.monotonic()
         self.drawn = False

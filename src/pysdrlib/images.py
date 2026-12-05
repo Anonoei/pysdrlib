@@ -149,7 +149,9 @@ def install(source) -> list:
         raise RuntimeError(f"{source} holds no image pysdrlib knows ({', '.join(sorted(_FILES))})")
     return found
 
-def usb_attached(vendor: str, product: str | None = None, root=Path("/sys/bus/usb/devices")) -> bool:
+_USB = Path("/sys/bus/usb/devices")
+
+def usb_attached(vendor: str, product: str | None = None, root=_USB) -> bool:
     """A USB device with this vendor (and product) id is attached (Linux; False where that can't be told)"""
     for device in root.glob("*"):
         try:
@@ -220,11 +222,15 @@ def run(args) -> int:
             names = list(_IMAGES) if args.all else [n for name in args.names for n in _group(name)]
             for name in dict.fromkeys(names):
                 print(f"{name}: {fetch(name, force=args.force)}")
+        elif not _USB.is_dir():
+            print("error: which radios are attached can only be told on Linux: name what to fetch (`pysdrlib images uhd` "
+                  "or `bladerf`)", file=sys.stderr)
+            return 1
         else:
             done = _attached(None)
             print(f"ready: {', '.join(done)}" if done else
                   "no radio attached here needs an image (`pysdrlib images --all` fetches every one)")
-    except (RuntimeError, OSError) as exc:
+    except (RuntimeError, OSError, ImportError) as exc:   # (ImportError: libuhd isn't there to ask)
         print(f"error: {exc}", file=sys.stderr)
         return 1
     return 0

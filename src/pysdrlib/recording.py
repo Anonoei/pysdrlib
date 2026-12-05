@@ -24,7 +24,7 @@ from typing import Optional
 import numpy as np
 
 from .file.replay import _check_not_the_recording
-from .file.sigmf import is_sigmf
+from .file.sigmf import is_sigmf, paths as _sigmf_paths
 from .file.sink import FileSink
 from .base.formats import Formats
 
@@ -77,7 +77,8 @@ def record(sdr, path, fmt=None, *, samples=None, seconds=None, size=None, gain=N
     sigmf = is_sigmf(path) if sigmf is None else bool(sigmf)
     playing = getattr(sdr, "file", None)   # (the `file` driver: the recording it plays)
     if playing is not None:
-        _check_not_the_recording(playing, path, name="path", doing="recording")
+        written = _sigmf_paths(path)[0] if sigmf else path   # (sigmf=True: "cap" writes cap.sigmf-data)
+        _check_not_the_recording(playing, written, name="path", doing="recording")
     # (not opened yet: what is wrong with the arguments is said before the radio is touched or a file truncated)
     sink = FileSink(path, fmt, clip=True, scale=True, sigmf=sigmf, hw=getattr(sdr, "id", None), extra=extra)
     limit = samples

@@ -224,7 +224,14 @@ class FileSink:
                 kind = np.complex128 if double else np.complex64
             else:
                 kind = np.float64 if double else np.float32
-            arr = arr.astype(kind, copy=False) * kind(self.digital_gain)
+            arr = arr.astype(kind, copy=False)
+            # (stored units of an unsigned format are about its middle, which stays where it is)
+            offset = 0 if self.scale else self.fmt.value.offset()
+            if offset:
+                middle = kind(offset * (1 + 1j) if arr.dtype.kind == "c" else offset)
+                arr = (arr - middle) * kind(self.digital_gain) + middle
+            else:
+                arr = arr * kind(self.digital_gain)
         if self.scale:
             arr = self.fmt.unscale(arr)
         nclipped = 0

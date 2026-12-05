@@ -206,3 +206,14 @@ def test_a_log_message_makes_way_too(monkeypatch):
         logging.getLogger("pysdrlib.test").warning("clipped")
         assert stream.getvalue().endswith("\x1b[1F\x1b[J")
     assert logging.getLogRecordFactory() is before
+
+
+def test_recording_a_replay_over_itself_is_refused_without_a_suffix(tmp_path):
+    from pysdrlib import FileSink
+    with FileSink(tmp_path / "cap.sigmf", rate=1e6) as out:
+        out.write(np.zeros(1000, np.complex64))
+    with pysdrlib.open("file", path=str(tmp_path / "cap.sigmf-data")) as sdr:
+        sdr.initialize()
+        with pytest.raises(ValueError, match="would erase it"):
+            pysdrlib.record(sdr, tmp_path / "cap", samples=100, sigmf=True)
+    assert (tmp_path / "cap.sigmf-data").stat().st_size == 8000
