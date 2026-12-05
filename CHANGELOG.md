@@ -3,15 +3,7 @@
 What changed in each release, newest first. Each release is tagged `vX.Y.Z` on GitHub, and the same version is on
 PyPI.
 
-## Unreleased
-
-### Added
-
-- Windows (x86_64) wheels have radios: HackRF, RTL-SDR, bladeRF and USRP B2xx, with their libraries inside. The RX-888 is
-  not ported. Only the HackRF's receive has been tried on a radio. A radio needs the WinUSB driver (Zadig).
-- `pysdrlib udev` prints the udev rules USB radios need, and `sudo pysdrlib udev --install` writes them.
-- `pysdrlib images` fetches the USRP B2xx and bladeRF images, hash-checked, with no vendor package: what the attached
-  radios need, by name, all, or from files you have (`--from`). `PYSDRLIB_IMAGES=auto` lets opening a radio fetch them.
+## Unreleased (0.7.0)
 
 ### Changed
 
@@ -20,23 +12,16 @@ PyPI.
 - Linux wheels carry every vendor library, built with libusb, FFTW and Boost inside, so using a radio needs no compiler
   and no vendor package. The bundled copy is used even where the system has one: `PYSDRLIB_SYSTEM_LIBS=1` (or names,
   `uhd,hackrf`) loads the system's, as a USRP X310/X410 needs (the bundled UHD is B2xx only).
-
-### Fixed
-
-- The RX-888 library builds on 64-bit ARM Linux.
-- A B2xx's two-channel stream started after a sample rate change could fail with `ERROR_CODE_ALIGNMENT`.
-- A vendor library that is there but won't load says why, instead of "not installed and has not been built".
-- A UHD images directory without the B2xx firmware is no longer taken for a complete one.
-
-## 0.6.4 (2026-12-04)
-
-### Changed
-
 - On the command line a value with a prefix or unit is now a number: `--set`, `--arg`, `--init` and `server --open`
   give `5G` as 5000000000. Names (`serial`, `name`, `path`, `host`, antennas...) stay text.
 
 ### Added
 
+- Windows (x86_64) wheels have radios: HackRF, RTL-SDR, bladeRF and USRP B2xx, with their libraries inside. The RX-888 is
+  not ported. Only the HackRF's receive has been tried on a radio. A radio needs the WinUSB driver (Zadig).
+- `pysdrlib udev` prints the udev rules USB radios need, and `sudo pysdrlib udev --install` writes them.
+- `pysdrlib images` fetches the USRP B2xx and bladeRF images, hash-checked, with no vendor package: what the attached
+  radios need, by name, all, or from files you have (`--from`). `PYSDRLIB_IMAGES=auto` lets opening a radio fetch them.
 - `pysdrlib.units` parses and prints frequencies, counts, times, sizes and decibels (`parse_hz("433.92M")`,
   `parse_time("5min")`, `parse_size("2GB")`), usable as argparse types, and extensible (`Quantity`, `.extend`).
 - The command line takes them: `--freq 433.92M --rate 250k -n 1M -t 5min`, and `--rx-gain 30dB` sets decibels.
@@ -55,6 +40,10 @@ PyPI.
 
 ### Fixed
 
+- The RX-888 library builds on 64-bit ARM Linux.
+- A B2xx's two-channel stream started after a sample rate change could fail with `ERROR_CODE_ALIGNMENT`.
+- A vendor library that is there but won't load says why, instead of "not installed and has not been built".
+- A UHD images directory without the B2xx firmware is no longer taken for a complete one.
 - `client tx --tx-gain` takes decibels, as documented: it was passed on as a fraction of the range.
 - `get_samples` takes `timeout` on every device, not only a server's, and a server's waits for samples: it returned
   early, empty, when something else arrived first.
