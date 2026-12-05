@@ -135,7 +135,7 @@ class File:
             meta = _sigmf.read(meta_path)
         fmt = self.fmt if self._fmt_given else (meta.fmt if meta is not None else Formats.from_extension(path))
         size = path.stat().st_size
-        handle = open(path, "rb") if self.f is not None else None
+        handle = path.open("rb") if self.f is not None else None
         if self.f is not None:
             self.f.close()
         self.f, self.path, self.meta, self.fmt, self._fsize = handle, path, meta, fmt, size

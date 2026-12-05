@@ -9,13 +9,15 @@ more and needs cmake, a C++17 compiler, Boost and libusb; it needs no network an
 """
 import os
 
+from pathlib import Path
+
 from . import utils
 
 # libuhd prints its own "[INFO] [B200] ..." lines to the console. It reads this when it loads, so keep it to warnings and
 # errors unless the user chose a level (the variable, or `pysdrlib server --uhd-log`)
 os.environ.setdefault("UHD_LOG_CONSOLE_LEVEL", "warning")
 
-VENDOR = "src/pysdrlib/uhd/vendor"   # relative to the repository root, for setup.py
+VENDOR = Path("src/pysdrlib/uhd/vendor")   # relative to the repository root, for setup.py
 
 # USB radios `pysdrlib udev` writes rules for: (what it is, vendor id, product id pattern or None for all)
 UDEV = (("Ettus USRP B2xx", "2500", None),)
@@ -37,5 +39,5 @@ load_library = LIB.load
 
 def get():
     # uhd.h includes uhd/version.hpp, which UHD's build generates: the snapshot keeps that copy under generated/
-    return utils.pybind_extension("uhd", f"{VENDOR}/src/host/include", "uhd.h", extra_sources=("uhd_shim.c",),
-                                  include_dirs=[f"{VENDOR}/generated/include"])
+    return utils.pybind_extension("uhd", VENDOR / "src/host/include", "uhd.h", extra_sources=("uhd_shim.c",),
+                                  include_dirs=[VENDOR / "generated/include"])

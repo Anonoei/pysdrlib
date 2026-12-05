@@ -14,7 +14,6 @@ Only single-channel, little-endian recordings in a datatype `Formats` has (see `
 """
 import datetime as _dt
 import json
-import os
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
@@ -193,4 +192,4 @@ def write(path, fmt, rate=None, captures=(), datetime=None, annotations=(), extr
     tmp = meta_path.with_name(meta_path.name + ".tmp")
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(doc, f, indent=2, default=_plain)
-    retry_busy(os.replace, tmp, meta_path)
+    retry_busy(tmp.replace, meta_path)

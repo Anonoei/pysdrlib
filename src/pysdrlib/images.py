@@ -102,7 +102,7 @@ def _put(target: Path, content: bytes):
     temp = target.with_name(f".{target.name}.{uuid.uuid4().hex}.tmp")
     try:
         temp.write_bytes(content)
-        os.replace(temp, target)
+        temp.replace(target)
     finally:
         temp.unlink(missing_ok=True)
 

@@ -23,14 +23,13 @@ BASELINE = DIR / "baseline.json"
 
 
 def _load(path):
-    with open(path) as f:
-        return json.load(f)
+    return json.loads(Path(path).read_text())
 
 
 def _save(path, data):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "w") as f:
+    with path.open("w") as f:
         json.dump(data, f, indent=2)
 
 

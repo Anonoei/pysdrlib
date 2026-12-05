@@ -143,12 +143,12 @@ def bundle(driver: str, lib, work: Path, prefix: Path):
         script = work / f"{driver}.map"
         script.write_text(exports)
         ldflags += f" -Wl,--version-script={script}"
-    cflags = f"-I{prefix}/include -ffunction-sections -fdata-sections {cflags}".strip()
+    cflags = f"-I{prefix / 'include'} -ffunction-sections -fdata-sections {cflags}".strip()
     env = {"PYSDRLIB_CACHE": str(work / "vendor"),
            "PKG_CONFIG_LIBDIR": str(prefix / "lib" / "pkgconfig"), "PKG_CONFIG_PATH": "",   # ours only, not the host's
            "CMAKE_PREFIX_PATH": str(prefix), "Boost_ROOT": str(prefix),
            "CFLAGS": cflags, "CXXFLAGS": cflags,
-           "LDFLAGS": f"-L{prefix}/lib -Wl,--exclude-libs,{':'.join(HIDDEN)} -Wl,--gc-sections -pthread {ldflags}".rstrip()}
+           "LDFLAGS": f"-L{prefix / 'lib'} -Wl,--exclude-libs,{':'.join(HIDDEN)} -Wl,--gc-sections -pthread {ldflags}".rstrip()}
     old = {k: os.environ.get(k) for k in env}
     os.environ.update(env)
     try:
@@ -203,6 +203,17 @@ WINDOWS = {   # driver: the vcpkg packages its library needs (those left out are
 }
 
 
+def release_only(work: Path) -> Path:
+    """Overlay triplets that leave out vcpkg's debug builds, which nothing here uses and which double its time"""
+    folder = work / "triplets"
+    folder.mkdir(parents=True, exist_ok=True)
+    for name, crt, library in ((TRIPLET, "dynamic", "static"), ("x64-windows", "dynamic", "dynamic")):
+        (folder / f"{name}.cmake").write_text(
+            f"set(VCPKG_TARGET_ARCHITECTURE x64)\nset(VCPKG_CRT_LINKAGE {crt})\n"
+            f"set(VCPKG_LIBRARY_LINKAGE {library})\nset(VCPKG_BUILD_TYPE release)\n")
+    return folder
+
+
 def vcpkg_root() -> Path:
     for name in ("VCPKG_ROOT", "VCPKG_INSTALLATION_ROOT"):
         if os.environ.get(name) and (Path(os.environ[name]) / "vcpkg.exe").is_file():
@@ -213,27 +224,28 @@ def vcpkg_root() -> Path:
 def windows_args(driver: str, vcpkg: Path, installed: Path, work: Path) -> list:
     """CMake's configure arguments for a driver's library: where vcpkg put what each project looks for in its own way"""
     root = installed / TRIPLET
-    include, libusb = root / "include" / "libusb-1.0", root / "lib" / "libusb-1.0.lib"
-    args = [f"-DCMAKE_TOOLCHAIN_FILE={vcpkg / 'scripts' / 'buildsystems' / 'vcpkg.cmake'}",
-            f"-DVCPKG_TARGET_TRIPLET={TRIPLET}", f"-DVCPKG_INSTALLED_DIR={installed}",
-            f"-DPKG_CONFIG_EXECUTABLE={installed / 'x64-windows' / 'tools' / 'pkgconf' / 'pkgconf.exe'}"]
+    include, libusb = root / "include" / "libusb-1.0", (root / "lib" / "libusb-1.0.lib").as_posix()
+    args = [f"-DCMAKE_TOOLCHAIN_FILE={(vcpkg / 'scripts' / 'buildsystems' / 'vcpkg.cmake').as_posix()}",
+            f"-DVCPKG_TARGET_TRIPLET={TRIPLET}", f"-DVCPKG_INSTALLED_DIR={installed.as_posix()}",
+            f"-DPKG_CONFIG_EXECUTABLE={(installed / 'x64-windows' / 'tools' / 'pkgconf' / 'pkgconf.exe').as_posix()}"]
     if driver == "hackrf":
-        args += [f"-DLIBUSB_INCLUDE_DIR={include}", f"-DLIBUSB_LIBRARY={libusb}"]
+        args += [f"-DLIBUSB_INCLUDE_DIR={include.as_posix()}", f"-DLIBUSB_LIBRARY={libusb}"]
     elif driver == "bladerf":   # upstream expects the folder of a pthreads-win32 release, licence and all
-        pthreads, lib = work / "pthreads", root / "lib" / "pthreadVC3.lib"
+        pthreads, lib = work / "pthreads", (root / "lib" / "pthreadVC3.lib").as_posix()
         pthreads.mkdir(parents=True, exist_ok=True)
         shutil.copy2(root / "share" / "pthreads" / "copyright", pthreads / "COPYING.LIB")
-        args += ["-DLIBUSB_SKIP_VERSION_CHECK=ON", f"-DLIBUSB_HEADER_FILE={include / 'libusb.h'}",
-                 f"-DLIBUSB_LIBRARIES={libusb}", f"-DLIBPTHREADSWIN32_PATH={pthreads}",
-                 f"-DLIBPTHREADSWIN32_HEADER_FILE={root / 'include' / 'pthread.h'}",
+        args += ["-DLIBUSB_SKIP_VERSION_CHECK=ON", f"-DLIBUSB_HEADER_FILE={(include / 'libusb.h').as_posix()}",
+                 f"-DLIBUSB_LIBRARIES={libusb}", f"-DLIBPTHREADSWIN32_PATH={pthreads.as_posix()}",
+                 f"-DLIBPTHREADSWIN32_HEADER_FILE={(root / 'include' / 'pthread.h').as_posix()}",
                  f"-DPTHREAD_LIBRARY={lib}", f"-DPTHREAD_DLL={lib}"]   # (static: there is no DLL to ship)
-    return [a.replace("\\", "/") for a in args]
+    return args
 
 
 def windows(drivers, libs, work: Path) -> None:
     vcpkg = vcpkg_root()
     installed = work / "installed"
-    tool = [vcpkg / "vcpkg.exe", "install", f"--x-install-root={installed}", f"--vcpkg-root={vcpkg}"]
+    tool = [vcpkg / "vcpkg.exe", "install", f"--x-install-root={installed}", f"--vcpkg-root={vcpkg}",
+            f"--overlay-triplets={release_only(work)}"]
     run(*tool, "pkgconf:x64-windows", cwd=work)
     packages = dict.fromkeys(p for d in drivers for p in WINDOWS[d])
     run(*tool, *(f"{p}:{TRIPLET}" for p in packages), cwd=work)

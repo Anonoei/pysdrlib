@@ -15,6 +15,8 @@ PyPI.
 
 ### Changed
 
+- `pysdrlib.shm.stream.stream_dir()` and `manifest_path()`, and `ShmStream.path` and `.directory`, are `pathlib.Path`s,
+  not strings.
 - Linux wheels carry every vendor library, built with libusb, FFTW and Boost inside, so using a radio needs no compiler
   and no vendor package. The bundled copy is used even where the system has one: `PYSDRLIB_SYSTEM_LIBS=1` (or names,
   `uhd,hackrf`) loads the system's, as a USRP X310/X410 needs (the bundled UHD is B2xx only).
@@ -22,6 +24,7 @@ PyPI.
 ### Fixed
 
 - The RX-888 library builds on 64-bit ARM Linux.
+- A B2xx's two-channel stream started after a sample rate change could fail with `ERROR_CODE_ALIGNMENT`.
 - A vendor library that is there but won't load says why, instead of "not installed and has not been built".
 - A UHD images directory without the B2xx firmware is no longer taken for a complete one.
 

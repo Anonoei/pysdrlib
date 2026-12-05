@@ -10,7 +10,7 @@ import tempfile
 import uuid
 import warnings
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 PATH_MOD = Path(__file__).parent.parent
 PATH_LIB = PATH_MOD / "_ext" / "cache"
@@ -90,7 +90,7 @@ def cgroup_memory() -> list:
             cache = ("total_inactive_file", "total_active_file")
         else:
             continue
-        parts = [p for p in path.split("/") if p not in ("", "..")]
+        parts = [p for p in PurePosixPath(path).parts if p not in ("/", "..")]
         for depth in range(len(parts), -1, -1):    # a container may show its own group as the root: look at every level
             group = root.joinpath(*parts[:depth])
             try:    # "max" (no limit) isn't a number
@@ -151,7 +151,7 @@ def _replace(path: Path, write):
     temp = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
     try:
         write(temp)
-        os.replace(temp, path)
+        temp.replace(path)
     finally:
         temp.unlink(missing_ok=True)
 
@@ -286,7 +286,8 @@ class VendorLibrary:
 
         jobs = build_jobs()
         print(f"{self.name}: compiling with {jobs} job(s) (CMAKE_BUILD_PARALLEL_LEVEL sets it)", flush=True)
-        with tempfile.TemporaryDirectory(prefix=f"pysdrlib-{self.name}-") as tmp:
+        # (on Windows the compiler's helpers can still hold the folder when it is done with: that is no failure)
+        with tempfile.TemporaryDirectory(prefix=f"pysdrlib-{self.name}-", ignore_cleanup_errors=True) as tmp:
             try:
                 subprocess.check_call(["cmake", "-S", str(self.source), "-B", tmp, "-DCMAKE_BUILD_TYPE=Release", *cmake_args])
                 subprocess.check_call(["cmake", "--build", tmp, "--config", "Release", "--parallel", str(jobs)])
@@ -336,7 +337,7 @@ class VendorLibrary:
                 driver = self.driver or self.name
                 warnings.warn(f"{found} was built from older sources than this pysdrlib's: run "
                               f"`pysdrlib build {driver} --force` (or set PYSDRLIB_BUILD=auto) to rebuild it", _StaleLibrary,
-                              skip_file_prefixes=(os.path.dirname(os.path.dirname(os.path.abspath(__file__))) + os.sep,))
+                              skip_file_prefixes=(f"{PATH_MOD.absolute()}{os.sep}",))
             return f"system library {found}" if kind == "system" else f"{kind} {found}"
         if not build:
             if broken:
@@ -374,11 +375,16 @@ def import_device(package: str, module: str, attr: str, library: VendorLibrary):
 
 # ------------------------------------------------------------------ the extensions (for setup.py)
 # All C++ lives under here: include/ is shared, and each device (and samples) has a folder of its own
-NATIVE = "src/pysdrlib/_native"
+NATIVE = Path("src/pysdrlib/_native")   # relative to the repository root, as setup.py wants them
 
 # No fused multiply-add: the conversion must round exactly as the numpy reference does, on every CPU. And no
 # FP traps, which nothing uses and which stop the encoder's clamps from being vectorised.
 FP_FLAGS = [] if sys.platform == "win32" else ["-ffp-contract=off", "-fno-trapping-math"]
+
+def _posix(*paths) -> list:
+    """Paths as setuptools takes them: strings, with forward slashes"""
+    return [Path(p).as_posix() for p in paths]
+
 
 def import_library(device: str):
     """The import library of the DLL tools/bundle.py built for a driver, which its extension links against on Windows,
@@ -399,18 +405,18 @@ def pybind_extension(device: str, header_dir, header, extra_sources=(), include_
     `libraries`: system libraries to link (e.g. ws2_32 on Windows)."""
     from pybind11.setup_helpers import Pybind11Extension
 
-    src, shared = f"{NATIVE}/{device}", f"{NATIVE}/include"
+    src, shared = NATIVE / device, NATIVE / "include"
     vendor = header_dir is not None
+    headers = [Path(header_dir)] if vendor else []
     windows = sys.platform == "win32"
     link = import_library(device) if vendor and windows else None
     return Pybind11Extension(
         name=f"pysdrlib.{device}.lib._{device}",
-        sources=[f"{src}/{device}_pybind.cpp", f"{src}/{device}_device.cpp", *(f"{src}/{f}" for f in extra_sources)],
-        include_dirs=[*([header_dir] if vendor else []), *include_dirs, shared, src],
-        depends=[f"{src}/{device}_device.hpp", *([f"{header_dir}/{header}"] if vendor else []),
-                 f"{shared}/hardware_wrapper.hpp", f"{shared}/hardware_pybind.hpp",
-                 f"{shared}/hardware_format.hpp", f"{shared}/hardware_convert.hpp", f"{shared}/hardware_rx.hpp",
-                 f"{shared}/hardware_ring.hpp", f"{shared}/hardware_tx.hpp"],
+        sources=_posix(src / f"{device}_pybind.cpp", src / f"{device}_device.cpp", *(src / f for f in extra_sources)),
+        include_dirs=_posix(*headers, *include_dirs, shared, src),
+        depends=_posix(src / f"{device}_device.hpp", *(d / header for d in headers),
+                       *(shared / f"hardware_{part}.hpp"
+                         for part in ("wrapper", "pybind", "format", "convert", "rx", "ring", "tx"))),
         libraries=list(libraries),
         # windows.h defines min and max as macros, which std::min and std::max then trip over
         define_macros=[("NOMINMAX", None)] if windows else [],
@@ -430,14 +436,13 @@ def samples_extension():
     devices' it is always built and always works."""
     from pybind11.setup_helpers import Pybind11Extension
 
-    src, shared = f"{NATIVE}/samples", f"{NATIVE}/include"
+    src, shared = NATIVE / "samples", NATIVE / "include"
     return Pybind11Extension(
         name="pysdrlib.base.lib._samples",
-        sources=[f"{src}/samples_pybind.cpp"],
-        include_dirs=[shared],
-        depends=[f"{shared}/hardware_format.hpp", f"{shared}/hardware_convert.hpp", f"{shared}/hardware_ring.hpp",
-                 f"{shared}/hardware_shm.hpp", f"{shared}/hardware_wrapper.hpp", f"{shared}/hardware_pybind.hpp",
-                 f"{shared}/hardware_rx.hpp", f"{shared}/hardware_tx.hpp"],
+        sources=_posix(src / "samples_pybind.cpp"),
+        include_dirs=_posix(shared),
+        depends=_posix(*(shared / f"hardware_{part}.hpp"
+                         for part in ("format", "convert", "ring", "shm", "wrapper", "pybind", "rx", "tx"))),
         extra_compile_args=FP_FLAGS,
         cxx_std=17,
     )

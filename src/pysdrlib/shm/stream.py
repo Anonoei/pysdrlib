@@ -13,6 +13,7 @@ import threading
 import time
 import weakref
 from typing import Optional
+from pathlib import Path
 
 from ..base.io import retry_busy
 from . import ring
@@ -26,9 +27,9 @@ _open_streams = weakref.WeakValueDictionary()   # manifest path -> this process'
 _open_lock = threading.RLock()
 
 
-def stream_dir(directory=None) -> str:
+def stream_dir(directory=None) -> Path:
     """Where the manifests are: `directory`, else $PYSDRLIB_SHM_DIR, else `pysdrlib-shm` in the temporary directory"""
-    return str(directory or os.environ.get(DIR_ENV) or os.path.join(tempfile.gettempdir(), "pysdrlib-shm"))
+    return Path(directory or os.environ.get(DIR_ENV) or Path(tempfile.gettempdir()) / "pysdrlib-shm")
 
 
 def _trusted(directory) -> bool:
@@ -38,7 +39,7 @@ def _trusted(directory) -> bool:
     if os.name != "posix":
         return True
     try:
-        st = os.stat(directory)
+        st = Path(directory).stat()
     except OSError:
         return False
     return st.st_uid == os.getuid() and not st.st_mode & 0o022
@@ -47,14 +48,15 @@ def _trusted(directory) -> bool:
 def _secure(directory) -> None:
     """Make `directory` if there is none (private to us), and raise PermissionError for one that isn't ours. One of ours that
     others could write to (made by an older pysdrlib) is tightened"""
-    os.makedirs(directory, mode=0o700, exist_ok=True)
+    directory = Path(directory)
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     if os.name != "posix":
         return
-    st = os.stat(directory)
+    st = directory.stat()
     if st.st_uid != os.getuid():
         raise PermissionError(f"{directory} belongs to another user: set {DIR_ENV}, or pass directory=, to a directory of your own")
     if st.st_mode & 0o022:
-        os.chmod(directory, st.st_mode & ~0o022)
+        directory.chmod(st.st_mode & ~0o022)
 
 
 def _alive(pid) -> bool:
@@ -110,8 +112,8 @@ def read_manifest(path) -> Optional[dict]:
     return m
 
 
-def manifest_path(name, directory=None) -> str:
-    return os.path.join(stream_dir(directory), f"{name}.json")
+def manifest_path(name, directory=None) -> Path:
+    return stream_dir(directory) / f"{name}.json"
 
 
 def streams(directory=None, live=True, prefix="") -> list:
@@ -121,12 +123,12 @@ def streams(directory=None, live=True, prefix="") -> list:
     if not _trusted(d):
         return []
     try:
-        files = sorted(f for f in os.listdir(d) if f.endswith(".json") and f.startswith(prefix))
+        files = sorted(f for f in d.iterdir() if f.suffix == ".json" and f.name.startswith(prefix))
     except OSError:
         return []
     found = []
     for f in files:
-        m = read_manifest(os.path.join(d, f))
+        m = read_manifest(f)
         if m is not None and (not live or _alive(m.get("pid"))):
             found.append(m)
     return found
@@ -156,7 +158,7 @@ class ShmStream:
         self.pid = os.getpid()
         self.writer = None
         with _open_lock:
-            key = os.path.realpath(self.path)
+            key = self.path.resolve()
             mine = _open_streams.get(key)
             if mine is not None and mine.writer is not None and mine.pid == self.pid:
                 raise FileExistsError(f"the stream {name!r} is published already (by this process: close it first)")
@@ -194,13 +196,14 @@ class ShmStream:
     def _write_manifest(self):
         """Replace the manifest at once (a reader never sees half of one)"""
         fd, tmp = tempfile.mkstemp(prefix=f".{self.name}.", suffix=".tmp", dir=self.directory)
+        tmp = Path(tmp)
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as f:
                 json.dump(self.manifest, f)
-            retry_busy(os.replace, tmp, self.path)
+            retry_busy(tmp.replace, self.path)
         except BaseException:
             try:
-                os.unlink(tmp)
+                tmp.unlink()
             except OSError:
                 pass
             raise
@@ -261,7 +264,7 @@ class ShmStream:
         m = read_manifest(self.path)
         if m is not None and m.get("segment") == writer.name:   # (not one a later publisher of the name wrote)
             try:
-                retry_busy(os.unlink, self.path)
+                retry_busy(self.path.unlink)
             except FileNotFoundError:
                 pass
         writer.destroy()

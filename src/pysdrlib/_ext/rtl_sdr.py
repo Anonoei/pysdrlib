@@ -4,6 +4,8 @@ Like HackRF, the extension is compiled WITHOUT linking librtlsdr (only the vendo
 so packaging never builds the library. librtlsdr is found or built on the user's machine (`pysdrlib build rtl_sdr`)
 when `pysdrlib.rtl_sdr` is first needed; see `utils.VendorLibrary`.
 """
+from pathlib import Path
+
 from . import utils
 
 # USB radios `pysdrlib udev` writes rules for: (what it is, vendor id, product id pattern or None for all)
@@ -25,4 +27,4 @@ mk_lib = LIB.build
 load_library = LIB.load
 
 def get():
-    return utils.pybind_extension("rtl_sdr", "src/pysdrlib/rtl_sdr/vendor/librtlsdr/include", "rtl-sdr.h")
+    return utils.pybind_extension("rtl_sdr", Path("src/pysdrlib/rtl_sdr/vendor/librtlsdr/include"), "rtl-sdr.h")

@@ -7,6 +7,7 @@ import os
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -22,7 +23,7 @@ pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="ZeroMQ has no i
 def segments():
     """The shared-memory segments pysdrlib has made that are still there"""
     try:
-        return sorted(f for f in os.listdir("/dev/shm") if f.startswith("psdr-"))
+        return sorted(f.name for f in Path("/dev/shm").iterdir() if f.name.startswith("psdr-"))
     except FileNotFoundError:
         return []
 

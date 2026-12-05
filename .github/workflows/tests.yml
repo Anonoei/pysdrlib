@@ -103,8 +103,19 @@ jobs:
         os: [ubuntu-latest, ubuntu-24.04-arm, windows-latest]
     steps:
       - uses: actions/checkout@v6
+      # Windows: what vcpkg compiled, kept between runs (Boost takes most of the job otherwise)
+      - name: Cache vcpkg's builds
+        if: runner.os == 'Windows'
+        uses: actions/cache@v4
+        with:
+          path: vcpkg-cache
+          key: vcpkg-${{ runner.os }}-${{ hashFiles('tools/bundle.py') }}
+          restore-keys: vcpkg-${{ runner.os }}-
+      - run: mkdir -p vcpkg-cache
+        shell: bash
       - uses: pypa/cibuildwheel@v3.3.1
         env:
+          VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}/vcpkg-cache
           CIBW_BUILD: cp312-${{ runner.os == 'Windows' && 'win_amd64' || 'manylinux*' }}
         with:
           output-dir: wheelhouse

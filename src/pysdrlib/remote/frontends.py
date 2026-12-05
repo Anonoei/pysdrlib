@@ -46,6 +46,7 @@ read as JSON, unless its name ends in `.toml`; one that is not valid JSON is tri
 import copy
 import json
 import tomllib
+from pathlib import Path
 
 from ..base import antennas as _antennas
 from ..base import caps as _caps
@@ -202,9 +203,8 @@ def load(path) -> Frontends:
     """Read a frontends file: JSON, or TOML when the name ends in `.toml` or it is not valid JSON. Raises ValueError (with the
     file's name) when it cannot be read or is wrong"""
     try:
-        with open(path, "rb") as f:
-            raw = f.read()
-        if str(path).lower().endswith(".toml"):
+        raw = Path(path).read_bytes()
+        if Path(path).suffix.lower() == ".toml":
             data = tomllib.loads(raw.decode())
         else:
             try:

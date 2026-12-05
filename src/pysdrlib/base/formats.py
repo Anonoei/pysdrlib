@@ -108,6 +108,7 @@ delivers* (for instance a 12-bit ADC in 16-bit words) and converts it to `comple
 from enum import Enum
 
 import numpy as np
+from pathlib import Path
 
 from . import io as IO
 
@@ -251,7 +252,7 @@ class Formats(Enum):
     def from_extension(cls, path):
         """The format a file's extension conventionally means (".cfile", ".cf32" and ".fc32" -> cf32, ".cs16" -> ci16t,
         ".cu8" -> cui8, ...; see `EXTENSIONS`), or None"""
-        name = EXTENSIONS.get(str(path).rsplit(".", 1)[-1].lower()) if "." in str(path) else None
+        name = EXTENSIONS.get(Path(path).suffix[1:].lower())
         return cls[name] if name else None
 
     @classmethod

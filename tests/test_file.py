@@ -11,6 +11,7 @@ from pysdrlib import err
 from pysdrlib.base import Formats
 from pysdrlib.file import File, FileSink
 from pysdrlib.file import err as file_err
+from pathlib import Path
 
 N = 100
 
@@ -18,7 +19,7 @@ N = 100
 def make_file(tmp_path, fmt="i16t", values=None):
     values = list(range(N)) if values is None else values
     path = tmp_path / "samples.bin"
-    with open(path, "wb") as f:
+    with Path(path).open("wb") as f:
         Formats[fmt].write(f, values)
     return path
 
@@ -448,7 +449,7 @@ class TestNits:
 class TestScale:
     def test_scaled_samples_are_what_a_device_returns(self, tmp_path):
         path = tmp_path / "cap.ci8t"
-        with open(path, "wb") as f:
+        with Path(path).open("wb") as f:
             Formats.ci8t.write(f, [127 - 128j, 64 + 0j, 0 + 0j, -64 + 32j])
         with File(path, "ci8t") as raw:
             assert raw.next(4).tolist() == [127 - 128j, 64 + 0j, 0 + 0j, -64 + 32j]
