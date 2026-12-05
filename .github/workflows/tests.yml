@@ -53,7 +53,7 @@ jobs:
       - name: Run tests
         env:
           PYSDRLIB_BUILD: auto
-        run: python -m pytest -v
+        run: python -m pytest -v -n auto --durations=10
 
   package:
     # The wheel built from the sdist has to install into a clean environment and stream from the simulated radio
