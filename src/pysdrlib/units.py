@@ -6,6 +6,7 @@
     units.parse_count("1.5M")       # 1500000
     units.parse_time("5min")        # 300.0 seconds ("500ms", "2h", 1.5)
     units.parse_size("2GB")         # 2000000000 bytes ("512MiB")
+    units.parse_rate("10 MB/s")     # 10000000.0 bytes/s ("80 Mbps" too)
     units.parse_db("-3 dB")         # -3.0
     units.format(433.92e6, "Hz")    # "433.92 MHz"
     units.format(3672.123e6, "Hz", precision=3, prefix="M")   # "3672.123 MHz"
@@ -22,6 +23,12 @@ a prefix is not: `m` is milli, never mega. In a time, `m` is minutes (as is `min
 The small prefixes `format` prints (`m`, `u` or `µ`, `n`) are read when the unit follows, written as it is: "500 mHz",
 "25 us". Alone they are refused ("100m" is not a frequency), as is "100mhz".
 
+## Bytes and bits
+
+`MB` is 10^6 bytes and `MiB` 2^20. A `b` is a bit: `parse_rate` takes "MB/s" and "MBps" as bytes per second, "Mb/s"
+and "Mbps" as bits (an eighth of that), and `parse_size` refuses "Mb" rather than read bits as bytes. All lowercase
+("500mb") is read as bytes by `parse_size`; `parse_rate` goes by the case of the `B`.
+
 ## Extending them
 
 Each `parse_*` is a `Quantity`. `extend` gives a new one that takes more, leaving the original (and pysdrlib's own command
@@ -36,7 +43,7 @@ import math
 import re
 from decimal import Decimal
 
-__all__ = ["UnitError", "Quantity", "PREFIXES", "parse_hz", "parse_count", "parse_time", "parse_size",
+__all__ = ["UnitError", "Quantity", "PREFIXES", "parse_hz", "parse_count", "parse_time", "parse_size", "parse_rate",
            "parse_db", "format"]
 
 PREFIXES = {"": 1, "k": 10**3, "K": 10**3, "M": 10**6, "G": 10**9}
@@ -48,8 +55,11 @@ _SMALL = {"m": -3, "u": -6, "µ": -6, "μ": -6, "n": -9}   # (the micro sign, an
 
 def _takes_small(unit):
     """Whether values in `unit` take m, µ and n: not dB, bytes, bits, % or ppm, nor a value without a unit"""
-    low = unit.lower()
-    return bool(unit) and not (low.startswith(("db", "%", "ppm", "bit")) or unit == "B" or unit.startswith("B/"))
+    return bool(unit) and not (unit.lower().startswith(("db", "%", "ppm")) or _DATA.fullmatch(unit))
+
+_DATA = re.compile(r"i?[Bb](/.*|ps)?|i?bit.*")   # bytes and bits, and their rates (not "Bd")
+_BITS = re.compile(r"[KMGT]i?b")                 # "Mb": bits, where bytes are asked for
+_RATE = re.compile(r"(?:([kKMGT])(i?))?\s*(B/s|Bps|b/s|bps|bit/s)?")
 
 _NUMBER = re.compile(r"\s*([+-]?(?:\d+(?:_\d+)*(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*(.*?)\s*", re.DOTALL)
 
@@ -79,7 +89,7 @@ class Quantity:
 
     def extend(self, expected=None, prefixes=None, suffixes=None):
         """A new Quantity that also takes these prefixes and suffixes (replacing those of the same name)"""
-        return Quantity(self.expected if expected is None else expected, self.unit, {**self.prefixes, **(prefixes or {})},
+        return type(self)(self.expected if expected is None else expected, self.unit, {**self.prefixes, **(prefixes or {})},
                         {**self.suffixes, **(suffixes or {})}, self.minimum, self.kind, self.whole)
 
     def _factor(self, suffix):
@@ -118,6 +128,22 @@ class Quantity:
             raise error
         return self.kind(number)
 
+class _Size(Quantity):
+    def _factor(self, suffix):
+        return None if _BITS.fullmatch(suffix) else super()._factor(suffix)
+
+class _Rate(Quantity):
+    """In bytes per second. The case of the B says bytes or bits, so the unit isn't taken in any case"""
+    def _factor(self, suffix):
+        if suffix.lower() in self.suffixes:
+            return self.suffixes[suffix.lower()]
+        match = _RATE.fullmatch(suffix)
+        if match is None or (match[2] and not match[3]):
+            return None
+        prefix, binary, unit = match.groups()
+        factor = Decimal(1024 if binary else 1000) ** ("KMGT".index(prefix.upper()) + 1 if prefix else 0)
+        return factor / 8 if unit and unit.startswith("b") else factor
+
 #: A frequency, bandwidth or sample rate in Hz: "433.92M", "2.4 GHz", 100e6
 parse_hz = Quantity("a number such as 2.4e6 or 2.4M Hz", "Hz")
 #: A whole number, 0 or more: "1M", "1e6", "1.5k"
@@ -127,9 +153,11 @@ parse_time = Quantity("a time such as 10, 500ms, 30s, 5m or 2h", prefixes={}, mi
                       suffixes={"s": 1, "ms": "0.001", "us": "0.000001", "µs": "0.000001", "μs": "0.000001", "ns": "0.000000001",
                                 "m": 60, "min": 60, "h": 3600})
 #: A size in bytes, 0 or more: "4096", "500MB", "2G" (powers of 1000), "512MiB" (of 1024). A fraction of a byte is dropped
-parse_size = Quantity("a size such as 500MB, 2GB or 512MiB", "B", prefixes={**PREFIXES, "T": 10**12}, minimum=0, kind=int,
+parse_size = _Size("a size such as 500MB, 2GB or 512MiB", "B", prefixes={**PREFIXES, "T": 10**12}, minimum=0, kind=int,
                       suffixes={"kb": 10**3, "mb": 10**6, "gb": 10**9, "tb": 10**12,
                                 "kib": 2**10, "mib": 2**20, "gib": 2**30, "tib": 2**40})
+#: A data rate in bytes per second, 0 or more: "10 MB/s", "10MBps", "80 Mbps" or "80 Mb/s" (bits), "1.5 GiB/s", "10M"
+parse_rate = _Rate("a data rate such as 10 MB/s or 80 Mbps", prefixes={}, minimum=0)
 #: Decibels: "20", "-3 dB"
 parse_db = Quantity("decibels such as 20 or 20dB", "dB", prefixes={})
 

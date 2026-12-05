@@ -108,6 +108,36 @@ def test_small_prefixes_need_their_unit(function, text):
         function(text)
 
 
+@pytest.mark.parametrize("text, value", [
+    ("10 MB/s", 10e6), ("10MBps", 10e6), ("80 Mbps", 10e6), ("80Mb/s", 10e6), ("80 Mbit/s", 10e6), ("8 kb/s", 1000),
+    ("1 MiB/s", 2**20), ("8 Mibps", 2**20), ("1.5 GiBps", 1.5 * 2**30), ("10M", 10e6), ("500 B/s", 500), (100, 100),
+])
+def test_parse_rate(text, value):
+    assert units.parse_rate(text) == value
+
+
+@pytest.mark.parametrize("function, text", [
+    *[(units.parse_rate, t) for t in ("10 MB", "10 mB/s", "10 MBPS", "10 Mi", "-1 MB/s", "10 Hz")],
+    *[(units.parse_size, t) for t in ("5 Mb", "5Gb", "5 Kb", "5 Mib", "5 MB/s", "5 Mbps")],
+])
+def test_bits_are_not_bytes(function, text):
+    with pytest.raises(units.UnitError):
+        function(text)
+
+
+@pytest.mark.parametrize("unit", ["B", "b", "B/s", "b/s", "Bps", "bps", "bit/s", "iB"])
+def test_data_takes_no_small_prefix(unit):
+    assert units.format(0.5, unit) == f"0.5 {unit}"
+
+
+def test_data_rates_read_back():
+    for unit, bytes_each in (("B/s", 1), ("bps", 1 / 8)):
+        assert units.parse_rate(units.format(12.5e6, unit)) == 12.5e6 * bytes_each
+    assert units.parse_rate.extend(suffixes={"x": 2})("3x") == 6 and units.parse_size.extend()("5MB") == 5e6
+    with pytest.raises(units.UnitError):
+        units.parse_size.extend()("5Mb")
+
+
 def test_what_is_printed_reads_back():
     baud = units.Quantity("a symbol rate", unit="Bd", minimum=0)
     for value in (0.5, 2.5e-5, 3e-9, 4800.0312):

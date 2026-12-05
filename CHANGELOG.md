@@ -7,6 +7,7 @@ PyPI.
 
 ### Changed
 
+- `units.parse_size` (and `pysdrlib record --size`) refuses "Mb", "Gb"...: bits, which it read as bytes.
 - `units.format` gives values below 1 with a unit an m, µ or n prefix: "12.5 ms", not "0.0125 s".
 
 ### Added
@@ -19,6 +20,7 @@ PyPI.
 - `pysdrlib record`, `client rx` and `client watch` take `--description`.
 - Complex unsigned 32-bit samples: `cui32` and `cui32_be` (SigMF `cu32`).
 - The unit parsers read small prefixes when the unit follows ("500 mHz", "25 uHz"), so what `format` prints reads back.
+- `units.parse_rate`: a data rate in bytes per second, from "MB/s", "MBps", "Mbps" (bits) or "MiB/s".
 - `FileSink.is_open`.
 
 ## 0.7.1 (2026-12-04)
