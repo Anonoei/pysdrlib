@@ -3,6 +3,22 @@
 What changed in each release, newest first. Each release is tagged `vX.Y.Z` on GitHub, and the same version is on
 PyPI.
 
+## 0.7.2 (2026-12-05)
+
+### Changed
+
+- `units.format` gives values below 1 with a unit an m, µ or n prefix: "12.5 ms", not "0.0125 s".
+
+### Added
+
+- `FileSink` and `record` take `description=`, saved as SigMF's `core:description`; `sigmf.Meta.description` reads it.
+- `units.format` takes `precision=` (decimal places), `prefix=` (such as "M", for "3672.123 MHz"), `sign=` and
+  `compact=` ("100M").
+- `FileSink.annotate` takes `freq=(lower, upper)`, saved as SigMF's frequency edges.
+- `FileSink(extra=...)` takes `core:` fields it doesn't write itself, such as `core:author`.
+- `pysdrlib record`, `client rx` and `client watch` take `--description`.
+- Complex unsigned 32-bit samples: `cui32` and `cui32_be` (SigMF `cu32`).
+
 ## 0.7.1 (2026-12-04)
 
 ### Added

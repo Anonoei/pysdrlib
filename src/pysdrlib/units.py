@@ -8,6 +8,7 @@
     units.parse_size("2GB")         # 2000000000 bytes ("512MiB")
     units.parse_db("-3 dB")         # -3.0
     units.format(433.92e6, "Hz")    # "433.92 MHz"
+    units.format(3672.123e6, "Hz", precision=3, prefix="M")   # "3672.123 MHz"
 
 Every `parse_*` takes a string or a number (given back, checked the same way) and raises `ValueError` for anything else,
 including what is left over after a number: nothing is guessed. They work as argparse types, whose message then says what
@@ -117,9 +118,50 @@ parse_size = Quantity("a size such as 500MB, 2GB or 512MiB", "B", prefixes={**PR
 #: Decibels: "20", "-3 dB"
 parse_db = Quantity("decibels such as 20 or 20dB", "dB", prefixes={})
 
-def format(value: float, unit: str = "") -> str:
-    """`value` with the largest prefix that leaves at least 1 before the point: "433.92 MHz", "250 k" without a unit"""
-    for power, prefix in ((9, "G"), (6, "M"), (3, "k")):
-        if abs(value) >= 10 ** power:
-            return f"{value / 10 ** power:.12g} {prefix}{unit}"
-    return f"{value:.12g} {unit}".rstrip()
+_SMALL = {"m": -3, "u": -6, "µ": -6, "n": -9}   # (printed only: to the parsers `m` is minutes, or nothing)
+_POWERS = {"G": 9, "M": 6, "k": 3, "": 0, "m": -3, "µ": -6, "n": -9}   # (largest first)
+_NEVER_SMALL = ("db", "b", "%", "ppm")   # units (their start, any case) that take no m, µ or n
+
+def _scaled(value, power):
+    return value / 10 ** power if power >= 0 else value * 10 ** -power
+
+def _pick(value, unit, precision):
+    """The prefix for `value`, chosen from what will be printed: 999999.9 at 0 places is 1 MHz, not 1000 kHz"""
+    def rounded(power):
+        shown = abs(_scaled(value, power))
+        # (as `.12g` prints it: 0.9999999999999999 s is 1 s, not 1000 ms)
+        return float(f"{shown:.12g}") if precision is None else round(shown, precision)
+    names = list(_POWERS)
+    for name, below in zip(names, names[1:4]):   # (G, M, k)
+        if rounded(_POWERS[below]) >= 1000:
+            return name
+    small = unit and not unit.lower().startswith(_NEVER_SMALL) and value != 0 and math.isfinite(value)
+    if not small or rounded(0) >= 1:
+        return ""
+    return next((name for name in ("m", "µ") if rounded(_POWERS[name]) >= 1), "n")
+
+def format(value: float, unit: str = "", precision: int | None = None, prefix: str | None = None,
+           sign: bool = False, compact: bool = False) -> str:
+    """`value` with the largest prefix that leaves at least 1 before the point: "433.92 MHz", "250 k" without a unit
+
+    Below 1, a value with a unit takes m, µ or n: "12.5 ms", "25 µs". Not zero, nor dB, bytes, % or ppm. The `parse_*`
+    functions don't read these, except `parse_time`.
+
+    precision: decimal places after the prefix, zeros kept, for measured values and columns: 3 gives "751.123 MHz".
+    None: as many as the value has, up to 12 significant digits.
+    prefix: use this one whatever the size (one of `PREFIXES`, or "m", "u" or "µ", "n"): "M" gives "3672.123 MHz", ""
+    the base unit. None: chosen from the value (as rounded to `precision`).
+    sign: "+" before a value that isn't negative, for offsets: "+12.5 kHz".
+    compact: for axis labels and narrow places: no space, and no zeros at the end: "100M", "1.235MHz" (precision=3)"""
+    if prefix is None:
+        prefix = _pick(value, unit, precision)
+    elif prefix not in PREFIXES and prefix not in _SMALL:
+        raise ValueError(f"prefix is one of {', '.join(map(repr, [*PREFIXES, *_SMALL]))}, not {prefix!r}")
+    prefix = {"K": "k", "u": "µ"}.get(prefix, prefix)
+    spec = ("+" if sign else "") + (".12g" if precision is None else f".{precision}f")
+    number = f"{_scaled(value, _POWERS[prefix]):{spec}}"
+    if compact:
+        if "." in number and "e" not in number:
+            number = number.rstrip("0").rstrip(".")
+        return f"{number}{prefix}{unit}"
+    return f"{number} {prefix}{unit}".rstrip()

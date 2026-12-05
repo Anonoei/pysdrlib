@@ -13,6 +13,19 @@ from . import sigmf as _sigmf
 
 _EPOCH_PLAUSIBLE = 946684800.0   # 2000-01-01: a radio's clock later than this was set to a date, not counting from 0
 
+# Global fields that say how the data file is read, or that FileSink writes from its own arguments
+_SINK_FIELDS = {"core:" + name: why for names, why in (
+    (("datatype", "sample_rate", "hw", "description"), "give FileSink's argument"),
+    (("version", "recorder", "offset", "num_channels", "dataset", "metadata_only", "trailing_bytes", "sha512"),
+     "pysdrlib's to say")) for name in names}
+
+def _global_field(key):
+    """A global field the caller may set: one of their own, or a `core:` one FileSink doesn't write"""
+    if key in _SINK_FIELDS:
+        raise ValueError(f"{key!r} isn't for extra: {_SINK_FIELDS[key]}")
+    if not (key.startswith("core:") and len(key) > len("core:")):
+        _own_field(key)
+
 def _own_field(key):
     """A metadata name of the caller's own"""
     namespace, colon, name = key.partition(":")
@@ -42,12 +55,14 @@ class FileSink:
     format's range. It is saved as `pysdrlib:gain`, and `File(..., scale=True)` divides it out again. Samples that `k`
     takes past full scale are out of range (see `clip`).
 
-    A project's own SigMF metadata: `extra={"myapp:site": "roof"}` adds global fields, each named in your namespace
-    ("namespace:name", not `core:` or `pysdrlib:`), and `annotate` marks a stretch of samples.
+    More SigMF metadata: `description="..."` says what the recording is (`core:description`). `extra` adds global
+    fields: your own, named "namespace:name" (not `pysdrlib:`), and `core:` ones FileSink doesn't write itself
+    (`core:author`, `core:license`, `core:geolocation`...). `annotate` marks a stretch of samples.
     """
     def __init__(self, path, fmt: str | None = None, append: bool = False, open: bool = False, clip: bool = False,
                  scale: bool = False, sigmf: bool | None = None, rate: float | None = None, freq: float | None = None, hw: str | None = None,
-                 context=None, digital_gain: float | None = None, extra: dict | None = None):
+                 context=None, digital_gain: float | None = None, extra: dict | None = None,
+                 description: str | None = None):
         self.log = logger.new("device.FileSink")
         self.sigmf = _sigmf.is_sigmf(path) if sigmf is None else bool(sigmf)
         self.path = _sigmf.paths(path)[0] if self.sigmf else Path(path)
@@ -66,7 +81,10 @@ class FileSink:
             raise ValueError("extra is SigMF metadata: this isn't a SigMF recording")
         self.extra = dict(extra or {})
         for key in self.extra:
-            _own_field(key)
+            _global_field(key)
+        if description is not None and not self.sigmf:
+            raise ValueError("description is SigMF metadata: this isn't a SigMF recording")
+        self.description = description
         self.append = append
         self.clip = clip
         self.scale = scale   # samples come with full scale at +-1, like a device's (see Formats.unscale)
@@ -95,15 +113,21 @@ class FileSink:
         if len(self.captures) == 1 and self.captures[0][1] is None:
             self.captures = [(0, context.freq)]
 
-    def annotate(self, comment=None, start=None, count=None, label=None, **fields):
+    def annotate(self, comment=None, start=None, count=None, label=None, freq=None, **fields):
         """Mark samples in the SigMF metadata: from `start` (default: the next one written), `count` of them (None: not
-        said). comment and label are `core:`'s; fields are your own, as {"myapp:snr": 12} given with `**`"""
+        said). freq: (lower, upper) edges in Hz, on the air (not offsets from the centre). comment and label are
+        `core:`'s; fields are your own, as {"myapp:snr": 12} given with `**`"""
         if not self.sigmf:
             raise ValueError("annotations are SigMF metadata: this isn't a SigMF recording")
         note = {"core:sample_start": int(self.count if start is None else start)}
         for key, value in (("core:sample_count", count), ("core:label", label), ("core:comment", comment)):
             if value is not None:
                 note[key] = value
+        if freq is not None:
+            lower, upper = (float(f) for f in freq)
+            if not (math.isfinite(lower) and math.isfinite(upper) and lower <= upper):
+                raise ValueError(f"freq is (lower, upper) in Hz, not {freq!r}")
+            note["core:freq_lower_edge"], note["core:freq_upper_edge"] = lower, upper
         for key, value in fields.items():
             _own_field(key)
             note[key] = value
@@ -282,5 +306,7 @@ class FileSink:
     def _write_meta(self):
         captures = [c for k, c in enumerate(self.captures) if k == 0 or c[0] < max(self.count, 1)]
         extra = {**self.extra, **({"core:hw": self.hw} if self.hw else {})}
+        if self.description is not None:
+            extra["core:description"] = self.description
         annotations = sorted(self.annotations, key=lambda a: a["core:sample_start"])   # (as SigMF wants them)
         _sigmf.write(self.path, self.fmt, self.rate, captures, self._datetime, annotations, extra, self.context, self.digital_gain)

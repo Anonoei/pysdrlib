@@ -53,6 +53,43 @@ def test_format_and_back(value, text):
     assert units.parse_hz(text) == pytest.approx(value, rel=1e-12)
 
 
+@pytest.mark.parametrize("value, kwargs, text", [
+    (751123456.789, {"precision": 3}, "751.123 MHz"), (100e6, {"precision": 3}, "100.000 MHz"),
+    (999999.9, {"precision": 0}, "1 MHz"), (-999999.9, {"precision": 0}, "-1 MHz"), (999.96, {"precision": 1}, "1.0 kHz"),
+    (999999.9, {}, "999.9999 kHz"), (12.5, {"precision": 2}, "12.50 Hz"),
+    (3672.123e6, {"precision": 3, "prefix": "M"}, "3672.123 MHz"), (3672.123e6, {"prefix": "M"}, "3672.123 MHz"),
+    (250e3, {"precision": 3, "prefix": "M"}, "0.250 MHz"), (3672.123e6, {"prefix": ""}, "3672123000 Hz"),
+    (2500, {"prefix": "K"}, "2.5 kHz"), (2.5e6, {"prefix": "k"}, "2500 kHz"), (5e8, {"prefix": "G"}, "0.5 GHz"),
+])
+def test_format_precision_and_prefix(value, kwargs, text):
+    assert units.format(value, "Hz", **kwargs) == text
+
+
+def test_format_without_a_unit_or_with_an_unknown_prefix():
+    assert units.format(250e3, precision=1) == "250.0 k" and units.format(5, prefix="") == "5"
+    with pytest.raises(ValueError, match="prefix"):
+        units.format(1, "Hz", prefix="T")
+
+
+@pytest.mark.parametrize("value, unit, kwargs, text", [
+    (0.0125, "s", {}, "12.5 ms"), (2.5e-5, "s", {}, "25 µs"), (-3e-9, "s", {}, "-3 ns"), (1e-12, "s", {}, "0.001 ns"),
+    (0.9999999, "s", {"precision": 0}, "1 s"), (0.0009999999, "s", {"precision": 1}, "1.0 ms"),
+    (0.9999999999999999, "s", {}, "1 s"), (999999999.9999999, "Hz", {}, "1 GHz"),
+    (0, "s", {}, "0 s"), (0.5, "", {}, "0.5"), (0.5, "dB", {}, "0.5 dB"), (0.5, "B/s", {}, "0.5 B/s"),
+    (0.5, "ppm", {}, "0.5 ppm"), (2.5e-5, "s", {"prefix": "m"}, "0.025 ms"), (2.5e-5, "s", {"prefix": "u"}, "25 µs"),
+    (12500, "Hz", {"sign": True}, "+12.5 kHz"), (-12500, "Hz", {"sign": True}, "-12.5 kHz"),
+    (100e6, "", {"compact": True, "precision": 3}, "100M"), (1234567, "Hz", {"compact": True, "precision": 3}, "1.235MHz"),
+    (100, "", {"compact": True}, "100"), (0, "", {"compact": True, "precision": 3}, "0"),
+])
+def test_format_small_signed_and_compact(value, unit, kwargs, text):
+    assert units.format(value, unit, **kwargs) == text
+
+
+def test_small_times_read_back():
+    for seconds in (0.0125, 2.5e-5, 3e-9):
+        assert units.parse_time(units.format(seconds, "s")) == pytest.approx(seconds, rel=1e-12)
+
+
 def test_a_project_can_extend_one_without_changing_it():
     age = units.parse_time.extend(suffixes={"day": 86400}, expected="an age")
     assert age("2day") == 172800 and age("5m") == 300

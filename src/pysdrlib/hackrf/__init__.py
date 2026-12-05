@@ -32,7 +32,7 @@ nothing on the antenna port (RF amp off, 2 kHz bins); levels are dB over the noi
 **Centre spike.** The LO leaks through as a peak about 6 kHz wide at exactly `cf`, 30-51 dB over the floor. The gain
 settings don't change its level in dBFS, so more gain raises the floor towards it. Either:
 
-- set `sdr.dc_correction = True`, which subtracts it from what `read` returns (1-5 dB was left)
+- set `sdr.dc_correction = True`, which subtracts it from what `read` returns (1-8 dB was left)
 - or tune off to one side of the signal, so the spike lands beside it. To bring the signal back to the centre, shift
   it yourself (`sweep(..., offset=)` does this for a sweep):
 
@@ -42,8 +42,8 @@ sdr.initialize(cf=100e6 + offset, Fs=2e6)
 x, m = sdr.read(65536, meta=True)    # the signal is at -offset, the spike at 0
 x *= np.exp(2j * np.pi * offset / m.rate * (m.index + np.arange(len(x)))).astype(np.complex64)
 ```
-The shift is continuous from block to block while no samples are lost. What was `offset` below the bottom of the
-spectrum wraps around to the top.
+The shift is continuous from block to block while no samples are lost. It moves everything up by `offset`, so the
+highest `offset` Hz of what was received wraps around to the bottom of the spectrum.
 
 **Other spurs.** Many sit on whole MHz. Of those checked (five sample rates, three LO positions):
 

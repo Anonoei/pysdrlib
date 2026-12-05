@@ -33,6 +33,7 @@ class TestFormats:
         assert Formats.get(Formats.cf64) is Formats.cf64
         assert Formats.get("ci16_be") is Formats.ci16t_be and Formats.ci16t_be.sigmf == "ci16_be"
         assert Formats.get("rf32_be") is Formats.f32_be and Formats.get("cu16_be") is Formats.cui16_be
+        assert Formats.get("cu32") is Formats.cui32 and Formats.get("cu32_be") is Formats.cui32_be
         with pytest.raises(KeyError, match="unknown format"):
             Formats.get("ci8_be")
 
@@ -480,12 +481,43 @@ class TestOwnMetadata:
             {"core:sample_start": 0, "core:comment": "start"},
             {"core:sample_start": 10, "core:sample_count": 5, "core:label": "x", "core:comment": "burst", "myapp:snr": 12}]
 
-    @pytest.mark.parametrize("key", ["site", "core:hw", "pysdrlib:gain", ":x", "x:"])
+    @pytest.mark.parametrize("key", ["site", "pysdrlib:gain", ":x", "x:"])
     def test_only_names_of_your_own(self, tmp_path, key):
         with pytest.raises(ValueError, match="namespace"):
             FileSink(tmp_path / "r.sigmf", "cf32", extra={key: 1})
         with FileSink(tmp_path / "r.sigmf", "cf32", rate=1e6) as out, pytest.raises(ValueError, match="namespace"):
             out.annotate(**{key: 1})
+
+    def test_core_fields_and_frequency_edges(self, tmp_path):
+        with FileSink(tmp_path / "c.sigmf", "cf32", rate=1e6, extra={"core:author": "me"}) as out:
+            out.write(tone(10))
+            out.annotate(start=0, count=5, freq=(99e6, 101e6))
+            for bad in ((2, 1), (0, float("nan"))):
+                with pytest.raises(ValueError, match="lower, upper"):
+                    out.annotate(freq=bad)
+        doc = meta_of(tmp_path / "c.sigmf")
+        assert doc["global"]["core:author"] == "me"
+        assert doc["annotations"] == [{"core:sample_start": 0, "core:sample_count": 5,
+                                       "core:freq_lower_edge": 99e6, "core:freq_upper_edge": 101e6}]
+
+    @pytest.mark.parametrize("key", ["core:datatype", "core:hw", "core:description", "core:offset", "core:"])
+    def test_core_fields_the_sink_writes(self, tmp_path, key):
+        with pytest.raises(ValueError):
+            FileSink(tmp_path / "r.sigmf", "cf32", extra={key: 1})
+
+    def test_description(self, tmp_path):
+        out = FileSink(tmp_path / "r.sigmf", "cf32", rate=1e6, description="roof antenna")
+        for _ in range(2):   # (it stands when the sink starts the file over)
+            with out:
+                out.write(tone(10))
+            assert sigmf.read(tmp_path / "r.sigmf").description == "roof antenna"
+        with FileSink(tmp_path / "n.sigmf", "cf32", rate=1e6) as out:
+            out.write(tone(10))
+        assert sigmf.read(tmp_path / "n.sigmf").description is None
+
+    def test_description_is_sigmf_only(self, tmp_path):
+        with pytest.raises(ValueError, match="SigMF"):
+            FileSink(tmp_path / "r.cf32", description="x")
 
 
 def test_digital_gain_keeps_the_middle_of_an_unsigned_format(tmp_path):

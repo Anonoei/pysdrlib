@@ -26,15 +26,20 @@ RATES = (8e6, 10e6, 20e6)      # the second is the reference
 IF_GAINS, BB_GAINS = (24, (16, 32)), (20, (10, 30))   # (reference, others) [dB]
 CENTRE = 100e3                 # +-Hz that belong to the centre spike
 USABLE = 0.4                   # of the sample rate each side: the band's edges roll off
+BLOCK = 65536                  # samples per read with dc_correction
 TOLERANCE = 10e3               # [Hz] two peaks this close are the same one
 
-def spectrum(sdr, seconds):
-    """(offsets [Hz], mean power [dB], floor [dB]) of what is received now, in bins of BIN"""
+def spectrum(sdr, seconds, block=None):
+    """(offsets [Hz], mean power [dB], floor [dB]) of what is received now, in bins of BIN. block: read this many samples
+    at a time (None: all at once)"""
     Fs = sdr.get_rx_sample_rate()
     nfft = int(round(Fs / BIN))
     n = max(8, int(seconds * Fs) // nfft)
     window = np.hanning(nfft).astype(np.float32)
-    frames = sdr.read(n * nfft, timeout=5).reshape(n, nfft) * window
+    total = n * nfft
+    size = block or total
+    x = np.concatenate([sdr.read(min(size, total - at), timeout=5) for at in range(0, total, size)])
+    frames = x.reshape(n, nfft) * window
     p = np.mean(np.abs(np.fft.fft(frames, axis=1))**2, axis=0) / np.sum(window)**2   # a full-scale tone reads 0 dB
     p = 10 * np.log10(np.fft.fftshift(p) + 1e-20)
     floor = np.median(np.lib.stride_tricks.sliding_window_view(np.pad(p, 50, mode="edge"), 101), axis=1)
@@ -114,9 +119,10 @@ def centre_spike(sdr, args, freq):
           f"spread {np.std(means) / (abs(means.mean()) + 1e-20):.1%} of it")
     sdr.dc_correction = True
     try:
-        for _ in range(10):   # let its running mean settle
-            sdr.read(int(0.1 * Fs), timeout=5)
-        offsets, p, floor = spectrum(sdr, args.seconds)
+        # in blocks much shorter than its 100 ms, as an application reads: a longer read has its own mean subtracted
+        for _ in range(int(Fs) // BLOCK):   # 1 s, for its running mean to settle
+            sdr.read(BLOCK, timeout=5)
+        offsets, p, floor = spectrum(sdr, args.seconds, block=BLOCK)
         near = np.abs(offsets) <= CENTRE
         print(f"  with dc_correction: {p[near].max() - np.median(floor[near]):.1f} dB over the floor")
     finally:

@@ -178,6 +178,7 @@ ROUND_TRIP = {
     "ci32t": ([1 + 2j, -2**24 + 0j, 2**24 - 1j], "c"),
     "cui8":  ([0 + 255j, 128 + 127j], "c"),
     "cui16": ([0 + 65535j, 1 + 2j], "c"),
+    "cui32": ([0 + 2**31 * 1j, 1 + 2j], "c"),
 }
 ROUND_TRIP.update({f"{name}_be": case for name, case in ROUND_TRIP.items()   # big-endian: the same values
                    if f"{name}_be" in formats.Formats.__members__})

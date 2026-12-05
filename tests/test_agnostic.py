@@ -19,7 +19,7 @@ GENERIC = [*(SRC / "base").glob("*.py"), *(SRC / "file").glob("*.py"),
 
 # Names that only make sense for particular hardware
 VENDOR_NAMES = [
-    r"freq_(cf|if|lo)", r"(rx|tx)_(rf|if|bb)_gain", r"GAIN_(RX|TX)_(RF|IF|BB)\b", r"(RX|TX)_(RF|IF|BB)_(STEP|MIN|MAX)",
+    r"freq_(cf|if|lo)(?![a-z])", r"(rx|tx)_(rf|if|bb)_gain", r"GAIN_(RX|TX)_(RF|IF|BB)\b", r"(RX|TX)_(RF|IF|BB)_(STEP|MIN|MAX)",
     r"hackrf", r"libhackrf", r"\bLNA\b", r"\bVGA\b",
 ]
 

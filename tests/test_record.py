@@ -62,6 +62,14 @@ def test_a_radio_chosen_by_label(tmp_path, monkeypatch):
     assert out.stat().st_size == 800
 
 
+def test_a_description(tmp_path, capsys):
+    out = tmp_path / "d.sigmf"
+    assert record("sim", "--rate", "1M", "-n", "100", "--description", "roof", "-o", str(out)) == 0
+    assert pysdrlib.File(tmp_path / "d.sigmf-data").meta.description == "roof"
+    assert "SigMF" in record("sim", "--rate", "1M", "-n", "100", "--description", "roof", "-o", str(tmp_path / "d.cf32"))
+    assert not (tmp_path / "d.cf32").exists()
+
+
 def test_the_options_take_units():
     args = cli.build_parser().parse_args(["record", "sim", "--freq", "1200.36M", "--rate", "250k", "-n", "1M", "-t", "5min",
                                           "--size", "2MB", "--rx-gain", "30dB", "-o", "x"])
@@ -125,12 +133,13 @@ def test_record_from_python(tmp_path):
     with pysdrlib.open("sim") as sdr:
         sdr.initialize(cf=433e6, Fs=1e6)
         done = pysdrlib.record(sdr, tmp_path / "a.sigmf", "ci8", samples=100_000, gain="auto", headroom_db=6,
-                               extra={"myapp:site": "roof"}, progress=lambda r: seen.append((r.samples, r.fraction)))
+                               extra={"myapp:site": "roof"}, description="a test",
+                               progress=lambda r: seen.append((r.samples, r.fraction)))
         assert not sdr.state["rx"]
     assert done.samples == 100_000 and done.bytes == 200_000 and done.gain is not None and not done.lost
     assert seen == [(65536, 0.65536), (100_000, 1.0)]
     f = pysdrlib.File(done.path)
-    assert f.meta.raw["global"]["myapp:site"] == "roof" and f.rate == 1e6 and f.freq == 433e6 and f.meta.context.gains
+    assert f.meta.description == "a test" and f.meta.raw["global"]["myapp:site"] == "roof" and f.rate == 1e6 and f.freq == 433e6 and f.meta.context.gains
 
 
 def test_progress_can_stop_it_and_a_stream_already_running_keeps_running(tmp_path):
