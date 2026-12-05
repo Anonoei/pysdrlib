@@ -577,3 +577,22 @@ def test_a_killed_client_process_loses_its_device(short):
     process.kill()
     process.wait(30)
     assert wait_for(lambda: not short.workers)
+
+
+def test_a_type_clients_may_not_open_is_not_handed_over(monkeypatch):
+    with Server("tcp://127.0.0.1:0", lease=0) as s:
+        worker, _ = s.open_device("sim", init_kwargs=SIM)
+        monkeypatch.setattr(s, "types", lambda: [])
+        with pytest.raises(err.NoDevice, match="not available"):
+            RemoteDevice(s.endpoint, "sim").open()
+        assert worker.token is None and list(s.workers) == [worker.id]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+def test_sigterm_with_nothing_open_ends_the_process_as_before():
+    code = ("import os, signal, pysdrlib\n"
+            "sdr = pysdrlib.open('sim'); sdr.close()\n"
+            "try:\n    os.kill(os.getpid(), signal.SIGTERM)\n"
+            "except SystemExit:\n    pass\n"
+            "raise RuntimeError('still here')")
+    assert subprocess.run([sys.executable, "-c", code], timeout=30).returncode == -signal.SIGTERM

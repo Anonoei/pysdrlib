@@ -60,6 +60,9 @@ def _close_open_devices():
 
 def _exit_on_signal(signum, frame):
     signal.signal(signum, signal.SIG_DFL)   # a second one ends the process, should closing hang
+    if os.getpid() not in list(_OPEN.values()):   # nothing of this process's to close (it is all closed, or a forked
+        signal.raise_signal(signum)               # child's parent's): as if there were no handler
+        return
     raise SystemExit(128 + signum)
 
 def _opened(dev):

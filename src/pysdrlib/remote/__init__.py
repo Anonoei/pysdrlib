@@ -17,7 +17,7 @@ find it without being told its address: `discover()` lists the servers announcin
 asks every server it finds which of its radios fit, without opening any, and connects to the best:
 
 - Radios are compared across servers as one server compares its own (see *Saying who you are and what you need*): what fits `need`, nearest `want`, the
-  antenna best for the frequency, one attached before one a client left open. Of equals, a server on this machine wins
+  antenna best for the frequency, one attached before one already open with nobody in control. Of equals, a server on this machine wins
   (samples come through shared memory).
 - Every fitting radio of every server is put in one order, and `connect` opens exactly the radio it ranked (the open names
   it, `pick=`): if someone took it in the meantime, the server says `Busy` rather than opening its next best in its
@@ -83,7 +83,7 @@ A program can tell the server its name and let the server pick the radio, instea
   `bandwidth` (the analog filter, or the sample rate where there is none), `channels` and `tx`. A limit a driver does not
   declare is taken as met.
 - Radios that do not meet `need` are never used; `err.NoDevice` names why each was left out. Of the rest, the one that
-  meets most of `want` wins, and a radio nobody has open is preferred to taking over one a client left open and uncontrolled.
+  meets most of `want` wins, and a radio nobody has open is preferred to taking over one that is open and uncontrolled.
   Nothing is tuned for you: `granted` reports what it can do, then `initialize` as usual.
 - A radio that runs *faster* than a `rate` you need is usable (decimate it yourself) but never preferred: the radio
   nearest above wins, and a faster one is picked only when nothing runs as fast. `granted["rate"]` is the rate it will really

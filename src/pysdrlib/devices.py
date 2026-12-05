@@ -297,7 +297,7 @@ def connect(address: Optional[str] = None, device: Optional[str] = None, *, clai
         sdr = pysdrlib.connect(device="<driver>")      # a server that has one attached
         sdr.address                                     # the server it is on
 
-    A radio attached comes before one a client left open, and a server on this machine before another; a server that
+    A radio attached comes before one already open with nobody in control, and a server on this machine before another; a server that
     fails to open it is passed over for the next. `discover_timeout` (default 2) is how many seconds to listen for servers.
     """
     try:

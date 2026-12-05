@@ -1040,6 +1040,7 @@ class Server:
         """Take control from controllers gone silent, and close what was opened for a client and is no longer used"""
         now = time.monotonic()
         grace = self.lease if self.lease > 0 else LEASE
+        unused = []
         for w in list(self.workers.values()):
             if self.lease > 0 and w.token is not None and now - w.last_seen > self.lease:
                 self.log.warning("%s: controller lease expired after %.0f s of silence", w.id, now - w.last_seen)
@@ -1048,7 +1049,11 @@ class Server:
                 w.last_used = now
             elif w.transient and now - w.last_used > grace:
                 self.log.info("%s: closing it, unused for %.0f s since the client that opened it", w.id, now - w.last_used)
-                self._close_worker(w)
+                unused.append(w)
+        for w in unused:
+            self._close_worker(w)
+        if unused:      # a slow close counts against no controller's silence
+            self._credit_leases(time.monotonic() - now)
 
     def _close_worker(self, worker):
         """Stop hosting a device. Closing joins the driver's threads, and a wedged radio can take that a long time. This
@@ -1131,6 +1136,9 @@ class Server:
         def attempt():
             return self.open_device(dtype, init_args, init_kwargs, args, kwargs, controlled=True, wire=wire,
                                     program=program, client=True)
+        self._vet(dtype, init_args, init_kwargs, args, kwargs)    # a request refused touches no radio ...
+        if dtype not in self.types():                             # ... nor does one for a type clients may not have
+            return attempt()
         try:
             return attempt()
         except Exception as e:

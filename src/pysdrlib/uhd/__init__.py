@@ -3,7 +3,7 @@
 | Driver | Class | Radios | Link |
 | --- | --- | --- | --- |
 | `uhd` | `B210` | B200, B210, B200mini, B205mini | USB 3 |
-| `x310` | `X310` | X300, X310 | 1/10 GbE, PCIe |
+| `x310` | `X310` | X300, X310 | 1/10 GbE, PCIe (Linux) |
 | `x410` | `X410` | X410 | 10/25/100 GbE |
 
 The sections below describe the B2xx; [X310 and X410](#x310-and-x410) says what differs.
