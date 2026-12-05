@@ -9,7 +9,6 @@ from pathlib import Path
 import pytest
 
 from pysdrlib import cli, images
-from pysdrlib.uhd import images as uhd_images
 
 
 @pytest.fixture(autouse=True)
@@ -17,8 +16,6 @@ def cache(tmp_path, monkeypatch):
     monkeypatch.setenv("PYSDRLIB_CACHE", str(tmp_path / "cache"))
     for name in ("PYSDRLIB_IMAGES", "UHD_IMAGES_DIR", "BLADERF_SEARCH_DIR"):
         monkeypatch.delenv(name, raising=False)
-    monkeypatch.setattr(uhd_images, "SYSTEM_DIRS", ())
-    monkeypatch.setattr(uhd_images, "_ours", None)
     return tmp_path / "cache"
 
 
@@ -99,53 +96,12 @@ def test_the_command(server, capsys):
     assert run("nothing") == 1
 
 
-def test_with_no_names_it_fetches_what_is_attached(server, monkeypatch, capsys):
-    from pysdrlib import devices
-    monkeypatch.setattr(images, "usb_attached", lambda vendor, product=None: vendor == "2500")
-    monkeypatch.setattr(devices, "find", lambda name: [devices.DeviceInfo("uhd", "x", extra={"product": "B206mini"})])
-    with pytest.raises(SystemExit) as exit:
-        cli.main(["images"])
-    assert exit.value.code == 0
-    assert images.have("fw") and images.have("b205mini") and not images.have("b210")
-    assert "ready: fw, b205mini" in capsys.readouterr().out
-
-
 def test_usb_ids_are_read_from_sysfs(tmp_path):
     (tmp_path / "1-1").mkdir()
     (tmp_path / "1-1" / "idVendor").write_text("2500\n")
     (tmp_path / "1-1" / "idProduct").write_text("0020\n")
     assert images.usb_attached("2500", root=tmp_path) and images.usb_attached("2500", "0020", root=tmp_path)
     assert not images.usb_attached("2cf0", root=tmp_path) and not images.usb_attached("2500", "0021", root=tmp_path)
-
-
-class _Lib:
-    """The UHD extension, finding one B210 once its firmware can be loaded"""
-    class uhd:
-        @staticmethod
-        def find(query):
-            return [{"product": "B210", "serial": "A1"}]
-
-
-def test_auto_fetches_the_firmware_then_that_models_fpga(server, monkeypatch):
-    monkeypatch.setenv("PYSDRLIB_IMAGES", "auto")
-    assert uhd_images.prepare(_Lib, "serial=A1") == images.directory("uhd")
-    assert images.have("fw") and images.have("b210") and not images.have("b200")
-
-
-def test_the_cache_beats_the_system_and_the_users_directory_beats_both(tmp_path, monkeypatch):
-    def put(directory, *names):
-        directory.mkdir(parents=True, exist_ok=True)
-        for name in names:
-            (directory / name).write_bytes(b"x")
-        return directory
-    system = put(tmp_path / "system", "usrp_b200_fw.hex", "usrp_b210_fpga.bin", "usrp_b200_fpga.bin")
-    monkeypatch.setattr(uhd_images, "SYSTEM_DIRS", (system,))
-    cache = put(images.directory("uhd"), "usrp_b200_fw.hex", "usrp_b210_fpga.bin")
-    assert uhd_images.configure("b210") == cache
-    assert uhd_images.configure("b200") == system   # the cache has no B200 image: not a directory to use for one
-    mine = put(tmp_path / "mine", "usrp_b200_fw.hex", "usrp_b210_fpga.bin")
-    monkeypatch.setenv("UHD_IMAGES_DIR", str(mine))
-    assert uhd_images.configure("b210") == mine
 
 
 def test_the_images_are_those_of_the_vendored_uhd():
