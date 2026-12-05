@@ -64,6 +64,7 @@ else()
     target_compile_definitions(sddc_core PRIVATE _CRT_SECURE_NO_WARNINGS _USE_MATH_DEFINES NOMINMAX)
     file(GLOB C_SRC ${CORE}/arch/linux/*.c)   # (per file: Visual Studio's generator has no per-language options)
     set_source_files_properties(${C_SRC} PROPERTIES COMPILE_OPTIONS "/std:c11;/experimental:c11atomics;/FImsvc_compat.h")
+    list(REMOVE_ITEM LIBFFTW_LIBRARIES m)   # some vcpkg fftw3f.pc files name Unix's maths library
     target_link_directories(sddc_core PRIVATE ${LIBUSB_LIBRARY_DIRS} ${LIBFFTW_LIBRARY_DIRS})
     target_link_libraries(sddc_core PRIVATE ${LIBUSB_LIBRARIES} ${LIBFFTW_LIBRARIES})
 endif()
