@@ -3,15 +3,24 @@
 #include <cmath>
 #include <memory>
 
+// In the library (usb_guard.cpp): Windows can't import its global variables as they are declared
+extern "C" void pysdrlib_adc_clock(uint32_t* adc_rate, uint32_t* bandswitch);
+
 namespace {
 
 // Supported sample rates are the ADC rate decimated by powers of two (the index Start() takes):
-// 0..4 -> 2, 4, 8, 16, 32 MHz at 64 MHz, plus one more octave when the ADC runs above N2_BANDSWITCH.
-int rate_count() { return adcnominalfreq > N2_BANDSWITCH ? 6 : 5; }
+// 0..4 -> 2, 4, 8, 16, 32 MHz at 64 MHz, plus one more octave when the ADC runs above the band switch.
+int rate_count() {
+    uint32_t adc, bandswitch;
+    pysdrlib_adc_clock(&adc, &bandswitch);
+    return adc > bandswitch ? 6 : 5;
+}
 
 double rate_at(int index) {
-    double base = adcnominalfreq / 64.0;
-    if (adcnominalfreq > N2_BANDSWITCH) base /= 2;
+    uint32_t adc, bandswitch;
+    pysdrlib_adc_clock(&adc, &bandswitch);
+    double base = adc / 64.0;
+    if (adc > bandswitch) base /= 2;
     return base * 2.0 * (1 << index);
 }
 

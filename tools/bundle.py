@@ -13,8 +13,7 @@ Needs a C and C++ compiler, make, cmake >= 3.24, pkg-config and patch. libusb is
 hotplugged radios through netlink).
 
 On Windows the dependencies come from vcpkg instead (VCPKG_ROOT, or VCPKG_INSTALLATION_ROOT as GitHub's runners set),
-linked statically; each DLL's import library is kept beside it for setup.py to link the extension against. The RX-888
-is left out there: its driver goes through Cypress's USB driver, and pysdrlib's wrapper is not ported to it.
+linked statically; each DLL's import library is kept beside it for setup.py to link the extension against.
 """
 import argparse
 import hashlib
@@ -202,10 +201,11 @@ def licences(drivers, work: Path, dependencies=True):
 
 # ------------------------------------------------------------------ Windows
 TRIPLET = "x64-windows-static-md"
-WINDOWS = {   # driver: the vcpkg packages its library needs (those left out aren't built on Windows)
+WINDOWS = {   # driver: the vcpkg packages its library needs 
     "hackrf": ("libusb",),
     "rtl_sdr": ("libusb",),
     "bladerf": ("libusb", "pthreads"),
+    "extio": ("libusb", "fftw3"),
     "uhd": ("libusb", *(f"boost-{n}" for n in (
         "algorithm", "asio", "assign", "bind", "chrono", "circular-buffer", "container", "crc", "date-time", "dll",
         "dynamic-bitset", "endian", "filesystem", "format", "function", "graph", "heap", "icl", "interprocess",

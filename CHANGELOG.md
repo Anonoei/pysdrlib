@@ -5,6 +5,11 @@ PyPI.
 
 ## 0.7.1 (2026-12-04)
 
+### Added
+
+- The Windows wheels carry the RX-888 too, over WinUSB (bind it with Zadig) instead of Cypress's driver. It builds and
+  loads, but has not been tried with a radio on Windows.
+
 ### Fixed
 
 - A USRP already open in this process is refused (`err.Busy`). UHD handed it out again, so two owners, such as two
