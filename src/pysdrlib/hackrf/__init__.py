@@ -25,6 +25,37 @@ direction being started is applied (`start_rx`, `start_tx`). While neither strea
 There is one baseband filter. libhackrf chooses its width at each sample rate change; once `set_rx_bandwidth` or
 `set_tx_bandwidth` has been called, the width chosen last is put back after a rate change.
 
+## Receive spurs
+Some peaks in a received spectrum are made by the radio, not heard. The figures here are from two HackRF Ones with
+nothing on the antenna port (RF amp off, 2 kHz bins); levels are dB over the noise floor, and other units may differ.
+
+**Centre spike.** The LO leaks through as a peak about 6 kHz wide at exactly `cf`, 30-51 dB over the floor. The gain
+settings don't change its level in dBFS, so more gain raises the floor towards it. Either:
+
+- set `sdr.dc_correction = True`, which subtracts it from what `read` returns (1-5 dB was left)
+- or tune off to one side of the signal, so the spike lands beside it. To bring the signal back to the centre, shift
+  it yourself (`sweep(..., offset=)` does this for a sweep):
+
+```python
+offset = 250e3                       # wider than half the signal, and inside the baseband filter
+sdr.initialize(cf=100e6 + offset, Fs=2e6)
+x, m = sdr.read(65536, meta=True)    # the signal is at -offset, the spike at 0
+x *= np.exp(2j * np.pi * offset / m.rate * (m.index + np.arange(len(x)))).astype(np.complex64)
+```
+The shift is continuous from block to block while no samples are lost. What was `offset` below the bottom of the
+spectrum wraps around to the top.
+
+**Other spurs.** Many sit on whole MHz. Of those checked (five sample rates, three LO positions):
+
+| Spur | When it showed | What to do |
+| --- | --- | --- |
+| 16 MHz | strongly only at 16 MS/s | use another sample rate |
+| 4072.5 MHz, 5160 MHz | with the LO 1 MHz above it | tune elsewhere |
+| 50 MHz, 100 MHz | one unit: only at some rates (10 and 12.5 MS/s; 100 MHz at 20 too). The other: always | try another rate |
+| 480 MHz, 2680 MHz | at every rate and LO tried | can't be avoided |
+
+`tools/dev/hackrf_spurs.py` (in the repository) looks for them on your own unit.
+
 ## Setup
 Build the library if the system has none: `pysdrlib build hackrf`. On Linux, add a udev rule if you don't have
 permission to use it, and replug it:
