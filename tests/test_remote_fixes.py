@@ -28,19 +28,23 @@ def server():
 
 @pytest.fixture
 def opened():
-    """`opened(RemoteDevice(...))` opens it, and whatever is still open at the end is closed"""
+    """`opened(RemoteDevice(...))` opens it, and whatever is still open at the end is closed. A test with a server of its
+    own calls `opened.close_all()` while that still runs: closing against a stopped one waits out the timeout"""
     made = []
     def make(dev, **kwargs):
         dev.open(**kwargs)
         made.append(dev)
         return dev
+    def close_all():
+        for dev in reversed(made):
+            if dev.state["open"]:
+                try:
+                    dev.close()
+                except (err._Error, TimeoutError):
+                    pass
+    make.close_all = close_all
     yield make
-    for dev in reversed(made):
-        if dev.state["open"]:
-            try:
-                dev.close()
-            except (err._Error, TimeoutError):
-                pass
+    close_all()
 
 
 def controller(opened, server, transport="zmq", rate=2e6, **kw):
@@ -145,6 +149,7 @@ def test_a_slow_open_does_not_expire_another_controllers_lease(monkeypatch, open
         opened(RemoteDevice(s.endpoint, "sim", timeout=10))
         time.sleep(0.5)
         assert s.workers[first.id].token == first.token is not None
+        opened.close_all()
 
 
 class TestLostControl:
@@ -157,6 +162,7 @@ class TestLostControl:
             worker = s.workers[dev.id]
             worker.release()
             yield s, dev, worker
+            opened.close_all()
 
     def test_the_heartbeat_finds_out(self, lost):
         _, dev, _ = lost
@@ -219,6 +225,7 @@ class TestOpenAgain:
             dev.transport = "auto"
             opened(dev)
             assert dev.is_controller
+            opened.close_all()
 
 
 # --- streams that start again --- #
@@ -388,6 +395,7 @@ def relayed(opened):
             yield far, near, dev
             if dev.state["open"]:
                 dev.detach()
+            opened.close_all()
 
 
 class TestRelay:
