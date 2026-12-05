@@ -44,10 +44,10 @@ A hosted device has at most **one controller** and any number of **viewers**.
 | `get_*` calls | yes | yes |
 | Change settings, start/stop, transmit | yes | no |
 
-- Connecting to a device *type* (`pysdrlib.connect(addr, "hackrf")`) starts a new device and makes you its controller.
+- Connecting to a device *type* (`pysdrlib.open(f"{addr}/hackrf")`) starts a new device and makes you its controller.
   If the radio is open already and nobody is using it, you get that one. `reuse=True` takes over a hosted one nobody
   controls before opening another.
-- Connecting to a hosted device *id* (`pysdrlib.connect(addr, "hackrf-0")`) attaches you as a viewer; `claim=True` also
+- Connecting to a hosted device *id* (`pysdrlib.open(f"{addr}/hackrf-0")`) attaches you as a viewer; `claim=True` also
   takes control if it is free. (`pysdrlib.device("remote", addr, ...)` is the same without choosing for you.)
   `sdr.claim()` takes control if nobody has it, and `sdr.release()` gives it back.
 - A device a client opened lasts as long as that client's session. Once it has had no controller and no viewer for

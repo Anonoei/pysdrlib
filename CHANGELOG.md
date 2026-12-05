@@ -7,6 +7,9 @@ PyPI.
 
 ### Changed
 
+- **Breaking:** one `pysdrlib.open` for local radios and servers; `pysdrlib.connect` is gone. `connect(addr, "sim")`
+  is `open("addr/sim")`, `connect(addr, need=...)` is `open("addr/", need=...)`, and `connect()` over the network is
+  `open("*/")`. `pysdrlib.remote.choose` moved to `pysdrlib.choose`.
 - **Breaking:** `close()` on a server's device removes it only if this client put it there (opened its type, and not
   taken over one already hosted). Otherwise it releases and detaches, also after `claim()`.
 - **Breaking:** `File` and `FileSink` scale by default: samples are as a device's, full scale ±1. `scale=False`
@@ -27,6 +30,8 @@ PyPI.
 
 ### Added
 
+- `pysdrlib.open()` picks a radio attached here, and `label`, `need` and `want` work without a server.
+- `--remote SERVER` in `pysdrlib.options` (and so `pysdrlib record`).
 - `pysdrlib.clip_fraction(samples)`: the share clipping, by the rule `find_gain` goes by.
 
 ## 0.7.3 (2026-12-05)

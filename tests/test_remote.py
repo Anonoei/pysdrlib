@@ -921,7 +921,7 @@ class TestLatestAndLost:
 
     def test_a_reader_slower_than_the_radio_does_not_queue_without_limit(self, server):
         """Past a point nothing more is taken in: the rest stays with the socket, which bounds it"""
-        with pysdrlib.connect(server.endpoint, "sim", transport="zmq") as dev:
+        with pysdrlib.open(f"{server.endpoint}/sim", transport="zmq") as dev:
             dev.initialize(rate=2e6)
             dev.start_rx()
             until = time.monotonic() + 2.5
@@ -1070,10 +1070,10 @@ def test_an_entry_the_radio_cant_take():
     fitted = frontends.parse({"radio": [{"driver": "sim", "ports": {"A": {"channel": 5, "rx": True}}}]})
     with Server("tcp://127.0.0.1:0", devices=["sim"], lease=0, frontends=fitted) as s:
         with pytest.raises(err.InvalidValue, match="radio"):
-            pysdrlib.connect(s.endpoint, "sim")
+            pysdrlib.open(f"{s.endpoint}/sim")
         assert s.workers == {}
         s.frontends = frontends.Frontends()
-        with pysdrlib.connect(s.endpoint, "sim") as d:
+        with pysdrlib.open(f"{s.endpoint}/sim") as d:
             assert d.caps.ports == {}
 
 

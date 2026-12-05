@@ -6,7 +6,7 @@ Guides (installing, receiving, controls, files, remote radios, drivers of your o
 
 | Module | What it is |
 | --- | --- |
-| `pysdrlib.devices` | Finding and opening devices: `pysdrlib.find`, `pysdrlib.open`, `pysdrlib.device`, `pysdrlib.connect` (one a server hosts), `pysdrlib.register` (a driver from outside pysdrlib) |
+| `pysdrlib.devices` | Finding and opening devices: `pysdrlib.find`, `pysdrlib.open`, `pysdrlib.device`, `pysdrlib.register` (a driver from outside pysdrlib) |
 | `pysdrlib.targets` | `pysdrlib.discover`: radios here and on servers (`PYSDRLIB_SERVERS`), each with the target string `pysdrlib.open` takes |
 | `pysdrlib.base.device` | `pysdrlib.Device`, the API every driver implements (start here for method docs) |
 | `pysdrlib.base.caps` | `pysdrlib.Capabilities`, `pysdrlib.Range` and `pysdrlib.Setting`: what a radio can do |
@@ -34,7 +34,7 @@ _EXPORTS = {name: module for module, names in (
     (".base.formats", ("Formats",)),
     (".base.device", ("Device",)),
     (".file", ("File", "FileSink")),
-    (".devices", ("device", "find", "open", "connect", "register", "DeviceInfo")),
+    (".devices", ("device", "find", "open", "register", "DeviceInfo")),
     (".targets", ("discover", "Radio")),
     (".base.caps", ("Capabilities", "Range", "Setting")),
     (".base.stream", ("RxMeta", "RxContext", "Event")),
@@ -47,7 +47,7 @@ if TYPE_CHECKING:
     from .base.formats import Formats
     from .base.device import Device
     from .file import File, FileSink
-    from .devices import device, find, open, connect, register, DeviceInfo
+    from .devices import device, find, open, register, DeviceInfo
     from .targets import discover, Radio
     from .base.caps import Capabilities, Range, Setting
     from .base.stream import RxMeta, RxContext, Event
@@ -75,6 +75,6 @@ def __dir__():
 __all__ = [
     "err", "warn", "devices", "options",
     "Device", "Formats", "File", "FileSink", "units", "status", "images", "record", "Recording", "clip_fraction",
-    "device", "find", "open", "connect", "register", "DeviceInfo", "discover", "Radio",
+    "device", "find", "open", "register", "DeviceInfo", "discover", "Radio",
     "Capabilities", "Range", "Setting", "RxMeta", "RxContext", "Event",
 ]

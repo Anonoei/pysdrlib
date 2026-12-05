@@ -115,7 +115,7 @@ class Advertiser:
 def discover(timeout=2.0, all_versions=False) -> list[dict]:
     """Servers announcing themselves on the local network, after listening for `timeout` seconds.
 
-    Each is a dict: `name`, `address` (a C2 endpoint to give `Client` or `pysdrlib.connect`: one on a network this machine
+    Each is a dict: `name`, `address` (a C2 endpoint to give `Client`, or to name in a `pysdrlib.open` target: one on a network this machine
     is on, when there is one), `addresses` (every endpoint it announced, for a server on several networks), `host`, `kind` ("server" or "relay"), `proto` and `version`.
     Servers speaking another protocol version than this pysdrlib are left out unless `all_versions`.
     """
@@ -169,7 +169,7 @@ def rank(servers, device=None, serial=None, label=None, need=None, want=None, ti
     -> (choices, hosting, reasons): `choices` every radio that fits on any server, best first (by `choose.rank`, then one
     attached before one a client left open, then one on this machine, which can share samples through shared memory), as
     dicts of its server and the `candidate` (from `Client.candidates`: open it with its `key` as `pick`). A server too old
-    to be asked, or that has no `device` attached but can open one (as a plain `connect(address, device)` would), is there
+    to be asked, or that has no `device` attached but can open one (as a plain `open("address/device")` would), is there
     once with `candidate` None, after the rest; `hosting` the
     servers that host a device whose id is `device`; `reasons` why each other server was left out, as text.
     """

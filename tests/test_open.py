@@ -1,0 +1,44 @@
+"""pysdrlib.open choosing among the radios attached here, and options' --remote"""
+import argparse
+
+import pytest
+
+import pysdrlib
+from pysdrlib import err, options
+from pysdrlib.devices import DeviceInfo
+
+
+@pytest.fixture
+def attached(monkeypatch):
+    infos = [DeviceInfo("sim", "Sim A", "AAA", 0, {"serial": "AAA"}), DeviceInfo("sim", "Sim B", "BBB", 1, {"serial": "BBB"})]
+    monkeypatch.setattr("pysdrlib.devices.find", lambda *a, **k: list(infos))
+
+
+def test_a_radio_is_picked(attached):
+    with pysdrlib.open() as sdr:
+        assert sdr.state["open"] and sdr.granted is None
+    with pysdrlib.open(label="sim b") as sdr:
+        assert sdr.state["open"]
+    with pysdrlib.open("sim", need={"rate": 1e6}, want={"rate": 2e6}) as sdr:
+        assert sdr.granted == {"rate": 2e6}
+
+
+def test_none_that_will_do_says_why(attached):
+    with pytest.raises(err.NoDevice, match="Sim A: cannot tune"):
+        pysdrlib.open(need={"freq": 500e9})
+    with pytest.raises(err.NoDevice, match="label 'nothing'"):
+        pysdrlib.open(label="nothing")
+
+
+def test_remote_option():
+    pytest.importorskip("zmq")
+    from pysdrlib.remote import Server
+    ap = argparse.ArgumentParser()
+    options.add_device_args(ap)
+    with Server("tcp://127.0.0.1:0", devices=["sim"], lease=30) as s:
+        args = ap.parse_args(["--remote", s.endpoint, "sim"])
+        with options.open_device(args, args.device) as dev:
+            assert dev.id == "sim-0" and dev.is_controller
+    args = ap.parse_args(["--remote", "host", "other/sim"])
+    with pytest.raises(SystemExit, match="--remote"):
+        options.open_device(args, args.device)

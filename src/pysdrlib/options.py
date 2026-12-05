@@ -8,6 +8,7 @@
         ...
 
 A radio is a driver name or a target (`pysdrlib.targets`), or is chosen by `--serial` / `--label` among those attached.
+`--remote SERVER` says the radio is on a server: `--remote radiohost <driver>-0` is "radiohost/<driver>-0".
 A device a server already hosts ("radiohost/<driver>-0") comes back attached as a viewer: `claim()` it to control it, and
 `close()` leaves it hosted. A type there ("radiohost/<driver>") is opened, and `close()` removes it.
 `parse_setting` reads the KEY=VALUE of `--init`, `--arg` and a command's own settings.
@@ -59,6 +60,8 @@ def add_device_args(parser, flag: str | None = None, dest: str = "device", setti
         parser.add_argument(dest, nargs="?", help=help)
     else:
         parser.add_argument(flag, dest=dest, help=help)
+    parser.add_argument("--remote", metavar="SERVER",
+                        help="a pysdrlib server (host, host:port or an endpoint) the radio is on")
     parser.add_argument("--serial", help="open the unit with this serial number")
     parser.add_argument("--label", help="open a unit whose label contains this")
     if settings:
@@ -67,15 +70,19 @@ def add_device_args(parser, flag: str | None = None, dest: str = "device", setti
         parser.add_argument("--arg", action="append", default=[], metavar="KEY=VALUE",
                             help="argument to the device's open(), e.g. path=cap.sigmf for `file` (repeatable)")
 
-def _open_on_server(t, serial, init, open_args):
+def _open_on_server(t, serial, label, init, open_args):
     """The radio the target `t` names on its server: one it hosts (attached to, as a viewer), or one of a type, opened
     there with `--init` and `--arg` as one here would be"""
     try:
         from .remote import Client, RemoteDevice
     except ImportError as e:
         raise SystemExit(f"error: a radio on a server needs pyzmq (pip install pysdrlib[remote]): {e}")
-    if t.device is None and serial is None:
-        raise SystemExit("error: name a radio on the server (server/TYPE or server/ID), or give --serial")
+    if t.device is None and serial is None and label is None:
+        raise SystemExit("error: name a radio on the server (server/TYPE or server/ID), or give --serial or --label")
+    if label is not None:
+        if init or open_args:
+            raise SystemExit("error: --init and --arg don't go with --label on a server")
+        return devices.open(targets.format_target(t.server, t.device), serial, label=label)
     with Client(t.server) as client:
         hosted, types = [d["id"] for d in client.list()], client.types()
     if t.device in types and t.device not in hosted:
@@ -85,10 +92,10 @@ def _open_on_server(t, serial, init, open_args):
     if init or open_args:
         raise SystemExit("error: --init and --arg are for opening a radio: name a type, not a hosted device")
     if t.device is None:
-        return devices.connect(t.server, serial=serial)
+        return devices.open(targets.format_target(t.server, None), serial)
     if t.device in hosted and serial is not None:
         raise SystemExit(f"error: {t.device} is one radio already: not with --serial")
-    return devices.connect(t.server, t.device)   # (neither hosted nor a type: says what there is)
+    return devices.open(targets.format_target(t.server, t.device))   # (neither hosted nor a type: says what there is)
 
 def open_device(args, name: str | None):
     """The radio the options of `add_device_args` name, opened. name: the driver or target given (the namespace's `dest`).
@@ -96,10 +103,20 @@ def open_device(args, name: str | None):
     init = dict(parse_setting(i) for i in getattr(args, "init", ()))
     open_args = dict(parse_setting(a) for a in getattr(args, "arg", ()))
     serial, label = args.serial, args.label
+    remote = getattr(args, "remote", None)
+    if remote is not None:
+        if targets.is_target(name) and "/" in name:
+            raise SystemExit("error: with --remote, name the radio on that server, not a target")
+        device, _, unit = (name or "").partition("@")
+        try:
+            t = targets.Target(targets.endpoint(remote), device or None)
+        except ValueError as e:
+            raise SystemExit(f"error: --remote: {e}")
+        return _open_on_server(t, serial if serial is not None else unit or None, label, init, open_args)
     if targets.is_target(name):
-        if label is not None:
-            raise SystemExit("error: --label chooses among the radios attached here: not with a target")
         if name.startswith("tcpiq://"):
+            if label is not None:
+                raise SystemExit("error: --label chooses a radio: not with tcpiq://")
             if serial is not None:
                 raise SystemExit("error: --serial chooses a unit: not with tcpiq://")
             open_args = {**targets.parse_tcpiq(name), **open_args}
@@ -108,7 +125,7 @@ def open_device(args, name: str | None):
             t = targets.parse_target(name)
             serial = serial if serial is not None else t.serial
             if t.server is not None:
-                return _open_on_server(t, serial, init, open_args)
+                return _open_on_server(t, serial, label, init, open_args)
             name = t.device
     if label is not None or name is None:
         if label is None and serial is None:

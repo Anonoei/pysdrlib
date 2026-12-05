@@ -32,7 +32,7 @@ import zmq
 from .. import devices
 from .. import err
 from .. import logger
-from . import choose
+from .. import choose
 from . import frontends as frontends_mod
 from . import protocol
 from .. import shm
@@ -1164,7 +1164,7 @@ class Server:
         units = [u for u in self.available() if u["driver"] == dtype]
         if units and all(u["hosted"] for u in units):
             held = ", ".join(u["hosted"] for u in units)
-            raise err.Busy(f"every {dtype} here is in use on this server, as {held}: `connect(address, id)` watches one. "
+            raise err.Busy(f"every {dtype} here is in use on this server, as {held}: `pysdrlib.open('SERVER/ID')` watches one. "
                            f"The driver said: {error}") from error
         raise error
 

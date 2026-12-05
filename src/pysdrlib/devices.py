@@ -3,7 +3,7 @@
     pysdrlib.devices.ls()            # driver names
     pysdrlib.find()                  # [DeviceInfo]: the radios plugged in, for every driver whose library is there
     pysdrlib.find(addresses=["192.168.10.2"])   # ... and ones on the network, for drivers that can reach those
-    sdr = pysdrlib.connect("ipc:///tmp/pysdrlib", "<driver>")   # a radio hosted by a `pysdrlib server` (this machine or another)
+    sdr = pysdrlib.open("radiohost/<driver>")                      # a radio on a `pysdrlib server`
     sdr = pysdrlib.open(pysdrlib.find()[0])          # or pysdrlib.open("<driver>", serial="...")
 
 ## Drivers from outside pysdrlib
@@ -266,40 +266,9 @@ def find(driver: Optional[str] = None, build=False, virtual=False, addresses=Non
             _log.debug("find: %s: %s", name, exc)
     return found
 
-def connect(address: Optional[str] = None, device: Optional[str] = None, *, claim=False, reuse=False, **kwargs) -> Device:
-    """An opened device hosted by a `pysdrlib server` at `address` (see `pysdrlib.remote`): on this machine, where it is shared
-    through shared memory, or on another. It has the API of any other device.
-
-        sdr = pysdrlib.connect("tcp://radiohost:5555", "<driver>")      # a new one there: you control it
-        sdr = pysdrlib.connect("tcp://radiohost:5555", "<driver>-0")    # one it already hosts: you may receive from it
-        sdr = pysdrlib.connect("tcp://radiohost:5555", "<driver>-0", claim=True)   # ... and control it if it is free
-
-    device: a device type the server can open, or the id of a device it hosts (`pysdrlib client ADDRESS list` shows both).
-        Left out, the server picks any radio that fits `serial`, `label`, `need` and `want`.
-    claim: for a hosted device, take control of it (`err.Busy` if someone has it).
-    reuse: for a type, take over a hosted device of that type nobody controls before opening a new one.
-    kwargs: the rest go to `pysdrlib.remote.client.RemoteDevice` (`transport`, `timeout`, `wire`, `init_kwargs`...), among
-    them the ones that say who you are and what you need, so the server can pick a radio:
-
-        sdr = pysdrlib.connect(addr, program="pyspecan", need={"freq": 433e6, "rate": 2e6}, want={"rate": 10e6})
-        sdr = pysdrlib.connect(addr, "<driver>", serial="SERIAL", program="pyspecan")
-        sdr.granted                         # what the radio can do nearest to what you wanted
-
-    `program` names your program (the server shows it in `list`), `serial`/`label` choose a unit, `need`/`want` are dicts of
-    `freq`, `rate`, `bandwidth`, `channels`, `tx`: no radio that cannot meet `need` is used (`err.NoDevice` says why each
-    was left out), and of the rest the one nearest `want` is.
-    Raises `err.NoDevice`, naming what the server has, for a device it neither hosts nor can open.
-
-    address None: find the servers announcing themselves on the local network (`pysdrlib.remote.discover`, which needs
-    zeroconf) and use the one with the best radio for the request, by the same rules a server picks among its own:
-
-        sdr = pysdrlib.connect(need={"freq": 433e6}, want={"rate": 10e6}, program="pyspecan")   # wherever it fits best
-        sdr = pysdrlib.connect(device="<driver>")      # a server that has one attached
-        sdr.address                                     # the server it is on
-
-    A radio attached comes before one already open with nobody in control, and a server on this machine before another; a server that
-    fails to open it is passed over for the next. `discover_timeout` (default 2) is how many seconds to listen for servers.
-    """
+def _connect(address: Optional[str] = None, device: Optional[str] = None, *, claim=False, reuse=False, **kwargs) -> Device:
+    """`open` for a radio on a server: `device` a type it can open or the id of one it hosts (None: it picks), at
+    `address` (None: the best server on the local network for the request)"""
     try:
         from .remote import Client, RemoteDevice
     except ImportError as exc:
@@ -332,13 +301,13 @@ def connect(address: Optional[str] = None, device: Optional[str] = None, *, clai
                            f"(hosted: {', '.join(ids) or 'none'}; types: {', '.join(types) or 'none'})", reason="no_type")
     free = [d["id"] for d in hosted if d["type"] == device and not d["controlled"]]
     if reuse and free:
-        return connect(address, free[0], claim=True, **kwargs)
+        return _connect(address, free[0], claim=True, **kwargs)
     dev = RemoteDevice(address, device, **kwargs)
     dev.open()
     return dev
 
 def _connect_anywhere(device, claim, reuse, discover_timeout=2.0, **kwargs) -> Device:
-    """`connect` with no address: the best server on the local network for the request"""
+    """`_connect` with no address: the best server on the local network for the request"""
     from .remote import discovery
     servers = discovery.discover(discover_timeout)
     if not servers:
@@ -349,14 +318,14 @@ def _connect_anywhere(device, claim, reuse, discover_timeout=2.0, **kwargs) -> D
         if len(hosting) > 1:
             raise err.NoDevice(f"{device!r} is hosted by several servers, give the address of one: "
                                + ", ".join(f"{s['address']} ({s['name']})" for s in hosting))
-        return connect(hosting[0]["address"], device, claim=claim, reuse=reuse, **kwargs)
+        return _connect(hosting[0]["address"], device, claim=claim, reuse=reuse, **kwargs)
     for server in choices:      # each fitting radio of every server, best first
         best = server["candidate"]
         # Open the radio that was ranked, and no other: if it was taken since, the server must not open its next best in
         # its place (another server's radio may be better than that), so it says Busy and the next radio here is tried.
         pick = {"pick": best["key"]} if best is not None and best.get("key") else {}
         try:
-            dev = connect(server["address"], device, claim=claim, reuse=reuse, **kwargs, **pick)
+            dev = _connect(server["address"], device, claim=claim, reuse=reuse, **kwargs, **pick)
         except (err.Error, TimeoutError, OSError) as e:
             what = f"{best['label']} " if best is not None else ""
             reasons.append(f"{server['address']} ({server['name']}): {what}{type(e).__name__}: {e}")
@@ -365,37 +334,109 @@ def _connect_anywhere(device, claim, reuse, discover_timeout=2.0, **kwargs) -> D
         return dev
     raise err.NoDevice(f"no server on this network has a radio for the request: {' | '.join(reasons)}")
 
-def open(what, serial=None, **open_args) -> Device:
-    """An opened device: from a DeviceInfo (see `find`), a `Radio` (see `discover`), a driver name (`serial` picks the
-    unit), or a target string (see `pysdrlib.targets`):
+def open(what=None, serial=None, *, label=None, need=None, want=None, program=None, claim=False, **kwargs) -> Device:
+    """An opened device, here or on a `pysdrlib server`. `what` is a driver name, a target string (see
+    `pysdrlib.targets`), a DeviceInfo (see `find`), a `Radio` (see `discover`), or None: pick a radio attached here.
 
-        pysdrlib.open("<driver>@<serial>")              # attached here, by (the end of) its serial
-        pysdrlib.open("radiohost/<driver>-0")           # hosted by a server: attach to it
-        pysdrlib.open("radiohost/<driver>@<serial>", program="pyspecan")   # attached to a server: open it there
-        pysdrlib.open("tcpiq://host:1234")              # raw I/Q from a sender ("tcpiq://:1234" listens for one)
+        sdr = pysdrlib.open()                           # a radio attached here
+        sdr = pysdrlib.open("<driver>")                 # ... of that driver
+        sdr = pysdrlib.open("<driver>@<serial>")        # ... that unit, by (the end of) its serial
+        sdr = pysdrlib.open(need={"freq": 433e6, "rate": 2e6}, want={"rate": 10e6})
+        sdr = pysdrlib.open("tcpiq://host:1234")        # raw I/Q from a sender ("tcpiq://:1234" listens for one)
 
-    For a device on a server, the keywords go to `connect` (`claim`, `reuse`, `program`, `need`, `timeout`...); here,
-    to `Device.open`"""
+        sdr = pysdrlib.open("radiohost/<driver>")       # a new one on a server: you control it
+        sdr = pysdrlib.open("radiohost/<driver>-0")     # one it already hosts: you receive from it
+        sdr = pysdrlib.open("radiohost/<driver>-0", claim=True)   # ... and control it (`err.Busy` if someone has it)
+        sdr = pysdrlib.open("radiohost/", need={"freq": 433e6})   # whichever of its radios fits
+        sdr = pysdrlib.open("*/", need={"freq": 433e6})           # ... of every server on the local network
+        sdr = pysdrlib.open("*/<driver>")                         # a server that has one
+
+    serial, label: which unit: (the end of) its serial number, part of its label.
+    need, want: what the program needs (a radio that cannot is not used; `err.NoDevice` says why each was left out) and
+    would like: dicts of `freq` (Hz, or a (low, high) pair), `rate`, `bandwidth`, `channels`, `tx`. Of the radios that
+    meet `need`, the one nearest `want` is opened, and `sdr.granted` says what it can do nearest to both.
+    program: your program's name, which a server shows to others. claim: control a device a server already hosts (a
+    radio here, or one you open on a server, is yours anyway).
+    kwargs: here, the rest go to `Device.open`. For a server's, to `RemoteDevice` (`transport`, `timeout`, `wire`,
+    `init_kwargs`...); reuse=True takes over a hosted device of a type nobody controls before opening another.
+
+    `"*/"` finds the servers announcing themselves on the local network (`pysdrlib.remote.discover`, which needs zeroconf;
+    `discover_timeout`, default 2, is how many seconds to listen). Without it nothing is looked for over a network.
+    A server's devices need pyzmq (`pip install pysdrlib[remote]`)"""
     from . import targets
+    chosen = {k: v for k, v in (("label", label), ("need", need), ("want", want)) if v is not None}
     if isinstance(what, targets.Radio):
         what = what.target
     if isinstance(what, DeviceInfo):
+        if chosen:
+            raise ValueError(f"a DeviceInfo is one radio: not with {', '.join(chosen)}")
         if serial is not None:
-            open_args["serial"] = serial
-        return what.open(**open_args)
+            kwargs["serial"] = serial
+        return what.open(**kwargs)
     if isinstance(what, str) and what.startswith("tcpiq://"):
-        open_args = {**targets.parse_tcpiq(what), **open_args}
+        if chosen:
+            raise ValueError(f"tcpiq:// is one source: not with {', '.join(chosen)}")
+        kwargs = {**targets.parse_tcpiq(what), **kwargs}
         what = "tcpiq"
+    elif isinstance(what, str) and (what == "*" or what.startswith("*/")):
+        name, _, unit = what[2:].partition("@")
+        return _open_remote(None, name or None, serial or unit or None, chosen, program, claim, kwargs)
     elif targets.is_target(what):
         t = targets.parse_target(what)
         serial = serial if serial is not None else t.serial
         if t.server is not None:
-            if serial is not None:
-                open_args["serial"] = serial
-            return connect(t.server, t.device, **open_args)
+            return _open_remote(t.server, t.device, serial, chosen, program, claim, kwargs)
         what = t.device
+    if what is None or chosen:
+        return _open_chosen(what, serial, label, need, want, kwargs)
     if serial is not None:
-        open_args["serial"] = serial
+        kwargs["serial"] = serial
     sdr = device(what)
-    sdr.open(**open_args)
+    sdr.open(**kwargs)
     return sdr
+
+def _open_remote(address, name, serial, chosen, program, claim, kwargs) -> Device:
+    given = {k: v for k, v in (("serial", serial), ("program", program)) if v is not None}
+    return _connect(address, name, claim=claim, **given, **chosen, **kwargs)
+
+def _open_chosen(driver, serial, label, need, want, kwargs) -> Device:
+    """The attached radio that best fits, opened (see `open`)"""
+    from . import choose
+    need, want = choose.normalize(need, "need"), choose.normalize(want, "want")
+    wish = {**need, **want}
+    infos = [i for i in find(driver, virtual=driver is not None)
+             if (serial is None or (i.serial or "").lower().endswith(str(serial).lower()))
+             and (label is None or str(label).lower() in i.label.lower())]
+    if not infos and driver is not None and label is None:   # (a driver that lists nothing: a file, say)
+        get(driver)
+        infos = [DeviceInfo(driver, driver, open_args={} if serial is None else {"serial": serial})]
+    reasons, fits = [], []
+    for n, info in enumerate(infos):
+        try:
+            caps = get(info.driver).Device().caps
+        except Exception:   # nothing known before it is open: looked at then
+            _log.debug("open: no capabilities known for %s before it is open", info.driver, exc_info=True)
+            caps = None
+        bad = choose.problems(caps, need) if caps is not None and need else []
+        if bad:
+            reasons.append(f"{info.label}: {'; '.join(bad)}")
+        else:
+            fits.append((choose.rank(caps, wish), n, info))
+    for _, _, info in sorted(fits, key=lambda f: f[:2]):
+        try:
+            sdr = info.open(**kwargs)
+        except (err.Error, OSError, RuntimeError) as e:
+            if len(infos) == 1:
+                raise
+            reasons.append(f"{info.label}: {type(e).__name__}: {e}")
+            continue
+        bad = choose.problems(sdr.caps, need) if need else []   # (this unit may do less than its driver)
+        if bad:
+            sdr.close()
+            reasons.append(f"{info.label}: {'; '.join(bad)}")
+            continue
+        sdr.granted = choose.granted(sdr.caps, wish) if wish else None
+        return sdr
+    wanted = " and ".join(f"{k} {v!r}" for k, v in (("serial", serial), ("label", label)) if v is not None)
+    raise err.NoDevice(f"no {driver or 'radio'} attached{' with ' + wanted if wanted else ''} will do"
+                       + (f": {' | '.join(reasons)}" if reasons else ""))

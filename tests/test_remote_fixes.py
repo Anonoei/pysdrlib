@@ -469,7 +469,7 @@ def drop(dev):
 
 @pytest.mark.parametrize("how", [drop, RemoteDevice.detach], ids=["killed", "detached"])
 def test_a_device_is_closed_once_its_client_has_gone(short, how):
-    dev = pysdrlib.connect(short.endpoint, "sim")
+    dev = pysdrlib.open(f"{short.endpoint}/sim")
     device = short.workers[dev.id].device
     time.sleep(1)
     assert short.workers                    # its client is still there
@@ -478,14 +478,14 @@ def test_a_device_is_closed_once_its_client_has_gone(short, how):
 
 
 def test_a_client_object_dropped_without_close_lets_the_device_go(short):
-    dev = pysdrlib.connect(short.endpoint, "sim")
+    dev = pysdrlib.open(f"{short.endpoint}/sim")
     del dev
     gc.collect()
     assert wait_for(lambda: not short.workers)
 
 
 def test_a_viewer_keeps_it_until_it_leaves(short, opened):
-    dev = pysdrlib.connect(short.endpoint, "sim")
+    dev = pysdrlib.open(f"{short.endpoint}/sim")
     viewer = opened(RemoteDevice(short.endpoint, id=dev.id))
     dev.detach()
     time.sleep(1)
@@ -496,7 +496,7 @@ def test_a_viewer_keeps_it_until_it_leaves(short, opened):
 
 def test_a_device_the_operator_hosts_stays(short):
     worker, _ = short.open_device("sim", init_kwargs=SIM)
-    sdr = pysdrlib.connect(short.endpoint, worker.id, claim=True)
+    sdr = pysdrlib.open(f"{short.endpoint}/{worker.id}", claim=True)
     sdr.detach()
     time.sleep(1)
     assert list(short.workers) == [worker.id]
@@ -514,7 +514,7 @@ def exclusive(monkeypatch, server):
 
 def test_a_radio_left_by_a_client_goes_to_the_next_at_once(server, monkeypatch, opened):
     exclusive(monkeypatch, server)
-    first = pysdrlib.connect(server.endpoint, "sim")
+    first = pysdrlib.open(f"{server.endpoint}/sim")
     left = server.workers[first.id].device
     drop(first)
     assert wait_for(lambda: not next(iter(server.workers.values()))._subs.get(first.id.encode())
@@ -527,7 +527,7 @@ def test_a_radio_left_by_a_client_goes_to_the_next_at_once(server, monkeypatch, 
 def test_a_radio_the_operator_hosts_is_given_to_a_client_that_asks_for_its_type(server, monkeypatch, opened):
     exclusive(monkeypatch, server)
     worker, _ = server.open_device("sim", init_kwargs=SIM)
-    sdr = pysdrlib.connect(server.endpoint, "sim")
+    sdr = pysdrlib.open(f"{server.endpoint}/sim")
     assert sdr.id == worker.id and sdr.is_controller
     sdr.detach()
     assert not worker.transient
@@ -539,12 +539,12 @@ def test_a_radio_in_use_is_named(server, monkeypatch):
     exclusive(monkeypatch, server)
     worker, _ = server.open_device("sim", init_kwargs=SIM, unit=UNIT, controlled=True)
     with pytest.raises(err.Busy, match=f"in use on this server, as {worker.id}.*Resource busy"):
-        pysdrlib.connect(server.endpoint, "sim")
+        pysdrlib.open(f"{server.endpoint}/sim")
 
 
 CLIENT = """
 import sys, time, pysdrlib
-sdr = pysdrlib.connect(sys.argv[1], "sim")
+sdr = pysdrlib.open(f"{sys.argv[1]}/sim")
 sdr.start_rx()
 sdr.read(4096, timeout=5)
 print("ready", flush=True)
@@ -599,7 +599,7 @@ def test_sigterm_with_nothing_open_ends_the_process_as_before():
 
 
 def test_a_heartbeat_answered_during_close_is_not_control_lost(server, monkeypatch):
-    sdr = pysdrlib.connect(server.endpoint, "sim")
+    sdr = pysdrlib.open(f"{server.endpoint}/sim")
     lost, real = [], sdr._c2.request
     def request(op, **kwargs):
         res = real(op, **kwargs)

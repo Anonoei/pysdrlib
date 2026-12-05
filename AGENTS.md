@@ -10,14 +10,15 @@ public signatures in one file).
 
 | Where | What |
 | --- | --- |
-| `pysdrlib/__init__.py` | Re-exports: `find`, `open`, `device`, `connect`, `register`, `discover`, `Device`, `Capabilities`, `Range`, `Setting`, `RxMeta`, `RxContext`, `Event`, `File`, `FileSink`, `Formats`, `err`, `warn` |
-| `devices.py` | The driver registry (`ls`, `get`; entry points `pysdrlib.drivers`), `find`, `open`, `device`, `connect`, `register`, `DeviceInfo` |
+| `pysdrlib/__init__.py` | Re-exports: `find`, `open`, `device`, `register`, `discover`, `Device`, `Capabilities`, `Range`, `Setting`, `RxMeta`, `RxContext`, `Event`, `File`, `FileSink`, `Formats`, `err`, `warn` |
+| `devices.py` | The driver registry (`ls`, `get`; entry points `pysdrlib.drivers`), `find`, `open`, `device`, `register`, `DeviceInfo` |
 | `images.py` | `pysdrlib images`: pinned FPGA/firmware downloads (update with a vendored UHD or libbladeRF bump) |
 | `units.py` | Frequencies, counts, times, sizes and dB as people write them (`Quantity`, `parse_*`, `format`), public for downstream |
 | `recording.py`, `status.py` | `pysdrlib.record` (what `pysdrlib record` runs); the progress line. Both public |
 | `__init__.py` imports | Lazy (`_EXPORTS`): a new export goes there, in the `TYPE_CHECKING` block and `__all__` |
 | `options.py` | The command line options that name a radio and open it (`pysdrlib record`, and downstream commands) |
-| `targets.py` | `discover()` and target strings (`"hackrf@SERIAL"`, `"host/hackrf-0"`) |
+| `choose.py` | Which radio meets `need` and is nearest `want` (`open`, here and on a server) |
+| `targets.py` | `discover()` and target strings (`"hackrf@SERIAL"`, `"host/hackrf-0"`, `"*/"`) |
 | `base/device.py` | `Device`: the API every driver presents, and the generic logic (gain fractions and splitting, range checks, `read`/`stream`/`sweep`, drop and stall reporting) |
 | `base/native.py` | `NativeDevice`: a `Device` over a compiled extension that streams on its own thread without the GIL |
 | `base/caps.py` | `Capabilities`, `Range`, `GainStage`, `Setting`: what a driver declares (`CAPS`) |

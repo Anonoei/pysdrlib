@@ -119,7 +119,7 @@ class TestConnectAnywhere:
         real = discovery.discover
         monkeypatch.setattr(discovery, "discover",       # only this test's server, not others on the network
                             lambda *a, **k: [s for s in real(*a, **k) if s["name"] == advertised.advertised_name])
-        sdr = pysdrlib.connect(device="sim", discover_timeout=LISTEN, init_kwargs={"realtime": False})
+        sdr = pysdrlib.open("*/sim", discover_timeout=LISTEN, init_kwargs={"realtime": False})
         try:
             assert sdr.address == advertised.endpoint and sdr.is_controller
         finally:
@@ -129,4 +129,4 @@ class TestConnectAnywhere:
         import pysdrlib
         monkeypatch.setattr(discovery, "discover", lambda *a, **k: [])
         with pytest.raises(err.NoDevice, match="--advertise"):
-            pysdrlib.connect(device="sim")
+            pysdrlib.open("*/sim")

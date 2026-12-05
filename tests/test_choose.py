@@ -1,4 +1,4 @@
-"""Choosing a radio by program, serial, and what it needs (pysdrlib.remote.choose and the server's open)"""
+"""Choosing a radio by program, serial, and what it needs (pysdrlib.choose and the server's open)"""
 import sys
 
 import pytest
@@ -7,7 +7,8 @@ import pysdrlib
 from pysdrlib import err
 from pysdrlib.base.caps import Capabilities, Range
 from pysdrlib.devices import DeviceInfo
-from pysdrlib.remote import Client, Server, choose
+from pysdrlib import choose
+from pysdrlib.remote import Client, Server
 
 SIM = {"realtime": False, "block_samples": 8192}
 
@@ -160,9 +161,9 @@ def server(tmp_path, monkeypatch):
         yield s
 
 
-def connect(server, *args, **kw):
+def connect(server, device="", **kw):
     kw.setdefault("init_kwargs", SIM)
-    return pysdrlib.connect(server.endpoint, *args, **kw)
+    return pysdrlib.open(f"{server.endpoint}/{device}", **kw)
 
 
 @pytestmark_zmq
@@ -224,9 +225,9 @@ def test_no_device_says_why_across_the_wire(server, tmp_path, monkeypatch):
     monkeypatch.setattr("pysdrlib.remote.server.devices.find", lambda *a, **k: [])
     with Server(f"ipc://{tmp_path}/empty", devices=["sim"], lease=0) as empty:
         with pytest.raises(err.NoDevice, match="attached: none") as e:
-            pysdrlib.connect(empty.endpoint, need={"freq": 100e6})
+            pysdrlib.open(f"{empty.endpoint}/", need={"freq": 100e6})
         assert e.value.reason == "none_attached"
-        sdr = pysdrlib.connect(empty.endpoint, "sim", init_kwargs=SIM)   # what to do then: open a type it has
+        sdr = pysdrlib.open(f"{empty.endpoint}/sim", init_kwargs=SIM)   # what to do then: open a type it has
         sdr.close()
 
 
@@ -381,7 +382,7 @@ def test_rank_puts_the_server_that_reaches_the_frequency_first(two_servers):
 @pytestmark_zmq
 def test_connect_without_an_address_uses_the_best_server(two_servers):
     servers, _ = two_servers
-    sdr = pysdrlib.connect(need={"freq": 12e9}, program="x", init_kwargs=SIM)
+    sdr = pysdrlib.open("*/", need={"freq": 12e9}, program="x", init_kwargs=SIM)
     try:
         assert sdr.address == servers["lnb"].endpoint and sdr.granted["if_freq"] == 2.25e9
     finally:
@@ -391,9 +392,9 @@ def test_connect_without_an_address_uses_the_best_server(two_servers):
 @pytestmark_zmq
 def test_connect_without_an_address_finds_a_hosted_id(two_servers):
     servers, _ = two_servers
-    owner = pysdrlib.connect(servers["plain"].endpoint, "sim", init_kwargs=SIM)
+    owner = pysdrlib.open(f"{servers["plain"].endpoint}/sim", init_kwargs=SIM)
     try:
-        view = pysdrlib.connect(None, owner.id)
+        view = pysdrlib.open(f"*/{owner.id}")
         try:
             assert view.address == servers["plain"].endpoint and not view.is_controller
         finally:
@@ -412,20 +413,20 @@ def test_connect_without_an_address_passes_over_a_server_that_fails(two_servers,
     choices, _, _ = discovery.rank(two_servers[1], want=want)
     first, second = (servers[c["name"]] for c in choices)
     monkeypatch.setattr(first, "open_matching", broken)
-    sdr = pysdrlib.connect(want=want, program="x", init_kwargs=SIM)
+    sdr = pysdrlib.open("*/", want=want, program="x", init_kwargs=SIM)
     try:
         assert sdr.address == second.endpoint      # the best one failed, so the next was used
     finally:
         sdr.close()
     monkeypatch.setattr(servers["lnb"], "open_matching", broken)
     with pytest.raises(err.NoDevice, match="it fell over"):
-        pysdrlib.connect(need={"freq": 12e9}, program="x", init_kwargs=SIM)          # only lnb fits, and it fails
+        pysdrlib.open("*/", need={"freq": 12e9}, program="x", init_kwargs=SIM)          # only lnb fits, and it fails
 
 
 @pytestmark_zmq
 def test_connect_without_an_address_says_why_nothing_fits(two_servers):
     with pytest.raises(err.NoDevice, match=r"plain.*cannot tune.*\|.*lnb.*cannot tune"):
-        pysdrlib.connect(need={"freq": 50e9})
+        pysdrlib.open("*/", need={"freq": 50e9})
 
 
 @pytest.fixture
@@ -477,7 +478,7 @@ def test_a_radio_taken_after_ranking_goes_to_the_next_best_anywhere(raced, monke
         taken.append(connect(x, serial="AAA", program="someone else"))
         return out
     monkeypatch.setattr(discovery, "rank", rank_then_race)
-    sdr = pysdrlib.connect(want={"freq": 2e9}, program="me", init_kwargs=SIM)
+    sdr = pysdrlib.open("*/", want={"freq": 2e9}, program="me", init_kwargs=SIM)
     try:
         assert sdr.address == y.endpoint and y.workers[sdr.id].serial() == "CCC"
         assert [w.serial() for w in x.workers.values()] == ["AAA"]      # XXB was never opened

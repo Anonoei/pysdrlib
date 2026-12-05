@@ -15,7 +15,7 @@ server.start()
 # --8<-- [end:server]
 
 # --8<-- [start:client]
-sdr = pysdrlib.connect(server.endpoint, "sim", init_kwargs={"channels": 2, "transmit": True})
+sdr = pysdrlib.open(f"{server.endpoint}/sim", init_kwargs={"channels": 2, "transmit": True})
 for c in sdr.get_chains():                                   # every chain, receive and transmit, with all it says
     print(c.direction, c.channel, c.name, c.polarization, f"LO {c.lo / 1e6:g} MHz", format_antenna(c.describe()))
 

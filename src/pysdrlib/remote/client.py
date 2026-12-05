@@ -32,7 +32,7 @@ from ..base import device as _device
 from ..base.device import Device
 from ..base.stream import RxContext
 from ..base.watchdog import StreamStats
-from . import choose
+from .. import choose
 from . import protocol
 from .. import shm
 

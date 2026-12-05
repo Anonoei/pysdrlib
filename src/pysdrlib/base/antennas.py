@@ -1,7 +1,7 @@
 """Standards of antenna, by name: the band each works at and the band it is best at
 
 A `Chain` (see `pysdrlib.base.caps`) names the antenna fitted to a radio instead of repeating its ranges, and selection
-(`pysdrlib.remote.choose`) prefers a radio whose antenna is optimal at the frequency a program wants.
+(`pysdrlib.choose`) prefers a radio whose antenna is optimal at the frequency a program wants.
 
     from pysdrlib.base import antennas
     antennas.get("ANT500").optimal      # [Range(75e6, 1e9)]

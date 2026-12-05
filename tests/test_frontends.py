@@ -12,7 +12,8 @@ import pytest
 from pysdrlib.base import antennas
 from pysdrlib.base import caps as _caps
 from pysdrlib.base.caps import Capabilities, Chain, Port, Range
-from pysdrlib.remote import choose, frontends
+from pysdrlib import choose
+from pysdrlib.remote import frontends
 
 
 def radio(chains=(), freq=((950e6, 2150e6),), rates=((1e6, 20e6),), tx=0):

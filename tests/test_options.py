@@ -60,7 +60,7 @@ def test_options_without_settings():
 
 
 def test_options_refuse_a_label_with_a_target():
-    args = parse(["host/sim-0", "--label", "x"])
+    args = parse(["tcpiq://host:1", "--label", "x"])
     with pytest.raises(SystemExit, match="--label"):
         options.open_device(args, args.device)
 
