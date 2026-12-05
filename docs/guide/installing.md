@@ -30,7 +30,7 @@ It compiles as many files at once as there are processors and memory for (1 GiB 
 
 A Linux wheel from PyPI (x86_64 and aarch64) carries every one of these libraries built, so there is nothing to build
 or install: `pysdrlib build` shows them as `bundled`. A Windows wheel carries them too, for every radio but the RX-888
-(on Windows, only the HackRF's receive has been tried on a radio). Windows needs Microsoft's
+(on Windows, only the HackRF's receive has been tried on a radio, and an X300/X310 is reached over Ethernet, not PCIe). Windows needs Microsoft's
 [Visual C++ Redistributable](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist), which most PCs have;
 a radio there needs the WinUSB driver bound to it,
 with [Zadig](https://zadig.akeo.ie/) where Windows doesn't do it by itself. The bundled copy is used even where the system has its own;

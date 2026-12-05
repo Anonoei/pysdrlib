@@ -17,6 +17,10 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
 set(UHD_SNAPSHOT ${CMAKE_CURRENT_SOURCE_DIR})
 include(${UHD_SNAPSHOT}/sources.cmake)
+# NI-RIO (an X310 over PCIe) only on Linux: the list was traced there, and elsewhere upstream's stand-in is built
+if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    list(TRANSFORM UHD_SOURCES REPLACE "nirio_driver_iface_linux" "nirio_driver_iface_unsupported")
+endif()
 
 # sources.cmake sets VENDOR_VERSION ("4.9.0.0": the upstream tag the snapshot was taken from)
 string(REPLACE "." ";" _v ${VENDOR_VERSION})
@@ -166,6 +170,12 @@ target_link_libraries(uhd PRIVATE
     PkgConfig::LIBUSB Threads::Threads ${CMAKE_DL_LIBS} uhd_rc)
 set_target_properties(uhd PROPERTIES
     VERSION ${UHD_VERSION_MAJOR}.${UHD_VERSION_API}.${UHD_VERSION_ABI} SOVERSION ${UHD_VERSION_MAJOR})
+if(MSVC)   # (as upstream: windows.h must not bring in the old winsock.h, nor min/max macros)
+    target_compile_definitions(uhd PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX VC_EXTRALEAN _CRT_SECURE_NO_WARNINGS
+        _WIN32_WINNT=0x0601)
+    # (the one file that took `timeval` from the winsock.h now left out)
+    set_property(SOURCE ${H}/lib/transport/libusb1_base.cpp APPEND PROPERTY COMPILE_OPTIONS /FIwinsock2.h)
+endif()
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     # catch a missing source or library here rather than at import time; drop libraries nothing uses
     target_link_options(uhd PRIVATE -Wl,--no-undefined -Wl,--as-needed)
