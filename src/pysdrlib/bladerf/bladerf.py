@@ -87,7 +87,7 @@ class BladeRF(NativeDevice):
         except lib.err.UNSUPPORTED_BOARD as exc:
             raise err.NoDevice(f"{exc}") from exc
         except lib.err.PERMISSION as exc:
-            raise err.NoDevice(f"{exc}: install libbladeRF's udev rules (88-nuand-bladerf2.rules) or run as root") from exc
+            raise err.NoDevice(f"{exc}: install udev rules (`pysdrlib udev`) or run as root") from exc
         except (lib.err.UPDATE_FW, lib.err.UPDATE_FPGA) as exc:
             raise err.NoDevice(f"{exc}: update it with `bladeRF-cli --flash-firmware` / `--flash-fpga`") from exc
         # libbladeRF opens the receivers in the AD9361's AGC, which overrides any gain set; pysdrlib's gain mode starts at

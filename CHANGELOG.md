@@ -7,6 +7,7 @@ PyPI.
 
 ### Added
 
+- `pysdrlib udev` prints the udev rules USB radios need, and `sudo pysdrlib udev --install` writes them.
 - `pysdrlib images` fetches the USRP B2xx and bladeRF images, hash-checked, with no vendor package: what the attached
   radios need, by name, all, or from files you have (`--from`). `PYSDRLIB_IMAGES=auto` lets opening a radio fetch them.
 

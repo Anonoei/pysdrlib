@@ -10,6 +10,9 @@ from . import utils
 
 VENDOR = "src/pysdrlib/bladerf/vendor"   # relative to the repository root, for setup.py
 
+# USB radios `pysdrlib udev` writes rules for: (what it is, vendor id, product id pattern or None for all)
+UDEV = (("bladeRF", "2cf0", None),)
+
 LIB = utils.VendorLibrary(
     driver="bladerf",
     name="bladeRF",

@@ -34,6 +34,7 @@ API_PAGES = {
     "formats": ["pysdrlib.base.formats", "pysdrlib.base.convert"],
     "units": ["pysdrlib.units"],
     "images": ["pysdrlib.images"],
+    "udev": ["pysdrlib.udev"],
     "recording": ["pysdrlib.recording", "pysdrlib.status"],
     "errors": ["pysdrlib.err", "pysdrlib.warn"],
     "file": ["pysdrlib.file/"],

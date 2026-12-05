@@ -7,6 +7,9 @@ the user's machine when `pysdrlib build hackrf` is run (or, with PYSDRLIB_BUILD=
 """
 from . import utils
 
+# USB radios `pysdrlib udev` writes rules for: (what it is, vendor id, product id pattern or None for all)
+UDEV = (("HackRF One", "1d50", "6089"),)
+
 LIB = utils.VendorLibrary(
     driver="hackrf",
     name="hackrf",

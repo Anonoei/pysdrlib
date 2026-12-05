@@ -7,6 +7,9 @@ machine when `pysdrlib build extio` is run (or, with PYSDRLIB_BUILD=auto, the fi
 """
 from . import utils
 
+# USB radios `pysdrlib udev` writes rules for: (what it is, vendor id, product id pattern or None for all)
+UDEV = (("RX-888, before and after its firmware", "04b4", "00f1|00f3"),)
+
 LIB = utils.VendorLibrary(
     driver="extio",
     name="sddc_core",

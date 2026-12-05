@@ -66,7 +66,8 @@ Each driver's page says what the radio needs beyond its library:
 - [HackRF](../api/hackrf.md): nothing more.
 - [TCP IQ](../api/tcpiq.md), [sim](../api/sim.md), [file](../api/file.md): nothing.
 
-USB access: the udev rules on those pages use `TAG+="uaccess"` (whoever is logged in at the machine). For a service or
+USB access: on Linux `pysdrlib udev` prints the rules every USB radio needs, and `sudo pysdrlib udev --install` writes
+them ([`pysdrlib.udev`](../api/udev.md)). The udev rules on those pages use `TAG+="uaccess"` (whoever is logged in at the machine). For a service or
 an SSH login, grant a group instead (`GROUP="plugdev", MODE="0660"`). Reload with `sudo udevadm control
 --reload-rules` and replug. In a container, the rules go on the host.
 

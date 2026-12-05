@@ -57,7 +57,7 @@ A Linux wheel carries libbladeRF. From source it is the system one if installed 
 snapshot of bladeRF's sources in `bladerf/vendor/` (no network or Python needed, just cmake, a C compiler, `patch` and libusb).
 The AD9361 driver it uses is Analog Devices' no-OS, a git submodule of bladeRF that its release tarball lacks: the snapshot
 includes it. `tools/vendor.py` regenerates the snapshot from upstream. USB access needs libbladeRF's udev rules
-(`88-nuand-bladerf2.rules`), or root.
+(`pysdrlib udev`), or root.
 
 A bladeRF whose flash holds no FPGA image loads one from the host: `pysdrlib images bladerf` fetches them
 (`pysdrlib.images`; `BLADERF_SEARCH_DIR` points at your own).

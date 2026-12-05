@@ -6,6 +6,9 @@ when `pysdrlib.rtl_sdr` is first needed; see `utils.VendorLibrary`.
 """
 from . import utils
 
+# USB radios `pysdrlib udev` writes rules for: (what it is, vendor id, product id pattern or None for all)
+UDEV = (("RTL-SDR (RTL2832U)", "0bda", "2838|2832"),)
+
 LIB = utils.VendorLibrary(
     driver="rtl_sdr",
     name="rtlsdr",

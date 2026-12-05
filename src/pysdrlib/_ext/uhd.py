@@ -17,6 +17,9 @@ os.environ.setdefault("UHD_LOG_CONSOLE_LEVEL", "warning")
 
 VENDOR = "src/pysdrlib/uhd/vendor"   # relative to the repository root, for setup.py
 
+# USB radios `pysdrlib udev` writes rules for: (what it is, vendor id, product id pattern or None for all)
+UDEV = (("Ettus USRP B2xx", "2500", None),)
+
 LIB = utils.VendorLibrary(
     driver="uhd", note="takes a minute or more",
     name="uhd",
