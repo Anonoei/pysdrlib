@@ -88,7 +88,8 @@ python examples/quickstart.py     # every example runs on the simulated radio
 - Tests run without hardware: drivers run over fakes of their extensions, and everything else over `sim`. Hardware
   tests are opt-in and skip per device.
 - A Linux wheel carries every vendor library (`tools/bundle.py` -> `pysdrlib/_libs/`, checked by
-  `tools/check_bundled.py`); source installs build them with `pysdrlib build`.
+  `tools/check_bundled.py`); source installs build them with `pysdrlib build`. Windows is not ported yet: what a build
+  there needs is in `tools/windows/README.md`.
 - Importing a driver never builds anything. A missing library fails with a message naming `pysdrlib build`
   (`PYSDRLIB_BUILD=auto` builds on first use).
 - `find()` probes no network unless given `addresses=`. USB radios come first, and network/PCIe radios are opt-in. No

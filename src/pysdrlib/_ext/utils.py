@@ -399,6 +399,8 @@ def pybind_extension(device: str, header_dir, header, extra_sources=(), include_
                  f"{shared}/hardware_format.hpp", f"{shared}/hardware_convert.hpp", f"{shared}/hardware_rx.hpp",
                  f"{shared}/hardware_ring.hpp", f"{shared}/hardware_tx.hpp"],
         libraries=list(libraries),
+        # windows.h defines min and max as macros, which std::min and std::max then trip over
+        define_macros=[("NOMINMAX", None)] if sys.platform == "win32" else [],
         # macOS leaves them undefined with a flag; Windows can't at all: skip the extension there rather
         # than fail the whole build (importing the device then explains it). Elsewhere errors are fatal.
         extra_link_args=["-undefined", "dynamic_lookup"] if vendor and sys.platform == "darwin" else [],
