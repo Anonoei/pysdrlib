@@ -10,6 +10,9 @@ from pysdrlib import err
 from pysdrlib.remote import Client, Server, discover, discovery, protocol
 from pysdrlib.remote.cli import main as cli
 
+# One worker runs these (`--dist=loadgroup`): several processes on a machine answering mDNS at once miss each other
+pytestmark = pytest.mark.xdist_group("mdns")
+
 LISTEN = 1.5    # seconds discover() listens
 
 
