@@ -964,22 +964,22 @@ class RemoteDevice(Device):
 
     # A new stream's indices start again: once a read of several channels has samples of one stream, reading on into the
     # next would skip it up to where the first had got. Such a read starts over, on the new stream
-    def _read_aligned(self, count, timeout, meta, channels):
+    def _read_aligned(self, count, timeout, meta, channels, until=None):
         deadline = None if timeout is None else time.monotonic() + timeout
         try:
             while True:
                 self._aligning.streams, self._aligning.got = self._streams, False
                 left = None if deadline is None else max(0.0, deadline - time.monotonic())
                 try:
-                    return super()._read_aligned(count, left, meta, channels)
+                    return super()._read_aligned(count, left, meta, channels, until)
                 except _Restarted:
                     continue
         finally:
             self._aligning.streams = None
 
-    def _read_into(self, out, timeout, channel, skip_to=0):
+    def _read_into(self, out, timeout, channel, skip_to=0, until=None):
         self._check_aligning()
-        m = super()._read_into(out, timeout, channel, skip_to)
+        m = super()._read_into(out, timeout, channel, skip_to, until)
         self._check_aligning()
         return m
 

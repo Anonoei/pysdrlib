@@ -42,7 +42,7 @@ from .. import warn
 from .. import err
 from .. import units
 from . import caps as _caps
-from .stream import Event, RxContext, RxMeta, RxStream, sample_time
+from .stream import Event, RxContext, RxMeta, RxStream, ShortRead, sample_time
 
 _OPEN = weakref.WeakKeyDictionary()    # open device -> the process that opened it (see `_close_open_devices`)
 # signals that end a process without running its exit handlers (Ctrl+C raises `KeyboardInterrupt`, which does)
@@ -1118,13 +1118,13 @@ class Device:
                 raise err.InvalidValue(f"port {name!r} isn't receiving (start_rx(ports=...) selects it; receiving: {on})")
         return found[0][1].channel if isinstance(port, str) else tuple(p.channel for _, p in found)
 
-    def _read_aligned(self, count, timeout, meta, channels):
+    def _read_aligned(self, count, timeout, meta, channels, until=None):
         deadline = None if timeout is None else time.monotonic() + timeout
 
         def read(n, channel, skip_to=0):
             left = None if deadline is None else max(0.0, deadline - time.monotonic())
             x = np.empty(n, dtype=np.complex64)
-            return x, self._read_into(x, left, channel, skip_to)
+            return x, self._read_into(x, left, channel, skip_to, until)
 
         rows = [list(read(count, ch)) for ch in channels]
         while count:   # a channel that lost samples the others didn't is behind: bring it up to them
@@ -1152,7 +1152,8 @@ class Device:
         m = self._read_into(out, timeout, channel)
         _gap_check(on_drop, out, m)
         return (len(out), m) if meta else len(out)
-    def stream(self, count, timeout=None, meta=False, channel=0, flush=True, on_drop=None, latest=False):
+    def stream(self, count, timeout=None, meta=False, channel=0, flush=True, on_drop=None, latest=False, stop=None,
+               cut=False):
         """Blocks of `count` samples, in a `with` block that starts receiving (and stops it after) when it wasn't:
 
             with sdr.stream(65536) as s:
@@ -1160,9 +1161,14 @@ class Device:
 
         flush: when already receiving, discard what was queued before the stream starts. on_drop: as `read`'s, for
         each block (an err.Dropped ends a `for` loop over the stream; call `s.read()` in a loop to carry on past one).
-        latest: each block is the newest (see `read`), for a display that would rather skip than fall behind"""
+        latest: each block is the newest (see `read`), for a display that would rather skip than fall behind.
+        stop: a `threading.Event` (anything with `is_set()`): the `for` loop ends soon after it is set, also while a block
+        is being waited for (that partial block is discarded). Receiving a file that has ended (the `file` driver without
+        `loop`), the loop ends too, after a last block of what was left, which is shorter.
+        cut: end a block early where the frequency or rate changed inside it, and yield the rest as the next one, so each
+        block has one of each (`RxMeta.freq`, `.rate`)"""
         _check_on_drop(on_drop)
-        return RxStream(self, count, timeout, meta, channel, flush, on_drop, latest)
+        return RxStream(self, count, timeout, meta, channel, flush, on_drop, latest, stop, cut)
     def sweep(self, start, stop=None, step=None, count=65536, timeout=None, meta=False, channel=0, repeat=False,
               offset=0.0, skip=0, on_drop=None, retries=3):
         """Step the receiver across frequencies, yielding (frequency, samples): `count` samples at each, all received
@@ -1381,8 +1387,13 @@ class Device:
         viewer's state can be older than the server's)"""
         raise err.NotStreaming(f"{type(self).NAME} isn't receiving (call start_rx(), or use stream())")
 
-    def _read_into(self, out, timeout, channel, skip_to=0):
-        """Fill `out` with a channel's next samples and return their RxMeta. skip_to: discard what comes before it"""
+    def _rx_ended(self):
+        """No more samples will come after those queued (a recording that has ended)"""
+        return False
+
+    def _read_into(self, out, timeout, channel, skip_to=0, until=None):
+        """Fill `out` with a channel's next samples and return their RxMeta. skip_to: discard what comes before it.
+        until: asked after each wait (with whether nothing arrived); True gives up, raising `ShortRead` with what there is"""
         self._ensure_open("read")
         self._check_channel("rx", channel)
         slot = self._slot(channel)
@@ -1401,6 +1412,13 @@ class Device:
                 exc.samples = out[:got].copy()
                 exc.meta = self._meta(first, got, channel, gaps, discarded) if got else None
                 raise
+            if until is not None and got + n < count and until(not n):
+                if n:   # (given up with these just read: they are for the next read, were there one)
+                    got += n
+                    first = int(idx) if first is None else first
+                    self._rx_next[channel] = int(idx) + n
+                raise ShortRead(out[:got].copy(),
+                                self._meta(first, got, channel, gaps, discarded) if got else None)
             if n == 0:
                 if deadline is not None and time.monotonic() >= deadline:
                     raise err.Timeout(f"{type(self).NAME}: got {got} of {count} samples in {timeout}s")

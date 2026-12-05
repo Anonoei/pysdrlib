@@ -152,6 +152,9 @@ class Replay(NativeDevice):
     def eof(self):
         """Playback reached the end of the recording (and `loop` is off)"""
         return self._eof
+    def _rx_ended(self):
+        return self._eof
+
     @property
     def position(self):
         """The sample of the recording delivered next"""

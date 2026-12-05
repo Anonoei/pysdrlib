@@ -6,6 +6,7 @@ samples were received (`Device.get_rx_context`: what a recording keeps of the re
             if m.dropped: ...                      # samples were lost before or inside this block (m.gaps)
             if m.events: ...                       # the frequency / rate / gain changed inside it (m.events)
 """
+import dataclasses
 import time
 from dataclasses import dataclass, field
 from typing import Optional
@@ -139,16 +140,24 @@ class RxMeta:
             return time.time() - (time.monotonic() - self.time)
         return None
 
+class ShortRead(Exception):
+    """A read given up on part way (see `Device._read_into`'s `until`): samples, meta (None with none)"""
+    def __init__(self, samples, meta):
+        super().__init__("read given up")
+        self.samples, self.meta = samples, meta
+
 class RxStream:
     """Fixed-size blocks from a device, receiving started on entry (if it wasn't) and stopped on exit
 
     Iterate it for blocks (or (block, RxMeta) with meta=True); `read()` gets one. channel: one, or several (blocks are
     then (channels, count), aligned; see Device.read). A `timeout` (seconds) bounds each
     block's wait; None waits as long as the device keeps delivering (a stalled device raises err.StreamStalled).
+    stop, cut and the end of a file: see `Device.stream`.
     """
-    def __init__(self, device, count, timeout=None, meta=False, channel=0, flush=True, on_drop=None, latest=False):
+    def __init__(self, device, count, timeout=None, meta=False, channel=0, flush=True, on_drop=None, latest=False,
+                 stop=None, cut=False):
         self.device, self.count, self.timeout, self.meta, self.channel = device, int(count), timeout, meta, channel
-        self.on_drop, self.latest = on_drop, latest
+        self.on_drop, self.latest, self.stop, self.cut = on_drop, latest, stop, cut
         self._flush = flush
         self._started = False
 
@@ -172,8 +181,66 @@ class RxStream:
                                 latest=self.latest)
 
     def __iter__(self):
-        while self.device.state["rx"]:
-            yield self.read()
+        while self.device.state["rx"] and not (self.stop is not None and self.stop.is_set()):
+            block = self._next()
+            if block is None:
+                return
+            x, m = block
+            for x, m in (_cut(x, m) if self.cut else ((x, m),)):
+                yield (x, m) if self.meta else x
+
+    def _next(self):
+        """The next (samples, meta) for the loop, or None where it ends: `stop` was set, or the recording ran out"""
+        from .device import _gap_check
+        dev, ended = self.device, [False, False]   # [was over at the last empty wait, is over]
+
+        def until(empty):
+            if self.stop is not None and self.stop.is_set():
+                return True
+            if empty and dev._rx_ended():
+                ended[1] = ended[0]   # (once more after it is seen: what arrived just before it is still to be read)
+                ended[0] = True
+            return ended[1]
+
+        if self.latest:
+            dev._skip_to_latest(self.count, (self.channel,) if np.isscalar(self.channel) else tuple(self.channel))
+        try:
+            if np.isscalar(self.channel):
+                x = np.empty(self.count, dtype=np.complex64)
+                m = dev._read_into(x, self.timeout, self.channel, until=until)
+            else:
+                x, m = dev._read_aligned(self.count, self.timeout, True, tuple(self.channel), until=until)
+        except ShortRead as short:
+            if not ended[1] or not np.isscalar(self.channel) or short.meta is None:
+                return None
+            x, m = short.samples, short.meta
+        _gap_check(self.on_drop, x, m)
+        return x, m
+
+def _cut(x, m):
+    """(samples, meta) pieces of a block, split where the frequency or rate changed (`m`: a list for several channels)"""
+    metas = m if isinstance(m, list) else [m]
+    count = x.shape[-1]
+    at = sorted({e.offset for one in metas for e in one.events if e.kind in ("freq", "rate") and 0 < e.offset < count})
+    for a, b in zip([0, *at], [*at, count]):
+        if (a, b) == (0, count):
+            yield x, m
+        else:
+            part = [_piece(one, a, b) for one in metas]
+            yield x[..., a:b], part if isinstance(m, list) else part[0]
+
+def _piece(m, a, b):
+    """The RxMeta of samples a..b of the block `m` describes"""
+    now = {"freq": m.freq, "rate": m.rate}
+    now.update((e.kind, e.value) for e in m.events if e.offset <= a and e.kind in now)
+    lead = sum(n for at, n in m.gaps if at == a)   # lost just before the piece
+    gaps = (((0, lead),) if lead else ()) + tuple((at - a, n) for at, n in m.gaps if a < at < b)
+    later = (m.index_at(a) - m.index) / m.rate if m.rate else 0.0
+    return dataclasses.replace(
+        m, index=m.index_at(a), count=b - a, freq=now["freq"], rate=now["rate"], gaps=gaps,
+        discarded=m.discarded if a == 0 else 0,
+        events=tuple(dataclasses.replace(e, offset=e.offset - a) for e in m.events if a <= e.offset < b),
+        time=None if m.time is None else m.time + later, hw_time=None if m.hw_time is None else m.hw_time + later)
 
 def sample_time(rate, total, age, index):
     """time.monotonic() of sample `index`, from the last delivery: `total` samples were in by `age` seconds ago"""

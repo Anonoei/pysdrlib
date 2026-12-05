@@ -30,6 +30,9 @@ PyPI.
 
 ### Added
 
+- `stream(stop=event)` ends its loop when the event is set. A stream of a replayed file now ends at the end of the
+  recording, with a shorter last block, instead of raising `err.Timeout`.
+- `stream(cut=True)` splits blocks where the frequency or rate changed.
 - `pysdrlib.open()` picks a radio attached here, and `label`, `need` and `want` work without a server.
 - `--remote SERVER` in `pysdrlib.options` (and so `pysdrlib record`).
 - `pysdrlib.clip_fraction(samples)`: the share clipping, by the rule `find_gain` goes by.

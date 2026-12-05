@@ -109,7 +109,7 @@ def run(args) -> int:
         block = max(1, int(rate * min(args.interval, 1.0) / 4))
         per_line = max(1, int(round(args.interval * rate / block)))
         print(f"playing{' (looping)' if args.loop else ''}: Ctrl+C to stop")
-        with sdr.stream(block, meta=True, timeout=1.0) as s:
+        with sdr.stream(block, meta=True) as s:
             acc = peak = 0.0
             n = 0
             for k, (x, m) in enumerate(s, 1):
@@ -120,10 +120,8 @@ def run(args) -> int:
                           f"peak {_db(peak):6.1f} dBFS" + (f"  [{100 * sdr.position / max(1, sdr.length):3.0f}%]"))
                     acc = peak = 0.0
                     n = 0
-    except pysdrlib.err.Timeout:
-        if not sdr.eof:
-            raise
-        print("end of the recording")
+        if sdr.eof:
+            print("end of the recording")
     except KeyboardInterrupt:
         pass
     finally:
