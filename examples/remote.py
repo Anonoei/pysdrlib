@@ -12,7 +12,7 @@ address = server.endpoint
 
 # --8<-- [start:connect]
 sdr = pysdrlib.connect(address, "sim", program="example")   # a new device on the server: you control it
-sdr.initialize(cf=100e6, Fs=2e6)
+sdr.initialize(freq=100e6, rate=2e6)
 sdr.start_rx()
 x = sdr.read(65536)                                          # complex64, like any device
 

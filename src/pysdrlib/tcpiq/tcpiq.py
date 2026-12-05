@@ -8,7 +8,7 @@ from . import lib
 
 class TcpIq(NativeDevice):
     """Samples over TCP, raw interleaved I/Q. Connect to a server that sends them (`host`, `port`), or listen for a
-    client that does (`listen=True`). `cf` and `Fs` say what the stream is (nothing is sent back).
+    client that does (`listen=True`). `freq` and `rate` say what the stream is (nothing is sent back).
 
     The socket is read on a thread of the extension's own, without the GIL, as fast as the network delivers: a sender is
     never held up by Python. Samples not read within `BUFFER_SECONDS` are dropped (oldest first) and reported like any
@@ -80,13 +80,13 @@ class TcpIq(NativeDevice):
     def measured_rate(self):
         """Samples per second arriving, over the latest second or so (receiving or not), or None when not known yet
         (or nothing is arriving). Only a sender paced in real time arrives at its sample rate: this checks the declared
-        `Fs` (a warning when they disagree), it never sets it"""
+        `rate` (a warning when they disagree), it never sets it"""
         rate = self.device.rx_rate if self.device is not None else 0.0
         return rate or None
 
     @property
     def rate_mismatch(self):
-        """Whether `measured_rate` is more than RATE_TOLERANCE (relatively) from the declared `Fs`, or None while it
+        """Whether `measured_rate` is more than RATE_TOLERANCE (relatively) from the declared `rate`, or None while it
         isn't known. The latest measurement alone: `read` warns (warn.RateMismatch) only after RATE_WINDOWS in a row"""
         rate = self.measured_rate
         if rate is None or not self._Fs:
@@ -110,11 +110,11 @@ class TcpIq(NativeDevice):
         self._rate_off += 1
         if self._rate_off >= self.RATE_WINDOWS and not self._rate_warned:
             self._rate_warned = True
-            warn.RateMismatch(f"{self.NAME}: samples arrive at {rate:,.0f}/s, but Fs is declared as {self._Fs:,.0f}; "
+            warn.RateMismatch(f"{self.NAME}: samples arrive at {rate:,.0f}/s, but the rate is declared as {self._Fs:,.0f}; "
                               "set_rx_sample_rate() to what the sender streams (a sender not paced in real time, "
                               "replaying a file, also arrives faster)")
 
-    def _set_rx_sample_rate(self, Fs, channel=0):
+    def _set_rx_sample_rate(self, rate, channel=0):
         self._rate_off, self._rate_warned = 0, False   # judge the new rate afresh
         self._rate_changed()
 

@@ -42,17 +42,17 @@ def read(sdr, n=1000):
 
 def test_a_streams_serial_is_its_name(d):
     """As `find` lists it, so that what matches a radio by serial (a server's frontends file) matches it once open"""
-    with ShmStream("t.ch1", Fs=250e3, cf=433.92e6, directory=d):
+    with ShmStream("t.ch1", rate=250e3, freq=433.92e6, directory=d):
         with pysdrlib.open("shm", serial="ch1", directory=d) as sdr:
             assert sdr.caps.info["serial"] == "t.ch1"
 
 
 class TestPublishing:
     def test_the_manifest_says_what_is_published(self, d):
-        with ShmStream("t.ch1", Fs=250e3, cf=433.92e6, directory=d, bw=200e3) as out:
+        with ShmStream("t.ch1", rate=250e3, freq=433.92e6, directory=d, bw=200e3) as out:
             m = json.loads((Path(d) / "t.ch1.json").read_text())
             assert m["format"] == stream.FORMAT and m["name"] == "t.ch1" and m["segment"] == out.writer.name
-            assert (m["Fs"], m["cf"], m["gen"], m["pid"]) == (250e3, 433.92e6, 0, os.getpid())
+            assert (m["rate"], m["freq"], m["gen"], m["pid"]) == (250e3, 433.92e6, 0, os.getpid())
             assert m["info"] == {"bw": 200e3} and m["wall_time"] is None
             out.publish(ramp(0, 10), 5, wall_time=1.7e9)
             m = stream.read_manifest(out.path)
@@ -63,33 +63,33 @@ class TestPublishing:
     @pytest.mark.parametrize("name", ["a/b", "a@b", "", ".hidden", "a b"])
     def test_a_name_that_cant_be_a_target_is_refused(self, d, name):
         with pytest.raises(ValueError):
-            ShmStream(name, Fs=1e6, cf=1e8, directory=d)
+            ShmStream(name, rate=1e6, freq=1e8, directory=d)
 
     def test_a_name_published_by_a_running_process_is_taken(self, d):
         Path(d).mkdir(parents=True)
         with (Path(d) / "t.ch1.json").open("w") as f:   # pid 1 is always running
-            json.dump({"format": 1, "name": "t.ch1", "segment": "psdr-none", "gen": 4, "Fs": 1, "cf": 1, "pid": 1}, f)
+            json.dump({"format": 2, "name": "t.ch1", "segment": "psdr-none", "gen": 4, "rate": 1, "freq": 1, "pid": 1}, f)
         with pytest.raises(FileExistsError):
-            ShmStream("t.ch1", Fs=1e6, cf=1e8, directory=d)
+            ShmStream("t.ch1", rate=1e6, freq=1e8, directory=d)
 
     def test_a_name_left_by_a_dead_process_is_reused_at_the_next_generation(self, d):
         Path(d).mkdir(parents=True)
         dead = subprocess.run([sys.executable, "-c", "import os; print(os.getpid())"], capture_output=True, text=True)
         with (Path(d) / "t.ch1.json").open("w") as f:
-            json.dump({"format": 1, "name": "t.ch1", "segment": "psdr-none", "gen": 4, "Fs": 1, "cf": 1,
+            json.dump({"format": 2, "name": "t.ch1", "segment": "psdr-none", "gen": 4, "rate": 1, "freq": 1,
                        "pid": int(dead.stdout)}, f)
         assert stream.streams(d) == [] and len(stream.streams(d, live=False)) == 1
-        with ShmStream("t.ch1", Fs=1e6, cf=1e8, directory=d) as out:
+        with ShmStream("t.ch1", rate=1e6, freq=1e8, directory=d) as out:
             assert out.gen == 5 and out.writer.ring.stream_id == 5
 
     def test_a_manifest_of_another_format_is_not_read(self, d):
         Path(d).mkdir(parents=True)
         with (Path(d) / "x.json").open("w") as f:
-            json.dump({"format": 2, "name": "x", "segment": "s", "pid": os.getpid()}, f)
+            json.dump({"format": 1, "name": "x", "segment": "s", "pid": os.getpid()}, f)
         assert stream.streams(d) == []
 
     def test_samples_out_of_order_are_refused(self, d):
-        with ShmStream("t.ch1", Fs=1e6, cf=1e8, directory=d) as out:
+        with ShmStream("t.ch1", rate=1e6, freq=1e8, directory=d) as out:
             out.publish(ramp(0, 10), 100)
             with pytest.raises(ValueError):
                 out.publish(ramp(0, 10), 50)
@@ -98,7 +98,7 @@ class TestPublishing:
 class TestFinding:
     def test_find_lists_the_streams_published(self, d, monkeypatch):
         monkeypatch.setenv(stream.DIR_ENV, d)
-        with ShmStream("t.ch1", Fs=250e3, cf=433.92e6, label="ISM"), ShmStream("t.ch2", Fs=1e6, cf=1e8):
+        with ShmStream("t.ch1", rate=250e3, freq=433.92e6, label="ISM"), ShmStream("t.ch2", rate=1e6, freq=1e8):
             found = [i for i in pysdrlib.find() if i.driver == "shm"]
             assert [i.serial for i in found] == ["t.ch1", "t.ch2"]
             assert found[0].extra["info"] == {"label": "ISM"} and "433.92 MHz" in found[0].label
@@ -110,7 +110,7 @@ class TestFinding:
 
     def test_a_target_string_opens_a_stream_by_the_end_of_its_name(self, d, monkeypatch):
         monkeypatch.setenv(stream.DIR_ENV, d)
-        with ShmStream("rpps.ch3", Fs=1e6, cf=1e8):
+        with ShmStream("rpps.ch3", rate=1e6, freq=1e8):
             sdr = pysdrlib.open("shm@ch3")
             try:
                 assert sdr.name == "rpps.ch3"
@@ -121,7 +121,7 @@ class TestFinding:
         with pytest.raises(err.NoDevice) as e:
             pysdrlib.open("shm", directory=d)
         assert e.value.reason == "none_attached"
-        with ShmStream("t.ch1", Fs=1e6, cf=1e8, directory=d), ShmStream("t.ch2", Fs=1e6, cf=1e8, directory=d):
+        with ShmStream("t.ch1", rate=1e6, freq=1e8, directory=d), ShmStream("t.ch2", rate=1e6, freq=1e8, directory=d):
             with pytest.raises(err.NoDevice, match="t.ch1, t.ch2"):
                 pysdrlib.open("shm", directory=d)
             with pytest.raises(err.NoDevice, match="t.ch1"):
@@ -130,11 +130,11 @@ class TestFinding:
 
 class TestReceiving:
     def test_the_rate_and_frequency_are_the_publishers(self, d):
-        with ShmStream("t.ch1", Fs=250e3, cf=433.92e6, directory=d):
+        with ShmStream("t.ch1", rate=250e3, freq=433.92e6, directory=d):
             sdr = pysdrlib.open("shm", name="t.ch1", directory=d)
             try:
                 with pytest.warns(UserWarning):
-                    sdr.initialize(cf=100e6, Fs=2e6)
+                    sdr.initialize(freq=100e6, rate=2e6)
                 assert (sdr.get_rx_freq(), sdr.get_rx_sample_rate()) == (433.92e6, 250e3)
                 sdr.strict = True
                 with pytest.raises(err.InvalidValue):
@@ -144,7 +144,7 @@ class TestReceiving:
                 sdr.close()
 
     def test_samples_arrive_in_order_with_the_publishers_gaps(self, d):
-        with ShmStream("t.ch1", Fs=1e6, cf=1e8, directory=d) as out:
+        with ShmStream("t.ch1", rate=1e6, freq=1e8, directory=d) as out:
             sdr = opened(d)
             try:
                 out.publish(ramp(1000, 1000), 1000)
@@ -157,7 +157,7 @@ class TestReceiving:
                 sdr.close()
 
     def test_receiving_starts_with_what_is_published_next(self, d):
-        with ShmStream("t.ch1", Fs=1e6, cf=1e8, directory=d) as out:
+        with ShmStream("t.ch1", rate=1e6, freq=1e8, directory=d) as out:
             out.publish(ramp(0, 1000), 0)
             sdr = opened(d)
             try:
@@ -169,7 +169,7 @@ class TestReceiving:
                 sdr.close()
 
     def test_the_time_is_the_publishers(self, d):
-        with ShmStream("t.ch1", Fs=1e6, cf=1e8, directory=d) as out:
+        with ShmStream("t.ch1", rate=1e6, freq=1e8, directory=d) as out:
             sdr = opened(d)
             try:
                 out.publish(ramp(0, 1000), 0, wall_time=1.7e9)
@@ -182,11 +182,11 @@ class TestReceiving:
                 sdr.close()
 
     def test_a_retune_is_followed_with_an_event(self, d):
-        with ShmStream("t.ch1", Fs=1e6, cf=1e8, directory=d) as out:
+        with ShmStream("t.ch1", rate=1e6, freq=1e8, directory=d) as out:
             sdr = opened(d)
             try:
                 out.publish(ramp(0, 1000), 0)
-                out.retune(Fs=2e6, cf=1.01e8, bw=1.5e6)
+                out.retune(rate=2e6, freq=1.01e8, bw=1.5e6)
                 out.publish(ramp(7, 1000), 7)
                 x, m = read(sdr, 2000)
                 assert np.array_equal(x, np.concatenate([ramp(0, 1000), ramp(7, 1000)]))
@@ -199,12 +199,12 @@ class TestReceiving:
                 sdr.close()
 
     def test_a_reader_behind_a_retune_still_finds_its_generations_time(self, d):
-        with ShmStream("t.ch1", Fs=1e5, cf=1e6, directory=d) as out:
+        with ShmStream("t.ch1", rate=1e5, freq=1e6, directory=d) as out:
             sdr = pysdrlib.open("shm", name="t.ch1", directory=d)
             try:
                 gen0 = dict(sdr.manifest)                 # what a reader on generation 0 holds (no anchor yet)
                 out.publish(ramp(0, 1000), 0, wall_time=1.7e9)
-                out.retune(cf=2e6)                        # the manifest now describes generation 1
+                out.retune(freq=2e6)                        # the manifest now describes generation 1
                 assert stream.read_manifest(out.path)["anchors"] == {gen0["segment"]: [1.7e9, 0]}
                 sdr._stamp(gen0, 100)
                 assert (gen0["wall_time"], gen0["wall_index"]) == (1.7e9, 0)
@@ -212,12 +212,12 @@ class TestReceiving:
                 sdr.close()
 
     def test_a_retune_at_a_block_boundary_is_an_event_at_offset_0(self, d):
-        with ShmStream("t.ch1", Fs=1e6, cf=1e8, directory=d) as out:
+        with ShmStream("t.ch1", rate=1e6, freq=1e8, directory=d) as out:
             sdr = opened(d)
             try:
                 out.publish(ramp(0, 1000), 0)
                 x, m = read(sdr, 1000)
-                out.retune(cf=1.01e8)
+                out.retune(freq=1.01e8)
                 out.publish(ramp(0, 1000), 0)
                 x, m = read(sdr, 1000)
                 assert [(e.offset, e.kind, e.value) for e in m.events] == [(0, "freq", 1.01e8)] and m.freq == 1.01e8
@@ -228,7 +228,7 @@ class TestReceiving:
                 sdr.close()
 
     def test_lost_carries_what_the_read_had(self, d):
-        out = ShmStream("t.ch1", Fs=1e6, cf=1e8, directory=d)
+        out = ShmStream("t.ch1", rate=1e6, freq=1e8, directory=d)
         sdr = opened(d)
         try:
             out.publish(ramp(0, 1500), 0)
@@ -245,7 +245,7 @@ class TestReceiving:
             sdr.close()
 
     def test_a_closed_stream_is_lost_once_read(self, d):
-        out = ShmStream("t.ch1", Fs=1e6, cf=1e8, directory=d)
+        out = ShmStream("t.ch1", rate=1e6, freq=1e8, directory=d)
         sdr = opened(d)
         try:
             out.publish(ramp(0, 1000), 0)
@@ -261,7 +261,7 @@ class TestReceiving:
 PUBLISHER = """
 import sys, time, numpy as np
 from pysdrlib.shm import ShmStream
-s = ShmStream("t.ch1", Fs=1e6, cf=1e8, directory=sys.argv[1])
+s = ShmStream("t.ch1", rate=1e6, freq=1e8, directory=sys.argv[1])
 s.publish(np.arange(1000).astype(np.complex64), 0)
 print("ready", flush=True)
 sys.stdin.readline()
@@ -320,12 +320,12 @@ def after_one_empty_read(monkeypatch, attr, then):
 
 class TestFollowing:
     def test_a_rate_increase_gets_a_queue_for_it(self, d):
-        with ShmStream("t.ch1", Fs=1e4, cf=1e8, directory=d, capacity=1 << 21) as out:
+        with ShmStream("t.ch1", rate=1e4, freq=1e8, directory=d, capacity=1 << 21) as out:
             sdr = opened(d)
             try:
                 out.publish(ramp(0, 1000), 0)
                 read(sdr, 1000)
-                out.retune(Fs=1e7)
+                out.retune(rate=1e7)
                 for k in range(10):
                     out.publish(ramp(k * 100_000, 100_000), k * 100_000)
                     time.sleep(0.02)
@@ -336,12 +336,12 @@ class TestFollowing:
                 sdr.close()
 
     def test_what_is_queued_survives_the_queue_growing(self, d):
-        with ShmStream("t.ch1", Fs=1e4, cf=1e8, directory=d, capacity=1 << 21) as out:
+        with ShmStream("t.ch1", rate=1e4, freq=1e8, directory=d, capacity=1 << 21) as out:
             sdr = opened(d)
             try:
                 out.publish(ramp(0, 1000), 0)
                 time.sleep(0.05)                       # queued, not read
-                out.retune(Fs=1e7)
+                out.retune(rate=1e7)
                 out.publish(ramp(1000, 100_000), 0)
                 time.sleep(0.1)                        # read late, but within what the reader is given
                 x, m = read(sdr, 101_000)
@@ -350,10 +350,10 @@ class TestFollowing:
                 sdr.close()
 
     def test_the_tail_before_a_retune_is_not_lost(self, d, monkeypatch):
-        with ShmStream("t.ch1", Fs=1e5, cf=1e6, directory=d) as out:
+        with ShmStream("t.ch1", rate=1e5, freq=1e6, directory=d) as out:
             def then():
                 out.publish(ramp(0, 1000), 0)
-                out.retune(cf=2e6)
+                out.retune(freq=2e6)
                 out.publish(ramp(1000, 1000), 0)
             state = after_one_empty_read(monkeypatch, "read", then)
             sdr = opened(d)
@@ -379,11 +379,11 @@ class TestFollowing:
         rx.close()
 
     def test_a_retune_before_start_rx_leaves_the_backlog(self, d):
-        with ShmStream("t.ch1", Fs=1e6, cf=1e8, directory=d) as out:
+        with ShmStream("t.ch1", rate=1e6, freq=1e8, directory=d) as out:
             sdr = pysdrlib.open("shm", name="t.ch1", directory=d)
             try:
                 sdr.initialize()
-                out.retune(Fs=2e6, cf=2e8)
+                out.retune(rate=2e6, freq=2e8)
                 out.publish(np.full(5000, 7, np.complex64), 0)
                 sdr.start_rx()
                 assert sdr.get_rx_freq() == 2e8 and sdr.get_rx_sample_rate() == 2e6
@@ -396,31 +396,31 @@ class TestFollowing:
 
 class TestOneOfAName:
     def test_a_second_publisher_in_this_process_is_refused(self, d):
-        with ShmStream("t.ch1", Fs=1e6, cf=1e8, directory=d) as out:
+        with ShmStream("t.ch1", rate=1e6, freq=1e8, directory=d) as out:
             with pytest.raises(FileExistsError, match="this process"):
-                ShmStream("t.ch1", Fs=2e6, cf=2e8, directory=d)
+                ShmStream("t.ch1", rate=2e6, freq=2e8, directory=d)
             assert stream.read_manifest(out.path)["segment"] == out.writer.name
-        with ShmStream("t.ch1", Fs=2e6, cf=2e8, directory=d):   # closed: the name is free
+        with ShmStream("t.ch1", rate=2e6, freq=2e8, directory=d):   # closed: the name is free
             pass
 
     def test_one_that_was_dropped_frees_the_name(self, d):
-        ShmStream("t.ch1", Fs=1e6, cf=1e8, directory=d)
+        ShmStream("t.ch1", rate=1e6, freq=1e8, directory=d)
         gc.collect()
-        with ShmStream("t.ch1", Fs=1e6, cf=1e8, directory=d):
+        with ShmStream("t.ch1", rate=1e6, freq=1e8, directory=d):
             pass
 
 
 FORKS = """
 import gc, os, sys, numpy as np
 from pysdrlib.shm import ShmStream, ring
-out = ShmStream("t.ch1", Fs=1e6, cf=1e8, directory=sys.argv[1])
+out = ShmStream("t.ch1", rate=1e6, freq=1e8, directory=sys.argv[1])
 bare = ring.ShmWriter(ring.MIN_CAPACITY)
 pid = os.fork()
 if pid == 0:
     try:
         out.publish(np.zeros(0, np.complex64), 0)
         try:
-            out.retune(cf=2e8)
+            out.retune(freq=2e8)
         except ValueError:
             pass
         else:
@@ -454,7 +454,7 @@ def test_a_forked_child_leaves_the_parents_stream_alone(d):
 
 @pytest.mark.skipif(not hasattr(os, "fork"), reason="needs fork")
 def test_the_manifest_keeps_the_publishers_pid(d, monkeypatch):
-    with ShmStream("t.ch1", Fs=1e6, cf=1e8, directory=d) as out:
+    with ShmStream("t.ch1", rate=1e6, freq=1e8, directory=d) as out:
         pid = os.getpid()
         monkeypatch.setattr(os, "getpid", lambda: pid + 1)     # as in a forked child that publishes
         out.publish(ramp(0, 10), 0)
@@ -494,16 +494,16 @@ class TestWindows:
     def test_a_dead_publishers_name_is_free(self, d, monkeypatch):
         Path(d).mkdir(parents=True)
         with (Path(d) / "t.ch1.json").open("w") as f:
-            json.dump({"format": 1, "name": "t.ch1", "segment": "psdr-none", "gen": 4, "Fs": 1, "cf": 1, "pid": 999}, f)
+            json.dump({"format": 2, "name": "t.ch1", "segment": "psdr-none", "gen": 4, "rate": 1, "freq": 1, "pid": 999}, f)
         fake = FakeKernel32({})
         monkeypatch.setattr(stream, "_WINDOWS", True)
         monkeypatch.setattr(stream, "_kernel32", lambda: (fake, lambda: fake.error))
         assert stream.streams(d) == []
-        with ShmStream("t.ch1", Fs=1e6, cf=1e8, directory=d) as out:
+        with ShmStream("t.ch1", rate=1e6, freq=1e8, directory=d) as out:
             assert out.gen == 5
 
     def test_a_manifest_busy_being_replaced_is_waited_for(self, d, monkeypatch):
-        with ShmStream("t.ch1", Fs=1e6, cf=1e8, directory=d) as out:
+        with ShmStream("t.ch1", rate=1e6, freq=1e8, directory=d) as out:
             monkeypatch.setattr(base_io, "_WINDOWS", True)
             calls = {"replace": 0, "open": 0}
             real_replace, real_open = os.replace, builtins.open

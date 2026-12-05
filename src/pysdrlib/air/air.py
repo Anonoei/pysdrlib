@@ -36,10 +36,10 @@ class Air:
                 self._listed = time.monotonic()
             return self._listing
 
-    def tx_channel(self, Fs, cf, clock="wall"):
-        """A transmit channel into this air, at `Fs` and `cf`, on `clock` ("wall" or "samples"). Close it when done"""
+    def tx_channel(self, rate, freq, clock="wall"):
+        """A transmit channel into this air, at `rate` and `freq`, on `clock` ("wall" or "samples"). Close it when done"""
         from .channel import TxChannel
-        return TxChannel(self, Fs, cf, clock)
+        return TxChannel(self, rate, freq, clock)
 
     def rx_channel(self):
         """A receive channel from this air. Close it when done"""

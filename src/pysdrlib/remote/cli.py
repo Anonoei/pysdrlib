@@ -318,7 +318,7 @@ def print_list(c):
     for d in devs:
         flags = [k for k, v in d["state"].items() if v and k != "open"]
         who = f" by {d['program']}" if d.get("program") else ""
-        print(f"{d['id']:<14} {d['name']:<20} cf={d['cf']:,.0f} Fs={d['Fs']:,.0f} "
+        print(f"{d['id']:<14} {d['name']:<20} freq={d['freq']:,.0f} rate={d['rate']:,.0f} "
               f"{d['wire']:<9} {'controlled' + who if d['controlled'] else 'free'} {' '.join(flags)}")
         for key in ("need", "want"):
             if d.get(key):
@@ -419,9 +419,9 @@ def run_client(args):
                            **_choice(args, freq=args.freq, rate=args.rate))
         dev.open(**dict(parse_setting(a) for a in args.arg))
         with dev:
-            dev.initialize(cf=args.freq, Fs=args.rate, tx_gain_db=args.tx_gain)
+            dev.initialize(freq=args.freq, rate=args.rate, tx_gain_db=args.tx_gain)
             _apply(dev, [parse_setting(x) for x in args.set])
-            print(f"{dev.id}: cf={dev.get_rx_freq():,.0f} Fs={dev.get_rx_sample_rate():,.0f} tx_wire={dev.tx_wire_name}")
+            print(f"{dev.id}: freq={dev.get_rx_freq():,.0f} rate={dev.get_rx_sample_rate():,.0f} tx_wire={dev.tx_wire_name}")
             _transmit(dev, args)
 
 def run(args):

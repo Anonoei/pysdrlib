@@ -41,9 +41,9 @@ class RX888(NativeDevice):
         except lib.err.NOT_FOUND as exc:
             raise err.NoDevice("No RX888 found, or no permission to access it (`pysdrlib udev` gives the rules)") from exc
 
-    def _set_rx_sample_rate(self, Fs, channel=0):
-        actual = self.device.set_sample_rate(Fs)
-        if actual != Fs:
+    def _set_rx_sample_rate(self, rate, channel=0):
+        actual = self.device.set_sample_rate(rate)
+        if actual != rate:
             self._invalid(f"Sample rate must be one of {self.device.sample_rates()}, using {actual:,}")
             self._Fs = actual
         self._rate_changed()

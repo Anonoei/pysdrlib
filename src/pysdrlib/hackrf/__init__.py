@@ -29,7 +29,7 @@ There is one baseband filter. libhackrf chooses its width at each sample rate ch
 Some peaks in a received spectrum are made by the radio, not heard. The figures here are from two HackRF Ones with
 nothing on the antenna port (RF amp off, 2 kHz bins); levels are dB over the noise floor, and other units may differ.
 
-**Centre spike.** The LO leaks through as a peak about 6 kHz wide at exactly `cf`, 30-51 dB over the floor. The gain
+**Centre spike.** The LO leaks through as a peak about 6 kHz wide at exactly `freq`, 30-51 dB over the floor. The gain
 settings don't change its level in dBFS, so more gain raises the floor towards it. Either:
 
 - set `sdr.dc_correction = True`, which subtracts it from what `read` returns (1-8 dB was left)
@@ -38,7 +38,7 @@ settings don't change its level in dBFS, so more gain raises the floor towards i
 
 ```python
 offset = 250e3                       # wider than half the signal, and inside the baseband filter
-sdr.initialize(cf=100e6 + offset, Fs=2e6)
+sdr.initialize(freq=100e6 + offset, rate=2e6)
 x, m = sdr.read(65536, meta=True)    # the signal is at -offset, the spike at 0
 x *= np.exp(2j * np.pi * offset / m.rate * (m.index + np.arange(len(x)))).astype(np.complex64)
 ```
@@ -69,7 +69,7 @@ HackRF is half-duplex: it receives or transmits, never both. `start_tx` raises `
 falls behind, silence is sent and counted in `get_tx_stats()["underruns"]`.
 
 ```python
-sdr.initialize(cf=915e6, Fs=2e6, tx_gain=0)   # raise the TX gain gradually, into an antenna or load you intend
+sdr.initialize(freq=915e6, rate=2e6, tx_gain=0)   # raise the TX gain gradually, into an antenna or load you intend
 sdr.start_tx()
 sdr.write(samples)        # complex64; blocks while the 0.25 s queue is full
 sdr.stop_tx()

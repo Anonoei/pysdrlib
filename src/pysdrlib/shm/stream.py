@@ -1,8 +1,8 @@
 """The writer's end of a named stream: a ring (`ring.ShmWriter`) and a manifest that says what is in it
 
-    with ShmStream("rpps.ch3", Fs=250e3, cf=433.92e6, bw=200e3) as out:   # extras go to the manifest's "info"
+    with ShmStream("rpps.ch3", rate=250e3, freq=433.92e6, bw=200e3) as out:   # extras go to the manifest's "info"
         out.publish(x, first)          # complex64; `first` is the stream index of x[0] (later than the last: a gap)
-        out.retune(cf=434.1e6)         # a new generation: readers follow it, with a freq / rate event
+        out.retune(freq=434.1e6)         # a new generation: readers follow it, with a freq / rate event
 """
 import ctypes
 import json
@@ -18,7 +18,7 @@ from pathlib import Path
 from ..base.io import retry_busy
 from . import ring
 
-FORMAT = 1                    # the manifest's "format": a reader refuses a later one
+FORMAT = 2                    # the manifest's "format": a reader refuses a later one
 DIR_ENV = "PYSDRLIB_SHM_DIR"
 ANCHORS = 8                   # earlier generations whose time anchor the manifest keeps
 NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*")
@@ -137,7 +137,7 @@ def streams(directory=None, live=True, prefix="") -> list:
 class ShmStream:
     """Publish a stream of samples under `name`, for any process on this machine to receive (`pysdrlib.open("shm@NAME")`)
 
-    name: letters, digits, `_`, `.` and `-` (a `.` makes a namespace: "rpps.ch3"). Fs, cf: the sample rate and centre
+    name: letters, digits, `_`, `.` and `-` (a `.` makes a namespace: "rpps.ch3"). rate, freq: the sample rate and centre
     frequency. capacity: samples the ring holds (default one second, at least `ring.MIN_CAPACITY`; held to what
     `/dev/shm` has room for). directory: where the manifest goes (see `stream_dir`). Every other keyword is written to
     the manifest's "info" (JSON values: a bandwidth, a label...) for readers to show.
@@ -148,7 +148,7 @@ class ShmStream:
     The stream is the process's that made it: a forked child's `close` (or exit) leaves it published, and the child
     can't `retune` it.
     """
-    def __init__(self, name: str, Fs: float, cf: float, capacity: Optional[int] = None, directory=None, **info):
+    def __init__(self, name: str, rate: float, freq: float, capacity: Optional[int] = None, directory=None, **info):
         if not isinstance(name, str) or not NAME.fullmatch(name):
             raise ValueError(f"{name!r}: a stream name is letters, digits, '_', '.' and '-'")
         self.name = name
@@ -162,16 +162,16 @@ class ShmStream:
             mine = _open_streams.get(key)
             if mine is not None and mine.writer is not None and mine.pid == self.pid:
                 raise FileExistsError(f"the stream {name!r} is published already (by this process: close it first)")
-            self._start(Fs, cf, capacity, info)
+            self._start(rate, freq, capacity, info)
             _open_streams[key] = self
 
-    def _start(self, Fs, cf, capacity, info):
+    def _start(self, rate, freq, capacity, info):
         name = self.name
         taken = read_manifest(self.path)
         if taken is not None and taken.get("pid") != os.getpid() and _alive(taken.get("pid")):
             raise FileExistsError(f"the stream {name!r} is published already (by process {taken['pid']})")
         self.gen = taken["gen"] + 1 if taken is not None and isinstance(taken.get("gen"), int) else 0
-        self.Fs, self.cf, self.info = float(Fs), float(cf), dict(info)
+        self.rate, self.freq, self.info = float(rate), float(freq), dict(info)
         self._capacity = capacity
         self._anchor = None            # (wall time, stream index) of this generation's first sample published
         self._anchors = {}             # segment -> [wall time, index] of the last generations (a reader may still be on one)
@@ -179,7 +179,7 @@ class ShmStream:
         self._write_manifest()
 
     def _new_ring(self):
-        wanted = self._capacity if self._capacity is not None else max(ring.MIN_CAPACITY, int(self.Fs))
+        wanted = self._capacity if self._capacity is not None else max(ring.MIN_CAPACITY, int(self.rate))
         capacity = ring.fit_capacity(wanted)
         if not capacity:
             raise OSError(f"/dev/shm has no room for a ring of {ring.MIN_CAPACITY} samples")
@@ -190,7 +190,7 @@ class ShmStream:
         """What readers find in the manifest"""
         wall, index = self._anchor if self._anchor else (None, None)
         return {"format": FORMAT, "name": self.name, "segment": self.writer.name, "gen": self.gen,
-                "capacity": self.writer.capacity, "Fs": self.Fs, "cf": self.cf, "pid": self.pid,
+                "capacity": self.writer.capacity, "rate": self.rate, "freq": self.freq, "pid": self.pid,
                 "wall_time": wall, "wall_index": index, "anchors": self._anchors, "info": self.info}
 
     def _write_manifest(self):
@@ -224,7 +224,7 @@ class ShmStream:
             self._write_manifest()   # before the samples: a reader that has them finds the anchor
         self.writer.publish(samples, first)
 
-    def retune(self, Fs: Optional[float] = None, cf: Optional[float] = None, capacity: Optional[int] = None, **info):
+    def retune(self, rate: Optional[float] = None, freq: Optional[float] = None, capacity: Optional[int] = None, **info):
         """The samples published from now on are at a new rate and/or frequency: a new generation, on a new ring. Readers
         drain the old one, then follow (a freq or rate event in their RxMeta). Stream indices start over with what is
         published next. `info` keywords update the manifest's "info" (None removes one)"""
@@ -234,8 +234,8 @@ class ShmStream:
             raise ValueError(f"the stream {self.name!r} belongs to process {self.pid}: a forked child can't retune it")
         old = self.writer
         self.gen += 1
-        self.Fs = float(Fs) if Fs is not None else self.Fs
-        self.cf = float(cf) if cf is not None else self.cf
+        self.rate = float(rate) if rate is not None else self.rate
+        self.freq = float(freq) if freq is not None else self.freq
         self._capacity = capacity if capacity is not None else self._capacity
         for k, v in info.items():
             if v is None:

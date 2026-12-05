@@ -2,7 +2,7 @@
 
     sdr = pysdrlib.device("remote", "tcp://host:5555", "hackrf")   # a device type: this client controls it
     sdr.open()
-    sdr.initialize(cf=100e6, Fs=10e6)
+    sdr.initialize(freq=100e6, rate=10e6)
     sdr.start_rx()
     samples = sdr.get_samples()
 
@@ -550,12 +550,12 @@ class RemoteDevice(Device):
         super()._rx_not_started()
 
     def refresh(self):
-        """Update `state`, `CF` and `Fs` from the server (a viewer sees what the controller does)"""
+        """Update `state`, the frequency and rate from the server (a viewer sees what the controller does)"""
         self._ensure_open("refresh")
         status = self._control().request("status")
         self.state.update(status["state"])
-        self._cf = status["cf"]
-        self._Fs = status["Fs"]
+        self._cf = status["freq"]
+        self._Fs = status["rate"]
         self.wire = status["wire"]
         self._rx_channels = tuple(status["rx_channels"])
         self._tx_channels = tuple(status["tx_channels"])

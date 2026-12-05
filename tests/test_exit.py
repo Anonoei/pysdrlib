@@ -16,7 +16,7 @@ class Noted(Sim):
 
 sdr = Noted(realtime=False)
 sdr.open()
-sdr.initialize(cf=100e6, Fs=2e6)
+sdr.initialize(freq=100e6, rate=2e6)
 sdr.start_rx()
 %s
 """

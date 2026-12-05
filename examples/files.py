@@ -27,7 +27,7 @@ with File("out.cs16", "ci16") as f:                        # the format of a raw
 
 # --8<-- [start:sigmf]
 sdr = pysdrlib.open("sim")
-sdr.initialize(cf=100e6, Fs=2e6)
+sdr.initialize(freq=100e6, rate=2e6)
 with FileSink("capture.sigmf", "ci16", hw=sdr.NAME) as out, sdr.stream(65536, meta=True) as s:
     for i, (x, m) in enumerate(s):
         out.write(x, meta=m)               # the rate, frequency, retunes and lost samples go into capture.sigmf-meta
@@ -54,7 +54,7 @@ sdr.close()
 
 # --8<-- [start:tx]
 sdr = pysdrlib.open("file", tx_path="sent.sigmf", tx_format="ci16", rate=2e6, realtime=False)
-sdr.initialize(cf=915e6, Fs=2e6)
+sdr.initialize(freq=915e6, rate=2e6)
 sdr.start_tx()
 sdr.write(samples)                         # as to a radio: complex64, full scale +-1
 sdr.stop_tx()

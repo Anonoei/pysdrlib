@@ -1,7 +1,7 @@
 """Record a radio to a file: `pysdrlib.record`, what `pysdrlib record` runs
 
     with pysdrlib.open("sim") as sdr:
-        sdr.initialize(cf=433.92e6, Fs=2e6)
+        sdr.initialize(freq=433.92e6, rate=2e6)
         done = pysdrlib.record(sdr, "capture.sigmf", "ci8", seconds=10, gain="auto", headroom_db=6)
     print(done.samples, done.clipped, done.lost)
 

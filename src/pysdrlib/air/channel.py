@@ -18,11 +18,11 @@ def _clock(clock):
 
 class TxChannel:
     """One transmit channel's stream in an air: `write(samples)` places them at their time (see `pysdrlib.air`)"""
-    def __init__(self, air, Fs, cf, clock="wall"):
+    def __init__(self, air, rate, freq, clock="wall"):
         from ..shm.stream import ShmStream
         self.air, self.clock = air, _clock(clock)
-        self.Fs, self.cf = float(Fs), float(cf)
-        self.stream = ShmStream(f"{air.prefix}{os.getpid()}-{next(_IDS)}", self.Fs, self.cf, capacity=air.capacity,
+        self.rate, self.freq = float(rate), float(freq)
+        self.stream = ShmStream(f"{air.prefix}{os.getpid()}-{next(_IDS)}", self.rate, self.freq, capacity=air.capacity,
                                 directory=air.directory, clock=clock, air=air.name)
         self.t0 = None if clock == "wall" else 0.0   # the time of index 0 of this generation (wall: at the first write)
         self.index = 0                               # the index of the next sample, in this generation
@@ -30,47 +30,47 @@ class TxChannel:
     def __repr__(self):
         return f"TxChannel({self.air.name!r}, {self.stream.name!r})"
 
-    def write(self, samples, Fs=None, cf=None, scale=1.0):
-        """Transmit complex64 `samples` (full scale +-1) into the air, scaled by `scale` (linear). A new `Fs` or `cf` is a
+    def write(self, samples, rate=None, freq=None, scale=1.0):
+        """Transmit complex64 `samples` (full scale +-1) into the air, scaled by `scale` (linear). A new `rate` or `freq` is a
         new generation, starting after what was written before. On the wall clock this waits, as a radio's queue does,
         so no more than ~0.1 s is ahead of now. Returns the count written"""
         x = np.ascontiguousarray(samples, dtype=np.complex64)
         if scale != 1.0:
             x = x * np.float32(scale)
-        Fs = self.Fs if Fs is None else float(Fs)
-        cf = self.cf if cf is None else float(cf)
-        if (Fs, cf) != (self.Fs, self.cf):
-            self._retune(Fs, cf)
+        rate = self.rate if rate is None else float(rate)
+        freq = self.freq if freq is None else float(freq)
+        if (rate, freq) != (self.rate, self.freq):
+            self._retune(rate, freq)
         if self.clock == "samples":
             self._publish(x)
             return len(x)
         now = time.time()
         if self.t0 is None:
             self.t0 = now
-        due = (now - self.t0) * self.Fs
-        if self.index < due - 0.01 * self.Fs:   # written late (a pause): it goes out now, the pause was silence
+        due = (now - self.t0) * self.rate
+        if self.index < due - 0.01 * self.rate:   # written late (a pause): it goes out now, the pause was silence
             self.index = int(due)
-        step = max(1, min(int(LEAD * self.Fs), self.stream.writer.capacity // 4))
+        step = max(1, min(int(LEAD * self.rate), self.stream.writer.capacity // 4))
         for i in range(0, len(x), step):   # paced a piece at a time: a long write never laps its own ring
             self._publish(x[i:i + step])
-            ahead = self.t0 + self.index / self.Fs - time.time()
+            ahead = self.t0 + self.index / self.rate - time.time()
             if ahead > LEAD:
                 time.sleep(ahead - LEAD)
         return len(x)
 
     def _publish(self, x):
         if len(x):
-            self.stream.publish(x, self.index, wall_time=self.t0 + self.index / self.Fs)
+            self.stream.publish(x, self.index, wall_time=self.t0 + self.index / self.rate)
             self.index += len(x)
 
-    def _retune(self, Fs, cf):
+    def _retune(self, rate, freq):
         if self.clock == "wall":   # after what is queued still (never overlapping it), or now
             now = time.time()
-            self.t0 = now if self.t0 is None else max(now, self.t0 + self.index / self.Fs)
+            self.t0 = now if self.t0 is None else max(now, self.t0 + self.index / self.rate)
         else:
-            self.t0 += self.index / self.Fs
-        self.Fs, self.cf, self.index = Fs, cf, 0
-        self.stream.retune(Fs=Fs, cf=cf)
+            self.t0 += self.index / self.rate
+        self.rate, self.freq, self.index = rate, freq, 0
+        self.stream.retune(rate=rate, freq=freq)
 
     def close(self):
         """The end of this channel's transmission (receivers that have seen it still hear what was written)"""
@@ -95,14 +95,14 @@ class RxChannel:
         """Its sample `first` is at time `t0` (seconds on its clock)"""
         self._t0, self._first, self._off = float(t0), int(first), 0.0
 
-    def _elapsed(self, first, Fs):
+    def _elapsed(self, first, rate):
         """Seconds from the anchor to sample `first`: small, so exact enough for any sample (an epoch time isn't)"""
         if self._Fs is None:
-            self._Fs = Fs
-        elif Fs != self._Fs:   # the rate changed: the samples before `first` were at the old one
+            self._Fs = rate
+        elif rate != self._Fs:   # the rate changed: the samples before `first` were at the old one
             self._off += (first - self._first) / self._Fs
-            self._first, self._Fs = first, Fs
-        return self._off + (first - self._first) / Fs
+            self._first, self._Fs = first, rate
+        return self._off + (first - self._first) / rate
 
     def _discover(self, clock):
         from ..shm.ring import ShmReader
@@ -122,19 +122,19 @@ class RxChannel:
         except Exception:
             pass
 
-    def receive(self, first, n, cf, Fs, clock):
-        """What it hears at `cf`, `Fs` in its samples first..first+n, on `clock` ("wall" or "samples"): complex64, before
+    def receive(self, first, n, freq, rate, clock):
+        """What it hears at `freq`, `rate` in its samples first..first+n, on `clock` ("wall" or "samples"): complex64, before
         any gain of its own"""
-        Fs = float(Fs)
+        rate = float(rate)
         out = np.zeros(n, np.complex64)
-        elapsed = self._elapsed(first, Fs)
+        elapsed = self._elapsed(first, rate)
         self._discover(_clock(clock))
         gain = np.float32(10 ** (-self.air.loss_db / 20))
         for seg, (m, r) in list(self._streams.items()):
-            fs_tx = float(m["Fs"])
+            rate_tx = float(m["rate"])
             rel = (self._t0 - m["wall_time"]) + elapsed   # seconds from the stream's first sample to our first
-            u0 = m["wall_index"] + rel * fs_tx            # the stream's index of our first sample
-            step = fs_tx / Fs
+            u0 = m["wall_index"] + rel * rate_tx            # the stream's index of our first sample
+            step = rate_tx / rate
             k0 = int(np.floor(u0))
             k1 = int(np.ceil(u0 + (n - 1) * step)) + 2
             try:
@@ -143,8 +143,8 @@ class RxChannel:
                 if k0 >= head and closed:   # heard to its end, and its transmitter is done: forgotten
                     self._forget(seg)
                     continue
-                df = float(m["cf"]) - cf
-                if abs(df) >= Fs / 2 or k1 <= m["wall_index"] or k0 >= head:
+                df = float(m["freq"]) - freq
+                if abs(df) >= rate / 2 or k1 <= m["wall_index"] or k0 >= head:
                     continue
                 buf = _read(r, k0, k1)
             except ValueError:   # (the ring was let go of)
@@ -159,7 +159,7 @@ class RxChannel:
                 w = (u - i).astype(np.float32)
                 piece = buf[i] * (1 - w) + buf[i + 1] * w
             if df:   # phase-continuous from block to block: from the stream's first sample
-                cyc = ((df * rel) % 1.0 + df * np.arange(n) / Fs) % 1.0
+                cyc = ((df * rel) % 1.0 + df * np.arange(n) / rate) % 1.0
                 piece = piece * np.exp(np.float32(2 * np.pi) * 1j * cyc.astype(np.float32))
             out += piece * gain
         return out

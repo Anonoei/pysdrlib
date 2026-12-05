@@ -207,7 +207,7 @@ def _remote(server, timeout):
                          serial=serial, server=server, id=d["id"], controlled=bool(d.get("controlled")),
                          program=d.get("program"), antennas=_chains(d.get("chains", [])),
                          receiving=bool((d.get("state") or {}).get("rx")),
-                         extra={k: d.get(k) for k in ("cf", "Fs", "state", "health") if k in d}))
+                         extra={k: d.get(k) for k in ("freq", "rate", "state", "health") if k in d}))
     attached = set()
     for a in listing.get("available", []):
         attached.add(a["driver"])

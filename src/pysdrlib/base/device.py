@@ -273,24 +273,24 @@ class Device:
         self.set_rx_sample_rate(self.get_rx_sample_rate())
         for ch in range(self.caps.channels.get("rx") or 1):
             self.set_rx_freq(self.get_rx_freq(ch), channel=ch)
-    def initialize(self, cf=None, Fs=None, rx_gain=None, tx_gain=None, rx_gain_db=None, tx_gain_db=None):
-        """Tune the receiver (and the transmitter, where it has its own synthesizer) to `cf` and `Fs`, and set the gains.
+    def initialize(self, freq=None, rate=None, rx_gain=None, tx_gain=None, rx_gain_db=None, tx_gain_db=None):
+        """Tune the receiver (and the transmitter, where it has its own synthesizer) to `freq` and `rate`, and set the gains.
         `rx_gain` and `tx_gain` are fractions of the device's range, as `set_rx_gain` takes; `rx_gain_db` and `tx_gain_db`
         are decibels, as `set_rx_gain_db` takes. Each is a number for the total, None (the defaults), or a dict of
         stages, `{"IF": 16, "BB": 20}` (see `rx_gain_stages()`; a stage not named keeps the device's). Not both for one direction"""
-        self.log.trace("initialize(cf=%s, Fs=%s, rx_gain=%s, tx_gain=%s, rx_gain_db=%s, tx_gain_db=%s)",
-                       cf, Fs, rx_gain, tx_gain, rx_gain_db, tx_gain_db)
+        self.log.trace("initialize(freq=%s, rate=%s, rx_gain=%s, tx_gain=%s, rx_gain_db=%s, tx_gain_db=%s)",
+                       freq, rate, rx_gain, tx_gain, rx_gain_db, tx_gain_db)
         self._ensure_open("initialize")
-        cf = self.set_rx_freq(cf)
-        Fs = self.set_rx_sample_rate(Fs)
+        freq = self.set_rx_freq(freq)
+        rate = self.set_rx_sample_rate(rate)
         can_tx = type(self).CAN_TRANSMIT and bool(self.caps.channels.get("tx"))   # (this unit, as opened, may not)
         if can_tx and self.caps.shared.get("freq") != "device":   # a transmitter of its own
-            self.set_tx_freq(cf)
+            self.set_tx_freq(freq)
         if can_tx and self.caps.shared.get("rate") != "device":
-            self.set_tx_sample_rate(Fs)
+            self.set_tx_sample_rate(rate)
         rx_gain = self._initial_gain("rx", rx_gain, rx_gain_db)
         tx_gain = self._initial_gain("tx", tx_gain, tx_gain_db) if can_tx else None
-        self._initialize(cf, Fs, rx_gain, tx_gain)   # (the hook gets the total gains in dB)
+        self._initialize(freq, rate, rx_gain, tx_gain)   # (the hook gets the total gains in dB)
 
     def _initial_gain(self, d, fraction, db):
         """Set a direction's gain from initialize's arguments; returns the total in dB"""
@@ -432,14 +432,14 @@ class Device:
         self.state["tx"] = False
 
     # ------------------------------------------------------------------ tuning
-    def set_rx_sample_rate(self, Fs=None, channel=0, flush=False):
+    def set_rx_sample_rate(self, rate=None, channel=0, flush=False):
         """Set the receive sample rate (the nominal one: a frequency correction is applied to what the hardware is asked
         for). What else changes with it: `caps.shared["rate"]` (a device with one clock for both directions sets both).
         flush: while receiving, discard the samples from before the change. Returns the rate in effect"""
-        return self._tune_rate(Fs, "rx", channel, flush)
-    def set_tx_sample_rate(self, Fs=None, channel=0):
+        return self._tune_rate(rate, "rx", channel, flush)
+    def set_tx_sample_rate(self, rate=None, channel=0):
         """Set the transmit sample rate (see `set_rx_sample_rate`). Raises `err.NotSupported` on a receiver"""
-        return self._tune_rate(Fs, "tx", channel, False)
+        return self._tune_rate(rate, "tx", channel, False)
     def get_rx_sample_rate(self, channel=0):
         """Receive sample rate [Hz] last set for this channel"""
         return self._tuning.get(("rate", self._direction("rx", channel), channel), self._Fs)
@@ -515,19 +515,19 @@ class Device:
         """Transmit center frequency [Hz] last set for this channel (None: never set)"""
         return self._tuning.get(("freq", self._direction("tx", channel), channel))
 
-    def _tune_rate(self, Fs, direction, channel, flush):
+    def _tune_rate(self, rate, direction, channel, flush):
         """The work of `set_*_sample_rate`; `direction` None: both (what a correction re-applies)"""
-        self.log.trace("set_sample_rate(%s, %s)", Fs, direction)
+        self.log.trace("set_sample_rate(%s, %s)", rate, direction)
         self._ensure_open(f"set_{direction or 'rx'}_sample_rate")
         self._need_tx(direction)
         dirs = self._tuned_directions(direction, channel, "rate")
-        if Fs is None:
-            Fs = self.caps.default_rate
-        Fs = self._within(Fs, self.caps.rates, "Sample rate")
+        if rate is None:
+            rate = self.caps.default_rate
+        rate = self._within(rate, self.caps.rates, "Sample rate")
         scale = self._ppm_scale()
-        hw = Fs / scale if self._ppm else Fs
-        if hw != Fs and not _caps.contains(self.caps.rates, hw):
-            hw, scale = Fs, 1.0    # discrete rates: the hardware can't be asked for a corrected one
+        hw = rate / scale if self._ppm else rate
+        if hw != rate and not _caps.contains(self.caps.rates, hw):
+            hw, scale = rate, 1.0    # discrete rates: the hardware can't be asked for a corrected one
         rx_before = self._Fs
         at = self._rx_mark()
         self._Fs = hw
@@ -544,7 +544,7 @@ class Device:
         actual = next((a for a in done if a is not None), None)
         if actual is None:   # the driver says nothing: what it snapped self._Fs to (receive), else what was asked
             actual = self._Fs if "rx" in dirs else hw
-        rate = Fs if actual == hw else actual * scale
+        rate = rate if actual == hw else actual * scale
         self._Fs = rx_before if "rx" not in dirs else rate
         self._tuned("rate", rate, dirs, channel, flush, at)
         return rate
@@ -1814,16 +1814,16 @@ class Device:
     def _stop_tx(self):
         pass
 
-    def _initialize(self, cf, Fs, rx_gain, tx_gain):
+    def _initialize(self, freq, rate, rx_gain, tx_gain):
         pass
-    def _set_rx_sample_rate(self, Fs, channel=0) -> "float | None":
+    def _set_rx_sample_rate(self, rate, channel=0) -> "float | None":
         """Set the receive sample rate; return the rate the hardware chose (None: the one asked for, or what the hook
         left in `self._Fs`). Where rx and tx share one clock it sets both"""
         ...
-    def _set_tx_sample_rate(self, Fs, channel=0) -> "float | None":
+    def _set_tx_sample_rate(self, rate, channel=0) -> "float | None":
         """Set the transmit sample rate. By default, where rx and tx share one clock, the receive hook's"""
         if self.caps.shared.get("rate") == "device":
-            return self._set_rx_sample_rate(Fs, channel)
+            return self._set_rx_sample_rate(rate, channel)
         raise err.NotSupported(f"{type(self).NAME} can't transmit")
     def _set_rx_freq(self, freq, channel=0):
         """Tune the receiver (and the transmitter too, where they share one synthesizer)"""

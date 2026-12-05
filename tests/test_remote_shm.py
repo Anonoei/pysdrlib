@@ -86,7 +86,7 @@ class TestTransport:
     def test_a_local_client_uses_shared_memory(self, server):
         dev = open_sim(server)
         try:
-            dev.initialize(cf=100e6, Fs=10e6)
+            dev.initialize(freq=100e6, rate=10e6)
             dev.start_rx()
             assert dev._shm_mode and len(dev.read(4096, timeout=5)) == 4096 and list(dev._rings) == [0]
         finally:
@@ -95,7 +95,7 @@ class TestTransport:
     def test_the_socket_can_be_chosen(self, server):
         dev = open_sim(server, transport="zmq")
         try:
-            dev.initialize(cf=100e6, Fs=10e6)
+            dev.initialize(freq=100e6, rate=10e6)
             dev.start_rx()
             assert not dev._shm_mode and len(dev.read(4096, timeout=5)) == 4096 and not dev._rings
         finally:
@@ -105,7 +105,7 @@ class TestTransport:
     def test_a_flush_and_retune_reach_controller_and_viewer(self, server, transport):
         dev = open_sim(server, transport=transport)
         try:
-            dev.initialize(cf=100e6, Fs=10e6)
+            dev.initialize(freq=100e6, rate=10e6)
             dev.start_rx()
             watcher = view(server, dev.id, transport=transport)
             try:
@@ -139,7 +139,7 @@ class TestTransport:
                 dev.open()
             auto = open_sim(server)   # while "auto" takes the socket
             try:
-                auto.initialize(cf=100e6, Fs=10e6)
+                auto.initialize(freq=100e6, rate=10e6)
                 auto.start_rx()
                 assert not auto._shm_mode and len(auto.read(4096, timeout=5)) == 4096
             finally:
@@ -148,7 +148,7 @@ class TestTransport:
     def test_the_server_only_does_the_work_somebody_uses(self, server):
         dev = open_sim(server)
         try:
-            dev.initialize(cf=100e6, Fs=10e6)
+            dev.initialize(freq=100e6, rate=10e6)
             dev.start_rx()
             dev.read(4096, timeout=5)
             worker = server.workers[dev.id]
@@ -161,7 +161,7 @@ class TestSharing:
     def test_clients_read_the_same_stream_at_their_own_pace(self, server):
         ctl = open_sim(server)
         try:
-            ctl.initialize(cf=100e6, Fs=2e6)
+            ctl.initialize(freq=100e6, rate=2e6)
             ctl.start_rx()
             a, b = view(server, ctl.id), view(server, ctl.id)
             assert a._shm_mode and b._shm_mode
@@ -180,7 +180,7 @@ class TestSharing:
     def test_a_socket_client_and_a_shared_memory_one_see_the_same_samples(self, server):
         ctl = open_sim(server)
         try:
-            ctl.initialize(cf=100e6, Fs=2e6)
+            ctl.initialize(freq=100e6, rate=2e6)
             ctl.start_rx()
             sock = view(server, ctl.id, transport="zmq")
             time.sleep(0.05)
@@ -196,7 +196,7 @@ class TestSharing:
     def test_a_client_that_leaves_is_forgotten(self, server):
         ctl = open_sim(server)
         try:
-            ctl.initialize(cf=100e6, Fs=10e6)
+            ctl.initialize(freq=100e6, rate=10e6)
             ctl.start_rx()
             v = view(server, ctl.id)
             v.read(4096, timeout=5)
@@ -211,7 +211,7 @@ class TestSharing:
     def test_the_last_subscriber_leaving_is_noticed(self, server):
         ctl = open_sim(server)
         try:
-            ctl.initialize(cf=100e6, Fs=10e6)
+            ctl.initialize(freq=100e6, rate=10e6)
             ctl.start_rx()
             worker, topic = server.workers[ctl.id], b"shm:" + ctl.id.encode()
             ctl.read(4096, timeout=5)
@@ -232,7 +232,7 @@ class TestSharing:
     def test_a_restarted_stream_starts_over_for_everyone(self, server):
         ctl = open_sim(server)
         try:
-            ctl.initialize(cf=100e6, Fs=10e6)
+            ctl.initialize(freq=100e6, rate=10e6)
             ctl.start_rx()
             v = view(server, ctl.id)
             ctl.read(8192, timeout=5)
@@ -257,7 +257,7 @@ class TestLosingSamples:
         with Server(f"ipc://{tmp_path}/c2", devices=["sim"], lease=0, shm_samples=1 << 15) as server:
             dev = open_sim(server, realtime=False)
             try:
-                dev.initialize(cf=100e6, Fs=10e6)
+                dev.initialize(freq=100e6, rate=10e6)
                 dev.start_rx()
                 dev.read(4096, timeout=5)
                 time.sleep(0.3)   # the (not real-time) device writes far more than the 32768-sample ring holds
@@ -276,7 +276,7 @@ class TestFallback:
         monkeypatch.setattr(shm, "ShmReader", refuse)
         dev = open_sim(server)
         try:
-            dev.initialize(cf=100e6, Fs=10e6)
+            dev.initialize(freq=100e6, rate=10e6)
             dev.start_rx()
             assert len(dev.read(4096, timeout=5)) == 4096 and not dev._shm_mode
         finally:
@@ -288,7 +288,7 @@ class TestFallback:
         monkeypatch.setattr(shm, "ShmWriter", refuse)
         dev = open_sim(server)
         try:
-            dev.initialize(cf=100e6, Fs=10e6)
+            dev.initialize(freq=100e6, rate=10e6)
             dev.start_rx()
             assert len(dev.read(4096, timeout=5)) == 4096 and not dev._shm_mode
         finally:
@@ -298,7 +298,7 @@ class TestFallback:
         monkeypatch.setattr(shm, "ShmReader", lambda name: (_ for _ in ()).throw(FileNotFoundError(name)))
         dev = open_sim(server, transport="shm")
         try:
-            dev.initialize(cf=100e6, Fs=10e6)
+            dev.initialize(freq=100e6, rate=10e6)
             dev.start_rx()
             with pytest.raises(err.NotSupported):
                 dev.read(4096, timeout=5)
@@ -342,7 +342,7 @@ class TestStats:
         with Server(f"ipc://{tmp_path}/c2", devices=["sim"], lease=0, shm_samples=1 << 15) as server:
             dev = open_sim(server, realtime=False)
             try:
-                dev.initialize(cf=100e6, Fs=10e6)
+                dev.initialize(freq=100e6, rate=10e6)
                 dev.start_rx()
                 dev.read(4096, timeout=5)
                 first = dev.stats   # (a flooding device may have lapped the small ring before the first read: dropped can be > 0)
@@ -357,7 +357,7 @@ class TestStats:
     def test_over_the_socket_too(self, server):
         dev = open_sim(server, transport="zmq")
         try:
-            dev.initialize(cf=100e6, Fs=2e6)
+            dev.initialize(freq=100e6, rate=2e6)
             assert dev.stats.samples == 0 and dev.stats.age is None
             dev.start_rx()
             dev.read(8192, timeout=5)
@@ -369,7 +369,7 @@ class TestStats:
     def test_starting_the_stream_again_starts_the_counts_again(self, server):
         dev = open_sim(server)
         try:
-            dev.initialize(cf=100e6, Fs=2e6)
+            dev.initialize(freq=100e6, rate=2e6)
             dev.start_rx()
             dev.read(8192, timeout=5)
             dev.stop_rx()

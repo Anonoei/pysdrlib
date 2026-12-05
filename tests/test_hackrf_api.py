@@ -155,7 +155,7 @@ class TestOneAmplifier:
     """The RF amp is one switch for both directions: each keeps its own setting, applied when it streams"""
 
     def test_transmit_settings_do_not_undo_the_receive_amp(self, sdr):
-        sdr.initialize(cf=915e6, Fs=10e6, rx_gain_db={"RF": 11})   # initialize sets the TX defaults (amp off) after
+        sdr.initialize(freq=915e6, rate=10e6, rx_gain_db={"RF": 11})   # initialize sets the TX defaults (amp off) after
         sdr.start_rx()
         assert calls(sdr, "set_amp_enable")[-1] == (True,) and sdr.get_rx_gain_db("RF") == 11
 

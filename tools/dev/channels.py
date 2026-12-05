@@ -37,7 +37,7 @@ def main():
             raise SystemExit("this device has one RX channel")
 
         section("per-channel controls (read back from the hardware)")
-        sdr.initialize(cf=100e6, Fs=2e6)
+        sdr.initialize(freq=100e6, rate=2e6)
         sdr.set_rx_freq(433e6, channel=1)
         print("set_freq(433 MHz, channel=1) -> RX LO ch0/ch1:", raw.get_rx_freq(0), raw.get_rx_freq(1),
               "| generic get_freq(0):", sdr.get_rx_freq(0))

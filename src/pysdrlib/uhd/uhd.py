@@ -120,16 +120,16 @@ class USRP(NativeDevice):
         return self.device.rx_error() or None
 
     # --- tuning: what a family without a shared synthesizer or a master clock to manage does --- #
-    def _set_rx_sample_rate(self, Fs, channel=0):
-        """Every receive channel at `Fs` (a stream's channels run at one rate). Returns the rate set"""
+    def _set_rx_sample_rate(self, rate, channel=0):
+        """Every receive channel at `rate` (a stream's channels run at one rate). Returns the rate set"""
         for ch in self._channels("rx"):
-            self.device.set_rx_rate(float(Fs), ch)
+            self.device.set_rx_rate(float(rate), ch)
         self._Fs = self.device.get_rx_rate(0)
         self._rate_changed()
         return self._Fs
-    def _set_tx_sample_rate(self, Fs, channel=0):
+    def _set_tx_sample_rate(self, rate, channel=0):
         for ch in self._channels("tx"):
-            self.device.set_tx_rate(float(Fs), ch)
+            self.device.set_tx_rate(float(rate), ch)
         return self.device.get_tx_rate(0)
     def _set_rx_freq(self, freq, channel=0):
         self.device.set_rx_freq(float(freq), channel)
@@ -256,31 +256,31 @@ class B210(USRP):
         ratio = mcr / rate
         return ratio >= 1 - 1e-6 and abs(ratio - round(ratio)) < 1e-6 and (round(ratio) == 1 or round(ratio) % 2 == 0)
 
-    def _master_clock_for(self, Fs, channels=None, also=None):
-        """The master clock to run at for sample rate `Fs`: the current one if it already gives Fs with an even
-        (or no) decimation, else the smallest power-of-two multiple of Fs the AD9361 runs well at (25-61.44 MHz).
+    def _master_clock_for(self, rate, channels=None, also=None):
+        """The master clock to run at for sample rate `rate`: the current one if it already gives rate with an even
+        (or no) decimation, else the smallest power-of-two multiple of rate the AD9361 runs well at (25-61.44 MHz).
         With two channels in a stream (`channels`, default the streams' own) the clock may be at most 30.72 MHz: then
         the largest power-of-two multiple under that, even below 25 MHz.
-        `also`: the other direction's rate: a clock that gives both, where there is one (else one for `Fs` alone).
+        `also`: the other direction's rate: a clock that gives both, where there is one (else one for `rate` alone).
         UHD's own choice fails when RX and TX rates are set one after the other, and picks odd decimations."""
         if channels is None:
             channels = max(len(self._rx_channels), len(self._tx_channels))
         top = self.MASTER_CLOCK_MAX_DUAL if channels > 1 else self.MASTER_CLOCK_MAX
         current = self.device.get_master_clock_rate()
-        rates = [Fs] if also is None else [Fs, also]
+        rates = [rate] if also is None else [rate, also]
         if current <= top + 1 and all(self._decimates(current, r) for r in rates):
             return current
-        mcr = float(Fs)
+        mcr = float(rate)
         while mcr < self.MASTER_CLOCK_GOOD_MIN and mcr * 2 <= top + 1:
             mcr *= 2
         if not self.MASTER_CLOCK_MIN - 1 <= mcr <= top + 1:   # 1 Hz: rates read back are not exact
             mcr = None
         if also is None or (mcr is not None and self._decimates(mcr, also)):
             return mcr
-        both = [c for c in (float(Fs) * k for k in (1, *range(2, int((top + 1) // Fs) + 1, 2)))
+        both = [c for c in (float(rate) * k for k in (1, *range(2, int((top + 1) // rate) + 1, 2)))
                 if self.MASTER_CLOCK_MIN - 1 <= c <= top + 1 and self._decimates(c, also)]
         if not both:
-            return self._master_clock_for(Fs, channels)
+            return self._master_clock_for(rate, channels)
         good = [c for c in both if c >= self.MASTER_CLOCK_GOOD_MIN]
         return min(good) if good else max(both)
 
@@ -344,52 +344,52 @@ class B210(USRP):
             if tx:
                 self.device.start_tx()
 
-    def _fit_rate_clock(self, Fs, direction):
-        """Before setting `direction`'s rate to `Fs`: a master clock that gives it, and the other direction's too where
+    def _fit_rate_clock(self, rate, direction):
+        """Before setting `direction`'s rate to `rate`: a master clock that gives it, and the other direction's too where
         one can (unless the user pinned one). The clock moved under the other direction, so its rate is put back, or what
         it became is recorded. A transmit rate that would need the clock to move under a running receive stream is
         refused: the samples lost while it pauses could not be marked in the stream"""
         if self._mcr_pinned:
             return
         other = "tx" if direction == "rx" else "rx"
-        rate = self._hw_rate(other)
-        receiving = direction == "tx" and self.device.is_streaming()   # then only a clock `Fs` itself needs counts
-        mcr = self._master_clock_for(Fs, also=None if receiving else rate)
+        kept = self._hw_rate(other)
+        receiving = direction == "tx" and self.device.is_streaming()   # then only a clock `rate` itself needs counts
+        mcr = self._master_clock_for(rate, also=None if receiving else kept)
         if mcr is None or mcr == self.device.get_master_clock_rate():
             return
         if receiving:
-            self._refuse_clock_change(f"a TX rate of {Fs:,.0f} S/s", mcr)
+            self._refuse_clock_change(f"a TX rate of {rate:,.0f} S/s", mcr)
         self._change_master_clock(mcr)
-        if rate:
-            self._reapply_rate(other, rate, mcr)
+        if kept:
+            self._reapply_rate(other, kept, mcr)
 
     def _refuse_clock_change(self, what, mcr):
         raise err.Busy(f"{type(self).NAME}: {what} needs a {mcr:,.0f} Hz master clock, and changing it would interrupt "
                        "reception: stop_rx() first")
 
-    def _tune_rate(self, Fs, direction, channel, flush):
+    def _tune_rate(self, rate, direction, channel, flush):
         # `Device` puts `self._Fs` (the receive rate) back after a transmit rate, also where the new clock changed it
         self._rx_moved = None
-        rate = super()._tune_rate(Fs, direction, channel, flush)
+        rate = super()._tune_rate(rate, direction, channel, flush)
         if direction == "tx" and self._rx_moved is not None:
             self._Fs = self._rx_moved
         return rate
 
-    def _set_rx_sample_rate(self, Fs, channel=0):
-        """Every receive channel at `Fs` (a stream's channels run at one rate). Returns the rate set"""
-        self._fit_rate_clock(Fs, "rx")
+    def _set_rx_sample_rate(self, rate, channel=0):
+        """Every receive channel at `rate` (a stream's channels run at one rate). Returns the rate set"""
+        self._fit_rate_clock(rate, "rx")
         for ch in self._channels("rx"):
-            self.device.set_rx_rate(float(Fs), ch)
+            self.device.set_rx_rate(float(rate), ch)
         self._Fs = self.device.get_rx_rate(0)
         if len(self._rx_channels) > 1 and self._Fs > self.SAMPLE_RATE_MAX_DUAL:
             self._invalid(f"{self._Fs:,.0f} S/s on {len(self._rx_channels)} channels is more than USB carries "
                           f"(at most {self.SAMPLE_RATE_MAX_DUAL:,})")
         self._rate_changed()
         return self._Fs
-    def _set_tx_sample_rate(self, Fs, channel=0):
-        self._fit_rate_clock(Fs, "tx")
+    def _set_tx_sample_rate(self, rate, channel=0):
+        self._fit_rate_clock(rate, "tx")
         for ch in self._channels("tx"):
-            self.device.set_tx_rate(float(Fs), ch)
+            self.device.set_tx_rate(float(rate), ch)
         return self.device.get_tx_rate(0)
 
     # Every channel of the direction: they share the synthesizer, but each has its own DSP tuning, and two channels
@@ -495,7 +495,7 @@ class X310(_XSeries):
     (frontends A and B; UBX, SBX, CBX, WBX... set what the frequency, bandwidth and gain are: see `caps` once open).
 
         sdr = pysdrlib.open("x310", addr="192.168.10.2")          # or pysdrlib.find(addresses=["192.168.10.2"])[0].open()
-        sdr.initialize(cf=2.4e9, Fs=100e6)
+        sdr.initialize(freq=2.4e9, rate=100e6)
         sdr.start_rx(channels=(0, 1))
 
     One overall gain per channel: `set_rx_rf_gain` / `set_tx_rf_gain`, or the generic `set_rx_gain_db` / `set_tx_gain_db`.
@@ -521,7 +521,7 @@ class X410(_XSeries):
     with the CG_400 FPGA image (200 MS/s with X4_200); it needs UHD 4 and an image that matches it.
 
         sdr = pysdrlib.open("x410", addr="192.168.10.2")
-        sdr.initialize(cf=3.5e9, Fs=200e6)
+        sdr.initialize(freq=3.5e9, rate=200e6)
         sdr.start_rx(channels=(0, 1, 2, 3))
 
     One overall gain per channel: `set_rx_rf_gain` / `set_tx_rf_gain`, or the generic `set_rx_gain_db` / `set_tx_gain_db`.

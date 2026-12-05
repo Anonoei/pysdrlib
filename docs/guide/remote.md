@@ -97,7 +97,7 @@ the others watch.
 
 ```python
 sdr = pysdrlib.connect("ipc:///tmp/pysdrlib", "hackrf")                # the one that tunes and records
-sdr.initialize(cf=100e6, Fs=10e6); sdr.start_rx()
+sdr.initialize(freq=100e6, rate=10e6); sdr.start_rx()
 
 view = pysdrlib.connect("ipc:///tmp/pysdrlib", sdr.id)                  # another program: a spectrum display, say
 x = view.read(65536)                                                    # the same stream, at its own pace

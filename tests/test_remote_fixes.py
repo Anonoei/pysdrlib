@@ -52,7 +52,7 @@ def opened():
 
 def controller(opened, server, transport="zmq", rate=2e6, **kw):
     dev = opened(RemoteDevice(server.endpoint, "sim", transport=transport, **kw))
-    dev.initialize(cf=100e6, Fs=rate)
+    dev.initialize(freq=100e6, rate=rate)
     return dev
 
 
@@ -215,7 +215,7 @@ class TestOpenAgain:
         dev.read(4096, timeout=5)
         dev.close()
         dev.open()
-        dev.initialize(cf=100e6, Fs=2e6)
+        dev.initialize(freq=100e6, rate=2e6)
         dev.start_rx()
         assert len(dev.read(4096, timeout=5)) == 4096
 
@@ -344,7 +344,7 @@ def test_closing_while_another_thread_reads_ends_the_read(server, transport, how
     for _ in range(3):
         dev = RemoteDevice(server.endpoint, "sim", transport=transport)
         dev.open()
-        dev.initialize(cf=100e6, Fs=2e6)
+        dev.initialize(freq=100e6, rate=2e6)
         dev.start_rx()
         raised = []
         def read():
@@ -393,7 +393,7 @@ def relayed(opened):
             dev = RemoteDevice(near.endpoint, id=worker.id, timeout=3)
             opened(dev)
             dev.claim()
-            dev.initialize(cf=100e6, Fs=1e6)
+            dev.initialize(freq=100e6, rate=1e6)
             dev.stall_timeout = 0.5
             yield far, near, dev
             if dev.state["open"]:

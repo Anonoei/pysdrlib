@@ -7,6 +7,11 @@ PyPI.
 
 ### Changed
 
+- **Breaking:** frequency and sample rate are `freq` and `rate` everywhere: `initialize(freq=, rate=)`,
+  `set_rx_sample_rate(rate)`, `ShmStream(name, rate, freq)` and its `.rate`/`.freq`, the air's channels, and a
+  server's device status (were `cf` and `Fs`). Positional order is unchanged. A driver's hooks take `rate` too.
+  The remote protocol (5) and the shared-memory stream format (2) changed: upgrade servers, clients and publishers
+  together.
 - The base of pysdrlib's exceptions is public: `err.Error` (was `err._Error`).
 
 ### Added

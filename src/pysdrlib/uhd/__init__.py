@@ -95,7 +95,7 @@ to find things wrong (the first `open` says so). Reports are welcome.
 
 ```python
 sdr = pysdrlib.open("x310", addr="192.168.10.2")          # or "x410"
-sdr.initialize(cf=2.4e9, Fs=100e6)
+sdr.initialize(freq=2.4e9, rate=100e6)
 sdr.set_rx_rf_gain(20)                                     # or set_rx_gain_db(20)
 sdr.start_rx(channels=(0, 1)); x = sdr.read(65536, channel=(0, 1))
 

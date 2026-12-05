@@ -132,10 +132,10 @@ def configure_and_record(dev, args):
     if getattr(dev, "_target", (None, None))[1] is not None:   # (a server's, attached to by its id)
         _configure_hosted(dev, args, gain)
     else:
-        dev.initialize(cf=args.freq, Fs=args.rate, rx_gain=None if db else gain, rx_gain_db=gain[1] if db else None)
+        dev.initialize(freq=args.freq, rate=args.rate, rx_gain=None if db else gain, rx_gain_db=gain[1] if db else None)
     _apply(dev, [parse_setting(s) for s in args.set])
     wire = getattr(dev, "wire", None)   # (a server's radio)
-    print(f"{getattr(dev, "id", None) or dev.NAME}: cf={dev.get_rx_freq():,.0f} Fs={dev.get_rx_sample_rate():,.0f}"
+    print(f"{getattr(dev, "id", None) or dev.NAME}: freq={dev.get_rx_freq():,.0f} rate={dev.get_rx_sample_rate():,.0f}"
           + (f" wire={wire}" if wire else ""))
     if auto:
         print("auto gain: measuring ...", flush=True)

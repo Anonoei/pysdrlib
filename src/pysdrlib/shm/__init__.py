@@ -1,7 +1,7 @@
 """Streams in shared memory: one process publishes samples under a name, any other on the machine receives them like a radio
 
     from pysdrlib.shm import ShmStream
-    with ShmStream("rpps.ch3", Fs=250e3, cf=433.92e6, bw=200e3) as out:    # the publisher
+    with ShmStream("rpps.ch3", rate=250e3, freq=433.92e6, bw=200e3) as out:    # the publisher
         out.publish(x, first)                                             # complex64, at stream index `first`
 
     sdr = pysdrlib.open("shm@rpps.ch3")                                   # any other process
@@ -18,11 +18,11 @@ in place of the manifest.
 | `ShmStream(...)` | |
 | --- | --- |
 | `name` | Letters, digits, `_`, `.` and `-`; a `.` makes a namespace ("rpps.ch3"). Not `/` or `@`: the name is the `@` part of a target string. Raises FileExistsError while a running process publishes it |
-| `Fs`, `cf` | Sample rate and centre frequency of what is published |
+| `rate`, `freq` | Sample rate and centre frequency of what is published |
 | `capacity` | Samples the ring holds: default one second, at least 2^18, held to what `/dev/shm` has room for (OSError when not even that fits) |
 | `**info` | Anything else for readers, as JSON values (`bw`, `label`...): the manifest's "info", `DeviceInfo.extra["info"]`, `sdr.manifest["info"]` |
 | `publish(x, first, wall_time=None)` | Append complex64 samples whose first has stream index `first`: at or after `head`, later leaves a gap. `wall_time` is `time.time()` of `x[0]`, where the source knows it (`RxMeta.wall_time`); the first publish of a generation anchors readers' timestamps there (default: now) |
-| `retune(Fs=, cf=, capacity=, **info)` | A new generation on a new ring, its indices starting over. Readers finish the old one, then follow |
+| `retune(rate=, freq=, capacity=, **info)` | A new generation on a new ring, its indices starting over. Readers finish the old one, then follow |
 | `close()` | Readers finish what is there, then their `read` raises `err.Lost`. Also on `with` exit, and when the object is collected |
 
 ## Receiving
@@ -44,7 +44,7 @@ in place of the manifest.
 | --- | --- |
 | `format` | 1. A reader skips a manifest of a format it doesn't know |
 | `name`, `segment`, `gen`, `capacity` | The stream's name; the ring's shared-memory segment (a name, as `SharedMemory(name=)` takes); the generation (0, then one more for each retune, also the ring's `stream_id`); the ring's samples |
-| `Fs`, `cf` | Sample rate and centre frequency of the generation |
+| `rate`, `freq` | Sample rate and centre frequency of the generation |
 | `pid` | The publisher's process: a manifest whose process is gone is left out |
 | `wall_time`, `wall_index` | `time.time()` of the ring sample `wall_index` (the generation's first published), or null before the first publish |
 | `anchors` | `{segment: [wall_time, wall_index]}` of the last 8 generations, for a reader still on one when the publisher retuned |

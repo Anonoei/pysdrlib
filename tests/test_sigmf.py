@@ -105,7 +105,7 @@ class TestWrite:
 
     def test_a_real_device(self, tmp_path):
         sdr = pysdrlib.open("sim")
-        sdr.initialize(cf=100e6, Fs=1e6)
+        sdr.initialize(freq=100e6, rate=1e6)
         with sdr.stream(4096, meta=True, timeout=2) as s, FileSink(tmp_path / "rec.sigmf", "cf32", hw=sdr.NAME) as out:
             for k, (x, m) in zip(range(4), s):
                 out.write(x, meta=m)
@@ -194,7 +194,7 @@ class TestRxContext:
         d.open()
         try:
             d.set_chains([self.lnb()])
-            d.initialize(cf=3.9e9, Fs=1e6)
+            d.initialize(freq=3.9e9, rate=1e6)
             d.set_freq_correction(12.5)
             c = d.get_rx_context()
             assert c.freq == 3.9e9 and c.rate == 1e6 and c.inverted and c.chain.lo == 5.15e9 and c.ppm == 12.5
@@ -241,7 +241,7 @@ class TestRxContext:
         d.open()
         try:
             d.set_chains(feeds)
-            d.initialize(cf=11.7e9, Fs=1e6)
+            d.initialize(freq=11.7e9, rate=1e6)
             d.set_level_calibration(-72.5, accuracy=0.3, channel=0)
             d.set_level_calibration(-71.0, channel=1)
             d.start_rx(channels=(0, 1))
@@ -299,7 +299,7 @@ class TestRxContext:
         d.open()
         try:
             d.set_chains([chain])
-            d.initialize(cf=11.7e9, Fs=1e6)
+            d.initialize(freq=11.7e9, rate=1e6)
             d.set_freq_correction(-14.2, accuracy=0.3)
             assert d.get_freq_correction_accuracy() == 0.3
             ctx = d.get_rx_context()

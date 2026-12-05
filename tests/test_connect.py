@@ -22,7 +22,7 @@ def test_a_type_opens_a_new_device_you_control(server):
     sdr = pysdrlib.connect(server.endpoint, "sim", init_kwargs=SIM)
     try:
         assert isinstance(sdr, RemoteDevice) and sdr.is_controller and sdr.state["open"]
-        sdr.initialize(cf=100e6, Fs=2e6)
+        sdr.initialize(freq=100e6, rate=2e6)
         sdr.start_rx()
         assert len(sdr.read(4096, timeout=5)) == 4096
     finally:

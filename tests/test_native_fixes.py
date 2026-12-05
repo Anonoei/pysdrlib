@@ -74,7 +74,7 @@ def stalled_sim():
     sdr.open()
     sdr.on_drop = "ignore"
     sdr.stall_timeout = None
-    sdr.initialize(Fs=1e6)
+    sdr.initialize(rate=1e6)
     sdr.stall()
     sdr.start_rx()
     time.sleep(0.05)
@@ -97,7 +97,7 @@ def test_flush_discards_what_is_queued_past_a_gap(stalled_sim):
 
 def test_hw_time_follows_a_rate_change():
     with pysdrlib.open("sim") as sdr:
-        sdr.initialize(Fs=1e6)
+        sdr.initialize(rate=1e6)
         sdr.start_rx()
         sdr.read(700_000, timeout=5)
         before = sdr.read(100_000, timeout=5, meta=True)[1]

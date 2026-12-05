@@ -146,7 +146,7 @@ class TestTransmit:
         x = (0.5 * np.exp(2j * np.pi * np.arange(40_000) / 9)).astype(np.complex64)
         with pysdrlib.open("file", tx_path=tmp_path / "sent.sigmf", tx_format="ci16", realtime=False) as sdr:
             assert sdr.caps.channels == {"rx": 1, "tx": 1}
-            sdr.initialize(cf=915e6, Fs=2e6)
+            sdr.initialize(freq=915e6, rate=2e6)
             sdr.start_tx()
             assert sdr.write(x[:20_000]) == 20_000
             sdr.set_tx_freq(916e6)
@@ -163,7 +163,7 @@ class TestTransmit:
     def test_realtime_paces_writes_and_counts_underruns(self, tmp_path):
         with pysdrlib.open("file", tx_path=tmp_path / "sent.cfile", rate=1e6) as sdr:
             sdr.TX_BUFFER_SECONDS = 0.01
-            sdr.initialize(cf=1e6, Fs=1e6)
+            sdr.initialize(freq=1e6, rate=1e6)
             sdr.start_tx()
             t = time.monotonic()
             sdr.write(np.zeros(60_000, np.complex64))   # 60 ms of samples, 10 ms of queue: about 50 ms
@@ -203,7 +203,7 @@ class TestHardwareTime:
 
     def test_the_radios_time_reaches_a_recording(self, tmp_path):
         sdr = pysdrlib.open("sim")
-        sdr.initialize(cf=1e6, Fs=1e6)
+        sdr.initialize(freq=1e6, rate=1e6)
         t = time.time()
         with sdr.stream(10_000, meta=True, timeout=2) as s, FileSink(tmp_path / "r.sigmf", "cf32") as out:
             for i, (x, m) in zip(range(3), s):
@@ -227,7 +227,7 @@ class TestHardwareTime:
 class TestSweep:
     def test_a_list_and_the_default_step(self):
         with pysdrlib.open("sim") as sdr:
-            sdr.initialize(cf=100e6, Fs=1e6)
+            sdr.initialize(freq=100e6, rate=1e6)
             assert [f for f, _ in sdr.sweep([5e6, 1e6, 3e6], count=100, timeout=2)] == [5e6, 1e6, 3e6]
             assert [f for f, _ in sdr.sweep(10e6, 12e6, count=100, timeout=2)] == [10e6, 10.8e6, 11.6e6]
             with pytest.raises(ValueError):
@@ -237,7 +237,7 @@ class TestSweep:
         """sim's tone sits Fs/8 above wherever it is tuned: tuned `offset` higher and shifted back, it shows at
         Fs/8 + offset in the samples (where a real signal at the same place in the air would stay put)"""
         with pysdrlib.open("sim") as sdr:
-            sdr.initialize(cf=100e6, Fs=1e6)
+            sdr.initialize(freq=100e6, rate=1e6)
             sdr.set_tone(125e3)
             (f, x, m), = sdr.sweep([50e6], count=4096, offset=100e3, timeout=2, meta=True)
             assert f == 50e6 and m.freq == 50e6 and sdr.get_rx_freq() == 50.1e6
@@ -246,7 +246,7 @@ class TestSweep:
 
     def test_skip(self):
         with pysdrlib.open("sim") as sdr:
-            sdr.initialize(cf=100e6, Fs=1e6)
+            sdr.initialize(freq=100e6, rate=1e6)
             (_, _, a), (_, _, b) = sdr.sweep([1e6, 2e6], count=1000, skip=5000, timeout=2, meta=True)
             assert b.index - a.index >= 6000
 

@@ -106,13 +106,13 @@ class BladeRF(NativeDevice):
         return self.device.rx_error() or None
 
     # --- tuning --- #
-    def _set_rx_sample_rate(self, Fs, channel=0):
-        self._Fs = self.device.set_rx_rate(float(Fs), channel)
+    def _set_rx_sample_rate(self, rate, channel=0):
+        self._Fs = self.device.set_rx_rate(float(rate), channel)
         self._rate_changed()
         return self._Fs
-    def _set_tx_sample_rate(self, Fs, channel=0):
+    def _set_tx_sample_rate(self, rate, channel=0):
         # The same clock: setting it through the receiver also tells the extension, which stamps received samples by it
-        return self._set_rx_sample_rate(Fs, channel)
+        return self._set_rx_sample_rate(rate, channel)
 
     def _set_rx_freq(self, freq, channel=0):
         self.device.set_rx_freq(int(freq), channel)

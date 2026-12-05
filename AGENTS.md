@@ -38,7 +38,7 @@ public signatures in one file).
 
 - `pysdrlib.open("hackrf")` returns the device opened. `pysdrlib.device("sim", channels=2)` constructs one and leaves
   `open()` to you. `find()` lists the radios attached; it only asks the drivers whose library is present.
-- `sdr.initialize(cf=..., Fs=...)`, `start_rx()`, then `read(n, timeout=, meta=True)`. `read` returns exactly `n`
+- `sdr.initialize(freq=..., rate=...)`, `start_rx()`, then `read(n, timeout=, meta=True)`. `read` returns exactly `n`
   samples, plus an `RxMeta` (stream index, gaps where samples were lost, retune events). `stream()` and `sweep()` are
   built on it. `get_samples()` is the low-level "whatever has arrived".
 - Every control that differs by direction has `set_rx_*` and `set_tx_*`. There is no `direction=` argument. Every

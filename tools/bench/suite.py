@@ -302,11 +302,11 @@ def _(quick):
 
 
 # ------------------------------------------------------------------ benchmarks: generic device layer
-def _sim(Fs=20e6, realtime=False, **kw):
+def _sim(rate=20e6, realtime=False, **kw):
     from pysdrlib.sim import Sim
     dev = Sim(realtime=realtime, **kw)
     dev.open()
-    dev.initialize(cf=100e6, Fs=Fs)
+    dev.initialize(freq=100e6, rate=Fs)
     return dev
 
 
@@ -343,7 +343,7 @@ def _(quick):
 def _(quick):
     """Paced at 20 MS/s with a polling consumer: can pysdrlib keep real time without dropping?"""
     seconds = 0.5 if quick else 1.5
-    dev = _sim(Fs=MAX_RATE, realtime=True)
+    dev = _sim(rate=MAX_RATE, realtime=True)
     dev.reset_stats()
     got, deadline = 0, time.perf_counter() + seconds
     dev.start_rx()
@@ -467,7 +467,7 @@ def _stream(name, Fs, cf, seconds):
     import importlib
     device = importlib.import_module(f"pysdrlib.{name}").Device
     with device() as sdr:
-        sdr.initialize(cf=cf, Fs=Fs)
+        sdr.initialize(freq=cf, rate=Fs)
         got, t0 = 0, time.perf_counter()
         sdr.start_rx()   # resets the driver's counters
         while time.perf_counter() - t0 < seconds:

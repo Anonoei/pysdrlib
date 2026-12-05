@@ -40,7 +40,7 @@ for info in pysdrlib.find(virtual=True):    # radios attached (virtual=True: the
     print(info.driver, info.label, info.serial)
 
 sdr = pysdrlib.open("sim")                 # a driver name; or a DeviceInfo from find(), or "<driver>@<serial>"
-sdr.initialize(cf=100e6, Fs=2e6)           # center frequency and sample rate
+sdr.initialize(freq=100e6, rate=2e6)           # center frequency and sample rate
 sdr.set_rx_gain(0.5)                       # half of this radio's gain range, whatever the radio
 sdr.start_rx()
 x = sdr.read(65536, timeout=1.0)           # exactly 65536 complex64 samples (err.Timeout after 1 s)

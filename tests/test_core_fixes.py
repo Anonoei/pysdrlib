@@ -22,7 +22,7 @@ class ManualSim(Sim):
 def sim(channels=1, block=1000, cls=ManualSim, **kwargs):
     s = cls(realtime=False, block_samples=block, channels=channels, **kwargs)
     s.open()
-    s.initialize(cf=100e6, Fs=1e6)
+    s.initialize(freq=100e6, rate=1e6)
     s.on_drop = "ignore"
     return s
 
@@ -244,7 +244,7 @@ def test_sweep_offset_brings_the_signal_to_where_it_is(chain):
     s = sim(cls=Sim)
     if chain:
         s.set_chains([chain])
-        s.initialize(cf=100e6, Fs=2e6)
+        s.initialize(freq=100e6, rate=2e6)
     else:
         s.set_rx_sample_rate(2e6)
     rf = 100.2e6

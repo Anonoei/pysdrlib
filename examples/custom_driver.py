@@ -24,7 +24,7 @@ class NoiseSource(pysdrlib.Device):
 
     def _set_rx_freq(self, freq, channel=0):
         pass                             # a radio would tune here; these hooks get values already checked against CAPS
-    def _set_rx_sample_rate(self, Fs, channel=0):
+    def _set_rx_sample_rate(self, rate, channel=0):
         pass
     def _set_rx_level_gain(self, gain, channel=0):   # one per stage: set_rx_level_gain is made from CAPS
         self.gain = gain
@@ -42,7 +42,7 @@ class NoiseSource(pysdrlib.Device):
 # --8<-- [start:use]
 print(testing.check_driver(NoiseSource))      # what's missing or wrong, before a radio is involved
 sdr = pysdrlib.open("noise_source", level=0.5)
-sdr.initialize(cf=433.92e6, Fs=1e6)
+sdr.initialize(freq=433.92e6, rate=1e6)
 sdr.start_rx()
 x = sdr.read(10_000)
 sdr.close()

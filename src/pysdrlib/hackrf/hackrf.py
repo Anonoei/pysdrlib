@@ -61,8 +61,8 @@ class HackRF(NativeDevice):
                 raise err.NoDevice("No HackRF devices found!") from exc
         return device
 
-    def _set_rx_sample_rate(self, Fs, channel=0):
-        self.device.set_sample_rate(int(Fs))
+    def _set_rx_sample_rate(self, rate, channel=0):
+        self.device.set_sample_rate(int(rate))
         if self._filter is not None:   # libhackrf picks a filter for the rate: put the chosen one back
             self.device.set_baseband_filter_bandwidth(self._filter)
         self._rate_changed()

@@ -51,7 +51,7 @@ if "bias_t" in sdr.settings():           # only some radios have one (the simula
 # --8<-- [end:power]
 
 # --8<-- [start:level]
-sdr.initialize(cf=100e6, Fs=2e6)
+sdr.initialize(freq=100e6, rate=2e6)
 sdr.set_rx_gain_db(30)
 sdr.set_level_calibration(-42.0, accuracy=1.0)   # you measured it: dBm = dBFS - 42 at this gain, around this frequency
 print(sdr.get_rx_context().level_offset)         # -42.0 while the gain and frequency still hold, otherwise None

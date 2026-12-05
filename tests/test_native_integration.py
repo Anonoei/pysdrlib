@@ -164,7 +164,7 @@ def test_hardware_through_a_remote_server(spec, hardware):
     """The real device, hosted by a server and read by a client, delivers its rate"""
     with Server("tcp://127.0.0.1:0", devices=[spec.name], lease=0) as server:
         with RemoteDevice(server.endpoint, spec.name) as d:
-            d.initialize(cf=spec.caps.default_freq, Fs=spec.rate)
+            d.initialize(freq=spec.caps.default_freq, rate=spec.rate)
             d.start_rx()
             time.sleep(0.3)
             d.get_samples()   # discard the start-up

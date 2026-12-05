@@ -106,7 +106,7 @@ class TestSharing:
         worker = near.relay(far.endpoint, far.radio.id)
         ctl = local(near, worker.id)
         ctl.claim()
-        ctl.initialize(cf=100e6, Fs=2e6)
+        ctl.initialize(freq=100e6, rate=2e6)
         ctl.start_rx()
         viewers = [local(near, worker.id) for _ in range(3)]
         try:
@@ -140,7 +140,7 @@ class TestSharing:
         worker = near.relay(far.endpoint, far.radio.id)
         ctl = local(near, worker.id)
         ctl.claim()
-        ctl.initialize(cf=100e6, Fs=2e6)
+        ctl.initialize(freq=100e6, rate=2e6)
         assert ctl.set_rx_freq(433e6) == 433e6 and far.radio.device.get_rx_freq() == 433e6
         assert ctl.set_rx_if_gain(12) == 12 and far.radio.device.get_rx_gain_db("IF") == 12   # a method of the far driver
         assert ctl.get_rx_freq() == 433e6
@@ -162,7 +162,7 @@ class TestSharing:
         theirs = pysdrlib.device("remote", far.endpoint, id=far.radio.id)   # someone upstream controls the radio
         theirs.open()
         theirs.claim()
-        theirs.initialize(cf=100e6, Fs=2e6)
+        theirs.initialize(freq=100e6, rate=2e6)
         theirs.start_rx()
         worker = near.relay(far.endpoint, far.radio.id)
         assert not worker.upstream.token                                      # so the relay only watches
@@ -186,7 +186,7 @@ class TestSharing:
         ctl = local(near, worker.id)
         ctl.claim()
         try:
-            ctl.initialize(cf=100e6, Fs=2e6)
+            ctl.initialize(freq=100e6, rate=2e6)
             ctl.start_tx()
             sent = (np.arange(4096) % 100 / 100).astype(np.complex64)
             ctl.write(sent)
@@ -201,7 +201,7 @@ class TestWatching:
         theirs = pysdrlib.device("remote", far.endpoint, id=far.radio.id)
         theirs.open()
         theirs.claim()
-        theirs.initialize(cf=100e6, Fs=2e6)
+        theirs.initialize(freq=100e6, rate=2e6)
         worker = near.relay(far.endpoint, far.radio.id)
         ctl = local(near, worker.id)
         try:

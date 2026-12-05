@@ -280,7 +280,7 @@ class DeviceWorker:
         if not self.lock.acquire(timeout=STATUS_WAIT):
             last = self._last_status or {   # never seen yet: what can be read without the device (its cached settings)
                 "id": self.id, "type": self.type, "name": type(self.device).NAME, "state": dict(self.device.state),
-                "cf": self.device.get_rx_freq(), "Fs": self.device.get_rx_sample_rate(), "serial": None,
+                "freq": self.device.get_rx_freq(), "rate": self.device.get_rx_sample_rate(), "serial": None,
                 "wire": protocol.wire_name(self.wire), "rx_channels": [0], "tx_channels": [0], "chains": []}
             return {**last, **owner, "busy": True}
         try:
@@ -292,7 +292,7 @@ class DeviceWorker:
             self._last_status = {
                 "id": self.id, "type": self.type, "name": type(self.device).NAME,
                 "state": dict(self.device.state),
-                "cf": self.device.get_rx_freq(), "Fs": self.device.get_rx_sample_rate(),
+                "freq": self.device.get_rx_freq(), "rate": self.device.get_rx_sample_rate(),
                 **owner,
                 "serial": self.serial(),
                 "wire": protocol.wire_name(self.wire),
@@ -728,7 +728,7 @@ class RelayWorker(DeviceWorker):
         # what is wrong with the far end is what is wrong here: a local client waiting for samples asks, and raises
         health = "lost" if self.lost.is_set() else self._far_health if self._far_health != "ok" else self.health
         return {"health": health, "id": self.id, "type": self.type, "name": up.capabilities["name"], "state": dict(up.state),
-                "cf": up._cf, "Fs": up._Fs, "controlled": self.token is not None, "wire": protocol.wire_name(self.wire),
+                "freq": up._cf, "rate": up._Fs, "controlled": self.token is not None, "wire": protocol.wire_name(self.wire),
                 "rx_channels": list(up.rx_channels), "tx_channels": list(up.tx_channels), "lost": self.lost.is_set(),
                 "program": self.program, "need": self.need, "want": self.want, "serial": None}
 

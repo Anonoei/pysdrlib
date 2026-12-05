@@ -56,15 +56,15 @@ class RTLSDR(NativeDevice):
                 raise
         return device
 
-    def _set_rx_sample_rate(self, Fs, channel=0):
+    def _set_rx_sample_rate(self, rate, channel=0):
         low, high = self.SAMPLE_RATE_GAP
-        if low < Fs < high: # the hardware has no rates between these
-            snapped = low if Fs - low < high - Fs else high
+        if low < rate < high: # the hardware has no rates between these
+            snapped = low if rate - low < high - rate else high
             self._invalid(f"Sample rate must be at most {low:,} or at least {high:,}, using {snapped:,}")
-            self._Fs = Fs = snapped
-        actual = self.device.set_sample_rate(int(Fs))
-        if abs(actual - Fs) >= 1:
-            self._invalid(f"Sample rate {Fs:,} is not available, using {actual:,}")
+            self._Fs = rate = snapped
+        actual = self.device.set_sample_rate(int(rate))
+        if abs(actual - rate) >= 1:
+            self._invalid(f"Sample rate {rate:,} is not available, using {actual:,}")
             self._Fs = actual
         self._rate_changed()
     def _set_rx_freq(self, freq, channel=0):

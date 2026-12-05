@@ -15,7 +15,7 @@ tx = pysdrlib.device("sim", realtime=False)            # not realtime: on their 
 rx = pysdrlib.device("sim", realtime=False, noise=-60)
 tx.open(air=air, transmit=True)
 rx.open(air=air)
-rx.initialize(cf=433.90e6, Fs=2e6)
+rx.initialize(freq=433.90e6, rate=2e6)
 
 tx.set_tx_freq(433.92e6)                 # 20 kHz above the receiver
 tx.set_tx_sample_rate(250e3)             # at a rate of its own
@@ -37,7 +37,7 @@ assert abs(20 * np.log10(np.abs(y[on]).mean()) - (20 * np.log10(0.8) - 12)) < 0.
 
 # --8<-- [start:realtime]
 rx = pysdrlib.open("sim", air="example-rt")             # realtime: on the wall clock, as radios are
-rx.initialize(cf=915e6, Fs=1e6)
+rx.initialize(freq=915e6, rate=1e6)
 rx.start_rx()
 tx = pysdrlib.open("sim", air="example-rt", transmit=True)   # (this could be another process: the air is shared memory)
 tx.set_tx_freq(915.1e6)

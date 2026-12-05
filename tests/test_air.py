@@ -23,7 +23,7 @@ def pair(air, rx_cf=100e6, rx_fs=2e6, block=8192, **rx_kw):
     rx = Sim(realtime=False, air=air, block_samples=block, **rx_kw)
     tx.open()
     rx.open()
-    rx.initialize(cf=rx_cf, Fs=rx_fs)
+    rx.initialize(freq=rx_cf, rate=rx_fs)
     return tx, rx
 
 
@@ -77,7 +77,7 @@ def test_out_of_band_and_loss(tmp_path):
     assert abs(np.abs(heard(rx, 1)[:4096]).mean() - 0.09) < 0.01   # 20 dB down
     far = Sim(realtime=False, air=a, block_samples=8192)
     far.open()
-    far.initialize(cf=101e6, Fs=1e6)   # 0.8 MHz away: beyond +-Fs/2
+    far.initialize(freq=101e6, rate=1e6)   # 0.8 MHz away: beyond +-Fs/2
     assert np.abs(heard(far, 1)).max() == 0
     for d in (tx, rx, far):
         d.close()
@@ -126,7 +126,7 @@ def test_across_processes_in_time(tmp_path):
         """)
     rx = Sim(air=Air("x", directory=str(tmp_path)), block_samples=16384)
     rx.open()
-    rx.initialize(cf=433.9e6, Fs=500e3)
+    rx.initialize(freq=433.9e6, rate=500e3)
     rx.start_rx()
     p = subprocess.Popen([sys.executable, "-c", code])
     blocks, deadline = [], time.monotonic() + 30
@@ -149,7 +149,7 @@ def test_a_transmission_starting_mid_block_is_heard_whole(air):
     import time
     rx = Sim(air=air, block_samples=12000)   # 50 ms blocks
     rx.open()
-    rx.initialize(cf=100e6, Fs=240e3)
+    rx.initialize(freq=100e6, rate=240e3)
     rx.start_rx()
     def send():
         time.sleep(0.12)   # (inside a block)
@@ -195,7 +195,7 @@ def test_two_receivers_one_behind(air):
     tx, ahead = pair(air, rx_cf=100e6, rx_fs=1e6, block=4096)
     behind = Sim(realtime=False, air=air, block_samples=4096)
     behind.open()
-    behind.initialize(cf=100e6, Fs=1e6)
+    behind.initialize(freq=100e6, rate=1e6)
     tx.set_tx_freq(100e6)
     tx.set_tx_sample_rate(1e6)
     tx.start_tx()
@@ -272,7 +272,7 @@ def test_a_wall_retune_does_not_overlap(air):
     for c in (rx, at_b):   # (seen before the retune ends the ring it is on)
         c.anchor(t - 0.1)
         c.receive(0, 1, 100e6, 1e6, "wall")
-    tx.write(np.full(40_000, 0.5 + 0j, np.complex64), cf=100.8e6)   # (each out of the other's receiver)
+    tx.write(np.full(40_000, 0.5 + 0j, np.complex64), freq=100.8e6)   # (each out of the other's receiver)
     air.channels()
     at_a = rx.receive(0, 200_000, 100e6, 1e6, "wall")
     b = at_b.receive(0, 200_000, 100.8e6, 1e6, "wall")
@@ -287,7 +287,7 @@ def test_a_long_wall_write_is_heard_whole(tmp_path):
     a = Air("long", directory=str(tmp_path), capacity=1 << 18)   # 0.26 s at 1 MS/s
     rx = Sim(air=a, block_samples=16384)
     rx.open()
-    rx.initialize(cf=100e6, Fs=1e6)
+    rx.initialize(freq=100e6, rate=1e6)
     rx.start_rx()
     tx = Sim(transmit=True, air=a)
     tx.open()
@@ -310,7 +310,7 @@ def test_open_takes_the_air(air):
     tx.open(air=air, transmit=True)
     rx = pysdrlib.device("sim", realtime=False, block_samples=4096)
     rx.open(air=air)
-    rx.initialize(cf=100e6, Fs=1e6)
+    rx.initialize(freq=100e6, rate=1e6)
     assert tx.caps.channels["tx"] == 1 and rx.air is air
     tx.set_tx_freq(100e6)
     tx.set_tx_sample_rate(1e6)

@@ -46,8 +46,8 @@ stall and drop detection, and `read()`. A driver implements only what is particu
 | Hook | Does |
 | --- | --- |
 | `_open(serial_number=None, ...)` | Returns the extension's device. Map "not found" to `err.NoDevice` |
-| `_set_rx_freq(freq)`, `_set_rx_sample_rate(Fs)` | Tune the receiver (and the transmitter too, when `DUPLEX` is False: one synthesizer). Call `self._rate_changed()` after a rate change |
-| `_set_tx_freq(freq)`, `_set_tx_sample_rate(Fs)` | Only a `DUPLEX` transmitter, whose transmit side is tuned separately. Where tx and rx share a synthesizer these call the `_set_rx_*` hooks already |
+| `_set_rx_freq(freq)`, `_set_rx_sample_rate(rate)` | Tune the receiver (and the transmitter too, when `DUPLEX` is False: one synthesizer). Call `self._rate_changed()` after a rate change |
+| `_set_tx_freq(freq)`, `_set_tx_sample_rate(rate)` | Only a `DUPLEX` transmitter, whose transmit side is tuned separately. Where tx and rx share a synthesizer these call the `_set_rx_*` hooks already |
 | `_set_<dir>_<stage>_gain(gain)` | Apply one gain stage (one per stage in CAPS). Returns the dB actually set (a float), or nothing |
 | `set_<dir>_<stage>_gain(gain=None)` | Not written: made from CAPS for each stage (write one yourself only to document it better; it calls `self._set_gain_stage("RX", "AMP", gain, self._set_rx_amp_gain)`) |
 | `_capabilities(caps)` | Refine `caps` for the attached unit |

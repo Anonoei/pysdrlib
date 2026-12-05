@@ -50,7 +50,7 @@ class Replay(NativeDevice):
     counted), the transmit frequency recorded as SigMF captures. Without `path` it only transmits.
 
         sdr = pysdrlib.open("file", tx_path="sent.sigmf", rate=2e6)
-        sdr.initialize(cf=915e6, Fs=2e6); sdr.start_tx(); sdr.write(samples)"""
+        sdr.initialize(freq=915e6, rate=2e6); sdr.start_tx(); sdr.write(samples)"""
     NAME = "File replay"
     CAPS = Capabilities(
         driver="",
@@ -312,7 +312,7 @@ class Replay(NativeDevice):
         if self._label is not None or meta is None or meta.freq is None:
             self._label = freq
         self._freq = freq
-    def _set_rx_sample_rate(self, Fs, channel=0):
+    def _set_rx_sample_rate(self, rate, channel=0):
         if not self.state["rx"]:
             self._rate_changed()
     def _set_rx_gain(self, gain, channel=0):
@@ -321,11 +321,11 @@ class Replay(NativeDevice):
     # --- transmitting, into tx_path --- #
     def _set_tx_freq(self, freq, channel=0):
         self.sink.retune(freq)
-    def _set_tx_sample_rate(self, Fs, channel=0):
+    def _set_tx_sample_rate(self, rate, channel=0):
         if self.sink.count == 0 or self.sink.rate is None:
-            self.sink.rate = Fs
-        elif Fs != self.sink.rate:
-            self.log.warning("transmit rate changed to %s after %d samples were written at %s", Fs, self.sink.count,
+            self.sink.rate = rate
+        elif rate != self.sink.rate:
+            self.log.warning("transmit rate changed to %s after %d samples were written at %s", rate, self.sink.count,
                              self.sink.rate)
     def _set_tx_gain(self, gain, channel=0):
         return {}

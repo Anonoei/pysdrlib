@@ -45,7 +45,7 @@ def server():
 def listening():
     """A tcpiq device listening on a free loopback port, initialized at 1 MS/s"""
     sdr = pysdrlib.open("tcpiq", listen=True, host="127.0.0.1", port=0)
-    sdr.initialize(cf=100e6, Fs=1e6)
+    sdr.initialize(freq=100e6, rate=1e6)
     yield sdr
     sdr.close()
 
@@ -75,7 +75,7 @@ class TestClient:
         x = tone()
         server["payload"] = x.tobytes()
         with pysdrlib.open("tcpiq", host="127.0.0.1", port=server["port"]) as sdr:
-            sdr.initialize(cf=100e6, Fs=1e6)
+            sdr.initialize(freq=100e6, rate=1e6)
             sdr.start_rx()
             y = sdr.read(65536, timeout=2.0)
             sdr.stop_rx()
@@ -90,7 +90,7 @@ class TestClient:
         server["payload"] = raw[:cut]   # ends mid-sample on purpose: whole samples only reach the ring
         sdr = pysdrlib.open("tcpiq", host="127.0.0.1", port=server["port"], sample_format=name)
         assert sdr.SAMPLE_FORMAT == fmt
-        sdr.initialize(cf=1e6, Fs=1e6)
+        sdr.initialize(freq=1e6, rate=1e6)
         sdr.start_rx()
         y = sdr.read(250, timeout=2.0)
         sdr.stop_rx()
@@ -102,7 +102,7 @@ class TestClient:
         server["hold"] = 0.05
         sdr = TcpIq()
         sdr.open(host="127.0.0.1", port=server["port"])
-        sdr.initialize(cf=1e6, Fs=1e6)
+        sdr.initialize(freq=1e6, rate=1e6)
         sdr.start_rx()
         assert wait_for(lambda: sdr.eof)
         assert len(sdr.read(1000, timeout=1.0)) == 1000   # what arrived is read first
@@ -186,7 +186,7 @@ class TestServer:
 
     def test_close_while_a_client_is_connected(self):
         sdr = pysdrlib.open("tcpiq", listen=True, host="127.0.0.1", port=0)
-        sdr.initialize(cf=1e6, Fs=1e6)
+        sdr.initialize(freq=1e6, rate=1e6)
         sdr.start_rx()
         with client(sdr) as c:
             c.sendall(tone(1000).tobytes())
@@ -231,7 +231,7 @@ class TestRtlTcpHeader:
     def read_cu8(self, port, count):
         sdr = pysdrlib.open("tcpiq", host="127.0.0.1", port=port, sample_format="cu8")
         try:
-            sdr.initialize(cf=100e6, Fs=1e6)
+            sdr.initialize(freq=100e6, rate=1e6)
             sdr.start_rx()
             y = sdr.read(count, timeout=2.0)
             sdr.stop_rx()
@@ -348,16 +348,16 @@ class TestMeasuredRate:
         assert listening.measured_rate == pytest.approx(200e3, rel=0.1)
         assert listening.rate_mismatch is False
         assert listening.get_rx_sample_rate() == 200e3
-        assert not [w for w in recwarn if "Fs is declared" in str(w.message)]
+        assert not [w for w in recwarn if "rate is declared" in str(w.message)]
         sender.join()
 
     def test_a_mismatch_is_warned_once(self, listening):
         listening.RATE_WINDOWS = 1
         listening.start_rx()   # declared 1 MS/s; the sender streams 200 kS/s
         sender = paced_sender(listening.port, 200e3, 3.0)
-        with pytest.warns(UserWarning, match="Fs is declared as 1,000,000") as caught:   # warn.RateMismatch
+        with pytest.warns(UserWarning, match="rate is declared as 1,000,000") as caught:   # warn.RateMismatch
             read_for(listening, 2.8)
-        assert len([w for w in caught if "Fs is declared" in str(w.message)]) == 1
+        assert len([w for w in caught if "rate is declared" in str(w.message)]) == 1
         assert listening.rate_mismatch is True
         assert listening.get_rx_sample_rate() == 1e6   # untouched
         sender.join()
@@ -379,7 +379,7 @@ class TestMeasuredRate:
     def test_lost_when_nobody_reconnects_in_time(self):
         sdr = pysdrlib.open("tcpiq", listen=True, host="127.0.0.1", port=0, reconnect_timeout=0.3)
         try:
-            sdr.initialize(cf=100e6, Fs=1e6)
+            sdr.initialize(freq=100e6, rate=1e6)
             sdr.start_rx()
             with client(sdr) as c:
                 c.sendall(tone(5000).tobytes())
@@ -398,7 +398,7 @@ class TestMeasuredRate:
         for limit in (0.2, None):
             sdr = pysdrlib.open("tcpiq", listen=True, host="127.0.0.1", port=0, reconnect_timeout=limit)
             try:
-                sdr.initialize(cf=100e6, Fs=1e6)
+                sdr.initialize(freq=100e6, rate=1e6)
                 sdr.start_rx()
                 if limit is None:   # a client came and went
                     with client(sdr) as c:

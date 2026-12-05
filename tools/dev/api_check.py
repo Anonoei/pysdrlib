@@ -36,7 +36,7 @@ def main():
 
         section("controls")
         lo, hi = c.rates[0].lo, c.rates[-1].hi
-        sdr.initialize(cf=c.freq[0].clip(100e6), Fs=lo)
+        sdr.initialize(freq=c.freq[0].clip(100e6), rate=lo)
         print("relative gain 0.5 ->", sdr.set_rx_gain(0.5), describe_gain(sdr))
         if c.bandwidths["rx"]:
             print("bandwidth for", lo, "->", sdr.set_rx_bandwidth(lo))

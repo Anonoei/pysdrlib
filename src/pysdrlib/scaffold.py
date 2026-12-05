@@ -109,8 +109,8 @@ class @CLASS@(NativeDevice):
             raise err.NoDevice("No @CLASS@ devices found!") from exc
 
     # --- tuning --- #
-    def _set_rx_sample_rate(self, Fs, channel=0):
-        self.device.set_sample_rate(Fs)
+    def _set_rx_sample_rate(self, rate, channel=0):
+        self.device.set_sample_rate(rate)
         self._rate_changed()   # sizes the receive queue for the new rate
     def _set_rx_freq(self, freq, channel=0):
         self.device.set_freq(int(freq))
@@ -163,7 +163,7 @@ class @CLASS@(_Device):
     def _close(self):
         pass
 
-    def _set_rx_sample_rate(self, Fs, channel=0):
+    def _set_rx_sample_rate(self, rate, channel=0):
         pass   # TODO
     def _set_rx_freq(self, freq, channel=0):
         pass   # TODO

@@ -200,7 +200,7 @@ def test_no_driver_needed_when_the_need_picks_it(server):
     try:
         assert sdr.type == "sim" and sdr.is_controller
         assert sdr.granted["rate"] == 10e6
-        sdr.initialize(cf=433e6, Fs=10e6)
+        sdr.initialize(freq=433e6, rate=10e6)
     finally:
         sdr.close()
 

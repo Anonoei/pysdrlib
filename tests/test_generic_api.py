@@ -18,7 +18,7 @@ from devices import BY_NAME, fake_lib
 def sim(rate=1e6, realtime=True, block=4096):
     s = Sim(realtime=realtime, block_samples=block)
     s.open()
-    s.initialize(cf=100e6, Fs=rate)
+    s.initialize(freq=100e6, rate=rate)
     return s
 
 # ---------------------------------------------------------------- read / read_into / stream
@@ -90,7 +90,7 @@ class TestRead:
 
     def test_index_stays_absolute_across_gaps_inside_blocks(self):
         s = pysdrlib.open("sim")
-        s.initialize(cf=1e6, Fs=1e6)
+        s.initialize(freq=1e6, rate=1e6)
         s.on_drop = "ignore"
         s.start_rx()
         blocks = []
@@ -177,7 +177,7 @@ class TestRead:
 
         s = Slow(realtime=True, block_samples=4096)
         s.open()
-        s.initialize(cf=100e6, Fs=1e6)
+        s.initialize(freq=100e6, rate=1e6)
         s.start_rx()
         try:
             s.read(1000, timeout=2)

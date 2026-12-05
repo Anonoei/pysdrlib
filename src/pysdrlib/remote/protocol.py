@@ -58,7 +58,7 @@ from ..base import convert
 
 COMPLEX64_LE = np.dtype("<c8")
 
-VERSION = 4   # 4: stream events (FLAG_EVENT, "stream" in replies). Server and client must agree (checked at `hello`)
+VERSION = 5   # 5: status says "freq" and "rate" (were "cf" and "Fs"). 4: stream events (FLAG_EVENT, "stream" in replies). Server and client must agree (checked at `hello`)
 
 # version, format kind, bits, storage, flags (FLAG_*), channel, seq, timestamp (server time.time()), nsamples, index
 # (stream index of the first sample; NO_INDEX on the TX stream, which needs none)

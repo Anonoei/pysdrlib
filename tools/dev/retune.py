@@ -36,7 +36,7 @@ def main():
     rates = a.rates or sorted({lo, nearest(caps.rates, (lo * hi) ** 0.5), hi})
     sdr.on_drop = "ignore"
     try:
-        sdr.initialize(cf=a.station or a.band[0], Fs=rates[0])
+        sdr.initialize(freq=a.station or a.band[0], rate=rates[0])
         sdr.set_rx_gain(a.gain)
         print(f"{caps.driver}: gain {describe_gain(sdr)}; skip now {caps.retune_samples} samples + {caps.retune_settle} s")
         sdr.start_rx()

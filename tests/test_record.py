@@ -26,7 +26,7 @@ def test_records_sigmf_with_auto_gain(tmp_path, capsys):
     assert f.max_samp == 50_000 and f.rate == 1e6 and f.freq == 433e6 and f.meta.raw["global"]["core:hw"].startswith("Sim")
 
     with pysdrlib.open("sim") as sdr:   # the gain recorded is find_gain's, less the headroom
-        sdr.initialize(cf=433e6, Fs=1e6)
+        sdr.initialize(freq=433e6, rate=1e6)
         sdr.find_gain(headroom_db=6)
         assert f.meta.context.gains == sdr.get_rx_gains_db()
 
@@ -151,7 +151,7 @@ def test_a_status_line_is_redrawn_on_a_terminal_and_makes_way_for_warnings(monke
 def test_record_from_python(tmp_path):
     seen = []
     with pysdrlib.open("sim") as sdr:
-        sdr.initialize(cf=433e6, Fs=1e6)
+        sdr.initialize(freq=433e6, rate=1e6)
         done = pysdrlib.record(sdr, tmp_path / "a.sigmf", "ci8", samples=100_000, gain="auto", headroom_db=6,
                                extra={"myapp:site": "roof"}, description="a test",
                                progress=lambda r: seen.append((r.samples, r.fraction)))
@@ -164,7 +164,7 @@ def test_record_from_python(tmp_path):
 
 def test_progress_can_stop_it_and_a_stream_already_running_keeps_running(tmp_path):
     with pysdrlib.open("sim") as sdr:
-        sdr.initialize(Fs=1e6)
+        sdr.initialize(rate=1e6)
         sdr.start_rx()
         done = pysdrlib.record(sdr, tmp_path / "a.cfile", progress=lambda r: True)
         assert sdr.state["rx"] and done.samples == 65536 and done.fraction is None
@@ -199,7 +199,7 @@ def test_auto_gain_gives_up_when_samples_stop(tmp_path):
 
 def test_a_gain_given_to_a_running_stream_flushes_the_old_samples(tmp_path, monkeypatch):
     with pysdrlib.open("sim") as sdr:
-        sdr.initialize(Fs=1e6)
+        sdr.initialize(rate=1e6)
         sdr.start_rx()
         flushed = []
         real = sdr.set_rx_gain_db

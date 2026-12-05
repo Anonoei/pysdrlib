@@ -6,7 +6,7 @@ there (the queue, the stream watchdog, drop reporting, `read`) is what a radio r
 tests and benchmarks of pysdrlib's own layers.
 
     sdr = pysdrlib.device("sim")
-    sdr.open(); sdr.initialize(cf=100e6, Fs=10e6)
+    sdr.open(); sdr.initialize(freq=100e6, rate=10e6)
     sdr.start_rx(); samples = sdr.get_samples()
 
 The signal is a complex tone (see `set_tone`), phase-continuous across blocks. The raw stream can
@@ -63,7 +63,7 @@ class Sim(NativeDevice):
         """
         realtime: pace delivery to the sample rate. False delivers as fast as the host allows.
         block_samples: complex samples per callback.
-        tone: tone frequency in Hz relative to center (default Fs / 8).
+        tone: tone frequency in Hz relative to center (default rate / 8).
         sample_format: layout of the raw stream the "driver" delivers (convert.SampleFormat).
         channels: RX (and TX) channels, like a multi-channel radio: channel k is the same tone turned by k*90 degrees
         transmit: accept start_tx/write; what is written (scaled by the transmit gain) is kept per channel in `transmitted`
@@ -71,7 +71,7 @@ class Sim(NativeDevice):
         tones: instead of the one tone, these: (offset Hz, level dBFS) each, or a dict with "offset" (from the center) or
             "freq" (fixed in RF: it moves when the radio retunes) and "level"
         noise: dBFS of complex white noise added (None: none)
-        bursts: QPSK bursts, dicts of "offset" or "freq", "level", "period" and "duration" (seconds), "symbol_rate" (default Fs/16)
+        bursts: QPSK bursts, dicts of "offset" or "freq", "level", "period" and "duration" (seconds), "symbol_rate" (default rate/16)
         gain_ref: total receive gain (dB) at which the levels are as given: each dB more scales the signal up one, and the
             ADC clips at full scale. None: the gain doesn't change the signal
         retune_delay: seconds of samples after `set_rx_freq` before the new frequency shows in the signal
@@ -148,7 +148,7 @@ class Sim(NativeDevice):
     def configure(self, **signal):
         """Change the signal: any of the constructor's `tone`, `tones`, `noise`, `bursts`, `gain_ref`, `retune_delay`,
         `seed` and `channel_db` (also taken by `open`, so `pysdrlib.open("sim", tones=...)` works). Parts beyond
-        +-Fs/2 of the frequency it is tuned to are not received, as a radio's filters would have it"""
+        +-rate/2 of the frequency it is tuned to are not received, as a radio's filters would have it"""
         unknown = set(signal) - set(self.SIGNAL)
         if unknown:
             raise TypeError(f"Sim has no signal setting {', '.join(sorted(unknown))} (it has {', '.join(self.SIGNAL)})")
@@ -267,12 +267,12 @@ class Sim(NativeDevice):
             self._sim_cf, self._pending_cf = pending[1], None
         return self._sim_cf if self._sim_cf is not None else self._cf
 
-    def _offset(self, part, cf):
-        return part["offset"] if "offset" in part else part["freq"] - cf
+    def _offset(self, part, freq):
+        return part["offset"] if "offset" in part else part["freq"] - freq
 
-    def _in_band(self, part, cf, fs):
-        """Within +-Fs/2 of the tuning: beyond, a radio's filters remove it (it would alias in otherwise)"""
-        return abs(self._offset(part, cf)) < fs / 2
+    def _in_band(self, part, freq, fs):
+        """Within +-rate/2 of the tuning: beyond, a radio's filters remove it (it would alias in otherwise)"""
+        return abs(self._offset(part, freq)) < fs / 2
 
     @property
     def _gain(self):   # channel 0's stages
@@ -298,17 +298,17 @@ class Sim(NativeDevice):
         if pending is not None and first < pending[0] < first + n:   # a retune lands inside: two pieces
             cut = pending[0] - first
             return np.concatenate((self._synth(first, cut), self._synth(first + cut, n - cut)))
-        cf, fs = self._center(first), self._Fs
+        freq, fs = self._center(first), self._Fs
         idx = first + np.arange(n, dtype=np.float64)
         out = np.zeros(n, dtype=np.complex64)
         tones = self.tones or ([] if self.bursts or self.noise is not None or self.air is not None else
                                [{"offset": self._tone if self._tone is not None else fs / 8, "level": 20 * np.log10(0.5)}])
         for t in tones:
-            if not self._in_band(t, cf, fs):
+            if not self._in_band(t, freq, fs):
                 continue
-            out += 10 ** (t["level"] / 20) * self._carrier(self._offset(t, cf) / fs, idx)
+            out += 10 ** (t["level"] / 20) * self._carrier(self._offset(t, freq) / fs, idx)
         for b in self.bursts:
-            if not self._in_band(b, cf, fs):
+            if not self._in_band(b, freq, fs):
                 continue
             period, duration = max(1, int(b["period"] * fs)), int(b["duration"] * fs)
             on = (idx % period) < duration
@@ -318,12 +318,12 @@ class Sim(NativeDevice):
             sym = (idx // sps).astype(np.int64)
             sym -= sym[0]
             qpsk = np.exp(1j * (np.pi / 4 + np.pi / 2 * self._rng.integers(0, 4, sym[-1] + 1))).astype(np.complex64)[sym]
-            out += on * 10 ** (b["level"] / 20) * qpsk * self._carrier(self._offset(b, cf) / fs, idx)
+            out += on * 10 ** (b["level"] / 20) * qpsk * self._carrier(self._offset(b, freq) / fs, idx)
         if self.noise is not None:
             sigma = np.sqrt(10 ** (self.noise / 10) / 2)
             out += sigma * (self._rng.standard_normal(n, dtype=np.float32) + 1j * self._rng.standard_normal(n, dtype=np.float32))
         if self.air is not None:
-            out += self._air_rx.receive(first, n, cf, fs, self._clock)
+            out += self._air_rx.receive(first, n, freq, fs, self._clock)
         return out
 
     @staticmethod
@@ -473,13 +473,13 @@ class Sim(NativeDevice):
             x = np.array(samples, dtype=np.complex64)
             self.transmitted[ch].append(x * np.float32(scale) if scale != 1 else x)
             return len(samples)
-        Fs = self.get_tx_sample_rate(ch) or self._Fs
-        cf = self.get_tx_freq(ch)
-        cf = self._cf if cf is None else cf
+        rate = self.get_tx_sample_rate(ch) or self._Fs
+        freq = self.get_tx_freq(ch)
+        freq = self._cf if freq is None else freq
         tx = self._air_tx.get(ch)
         if tx is None:
-            tx = self._air_tx[ch] = self.air.tx_channel(Fs, cf, self._clock)
-        tx.write(samples, Fs, cf, scale=scale)
+            tx = self._air_tx[ch] = self.air.tx_channel(rate, freq, self._clock)
+        tx.write(samples, rate, freq, scale=scale)
         return len(samples)
 
     def set_tx_pa_gain(self, gain=None, channel=0):
@@ -494,7 +494,7 @@ class Sim(NativeDevice):
         written = self._tx_written.get(self._tx_channels[slot], 0)
         return {"written": written, "sent": written, "underruns": 0, "pending": 0}
 
-    def _set_rx_sample_rate(self, Fs, channel=0):
+    def _set_rx_sample_rate(self, rate, channel=0):
         self._make_block()
         self._rate_changed()   # while receiving too, as on a radio: the queue and the watchdog are the rate's
         if self.state["rx"]:
