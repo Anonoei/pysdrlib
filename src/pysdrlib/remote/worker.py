@@ -88,6 +88,8 @@ class DeviceWorker:
         self._last_look = None                  # what `status` last saw of the device, shown while it is busy
         self.caps_seen = device.caps            # its capabilities as last asked, for when it is busy
         self.token = None                       # controller token, None if uncontrolled
+        self.controller_peer = None             # "host:port" its controller last spoke from (None: not known, or a local socket)
+        self._peer = None                       # where the request the control thread is answering came from
         self.last_seen = time.monotonic()
         self.last_used = self.last_seen         # when it last had a controller or a subscriber
         self.streaming = threading.Event()
@@ -147,6 +149,7 @@ class DeviceWorker:
             if self.token is not None:
                 raise err.Busy(f"{self.id} already has a controller" + (f" ({self.program})" if self.program else ""))
             self.program, self.need, self.want = program, need or None, want or None
+            self.controller_peer = None     # where its controller last spoke from (the server notes it)
             self.token = secrets.token_hex(16)
             self.last_seen = time.monotonic()
             return self.token
@@ -314,7 +317,9 @@ class DeviceWorker:
             try:
                 if not self.ctrl.poll(settings.server.POLL_MS):
                     continue
-                frames = self.ctrl.recv_multipart()
+                frames = self.ctrl.recv_multipart(copy=False)
+                self._peer = protocol.peer_of(frames[-1])
+                frames = [f.bytes for f in frames]
                 ident, req_id = frames[0], None
                 try:
                     if len(frames) != 2:   # a request is the sender's identity and one frame
@@ -343,6 +348,7 @@ class DeviceWorker:
         controller = self.is_controller(token)
         if controller:
             self.touch()
+            self.controller_peer = self._peer or self.controller_peer
         if op == protocol.Op.CAPABILITIES:
             return self.capabilities
         if op == protocol.Op.STATUS:
@@ -380,7 +386,7 @@ class DeviceWorker:
             try:
                 result = getattr(self.device, method)(*args, **kwargs)
                 if method in ("start_rx", "stop_rx", "start_tx", "stop_tx"):
-                    self.log.info("%s: %s", self.id, method)
+                    self.log.info("%s: %s by %s", self.id, method, protocol.describe_client(self.program, self._peer))
                 if starts:
                     self.publisher.new_stream()
                 if changes:

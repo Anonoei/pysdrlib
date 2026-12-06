@@ -70,7 +70,7 @@ class RemoteDevice(Device):
         address: server C2 endpoint, e.g. tcp://host:5555
         device: device type to open on the server (this client becomes its controller)
         id: id of an already hosted device to attach to (as a viewer) instead
-        program: the name of the program you are running: the server shows it in `list` and its log, so others can tell who
+        program: the name of the program you are running (default: the script's name): the server requires one, shows it in `list` and its log, so others can tell who
               has a radio
         serial, label: which unit to open: the serial number, or part of the label (`pysdrlib client ADDRESS list` shows both).
               With these, `device` may be left out to take a unit of any driver.
@@ -93,7 +93,7 @@ class RemoteDevice(Device):
             raise ValueError("`id` attaches to a hosted device: it takes no `device`, `serial`, `label`, `need` or `want`")
         if id is None and device is None and not choosing:
             raise ValueError("give one of `device` (a type to open), `id` (a hosted device), or `serial`/`label`/`need`/`want` to choose a radio")
-        self.program = program
+        self.program = program or protocol.default_program()
         self.granted = None         # what the radio the server chose can do nearest to `want` (see `need`, `want`)
         self._choice = {k: v for k, v in (("serial", serial), ("label", label), ("need", choose.normalize(need, "need") or None),
                                           ("want", choose.normalize(want, "want") or None), ("pick", pick)) if v is not None}

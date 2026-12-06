@@ -113,11 +113,12 @@ class Server:
         self.stats_interval = float(stats_interval)
         self._stats_at = time.monotonic()
         self._stats_last = {}       # dev id -> the metrics the last stats line was worked out from
-        self._counts: dict[str, int] = {}
+        self._closing = set()       # ids of devices being closed in the background: not given out again until they are
         self._ctx = zmq.Context()
         self._c2 = None
         self._thread = None
         self._stop = threading.Event()
+        self._request = threading.local()   # the request this thread is answering: .peer, where it came from
         self.scan_interval = float(scan_interval)
         self._scan_thread = None
         self.attached = inventory.Attached(self.log)     # the radios on this machine, as of the last scan
@@ -204,25 +205,38 @@ class Server:
         self.stop()
 
     def _run(self):
-        self.log.info("serving on %s", self.endpoint)
+        from .. import __version__
+        self.log.info("serving on %s (pysdrlib %s, protocol %d, lease %gs)", self.endpoint, __version__, protocol.VERSION, self.lease)
         while not self._stop.is_set():
             try:
                 if self._c2.poll(settings.server.POLL_MS):
-                    frames = self._c2.recv_multipart()
-                    ident, req_id = frames[0], None
+                    frames = self._c2.recv_multipart(copy=False)
+                    self._request.peer = protocol.peer_of(frames[-1])
+                    frames = [f.bytes for f in frames]
+                    ident, req_id, op = frames[0], None, None
                     began = time.monotonic()
                     try:
                         if len(frames) != 2:   # a request is the sender's identity and one frame
                             raise err.ProtocolError(f"a request is one frame, not {len(frames) - 1}")
                         msg = protocol.unpack(frames[1])
-                        req_id = msg.get("id")
+                        req_id, op = msg.get("id"), _clean(msg.get("op"))
                         reply = protocol.ok(req_id, self._dispatch(msg))
                     except Exception as e:
                         if not isinstance(e, (err.Error, ValueError, TypeError, KeyError, AttributeError)):
-                            self.log.exception("request failed")
+                            self.log.exception("request failed (%s from %s)", op, self._request.peer or "a local client")
+                        elif isinstance(e, (err.NotController, err.Busy, err.ProtocolError)):
+                            self.log.info("refused %s from %s: %s", op, self._request.peer or "a local client", _clean(e))
+                        else:
+                            self.log.debug("%s from %s failed: %s", op, self._request.peer or "a local client", _clean(e))
                         reply = protocol.fail(req_id, e)
                     self._c2.send_multipart([ident, reply])
-                    self._credit_leases(time.monotonic() - began)
+                    took = time.monotonic() - began
+                    if took >= settings.server.SLOW_REQUEST:
+                        self.log.info("%s from %s took %.1f s", op, self._request.peer or "a local client", took)
+                    else:
+                        self.log.debug("%s from %s: %.0f ms", op, self._request.peer or "a local client", took * 1000)
+                    self._request.peer = None
+                    self._credit_leases(took)
                 self._expire_leases()
             except zmq.ZMQError:
                 if self._stop.is_set():
@@ -232,6 +246,10 @@ class Server:
                 time.sleep(settings.server.IDLE_SLEEP)
             if self.stats_interval > 0 and time.monotonic() - self._stats_at >= self.stats_interval:
                 self._log_stats()
+
+    def _client(self, program=None, default="a client"):
+        """The client this request came from, for a log line: its program and where it is"""
+        return protocol.describe_client(program, getattr(self._request, "peer", None), default)
 
     def metrics(self, device=None):
         """{"uptime", "devices": {id: DeviceWorker.metrics()}}: what every hosted device (or just `device`) has passed"""
@@ -253,9 +271,10 @@ class Server:
             dev, old = m["device"] or {}, before["device"] or {}
             lost = {k: dev.get(k, 0) - old.get(k, 0) for k in ("dropped", "missing")}
             self.log.info("%s: %.2f MS/s published (%.1f Mbit/s on the socket) to %d socket + %d shm subscriber(s); "
-                          "device dropped %d, missed %d%s", w.id, rate / 1e6, mbit, m["rx"]["socket_subscribers"],
+                          "device dropped %d, missed %d%s%s", w.id, rate / 1e6, mbit, m["rx"]["socket_subscribers"],
                           m["rx"]["shm_subscribers"], max(0, lost["dropped"]), max(0, lost["missing"]),
-                          f"; {m['tx']['refused']} TX blocks refused" if m["tx"]["refused"] else "")
+                          f"; {m['tx']['refused']} TX blocks refused" if m["tx"]["refused"] else "",
+                          f"; controlled by {protocol.describe_client(w.program, w.controller_peer)}" if w.token else "")
 
     # --- attached radios --- #
     def scan(self):
@@ -295,12 +314,14 @@ class Server:
         unused = []
         for w in list(self.workers.values()):
             if self.lease > 0 and w.token is not None and now - w.last_seen > self.lease:
-                self.log.warning("%s: controller lease expired after %.0f s of silence", w.id, now - w.last_seen)
+                self.log.warning("%s: controller lease expired after %.0f s of silence (%s)", w.id, now - w.last_seen,
+                                 protocol.describe_client(w.program, w.controller_peer))
                 w.release(wait=False)
             if w.in_use():
                 w.last_used = now
             elif w.transient and now - w.last_used > grace:
-                self.log.info("%s: closing it, unused for %.0f s since the client that opened it", w.id, now - w.last_used)
+                self.log.info("%s: closing it, unused for %.0f s since the client that opened it (%s)", w.id, now - w.last_used,
+                              protocol.describe_client(w.program, w.controller_peer))
                 unused.append(w)
         for w in unused:
             self._close_worker(w)
@@ -311,7 +332,14 @@ class Server:
         """Stop hosting a device. Closing joins the driver's threads, and a wedged radio can take that a long time. This
         runs on the C2 thread, so don't let it stop the server answering anyone: return after settings.server.CLOSE_WAIT regardless."""
         self.workers.pop(worker.id, None)
-        closer = threading.Thread(target=worker.close, name=f"pysdrlib-{worker.id}-close", daemon=True)
+        self._closing.add(worker.id)
+
+        def close():
+            try:
+                worker.close()
+            finally:
+                self._closing.discard(worker.id)
+        closer = threading.Thread(target=close, name=f"pysdrlib-{worker.id}-close", daemon=True)
         closer.start()
         closer.join(settings.server.CLOSE_WAIT)
         if closer.is_alive():
@@ -390,10 +418,9 @@ class Server:
         except Exception as e:
             device.close()
             raise err.InvalidValue(f"{where}: {e}") from e
-        n = self._counts.get(dtype, -1) + 1
-        while f"{dtype}-{n}" in self.workers:   # (a relay takes the far server's id for its device)
+        n = 0   # the lowest free: a radio that comes back is the id it was (a relay takes the far server's id for its device)
+        while f"{dtype}-{n}" in self.workers or f"{dtype}-{n}" in self._closing:
             n += 1
-        self._counts[dtype] = n
         try:
             worker = DeviceWorker(self._net, f"{dtype}-{n}", dtype, device, wire or self.wire, self.shm, self.shm_samples)
         except BaseException:
@@ -402,7 +429,7 @@ class Server:
         worker.unit = unit
         self.workers[worker.id] = worker
         self.log.info("hosting %s (%s) with %s: ctrl %s, rx %s", worker.id, worker.capabilities.get("name", dtype),
-                      f"{program or 'a client'} in control" if controlled else "no controller", worker.endpoints["ctrl"], worker.endpoints["rx"])
+                      f"{self._client(program)} in control" if controlled else "no controller", worker.endpoints["ctrl"], worker.endpoints["rx"])
         token = worker.claim(program, need, want) if controlled else None
         return worker, token
 
@@ -441,7 +468,7 @@ class Server:
             error = e
         left = [w for w in self.workers.values() if devices.is_a(w.type, dtype) and w.abandoned()]
         for w in left:
-            self.log.info("%s: closing it, left by its client and in the way of %s", w.id, program or "another")
+            self.log.info("%s: closing it, left by its client and in the way of %s", w.id, self._client(program, "another"))
             self._close_worker(w)
         if left:
             try:
@@ -451,7 +478,7 @@ class Server:
         # Open already, with nobody in control (hosted by the operator, or someone is still watching)
         for w in self.workers.values():
             if devices.is_a(w.type, dtype) and w.token is None and not isinstance(w, RelayWorker) and not (args or kwargs or init_kwargs):
-                self.log.info("%s: taken over by %s", w.id, program or "a client")
+                self.log.info("%s: taken over by %s", w.id, self._client(program))
                 return w, w.claim(program)
         # The driver can only say "busy" or "not found": say it when this server is what has every such radio
         units = [u for u in self.available() if devices.is_a(u["driver"], dtype)]
@@ -607,7 +634,7 @@ class Server:
             try:
                 if kind == "hosted":
                     worker, token = target, target.claim(program, need, want)
-                    self.log.info("%s: taken over by %s", worker.id, program or "a client")
+                    self.log.info("%s: taken over by %s", worker.id, self._client(program))
                 else:
                     worker, token = self.open_device(target.driver, init_args, init_kwargs, args, open_kwargs,
                                                      controlled=True, wire=wire, program=program, need=need, want=want, unit=target)
@@ -672,7 +699,17 @@ class Server:
         if not worker.is_controller(msg.get("token")):
             raise err.NotController(f"not the controller of {worker.id}")
         worker.touch()
+        worker.controller_peer = self._request.peer or worker.controller_peer
         return worker
+
+    def _named(self, msg):
+        """The name of the program making a request that takes control of a radio or watches it (`program`), tidied; a
+        request with none is refused, so every controller and viewer in the log and `list` says who it is"""
+        program = _program(msg.get("program"))
+        if program is None:
+            raise err.ProtocolError(f"`{msg.get('op')}` needs `program`, the name of the program making it "
+                                    f"(pysdrlib.open(..., program=NAME); this client sent none)")
+        return program
 
     def _dispatch(self, msg):
         op = msg.get("op")
@@ -680,8 +717,10 @@ class Server:
             from .. import __version__
             why = protocol.mismatch(protocol.VERSION, __version__, msg.get("version"), msg.get("pysdrlib"), "client")
             if why:
-                self.log.warning("refused a client: %s", why)
+                self.log.warning("refused a client at %s: %s", self._request.peer or "this machine", why)
                 raise err.ProtocolError(why)
+            self.log.info("client at %s: pysdrlib %s, protocol %s", self._request.peer or "this machine", _clean(msg.get("pysdrlib")),
+                          _clean(msg.get("version")))
             return {"version": protocol.VERSION, "pysdrlib": __version__, "lease": self.lease, "types": self.types()}
         if op == protocol.Op.METRICS:
             return self.metrics(msg.get("device"))
@@ -694,7 +733,7 @@ class Server:
             return {"candidates": self.candidates(msg.get("type"), msg.get("serial"), msg.get("label"), msg.get("need"),
                                                   msg.get("want"))}
         if op == protocol.Op.OPEN:
-            program = _program(msg.get("program"))
+            program = self._named(msg)
             granted = None
             hosted = set(self.workers)
             if any(msg.get(k) is not None for k in ("serial", "label", "need", "want", "pick")) or msg.get("type") is None:
@@ -702,29 +741,34 @@ class Server:
                     msg.get("type"), msg.get("serial"), msg.get("label"), msg.get("need"), msg.get("want"), program,
                     msg.get("init_args", []), msg.get("init_kwargs"), msg.get("wire"), pick=msg.get("pick"), client=True,
                     args=msg.get("args", []), kwargs=msg.get("kwargs"))
-                self.log.info("%s: %s opened by %s", worker.id, worker.capabilities.get("name"), program or "a client")
+                self.log.info("%s: %s opened by %s", worker.id, worker.capabilities.get("name"), self._client(program))
             else:
                 worker, token = self._open_type(
                     msg.get("type"), msg.get("init_args", []), msg.get("init_kwargs"),
                     msg.get("args", []), msg.get("kwargs"), wire=msg.get("wire"), program=program)
+            if token is not None:
+                worker.controller_peer = self._request.peer
             added = worker.id not in hosted    # (not one taken over)
             if added:     # it goes when its client does
                 worker.transient = True
             return {"device": worker.id, "added": added, "token": token, "lease": self.lease, "endpoints": worker.endpoints,
                     "type": worker.type, "granted": granted}
         if op == protocol.Op.ATTACH:
+            program = self._named(msg)
             worker = self._worker(msg)
-            if msg.get("program"):
-                self.log.info("%s: %s attached", worker.id, _program(msg.get("program")))
+            self.log.info("%s: %s attached", worker.id, self._client(program))
             return {"device": worker.id, "type": worker.type, "endpoints": worker.endpoints,
                     "controlled": worker.token is not None, "wire": protocol.wire_name(worker.wire)}
         if op == protocol.Op.CLAIM:
-            program = _program(msg.get("program"))
-            self.log.info("%s: claimed by %s", _clean(msg.get("device")), program or "a client")
-            return {"token": self._worker(msg).claim(program), "lease": self.lease}
+            program = self._named(msg)
+            self.log.info("%s: claimed by %s", _clean(msg.get("device")), self._client(program))
+            worker = self._worker(msg)
+            token = worker.claim(program)
+            worker.controller_peer = self._request.peer
+            return {"token": token, "lease": self.lease}
         if op == protocol.Op.RELEASE:
             worker = self._controller(msg)
-            self.log.info("%s: released by its controller", worker.id)
+            self.log.info("%s: released by its controller, %s", worker.id, self._client(worker.program))
             worker.release(wait=False)
             return None
         if op == protocol.Op.PING:
@@ -732,7 +776,7 @@ class Server:
             return {"lease": self.lease}
         if op == protocol.Op.CLOSE:
             worker = self._controller(msg)
-            self.log.info("%s: closed by its controller", worker.id)
+            self.log.info("%s: closed by its controller, %s", worker.id, self._client(worker.program))
             self._close_worker(worker)
             return None
         raise ValueError(f"unknown op {op!r}")

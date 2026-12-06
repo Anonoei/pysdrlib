@@ -131,6 +131,14 @@ Environment:
 
 ### Changed
 
+- A server's log says who each client is: its program and address (`pyspecan at 10.0.0.4`) on every open, attach, claim,
+  `start_rx`, close, lease expiry and refusal, and each connection says its pysdrlib version. `-v` adds every request
+  with its time, and requests over a second long are logged.
+- A server gives a device the lowest free number in its id (`hackrf-0` again after it is closed and opened), not the next
+  one up (`hackrf-12`). An id is held until the device has finished closing.
+- A server refuses to open, attach to or claim a radio for a client that sends no `program` (its name). The client
+  library sends the script's name when you give none (`program="..."` in `pysdrlib.open`, `--program` on the command
+  line), and a relay sends "pysdrlib relay".
 - `client list` and `discover --list` show attached radios in the same table as `pysdrlib ls`, and end with a
   `drivers:` line (was a `types:` line first) that shows a family once: `uhd (b210, x310, x410)`.
 - `--label` and `--serial` choose a radio as `pysdrlib.open` does: with a driver, simulated radios too, those whose

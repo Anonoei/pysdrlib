@@ -156,6 +156,34 @@ def mismatch(version, package, peer_version, peer_package, peer):
     return (f"the {peer} runs pysdrlib {peer_package or '(an older version)'} (protocol {peer_version}) and the {me} "
             f"pysdrlib {package} (protocol {version}): update the {older} (pip install -U pysdrlib)")
 
+def default_program() -> str:
+    """The name a client reports when its caller gave none: the script or command that is running (`python -m x`: x; a
+    shell with no script: "python")"""
+    import os
+    import sys
+    name = os.path.splitext(os.path.basename(sys.argv[0] if sys.argv else ""))[0]
+    if name and name not in ("-c", "-m", "-"):
+        return name
+    spec = getattr(sys.modules.get("__main__"), "__spec__", None)
+    return getattr(spec, "name", None) or "python"
+
+
+def peer_of(frame):
+    """Where a request came from, "host:port" (None: a local socket says none, or this libzmq doesn't). `frame` is a
+    received message part, read with `recv_multipart(copy=False)`"""
+    try:
+        return frame.get("Peer-Address") or None
+    except Exception:
+        return None
+
+
+def describe_client(program, peer, default="a client") -> str:
+    """A client for a log line: its program and where it is, as far as either is known"""
+    if program and peer:
+        return f"{program} at {peer}"
+    return program or (f"{default} at {peer}" if peer else default)
+
+
 def jsonable(obj):
     """json.dumps default: numpy scalars/arrays, a few containers, and objects with a `json()`"""
     if isinstance(obj, np.generic):

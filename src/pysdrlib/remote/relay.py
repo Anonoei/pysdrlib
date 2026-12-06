@@ -10,7 +10,7 @@ from .worker import DeviceWorker, Sockets
 
 def connect(address, device=None, open=None, control="auto", timeout=5.0, transport="auto") -> RemoteDevice:
     """The upstream of a relay: attached to `device`, or the type `open` opened there (see `Server.relay`)"""
-    upstream = RemoteDevice(address, open, id=device, timeout=timeout, transport=transport)
+    upstream = RemoteDevice(address, open, id=device, timeout=timeout, transport=transport, program="pysdrlib relay")
     upstream.open()
     try:
         if open is None and control:

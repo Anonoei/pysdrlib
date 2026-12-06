@@ -71,6 +71,10 @@ pysdrlib client tcp://192.168.1.10:5555 stats
 
 Each streaming device also gets a log line every `--stats-interval` seconds (60).
 
+The log says who each client is: a client's program name (every controller and viewer has to send one: the client library
+uses the script's name unless `program=` says otherwise) and its address, as in `hackrf-0: claimed by pyspecan at
+10.0.0.4`. A local socket has no address. A server started with `-v` also logs every request with its time.
+
 ## Upgrading
 
 Run the same version on server and clients. Check `list` shows nobody using it, then:

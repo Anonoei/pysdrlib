@@ -18,6 +18,7 @@ class server:
     POLL_MS = 100           # how long a thread waits on its socket at a time, between checks for `stop`
     IDLE_SLEEP = 0.002      # a pause after an error, so a failing device is not retried in a tight loop
     # The C2 thread answers everyone, so it never waits long on one device (a wedged radio can block a call for a minute):
+    SLOW_REQUEST = 1.0      # seconds a request to the C2 thread may take before the log says so (everyone waited for it)
     CLOSE_WAIT = 1.0        # how long a close request waits for the device before replying anyway (well inside client timeouts)
 
 class worker:

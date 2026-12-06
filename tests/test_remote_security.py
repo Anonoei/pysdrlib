@@ -163,9 +163,24 @@ class TestLimits:
         unit = pysdrlib.devices.DeviceInfo("sim", "Sim A", "AAA", 0, {"serial": "AAA"})
         monkeypatch.setattr(server_mod.devices, "find", lambda *a, **k: [unit])
         reply = ask(server.endpoint, {"op": "open", "type": "sim", "need": {"channels": 1},
-                                      "init_kwargs": {"bogus": 1}})
+                                      "init_kwargs": {"bogus": 1}, "program": "test"})
         assert reply["error"]["type"] == "InvalidValue"
         assert not server.workers
+
+    @pytest.mark.parametrize("op", ["open", "attach", "claim"])
+    @pytest.mark.parametrize("program", [None, "", "  \n "])
+    def test_a_controller_or_viewer_has_to_name_itself(self, server, op, program):
+        worker, _ = server.open_device("sim")
+        msg = {"op": op, "type": "sim", "device": worker.id, **({} if program is None else {"program": program})}
+        reply = ask(server.endpoint, msg)
+        assert reply["error"]["type"] == "ProtocolError" and "program" in reply["error"]["msg"]
+        assert ask(server.endpoint, {**msg, "program": "pyspecan"}).get("error") is None
+
+    def test_the_client_library_names_itself(self, server):
+        from pysdrlib.remote import protocol
+        with pysdrlib.open(f"{server.endpoint}/sim", claim=True) as sdr:
+            assert sdr.program == protocol.default_program() != ""
+            assert server.workers[sdr.id].program == sdr.program
 
 
 class TestStrings:
@@ -235,3 +250,24 @@ class TestSharedMemory:
         loose.chmod(0o777)
         with stream.ShmStream("again", 1e6, 1e8, directory=str(loose), capacity=1 << 18):
             assert loose.stat().st_mode & 0o022 == 0     # ours: tightened
+
+
+def test_the_log_says_who_each_client_is(server, caplog):
+    import logging
+    with caplog.at_level(logging.INFO, logger="pysdrlib"):
+        with pysdrlib.open(f"{server.endpoint}/sim", claim=True, program="pyspecan") as sdr:
+            sdr.start_rx()
+    text = "\n".join(r.getMessage() for r in caplog.records)
+    assert "client at 127.0.0.1: pysdrlib" in text
+    assert "pyspecan at 127.0.0.1 in control" in text and "start_rx by pyspecan at 127.0.0.1" in text
+    assert "closed by its controller, pyspecan at 127.0.0.1" in text
+
+
+def test_a_radio_that_comes_back_has_the_id_it_had(server):
+    for _ in range(3):
+        with pysdrlib.open(f"{server.endpoint}/sim", claim=True) as sdr:
+            assert sdr.id == "sim-0"
+    first = server.open_device("sim")[0]
+    second = server.open_device("sim")[0]
+    server._close_worker(first)
+    assert server.open_device("sim")[0].id == first.id and second.id == "sim-1"
