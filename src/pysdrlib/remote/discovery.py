@@ -9,6 +9,7 @@ import ipaddress
 import socket
 import time
 
+from .. import devices
 from .. import err, logger
 from . import protocol
 
@@ -61,6 +62,11 @@ def _addresses(endpoint):
     host, _, port = rest.rpartition(":")
     if host in ("*", "0.0.0.0"):
         addresses = _interface_addresses()
+        # A link-local address (169.254...) beside a real one is as a rule an adapter with nothing on it (Windows gives
+        # a disconnected one such an address), which a client could pick and never reach
+        routable = [a for a in addresses if not ipaddress.ip_address(a).is_link_local
+                    and not ipaddress.ip_address(a).is_loopback]
+        addresses = routable or addresses
     else:
         try:
             addresses = [socket.gethostbyname(host)]
@@ -115,7 +121,7 @@ class Advertiser:
 def discover(timeout=2.0, all_versions=False) -> list[dict]:
     """Servers announcing themselves on the local network, after listening for `timeout` seconds.
 
-    Each is a dict: `name`, `address` (a C2 endpoint to give `Client` or `pysdrlib.connect`: one on a network this machine
+    Each is a dict: `name`, `address` (a C2 endpoint to give `Client`, or to name in a `pysdrlib.open` target: one on a network this machine
     is on, when there is one), `addresses` (every endpoint it announced, for a server on several networks), `host`, `kind` ("server" or "relay"), `proto` and `version`.
     Servers speaking another protocol version than this pysdrlib are left out unless `all_versions`.
     """
@@ -168,12 +174,12 @@ def rank(servers, device=None, serial=None, label=None, need=None, want=None, ti
 
     -> (choices, hosting, reasons): `choices` every radio that fits on any server, best first (by `choose.rank`, then one
     attached before one a client left open, then one on this machine, which can share samples through shared memory), as
-    dicts of its server and the `candidate` (from `Client.candidates`: open it with its `key` as `pick`). A server too old
-    to be asked, or that has no `device` attached but can open one (as a plain `connect(address, device)` would), is there
+    dicts of its server and the `candidate` (from `Client.candidates`: open it with its `key` as `pick`). A server
+    that has no `device` attached but can open one (as a plain `open("address/device")` would), is there
     once with `candidate` None, after the rest; `hosting` the
     servers that host a device whose id is `device`; `reasons` why each other server was left out, as text.
     """
-    from .client import Client
+    from .control import Client
     ranked, hosting, reasons = [], [], []
     for i, server in enumerate(servers):
         where = f"{server['address']} ({server['name']})"
@@ -182,24 +188,20 @@ def rank(servers, device=None, serial=None, label=None, need=None, want=None, ti
                 if device is not None and device in {d["id"] for d in c.list()}:
                     hosting.append(server)
                     continue
-                if device is not None and device not in c.types():
+                if device is not None and not devices.accepts(device, c.types()):
                     reasons.append(f"{where}: cannot open {device!r}")
                     continue
                 choosing = any(v is not None for v in (serial, label, need, want))
                 try:
                     offered = c.candidates(device, serial, label, need, want)
-                except err.RemoteError as e:      # a server from before `choose`: it may still have one
-                    if "unknown op" not in str(e):
-                        raise
-                    offered = [None]
                 except err.NoDevice:
                     if choosing or device is None:
                         raise
-                    offered = [None]    # none of the type attached, but it can open one (a driver nothing finds, like sim)
+                    offered = [None]    # none of the type attached, but it can open one (a driver that lists no units)
         except err.NoDevice as e:
             reasons.append(f"{where}: {e}")
             continue
-        except (err._Error, TimeoutError, OSError) as e:
+        except (err.Error, TimeoutError, OSError) as e:
             reasons.append(f"{where}: {type(e).__name__}: {e}")
             continue
         local = _is_local(server["address"])

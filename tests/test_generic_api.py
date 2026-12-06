@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 
 import pysdrlib
+from pysdrlib import units
 from pysdrlib import RxMeta, err
 from pysdrlib.base import caps as caps_mod
 from pysdrlib.sim import Sim
@@ -18,7 +19,7 @@ from devices import BY_NAME, fake_lib
 def sim(rate=1e6, realtime=True, block=4096):
     s = Sim(realtime=realtime, block_samples=block)
     s.open()
-    s.initialize(cf=100e6, Fs=rate)
+    s.initialize(freq=100e6, rate=rate)
     return s
 
 # ---------------------------------------------------------------- read / read_into / stream
@@ -90,7 +91,7 @@ class TestRead:
 
     def test_index_stays_absolute_across_gaps_inside_blocks(self):
         s = pysdrlib.open("sim")
-        s.initialize(cf=1e6, Fs=1e6)
+        s.initialize(freq=1e6, rate=1e6)
         s.on_drop = "ignore"
         s.start_rx()
         blocks = []
@@ -177,7 +178,7 @@ class TestRead:
 
         s = Slow(realtime=True, block_samples=4096)
         s.open()
-        s.initialize(cf=100e6, Fs=1e6)
+        s.initialize(freq=100e6, rate=1e6)
         s.start_rx()
         try:
             s.read(1000, timeout=2)
@@ -232,7 +233,7 @@ class TestCapabilities:
             driver.set_rx_gain_db(1, stage="no such stage")
 
     def test_total_gain_is_the_sum_of_the_stages(self, driver):
-        driver.set_rx_gain_db(20)
+        driver.set_rx_gain(units.dB(20))
         assert driver.get_rx_gain_db() == sum(v for v in (driver.get_rx_gain_db(n) for n in driver.rx_gain_stages()) if v is not None)
 
     def test_strict(self, driver, spec):
@@ -297,7 +298,7 @@ def test_rtl_sdr_gain_table_and_agc(monkeypatch):
     d.device._returns = {**d.device._returns, "gains": lambda: [0.0, 0.9, 1.4, 2.7, 29.7, 32.8, 49.6]}   # not the spec's dict
     d._caps = None
     assert d.caps.gains["rx"]["RF"].values[-1] == 49.6
-    assert d.set_rx_gain_db(30) == 29.7 and d.device.of("set_rx_rf_gain")[-1] == (29.7,)
+    assert d.set_rx_gain(units.dB(30)) is not None and d.get_rx_gain_db() == 29.7 and d.device.of("set_rx_rf_gain")[-1] == (29.7,)
     assert d.rx_gain_modes() == ["manual", "auto"]
     d.set_rx_gain_mode("auto")
     assert d.device.of("set_agc")[-1] == (True,) and d.get_rx_gain_mode() == "auto"
@@ -326,11 +327,11 @@ def test_open_by_driver_name_and_serial(monkeypatch, spec):
     monkeypatch.setattr(spec.device_module, "lib", fake_lib(spec))
     if spec.name == "extio":
         pytest.skip("the RX-888 driver has no serial numbers")
-    d = pysdrlib.open(spec.name, serial="1234")
+    d = pysdrlib.open(spec.driver, serial="1234")
     assert d.state["open"]
 
 def test_ls_lists_drivers_only():
-    assert "_native" not in pysdrlib.devices.ls() and "sim" in pysdrlib.devices.ls()
+    assert "_ext" not in pysdrlib.devices.ls() and "sim" in pysdrlib.devices.ls()
 
 # ---------------------------------------------------------------- splitting a total gain, relative gain
 def test_hackrf_total_gain_is_reached(monkeypatch):
@@ -339,14 +340,14 @@ def test_hackrf_total_gain_is_reached(monkeypatch):
     d = spec.device_class()
     d.open()
     for total in range(0, 114):
-        d.set_rx_gain_db(total)
+        d.set_rx_gain(units.dB(total))
         got = d.get_rx_gain_db()
         assert got <= total and total - got <= 2, (total, got, d.split_rx_gain_db(total))  # within the 2 dB VGA step
         # the 11 dB amp only when the LNA and VGA can't come within their 2 dB step (above 104 dB)
         assert (d.get_rx_gain_db("RF") == 11) == (total >= 105), (total, d.split_rx_gain_db(total))
         assert d.split_rx_gain_db(total) == d.split_rx_gain_db(total)   # deterministic
-    d.set_rx_gain_db(30)
-    assert d.get_rx_gain_db() == 30 and d.device.of("set_amp_enable")[-1] == (False,)
+    d.set_rx_gain(units.dB(30))
+    assert d.get_rx_gain_db() == 30 and d.device.of("set_rx_rf_gain")[-1] == (False,)
     # the vendor's advice: IF and baseband about equal in dB (the LNA moves in 8 dB steps), the IF capped at 40
     for total in range(0, 81, 2):
         s = d.split_rx_gain_db(total)
@@ -367,7 +368,7 @@ def test_relative_gain(name, monkeypatch):
     assert abs(half - 0.5) < 0.06 and d.get_rx_gain_db() == pytest.approx(r.lo + 0.5 * (r.hi - r.lo), abs=3)
     stage = next(iter(d.rx_gain_stages()))
     assert d.set_rx_gain(1.0, stage=stage) == pytest.approx(1.0)
-    with pytest.raises(err.InvalidValue, match=r"set_rx_gain_db\(1\.5\)"):   # never clamped: it is nearly always dB, and clamping is full gain
+    with pytest.raises(err.InvalidValue, match=r"units\.dB\(1\.5\)"):   # never clamped: it is nearly always dB, and clamping is full gain
         d.set_rx_gain(1.5)
     with pytest.raises(err.InvalidValue):
         d.set_rx_gain(-0.1)
@@ -385,8 +386,8 @@ def test_relative_gain_follows_a_tuner_table(monkeypatch):
 
 # ---------------------------------------------------------------- samples lost before the queue
 def test_ring_skip_marks_a_gap_reads_never_span():
-    from pysdrlib.base.buffer import RotatingBuffer
-    r = RotatingBuffer()
+    from pysdrlib.base.lib import samples
+    r = samples.Ring()
     r.reset(100)
     r.update(np.arange(5).astype(np.complex64))
     r.skip(3)                                    # the hardware lost 3 here
@@ -404,7 +405,7 @@ def test_read_reports_samples_lost_before_the_queue():
     s.start_rx()
     try:
         s.read(1000, timeout=2)
-        s.device._skip_rx(777)                      # as a driver does when the hardware overflowed
+        s.device.skip_rx(777)                      # as a driver does when the hardware overflowed
         _, m = s.read(200_000, timeout=2, meta=True)
     finally:
         s.stop_rx()
@@ -420,3 +421,22 @@ def test_decibels_given_to_set_gain_are_refused_on_a_transmitter_too(driver, spe
     with pytest.raises(err.InvalidValue):
         driver.set_tx_gain(40)
     assert driver.get_tx_gain_db() == before
+
+
+def test_one_gain_value():
+    with pysdrlib.open("sim") as sdr:
+        sdr.initialize(rx_gain={"IF": units.dB(8), "BB": 0.0})
+        assert sdr.get_rx_gains_db() == {"IF": 8, "BB": 0}
+        got = sdr.set_rx_gain(units.dB(30))
+        assert got == units.dB(30) and float(got) == sdr.get_rx_gain_db() == 30
+        assert sdr.set_rx_gain(got) == got and got != 30 and got < units.dB(31)
+        assert sdr.set_rx_gain(units.dB(8), stage="IF") == units.dB(8)
+        assert isinstance(sdr.set_rx_gain(0.5), float)
+        with pytest.raises(TypeError):
+            got < 31
+        assert 0 <= sdr.set_rx_gain("auto") <= 1
+        sdr.initialize(rx_gain="auto")
+        for call in (lambda: sdr.set_rx_gain(("db", 30)), lambda: sdr.set_rx_gain("max"),
+                     lambda: sdr.set_rx_gain("auto", stage="IF"), lambda: sdr.set_rx_gain_db(30, None)):
+            with pytest.raises(err.InvalidValue):
+                call()

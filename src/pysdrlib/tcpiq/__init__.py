@@ -9,7 +9,7 @@ It is receive-only.
     # server: listen for a client that sends samples (every interface by default)
     sdr = pysdrlib.open("tcpiq", listen=True, port=1234)
 
-    sdr.initialize(cf=100e6, Fs=2e6)     # says what the stream is; a stream can't be retuned from here
+    sdr.initialize(freq=100e6, rate=2e6)     # says what the stream is; a stream can't be retuned from here
     sdr.start_rx()
     samples = sdr.read(65536, timeout=1.0)
 
@@ -36,12 +36,12 @@ the `Dropped` warning). There is no stall watchdog, because the sender decides w
   accepted.
 
 ## Specs
-- Frequency and sample rate: whatever the source sends. `cf` and `Fs` are what you declare it to be.
+- Frequency and sample rate: whatever the source sends. `freq` and `rate` are what you declare it to be.
 - Measured rate: `sdr.measured_rate` is how many samples per second are arriving, measured over windows of about a
   second, whether receiving or not. It is None until the first window is complete (the first 0.25 s of a stream are
   skipped, because what the sender and the kernel buffered arrives as a burst), when nothing has arrived for 2 s, and
-  after a client leaves. A window restarts after a pause longer than 0.5 s. If it is more than 10% off the declared `Fs`
-  for 3 windows in a row, `read` warns once per client (`warn.RateMismatch`). `Fs` is never taken from it: only a
+  after a client leaves. A window restarts after a pause longer than 0.5 s. If it is more than 10% off the declared `rate`
+  for 3 windows in a row, `read` warns once per client (`warn.RateMismatch`). `rate` is never taken from it: only a
   sender paced in real time (a radio, `rtl_tcp`) arrives at its sample rate. A file replayed with `nc`, or a GNU Radio
   flowgraph without a Throttle, arrives as fast as the network allows.
 - Samples: `open(..., sample_format=...)` with a SigMF-style name (`"cf32"`, the default: float32 I, Q, GNU Radio's

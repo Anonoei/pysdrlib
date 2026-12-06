@@ -8,7 +8,7 @@ Radios, in the order they are planned:
 
 1. **ADALM-Pluto** (libiio)
 2. **LimeSDR** (LimeSuite)
-3. **USRP X310 / X410**, through the existing `uhd` driver. Those drivers exist but are experimental: they have not
+3. **USRP X310 / X410**, with the `x310` and `x410` drivers. They exist but are experimental: they have not
    been run on a radio yet.
 4. **A low-cost FPGA radio** (2 × 50 MS/s RX and TX over USB 3 or PCIe): the protocol first, with the gateware in a
    separate repository.

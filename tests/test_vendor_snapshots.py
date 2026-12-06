@@ -37,6 +37,13 @@ def test_the_recipe_and_its_snapshot_have_the_same_build_file():
         assert copy.read_bytes() == recipe.read_bytes(), f"{copy} differs from {recipe}: edit the recipe and copy it"
 
 
+def test_the_recipe_and_its_snapshot_have_the_same_shim():
+    files = lambda folder: {p.relative_to(folder).as_posix(): p.read_bytes() for p in folder.rglob("*") if p.is_file()}
+    for recipe in sorted((ROOT / "tools" / "vendor").glob("*/shim")):
+        copy = ROOT / "src" / "pysdrlib" / recipe.parent.name / "vendor" / "shim"
+        assert files(copy) == files(recipe), f"{copy} differs from {recipe}: edit the recipe and copy it"
+
+
 def vendor_tool():
     spec = importlib.util.spec_from_file_location("vendor_tool", ROOT / "tools" / "vendor.py")
     module = importlib.util.module_from_spec(spec)

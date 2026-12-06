@@ -24,7 +24,7 @@ def _same_file(a, b):
     except OSError:
         return Path(a).resolve() == Path(b).resolve()   # (Windows paths compare without regard to case)
 
-def _check_not_the_recording(f, tx_path, name="tx_path", doing="transmitting"):
+def check_not_the_recording(f, tx_path, name="tx_path", doing="transmitting"):
     """ValueError if writing to `tx_path` would overwrite the recording `File` `f` plays (or its metadata)"""
     reads = [f.path] + ([_sigmf.paths(f.path)[1]] if f.meta is not None else [])
     writes = _sigmf.paths(tx_path) if _sigmf.is_sigmf(tx_path) else (Path(tx_path),)
@@ -50,8 +50,11 @@ class Replay(NativeDevice):
     counted), the transmit frequency recorded as SigMF captures. Without `path` it only transmits.
 
         sdr = pysdrlib.open("file", tx_path="sent.sigmf", rate=2e6)
-        sdr.initialize(cf=915e6, Fs=2e6); sdr.start_tx(); sdr.write(samples)"""
+        sdr.initialize(freq=915e6, rate=2e6); sdr.start_tx(); sdr.write(samples)"""
+    OWN_EXTENSION = False
     NAME = "File replay"
+    CLIENT_OPEN_ARGS = ()
+    REMOTE_METHODS = ("seek",)
     CAPS = Capabilities(
         driver="",
         freq=[Range(0, 1e12)], default_freq=100_000_000,
@@ -92,26 +95,23 @@ class Replay(NativeDevice):
             raise ValueError("open('file', path=...): the recording to play (and/or tx_path=...: a file to transmit to)")
         f = None
         if path is not None:
-            f = File(path, fmt, scale=True)
+            f = File(path, fmt)
             if not f.fmt.is_complex:
                 raise ValueError(f"{f.fmt.name} is a real format: only complex (I/Q) recordings can be played")
             rate = rate if rate is not None else f.rate
             if rate is None:
                 raise ValueError(f"{path}: give the sample rate (rate=...); the recording doesn't say")
             if tx_path is not None:
-                _check_not_the_recording(f, tx_path)
+                check_not_the_recording(f, tx_path)
         self.file, self.loop, self.realtime = f, bool(loop), bool(realtime)
         self.block_samples = int(block_samples)
         self._rate = float(rate) if rate is not None else None   # the recording's: the only rate it plays at
         self._label = freq                 # overrides the recording's frequencies
         self._freq = self._freq_at(0) if f is not None else freq
         self._eof = False
-        if self._rate is not None:
-            self._Fs = self._rate
-        if self._freq is not None:   # get_rx_freq says the recording's before it plays
-            self._cf = self._freq
+        self._assume(freq=self._freq, rate=self._rate)   # get_rx_freq says the recording's before it plays
         if tx_path is not None:
-            self.sink = FileSink(tx_path, tx_format, clip=True, scale=True, freq=freq,
+            self.sink = FileSink(tx_path, tx_format, clip=True, freq=freq,
                                  rate=self._rate, hw=type(self).NAME)
             self._tx = {"written": 0, "underruns": 0, "t0": None, "sent0": 0}
         if f is not None:
@@ -152,6 +152,9 @@ class Replay(NativeDevice):
     def eof(self):
         """Playback reached the end of the recording (and `loop` is off)"""
         return self._eof
+    def _rx_ended(self):
+        return self._eof
+
     @property
     def position(self):
         """The sample of the recording delivered next"""
@@ -201,9 +204,9 @@ class Replay(NativeDevice):
         """On the reader's thread: the playback thread's frequency changes, as receive events"""
         while self._retunes:
             total, freq = self._retunes.popleft()
-            self._tuning[("freq", "rx", 0)] = self._cf = freq
+            self._record_tuning("freq", "rx", freq)
             if self.state["rx"]:
-                self._rx_events.append((total, "freq", freq, 0))
+                self._record_change(total, "freq", freq)
 
     def _meta(self, *args, **kwargs):
         self._take_retunes()
@@ -245,7 +248,7 @@ class Replay(NativeDevice):
             if t0 is not None:
                 self.device.stamp_rx(t0 + f.cur_samp / self._rate, 0)
         with self._lock:
-            x = f.next(n)
+            x = f.read(n)
         self._next_samp = f.cur_samp
         return np.ascontiguousarray(x, dtype=np.complex64)
 
@@ -274,7 +277,7 @@ class Replay(NativeDevice):
                     if s["pending"] + s["reading"] <= room:
                         break
                     self._stop.wait(0.001)
-            self.device._dispatch_rx(x.view(np.float32), None, 0)
+            self.device.dispatch_rx(x.view(np.float32), None, 0)
             total += len(x)
             if self.realtime:
                 next_t += len(x) / self._rate
@@ -285,7 +288,7 @@ class Replay(NativeDevice):
                     next_t = time.perf_counter()   # far behind (a slow disk): don't burst to catch up
 
     def _queue_samples(self):
-        size = int(type(self).BUFFER_SECONDS * self._Fs)
+        size = int(type(self).BUFFER_SECONDS * self._rx_rate)
         return min(size, type(self).MAX_BUFFER_SAMPLES)
 
     def _start_rx(self):
@@ -294,8 +297,7 @@ class Replay(NativeDevice):
         super()._start_rx()
         self._next_samp = None
         self._failed = None
-        if self._freq is not None:   # what the first block is at (the playback thread runs ahead of _cf)
-            self._rx_now[("freq", 0)] = self._freq
+        self._stream_starts_at(0, freq=self._freq)   # what the first block is at (the playback thread runs ahead)
         self._stop.clear()
         self._thread = threading.Thread(target=self._run, name="pysdrlib-replay", daemon=True)
         self._thread.start()
@@ -312,7 +314,7 @@ class Replay(NativeDevice):
         if self._label is not None or meta is None or meta.freq is None:
             self._label = freq
         self._freq = freq
-    def _set_rx_sample_rate(self, Fs, channel=0):
+    def _set_rx_sample_rate(self, rate, channel=0):
         if not self.state["rx"]:
             self._rate_changed()
     def _set_rx_gain(self, gain, channel=0):
@@ -321,17 +323,17 @@ class Replay(NativeDevice):
     # --- transmitting, into tx_path --- #
     def _set_tx_freq(self, freq, channel=0):
         self.sink.retune(freq)
-    def _set_tx_sample_rate(self, Fs, channel=0):
+    def _set_tx_sample_rate(self, rate, channel=0):
         if self.sink.count == 0 or self.sink.rate is None:
-            self.sink.rate = Fs
-        elif Fs != self.sink.rate:
-            self.log.warning("transmit rate changed to %s after %d samples were written at %s", Fs, self.sink.count,
+            self.sink.rate = rate
+        elif rate != self.sink.rate:
+            self.log.warning("transmit rate changed to %s after %d samples were written at %s", rate, self.sink.count,
                              self.sink.rate)
     def _set_tx_gain(self, gain, channel=0):
         return {}
 
     def _tx_rate(self):
-        return self.get_tx_sample_rate() or self.sink.rate or self._Fs
+        return self.get_tx_sample_rate() or self.sink.rate or self._rx_rate
 
     def _start_tx(self):
         if self.sink.rate is None:

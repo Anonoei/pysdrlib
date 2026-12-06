@@ -12,7 +12,8 @@ import pytest
 from pysdrlib.base import antennas
 from pysdrlib.base import caps as _caps
 from pysdrlib.base.caps import Capabilities, Chain, Port, Range
-from pysdrlib.remote import choose, frontends
+from pysdrlib import choose
+from pysdrlib.remote import frontends
 
 
 def radio(chains=(), freq=((950e6, 2150e6),), rates=((1e6, 20e6),), tx=0):
@@ -349,7 +350,7 @@ def test_the_example_file_loads_with_all_it_says():
                 for key in ("antenna", "lo", "polarization"):
                     if key in said:
                         assert any(c[key] == said[key] for c in got), (radio["driver"], said, key)
-        _, ports, order, _ = loaded.entry_for("uhd", "0123ABC")
+        _, ports, order, _ = loaded.entry_for("b210", "0123ABC")
         assert sorted(ports) == ["RX1", "RX2", "TRX1", "TRX2"] and order == [1, 0]
         assert list(loaded.entry_for("hackrf")[1]) == ["ANT"]
     finally:
@@ -401,3 +402,42 @@ def test_wrong_port_entries(entry, message):
 def test_ports_that_are_no_table_are_refused(ports):
     with pytest.raises(ValueError, match="ports is a table"):
         frontends.parse({"radio": [{"driver": "uhd", "ports": ports}]})
+
+
+def test_a_description_names_a_radio():
+    pytest.importorskip("zmq")
+    from pysdrlib.remote import Client, RemoteDevice, Server, frontends
+    fitted = frontends.parse({"radio": [{"driver": "sim", "description": "BlackSDR B210"}]})
+    with Server("tcp://127.0.0.1:0", devices=["sim"], lease=0, frontends=fitted) as server:
+        with RemoteDevice(server.endpoint, "sim", label="blacksdr") as sdr:
+            sdr.open()
+            assert sdr.caps.description == "BlackSDR B210"
+            with Client(server.endpoint) as client:
+                assert client.list()[0]["description"] == "BlackSDR B210"
+    with pytest.raises(ValueError, match="description is text"):
+        frontends.parse({"radio": [{"driver": "sim", "description": 5}]})
+
+def test_a_file_includes_others(tmp_path):
+    (tmp_path / "ant").mkdir()
+    (tmp_path / "ant" / "a.json").write_text(json.dumps({"antenna": {"INC-WHIP": {"optimal": [[1e8, 2e8]]}}}))
+    (tmp_path / "ant" / "b.toml").write_text('[[radio]]\ndriver = "sim"\ndescription = "included"\n')
+    main = tmp_path / "main.json"
+    main.write_text(json.dumps({"include": ["ant/*.json", "ant/b.toml"],
+                                "radio": [{"serial": "A", "chain": [{"antenna": "INC-WHIP"}]}]}))
+    got = frontends.load(main)
+    assert got.chains_for("sim", "A")[0].antenna == "INC-WHIP"
+    assert got.description_for("sim", "B") == "included" and got.description_for("sim", "A") is None
+    assert got.entry_for("sim", "B")[3].endswith("b.toml: [[radio]] #1")
+
+@pytest.mark.parametrize("files, match", [
+    ({"main.json": {"include": ["gone.json"]}}, "can't be read"),
+    ({"main.json": {"include": ["main.json"]}}, "which includes it"),
+    ({"main.json": {"include": "a.json"}}, "list of file names"),
+    ({"main.json": {"include": ["a.json"], "antenna": {"TWICE": {}}}, "a.json": {"antenna": {"TWICE": {}}}}, "defined in both"),
+    ({"main.json": {"include": ["a.json"]}, "a.json": {"radio": [{"chain": []}]}}, "a.json: .*needs a driver"),
+])
+def test_what_is_wrong_with_an_include(tmp_path, files, match):
+    for name, data in files.items():
+        (tmp_path / name).write_text(json.dumps(data))
+    with pytest.raises(ValueError, match=match):
+        frontends.load(tmp_path / "main.json")

@@ -53,6 +53,8 @@ class Watchdog:
             self._stalled = self._short = False
             self._max_chunk = 0
             self._win_t, self._win_n = None, 0   # opened by the first chunk
+            self._held = 0
+            self._changed = float("-inf")        # when the stream was last reconfigured: chunks from before don't count
 
     def stop(self):
         with self._lock:
@@ -61,8 +63,28 @@ class Watchdog:
     def set_rate(self, rate):
         """The stream's rate changed: judge it by the new rate from now on"""
         with self._lock:
+            if rate == self._rate:
+                return   # (set again and again, it must not keep a dead stream from being judged)
             self._rate = rate
-            self._win_t, self._win_n = None, 0
+            stalled = self._stalled
+            self._restart_judging()
+            self._stalled = stalled   # until something arrives
+
+    def hold(self):
+        """The stream is being reconfigured (it may pause): judge nothing until `release`"""
+        with self._lock:
+            self._held += 1
+
+    def release(self):
+        """End a `hold`: judged from what arrives from now on"""
+        with self._lock:
+            self._held = max(0, self._held - 1)
+            self._restart_judging()
+
+    def _restart_judging(self):
+        self._changed = self._last = self._clock()
+        self._stalled = False
+        self._win_t, self._win_n = None, 0
 
     def feed(self, n):
         """`n` samples arrived (called from the driver's thread)"""
@@ -83,13 +105,14 @@ class Watchdog:
             self._samples = samples
             self._max_chunk = max_chunk
             if age is not None:
-                self._last = self._clock() - age
-                if self._win_t is None:   # the latest chunk is a point whose time and running count are both known
+                arrived = self._clock() - age
+                self._last = max(arrived, self._changed)
+                if self._win_t is None and arrived >= self._changed:   # the latest chunk is a point whose time and running count are both known
                     self._win_t, self._win_n = self._last, samples
 
     def poll(self) -> Report:
         with self._lock:
-            if not self._running or self.stall_timeout is None:
+            if not self._running or self.stall_timeout is None or self._held:
                 return Report(False, False, 0, False)
             now = self._clock()
             stalled = now - self._last > self.stall_timeout

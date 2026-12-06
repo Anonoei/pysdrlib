@@ -8,7 +8,9 @@
     units.parse_size("2GB")         # 2000000000 bytes ("512MiB")
     units.parse_rate("10 MB/s")     # 10000000.0 bytes/s ("80 Mbps" too)
     units.parse_db("-3 dB")         # -3.0
-    units.parse_gain("30dB")        # ("db", 30.0) ("0.5": a fraction of the range, or "auto")
+    units.parse_gain("30dB")        # units.dB(30) ("0.5": a fraction of the range, or "auto")
+    units.dB(30)                    # a gain in decibels, as `set_rx_gain` takes it
+    units.parse_range("118M-174M")  # (118000000.0, 174000000.0)
     units.format(433.92e6, "Hz")    # "433.92 MHz"
     units.format(3672.123e6, "Hz", precision=3, prefix="M")   # "3672.123 MHz"
 
@@ -41,12 +43,13 @@ line) as it was, and a project declares its own the same way:
     parse_wide = units.parse_hz.extend(prefixes={"T": 10**12})
 """
 import argparse
+import functools
 import math
 import re
 from decimal import Decimal
 
 __all__ = ["UnitError", "Quantity", "PREFIXES", "parse_hz", "parse_count", "parse_time", "parse_size", "parse_rate",
-           "parse_db", "parse_gain", "format"]
+           "parse_db", "parse_gain", "parse_range", "dB", "format"]
 
 PREFIXES = {"": 1, "k": 10**3, "K": 10**3, "M": 10**6, "G": 10**9}
 
@@ -163,17 +166,52 @@ parse_rate = _Rate("a data rate such as 10 MB/s or 80 Mbps", prefixes={}, minimu
 #: Decibels: "20", "-3 dB"
 parse_db = Quantity("decibels such as 20 or 20dB", "dB", prefixes={})
 
+@functools.total_ordering
+class dB:
+    """A gain in decibels, as `set_rx_gain`, `set_tx_gain`, `initialize` and `record` take it: `units.dB(30)`.
+    A plain number there is a fraction of the range, so the two can't be mistaken, and `set_rx_gain` given a `dB` returns
+    one. `float()` (or `.value`) is the number, and `dB`s compare with each other; one is never equal to a plain number,
+    nor ordered against it"""
+    __slots__ = ("value",)
+
+    def __init__(self, value):
+        self.value = parse_db(value)
+
+    def __eq__(self, other):
+        return self.value == other.value if isinstance(other, dB) else NotImplemented
+
+    def __lt__(self, other):
+        return self.value < other.value if isinstance(other, dB) else NotImplemented
+
+    def __float__(self):
+        return float(self.value)
+
+    def __hash__(self):
+        return hash(("dB", self.value))
+
+    def __repr__(self):
+        return f"units.dB({self.value:g})"
+
+    def __str__(self):
+        return f"{self.value:g} dB"
+
+    def json(self):
+        """How it crosses to a server (`remote.protocol.unpack` gives the `dB` back)"""
+        return {"__dB__": self.value}
+
 def parse_gain(text):
     """A gain as people write it: a fraction of the device's range ("0.5" -> 0.5), "auto" (itself), or decibels written
-    with their unit ("30dB" -> ("db", 30.0)). A number is a fraction. Raises `UnitError`"""
+    with their unit ("30dB" -> `dB(30)`). A number is a fraction; a `dB` is itself. Raises `UnitError`"""
     error = UnitError(f"expected a fraction of the gain range (0 to 1), decibels such as 30dB, or auto, not {text!r}")
+    if isinstance(text, dB):
+        return text
     if isinstance(text, str):
         text = text.strip()
         if text.lower() == "auto":
             return "auto"
         if text.lower().endswith("db"):
             try:
-                return "db", parse_db(text)
+                return dB(parse_db(text))
             except UnitError:
                 raise error from None
     if isinstance(text, bool):
@@ -185,6 +223,22 @@ def parse_gain(text):
     if not 0.0 <= fraction <= 1.0:
         raise error
     return fraction
+
+def parse_range(text, parse=parse_hz):
+    """Two values joined by "-", the lower first: "118M-174M" -> (118e6, 174e6). parse: what reads each end (`parse_hz`).
+    Raises `UnitError`"""
+    error = UnitError(f"expected a range such as 118M-174M, not {text!r}")
+    if not isinstance(text, str):
+        raise error
+    found = []
+    for at in (k for k, c in enumerate(text) if c == "-"):   # (a "-" may also be a sign or in an exponent)
+        try:
+            found.append((parse(text[:at].strip()), parse(text[at + 1:].strip())))
+        except ValueError:
+            pass
+    if len(found) != 1 or found[0][0] > found[0][1]:
+        raise error
+    return found[0]
 
 _POWERS = {"G": 9, "M": 6, "k": 3, "": 0, "m": -3, "µ": -6, "n": -9}   # (largest first)
 

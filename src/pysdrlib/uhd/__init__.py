@@ -2,16 +2,22 @@
 
 | Driver | Class | Radios | Link |
 | --- | --- | --- | --- |
-| `uhd` | `B210` | B200, B210, B200mini, B205mini | USB 3 |
+| `b210` | `B210` | B200, B210, B200mini, B205mini | USB 3 |
 | `x310` | `X310` | X300, X310 | 1/10 GbE, PCIe (Linux) |
 | `x410` | `X410` | X410 | 10/25/100 GbE |
+
+`uhd` is the family name of all three (`pysdrlib.devices`): they share this package, one libuhd and one interface, and
+`open("uhd")` opens the radio found as its model: a B2xx on USB, or with `addr=` the one at that address.
+`find("uhd")` lists them all, and `"uhd@<serial>"` and `"radiohost/uhd"` work too. What is listed or hosted says the
+model (`b210`, `b210-0`). `pysdrlib build uhd`, the images and the `UHD_*` variables are for all of them.
 
 The sections below describe the B2xx; [X310 and X410](#x310-and-x410) says what differs.
 
 ```python
 import pysdrlib
-sdr = pysdrlib.open("uhd")                 # or pysdrlib.find("uhd")[0].open()
-sdr.set_rx_freq(915e6); sdr.set_rx_sample_rate(10e6); sdr.set_rx_gain_db(40)
+from pysdrlib import units
+sdr = pysdrlib.open("uhd")                 # or "b210", or pysdrlib.find("uhd")[0].open()
+sdr.set_rx_freq(915e6); sdr.set_rx_sample_rate(10e6); sdr.set_rx_gain(units.dB(40))
 sdr.start_rx(); x = sdr.read(1_000_000)    # complex64
 
 sdr.start_tx(); sdr.write(tone)            # complex64, full scale is +-1; sdr.get_tx_stats()
@@ -66,7 +72,7 @@ both rates where it can. Where it can't, the rate just set wins: the other direc
 **Two channels.** A B210 has two RX and two TX channels (frontends A and B; a B200 has one). Every control takes
 `channel`:
 ```python
-sdr.set_rx_gain_db(50, channel=1); sdr.set_rx_antenna("TX/RX", channel=1)
+sdr.set_rx_gain(units.dB(50), channel=1); sdr.set_rx_antenna("TX/RX", channel=1)
 sdr.set_tx_freq(915e6)                 # RX stays where it was
 sdr.start_rx(channels=(0, 1)); x = sdr.read(65536, channel=(0, 1))     # (2, 65536): the same instants
 sdr.start_tx(channels=(0, 1)); sdr.write(np.stack((a, b)))              # sent sample for sample together
@@ -94,9 +100,9 @@ The libuhd pysdrlib carries and builds drives these as well as the B2xx.
 to find things wrong (the first `open` says so). Reports are welcome.
 
 ```python
-sdr = pysdrlib.open("x310", addr="192.168.10.2")          # or "x410"
-sdr.initialize(cf=2.4e9, Fs=100e6)
-sdr.set_rx_rf_gain(20)                                     # or set_rx_gain_db(20)
+sdr = pysdrlib.open("uhd", addr="192.168.10.2")           # or "x310", "x410": the model
+sdr.initialize(freq=2.4e9, rate=100e6)
+sdr.set_rx_rf_gain(20)                                     # or set_rx_gain(units.dB(20))
 sdr.start_rx(channels=(0, 1)); x = sdr.read(65536, channel=(0, 1))
 
 for info in pysdrlib.find(addresses=["192.168.10.2"]):     # network radios are only looked for where you say
@@ -107,7 +113,7 @@ for info in pysdrlib.find(addresses=["192.168.10.2"]):     # network radios are 
   `pysdrlib images` doesn't fetch or flash these; use UHD's `uhd_images_downloader` and `uhd_image_loader`, or load your
   system's libuhd instead to match the image on the radio (`PYSDRLIB_SYSTEM_LIBS=uhd`).
 - **Finding.** `pysdrlib.find()` never touches a network: it lists B2xx on USB. Give `addresses=` to also ask those
-  hosts. `pysdrlib.open("x310", addr=...)` and `open_args` (`serial`, `addr`, `args="master_clock_rate=184.32e6"`) go into
+  hosts. `pysdrlib.open("uhd", addr=...)` and `open_args` (`serial`, `addr`, `args="master_clock_rate=184.32e6"`) go into
   UHD's device address.
 - **What they have.** Channels, gains, frequency and bandwidth come from the radio when it is opened (`sdr.caps`): they depend
   on the daughterboards (X310: UBX, SBX, CBX...) or the ZBX (X410). Each channel has its own LO (`set_rx_freq(f,
@@ -119,7 +125,7 @@ for info in pysdrlib.find(addresses=["192.168.10.2"]):     # network radios are 
 - **Not measured.** `RETUNE_SAMPLES` and `RETUNE_SETTLE` are estimates, and nothing here was timed on a radio.
 
 ## Libraries
-`pysdrlib/_native/uhd/uhd_shim.c` is a plain-C face on UHD's C API: `<uhd/uhd.h>` pulls in UHD's C++ headers and Boost when
+`csrc/pysdrlib_native/uhd/uhd_shim.c` is a plain-C face on UHD's C API: `<uhd/uhd.h>` pulls in UHD's C++ headers and Boost when
 included from C++, so only the shim sees UHD and the extension builds without Boost. libuhd itself is the wheel's bundled copy, or in an install from
 source the system one if installed, else built (`pysdrlib build uhd`) from a trimmed snapshot of UHD's sources in `uhd/vendor/` (the B2xx, X300/X310 and X410; no network
 or Python needed, just cmake, a C++17 compiler, Boost and libusb). `tools/vendor.py` regenerates the snapshot from upstream.
@@ -133,7 +139,7 @@ from .._ext import uhd as ext, utils
 B210 = utils.import_device(__name__, ".uhd", "B210", ext.LIB)
 X310 = utils.import_device(__name__, ".uhd", "X310", ext.LIB)
 X410 = utils.import_device(__name__, ".uhd", "X410", ext.LIB)
-Device = B210
+DRIVERS = {"b210": "B210", "x310": "X310", "x410": "X410"}   # the drivers "uhd" is the family name of
 
 _log = logger.new("uhd")
 
@@ -142,7 +148,7 @@ def _driver_of(address: dict):
     kind = (address.get("type") or "").lower()
     product = (address.get("product") or "").lower()
     if kind == "b200" or product.startswith("b2"):
-        return "uhd"
+        return "b210"
     if kind == "x300" or product.startswith(("x300", "x310")):
         return "x310"
     if kind == "x4xx" or product.startswith("x4"):
@@ -154,10 +160,7 @@ def find(addresses=None):
     or a list of them), as UHD finds them by asking that address"""
     from ..devices import DeviceInfo
     from . import images, lib
-    from .. import images as _images
-    images.configure()
-    images.point_at_firmware()
-    if images.firmware_missing() and _images.usb_attached("2500"):
+    if images.prepare_find():
         _log.warning("a USRP is attached on USB, but UHD can't see a B2xx without its firmware: %s", images.HELP)
     if isinstance(addresses, str):
         addresses = [addresses]
@@ -176,3 +179,17 @@ def find(addresses=None):
             if info not in found:
                 found.append(info)
     return found
+
+def find_for(open_args):
+    """[DeviceInfo] of the USRPs that `open` with these arguments could open: a B2xx on USB, or with an address (`addr`,
+    or in `args`) the radio there. With PYSDRLIB_IMAGES=auto, the firmware a B2xx needs to be seen is fetched first"""
+    from . import images
+    images.prepare_family()
+    args = dict(p.split("=", 1) for p in str(open_args.get("args") or "").split(",") if "=" in p)
+    addr = open_args.get("addr") or args.get("addr")
+    units = find(addr)
+    if addr:
+        units = [u for u in units if "addr" in u.open_args]
+    if args.get("serial"):
+        units = [u for u in units if u.serial == args["serial"]]
+    return units

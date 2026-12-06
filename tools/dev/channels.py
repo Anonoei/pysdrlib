@@ -16,6 +16,7 @@ import time
 import numpy as np
 
 from rfcheck import add_device_args, find_station, open_device
+from pysdrlib import units
 
 def section(name):
     print(f"\n== {name}", flush=True)
@@ -37,7 +38,7 @@ def main():
             raise SystemExit("this device has one RX channel")
 
         section("per-channel controls (read back from the hardware)")
-        sdr.initialize(cf=100e6, Fs=2e6)
+        sdr.initialize(freq=100e6, rate=2e6)
         sdr.set_rx_freq(433e6, channel=1)
         print("set_freq(433 MHz, channel=1) -> RX LO ch0/ch1:", raw.get_rx_freq(0), raw.get_rx_freq(1),
               "| generic get_freq(0):", sdr.get_rx_freq(0))
@@ -47,8 +48,8 @@ def main():
         sdr.set_tx_sample_rate(4e6)
         print("set_sample_rate(4 MS/s, direction='tx') -> TX rates", raw.get_tx_rate(0), raw.get_tx_rate(1),
               "| RX", raw.get_rx_rate(0), raw.get_rx_rate(1))
-        sdr.set_rx_gain_db(10, channel=0); sdr.set_rx_gain_db(50, channel=1)
-        print("set_rx_gain_db(10, ch0), (50, ch1) -> RX gains", raw.get_rx_gain(0), raw.get_rx_gain(1))
+        sdr.set_rx_gain(units.dB(10), channel=0); sdr.set_rx_gain(units.dB(50), channel=1)
+        print("set_rx_gain(units.dB(10), ch0), (units.dB(50), ch1) -> RX gains", raw.get_rx_gain(0), raw.get_rx_gain(1))
         sdr.set_rx_antenna("RX2", channel=0); sdr.set_rx_antenna("TX/RX", channel=1)
         print("antennas RX2 / TX/RX ->", raw.get_rx_antenna(0), raw.get_rx_antenna(1))
         sdr.set_rx_bandwidth(1e6, channel=0); sdr.set_rx_bandwidth(20e6, channel=1)
@@ -100,7 +101,7 @@ def main():
             section("TX on both channels: silence at the least gain")
             sdr.set_tx_sample_rate(1e6)
             for ch in (0, 1):
-                sdr.set_tx_gain_db(0, channel=ch)
+                sdr.set_tx_gain(units.dB(0), channel=ch)
             sdr.start_tx(channels=(0, 1))
             try:
                 for _ in range(10):

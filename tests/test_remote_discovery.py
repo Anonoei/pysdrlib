@@ -34,7 +34,8 @@ def one_at_a_time():
 
 
 def _lan_address():
-    addresses = discovery._interface_addresses()
+    # a link-local address may be a disconnected adapter's (Windows), which can't be bound
+    addresses = [a for a in discovery._interface_addresses() if not a.startswith("169.254.")]
     if not addresses:
         pytest.skip("no network interface besides loopback to advertise on")
     return addresses[0]
@@ -78,7 +79,7 @@ class TestAdvertise:
         out = capsys.readouterr().out
         assert advertised.endpoint in out
         assert advertised.advertised_name in out
-        assert "types: sim" in out
+        assert "drivers: sim" in out
 
 
 class TestNotAdvertisable:
@@ -107,6 +108,12 @@ class TestHelpers:
         assert discovery._reachable_first(["192.168.122.1", "10.0.1.2", "100.64.0.1"]) == \
             ["10.0.1.2", "192.168.122.1", "100.64.0.1"]
 
+    def test_a_link_local_address_is_not_announced_beside_a_real_one(self, monkeypatch):
+        monkeypatch.setattr(discovery, "_interface_addresses", lambda: ["169.254.17.2", "10.0.1.2"])
+        assert discovery._addresses("tcp://0.0.0.0:5555") == (["10.0.1.2"], 5555)
+        monkeypatch.setattr(discovery, "_interface_addresses", lambda: ["169.254.17.2"])   # a direct cable: all there is
+        assert discovery._addresses("tcp://0.0.0.0:5555") == (["169.254.17.2"], 5555)
+
     def test_without_zeroconf(self, monkeypatch):
         monkeypatch.setitem(sys.modules, "zeroconf", None)
         with pytest.raises(err.NotSupported, match="zeroconf"):
@@ -119,7 +126,7 @@ class TestConnectAnywhere:
         real = discovery.discover
         monkeypatch.setattr(discovery, "discover",       # only this test's server, not others on the network
                             lambda *a, **k: [s for s in real(*a, **k) if s["name"] == advertised.advertised_name])
-        sdr = pysdrlib.connect(device="sim", discover_timeout=LISTEN, init_kwargs={"realtime": False})
+        sdr = pysdrlib.open("*/sim", discover_timeout=LISTEN, init_kwargs={"realtime": False})
         try:
             assert sdr.address == advertised.endpoint and sdr.is_controller
         finally:
@@ -129,4 +136,4 @@ class TestConnectAnywhere:
         import pysdrlib
         monkeypatch.setattr(discovery, "discover", lambda *a, **k: [])
         with pytest.raises(err.NoDevice, match="--advertise"):
-            pysdrlib.connect(device="sim")
+            pysdrlib.open("*/sim")

@@ -31,7 +31,7 @@ def main():
     sdr = open_device(a)
     sdr.on_drop = "ignore"
     try:
-        sdr.initialize(cf=a.freq or a.station or a.band[0], Fs=a.rate)
+        sdr.initialize(freq=a.freq or a.station or a.band[0], rate=a.rate)
         Fs = sdr.get_rx_sample_rate()
         if sdr.caps.bandwidths["rx"]:
             sdr.set_rx_bandwidth(0.9 * Fs)

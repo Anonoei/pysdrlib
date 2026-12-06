@@ -8,7 +8,7 @@ from pysdrlib import options, targets, units
 from pysdrlib.cli import main
 
 
-@pytest.mark.parametrize("text,gain", [("0.5", 0.5), (0, 0.0), ("auto", "auto"), ("30dB", ("db", 30.0)), (" -3 db ", ("db", -3.0))])
+@pytest.mark.parametrize("text,gain", [("0.5", 0.5), (0, 0.0), ("auto", "auto"), ("30dB", units.dB(30)), (" -3 db ", units.dB(-3))])
 def test_parse_gain(text, gain):
     assert units.parse_gain(text) == gain
 
@@ -60,7 +60,7 @@ def test_options_without_settings():
 
 
 def test_options_refuse_a_label_with_a_target():
-    args = parse(["host/sim-0", "--label", "x"])
+    args = parse(["tcpiq://host:1", "--label", "x"])
     with pytest.raises(SystemExit, match="--label"):
         options.open_device(args, args.device)
 
@@ -116,7 +116,7 @@ def test_a_hosted_device_someone_controls_is_only_watched(server, tmp_path):
     holder = pysdrlib.open(target(server, "sim-0"))
     try:
         holder.claim()
-        holder.set_rx_gain_db(7)
+        holder.set_rx_gain(units.dB(7))
         holder.start_rx()
         gain = holder.get_rx_gain_db()
         out = str(tmp_path / "a.cf32")

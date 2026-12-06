@@ -29,7 +29,9 @@ class ShmDevice(NativeDevice):
     sample of the generation, so `RxMeta.wall_time` is too.
 
     When the publisher closes the stream (or its process ends), `read` raises `err.Lost` once what is there is read."""
+    OWN_EXTENSION = False
     NAME = "Shared-memory stream"
+    CLIENT_OPEN_ARGS = ("serial", "serial_number")
     CAPS = Capabilities(
         driver="",
         freq=[Range(0, 1e12)], default_freq=100_000_000,
@@ -63,7 +65,7 @@ class ShmDevice(NativeDevice):
         for m in stream.streams(directory):
             info = m.get("info") or {}
             extra = {"info": info, "virtual": True} if info.get("air") else {"info": info}
-            found.append(DeviceInfo("shm", f"{m['name']} ({m['Fs'] / 1e6:g} MS/s at {m['cf'] / 1e6:g} MHz)", m["name"],
+            found.append(DeviceInfo("shm", f"{m['name']} ({m['rate'] / 1e6:g} MS/s at {m['freq'] / 1e6:g} MHz)", m["name"],
                                     open_args={"name": m["name"]}, extra=extra))
         return found
 
@@ -89,7 +91,7 @@ class ShmDevice(NativeDevice):
             raise err.NoDevice(f"no stream {name!r} is published (streams: {', '.join(names) or 'none'})",
                                reason="none_attached" if not names else "unmet")
         self.manifest, self.directory, self._ended = m, directory, None
-        self._Fs, self._cf = float(m["Fs"]), float(m["cf"])
+        self._assume(freq=float(m["freq"]), rate=float(m["rate"]))
         dev = _samples.NullDevice()
         fmt = self.SAMPLE_FORMAT
         dev.set_format(fmt.kind, fmt.bits, fmt.storage, fmt.packed)
@@ -100,8 +102,8 @@ class ShmDevice(NativeDevice):
     def _capabilities(self, caps):
         m = self.manifest
         if m is not None:
-            caps.rates, caps.default_rate = [Range(m["Fs"], m["Fs"])], m["Fs"]
-            caps.freq, caps.default_freq = [Range(m["cf"], m["cf"])], m["cf"]
+            caps.rates, caps.default_rate = [Range(m["rate"], m["rate"])], m["rate"]
+            caps.freq, caps.default_freq = [Range(m["freq"], m["freq"])], m["freq"]
         if m is not None:
             caps.info["serial"] = m["name"]   # what `find` gives as the stream's serial
         caps.channels = {"rx": 1, "tx": 0}
@@ -122,10 +124,10 @@ class ShmDevice(NativeDevice):
 
     # --- the queue, which grows under a reader when the publisher's rate does --- #
     def _wanted_queue(self):
-        return min(int(self.BUFFER_SECONDS * self._Fs), self.MAX_BUFFER_SAMPLES)
+        return min(int(self.BUFFER_SECONDS * self._rx_rate), self.MAX_BUFFER_SAMPLES)
 
-    def _rate_changed(self):
-        super()._rate_changed()
+    def _rate_changed(self, rate=None):
+        super()._rate_changed(rate)
         self._queue_size = self._wanted_queue()
 
     def _grow_queue(self):
@@ -140,7 +142,7 @@ class ShmDevice(NativeDevice):
                     self._queue_size = self._wanted_queue()
                     self.device.set_rx_buffer(self._queue_size, 1)
                     self._dropped_reported = 0
-                    self._watchdog.set_rate(self._Fs)
+                    self._watchdog.set_rate(self._rx_rate)
                     return
             self._stop.wait(self.POLL_SECONDS)
 
@@ -171,11 +173,11 @@ class ShmDevice(NativeDevice):
     def _follow(self, new):
         """The publisher retuned: the samples delivered from here on are at the new generation's rate and frequency"""
         old, self.manifest = self.manifest, new
-        self._caps = None
-        if new["Fs"] != old["Fs"]:
-            self._tune_rate(float(new["Fs"]), "rx", 0, False)
-        if new["cf"] != old["cf"]:
-            self._tune_freq(float(new["cf"]), "rx", 0, False)
+        self._forget_caps()
+        if new["rate"] != old["rate"]:
+            self._tune_rate(float(new["rate"]), "rx", 0, False)
+        if new["freq"] != old["freq"]:
+            self._tune_freq(float(new["freq"]), "rx", 0, False)
 
     def _stamp(self, m, index):
         """The wall-clock time of the ring's sample `index` becomes the radio time of the next sample delivered"""
@@ -186,7 +188,7 @@ class ShmDevice(NativeDevice):
             elif m["segment"] in (latest.get("anchors") or {}):   # retuned since: the manifest keeps the anchor
                 m["wall_time"], m["wall_index"] = latest["anchors"][m["segment"]]
         if m.get("wall_time") is not None and m.get("wall_index") is not None:
-            self.device.stamp_rx(m["wall_time"] + (index - m["wall_index"]) / m["Fs"], 0)
+            self.device.stamp_rx(m["wall_time"] + (index - m["wall_index"]) / m["rate"], 0)
 
     def _run(self, m, reader, pos):
         expect = None                 # the ring index the next sample delivered should have (None: whatever comes)
@@ -200,9 +202,9 @@ class ShmDevice(NativeDevice):
                 if n:
                     if first != expect:
                         if expect is not None:
-                            self.device._skip_rx(first - expect, 0)
+                            self.device.skip_rx(first - expect, 0)
                         self._stamp(m, first)
-                    self.device._dispatch_rx(buf[:n].view(np.float32), None, 0)
+                    self.device.dispatch_rx(buf[:n].view(np.float32), None, 0)
                     pos = expect = first + n
                     continue
                 if first > pos:   # nothing, but further on: go on from there
@@ -220,7 +222,7 @@ class ShmDevice(NativeDevice):
                     self._ended = "the publisher closed the stream: open it again when it is published again"
                 elif time.monotonic() - checked > self.ALIVE_SECONDS:
                     checked = time.monotonic()
-                    if not stream._alive(m.get("pid")):
+                    if not stream.alive(m.get("pid")):
                         self._ended = f"the publisher (process {m.get('pid')}) is gone"
                 self._stop.wait(self.POLL_SECONDS)
         finally:
@@ -232,8 +234,7 @@ class ShmDevice(NativeDevice):
         if latest is not None and latest["segment"] != self.manifest["segment"]:
             self._follow(latest)
         super()._start_rx()
-        for kind, value in (("freq", self._cf), ("rate", self._Fs)):   # what the stream starts at
-            self._rx_now[(kind, 0)] = value
+        self._stream_starts_at(0, freq=self._rx_freq, rate=self._rx_rate)
         self._ended = None
         self._stop.clear()
         m = dict(self.manifest)
@@ -252,13 +253,13 @@ class ShmDevice(NativeDevice):
     def _set_rx_freq(self, freq, channel=0):
         pass   # the publisher's (caps hold it to that)
 
-    def _set_rx_sample_rate(self, Fs, channel=0):
+    def _set_rx_sample_rate(self, rate, channel=0):
         if self._thread is None:
             return   # (start_rx sizes the queue)
         if self._wanted_queue() > self._queue_size:
             self._grow_queue()
         else:
-            self._watchdog.set_rate(self._Fs)
+            self._watchdog.set_rate(self._rx_rate)
 
     def _set_rx_gain(self, gain, channel=0):
         pass   # no stages: a total of 0 dB

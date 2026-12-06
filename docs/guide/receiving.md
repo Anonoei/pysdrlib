@@ -1,7 +1,7 @@
 # Receiving
 
 Every radio has the same calls. The examples here run on the simulated radio (`"sim"`); put a driver name
-(`"rtl_sdr"`, `"hackrf"`, `"uhd"`...) or a `DeviceInfo` from `find()` in its place for real hardware.
+(`"rtl_sdr"`, `"hackrf"`, `"b210"`...) or a `DeviceInfo` from `find()` in its place for real hardware.
 
 ## Find, open, read
 
@@ -16,7 +16,9 @@ Every radio has the same calls. The examples here run on the simulated radio (`"
 - `pysdrlib.open` takes a driver name (`serial=` picks the unit), a `DeviceInfo`, a target string
   (`"hackrf@<serial>"`, `"radiohost/hackrf-0"`: see `pysdrlib.targets`), and returns the device opened.
 - `pysdrlib.device("rtl_sdr", ...)` makes one without opening it; its arguments go to the class (`sdr.open()` next).
-  `pysdrlib.devices.ls()` lists the drivers, and `import pysdrlib.rtl_sdr` works as a static import.
+- `"uhd"` stands for whichever USRP is there (`b210`, `x310`, `x410`): `open("uhd")`, or `open("uhd", addr=...)` for
+  one on a network. `pysdrlib ls` shows the radios attached and the drivers.
+- `pysdrlib.devices.ls()` lists the drivers, and `import pysdrlib.rtl_sdr` works as a static import.
 - `find()` never builds a vendor library (`find(build=True)` does), probes no network unless given
   `addresses=[...]`, and lists the simulated radio only with `virtual=True`.
 
@@ -85,3 +87,9 @@ spike off the middle of each step; `skip` discards more samples after each retun
 
 Whole script: [`examples/receiving.py`](https://github.com/Anonoei/pysdrlib/blob/main/examples/receiving.py).
 Next: [controls and channels](controls.md).
+
+- `stream(n, stop=event)`: the loop ends soon after the `threading.Event` is set, also while a block is still arriving.
+- `stream(n, cut=True)`: a block ends where the frequency or rate changed, so each has one of each.
+- A stream of a replayed recording ends with it, after a shorter last block.
+- `sweep(..., gain="auto")` finds the gain at each step (or give a fraction or `units.dB`); with `meta=True`,
+  `RxMeta.gain_db` says what each step was received at.

@@ -11,6 +11,7 @@
 A recipe is `tools/vendor/<name>/`:
     vendor.toml          upstream repo and tag (or commit), and what to keep (see tools/vendor/uhd/vendor.toml)
     CMakeLists.txt       copied into the snapshot as the project `pysdrlib build` runs (optional if upstream's is used)
+    shim/                pysdrlib's own sources that project compiles into the library, copied beside it (optional)
     trace/CMakeLists.txt (mode "trace", the default) builds the library from the *whole* upstream tree with the options
                          pysdrlib uses (-DVENDOR_SRC=...); the snapshot's CMakeLists.txt includes the sources.cmake written here
 Recipes with `mode = "copy"` keep the files matching `include` (globs relative to the upstream root, less those matching
@@ -230,6 +231,12 @@ def replacing(out: Path):
             raise
 
 
+def copy_shim(cfg: dict, out: Path):
+    """The recipe's own sources (`shim/`), into the snapshot"""
+    if (cfg["folder"] / "shim").is_dir():
+        shutil.copytree(cfg["folder"] / "shim", out / "shim")
+
+
 def write_snapshot(cfg: dict, trace: Trace, out: Path, digest: str, version: str):
     with replacing(out) as new:
         _write_traced(cfg, trace, new, digest, version)
@@ -245,6 +252,7 @@ def _write_traced(cfg: dict, trace: Trace, out: Path, digest: str, version: str)
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(path, dst)
     shutil.copy2(cfg["folder"] / "CMakeLists.txt", out / "CMakeLists.txt")
+    copy_shim(cfg, out)
     (out / "sources.cmake").write_text(cmake_lists(cfg, trace, out, version))
     kept = sum(1 for p in out.rglob("*") if p.is_file())
     (out / "PROVENANCE").write_text(
@@ -290,6 +298,7 @@ def _write_copy(cfg: dict, source: Path, out: Path, digest: str, extras):
         shutil.copy2(path, out / rel)
     if (cfg["folder"] / "CMakeLists.txt").exists():
         shutil.copy2(cfg["folder"] / "CMakeLists.txt", out / "CMakeLists.txt")
+    copy_shim(cfg, out)
     more = "".join(f"plus https://github.com/{e['repo']} at {e['ref']} (tarball sha256: {d}), under {e.get('into', '.')}\n"
                    for e, _, d in extras)
     (out / "PROVENANCE").write_text(

@@ -1,7 +1,7 @@
 """Tests for the simulated device.
 
 The simulated device exercises pysdrlib's generic layers (Device base class, driver-style
-callback, conversion, RotatingBuffer) with no hardware.
+callback, conversion, the ring) with no hardware.
 """
 import threading
 import time
@@ -9,7 +9,10 @@ import time
 import numpy as np
 import pytest
 
+from pysdrlib.base.gain import rounding_is_quiet
+
 import pysdrlib
+from pysdrlib import units
 from pysdrlib import err
 from pysdrlib.base import convert
 from pysdrlib.sim import Sim
@@ -21,7 +24,7 @@ ConfigSim = Sim.CAPS
 def sim():
     dev = Sim(realtime=False, block_samples=4096)
     dev.open()
-    dev.initialize(cf=100e6, Fs=1e6)
+    dev.initialize(freq=100e6, rate=1e6)
     yield dev
     if dev.state["rx"]:
         dev.stop_rx()
@@ -137,7 +140,7 @@ class TestBuffering:
         # Paced to the sample rate, so "keeping up" doesn't depend on the host's sleep granularity (15 ms on Windows)
         sim = Sim(realtime=True, block_samples=4096)
         sim.open()
-        sim.initialize(cf=100e6, Fs=1e6)
+        sim.initialize(freq=100e6, rate=1e6)
         got = 0
         sim.start_rx()
         deadline = time.time() + 0.3
@@ -153,7 +156,7 @@ class TestBuffering:
     def test_falling_behind_drops_oldest_and_counts_it(self):
         dev = Sim(realtime=False, block_samples=4096)
         dev.open()
-        dev.initialize(Fs=8192)  # buffer holds 0.5 s = 4096 samples, i.e. one block
+        dev.initialize(rate=8192)  # buffer holds 0.5 s = 4096 samples, i.e. one block
         dev.pump(5)
         assert dev.dropped == 4 * 4096
         assert len(dev.get_samples()) == 4096
@@ -175,7 +178,7 @@ class TestRealtime:
     def test_paced_to_sample_rate(self):
         dev = Sim(realtime=True, block_samples=10_000)
         dev.open()
-        dev.initialize(Fs=1e6)   # 100 blocks/s
+        dev.initialize(rate=1e6)   # 100 blocks/s
         dev.start_rx()
         time.sleep(0.5)
         dev.stop_rx()
@@ -185,7 +188,7 @@ class TestRealtime:
     def test_unpaced_runs_faster_than_real_time(self):
         dev = Sim(realtime=False, block_samples=10_000)
         dev.open()
-        dev.initialize(Fs=1e6)
+        dev.initialize(rate=1e6)
         dev.start_rx()
         time.sleep(0.2)
         dev.stop_rx()
@@ -202,12 +205,12 @@ class TestRealtime:
 
 class TestGain:
     def test_generic_gain_splits_across_stages(self, sim):
-        assert sim.set_rx_gain_db(60) == 60 and sim.get_rx_gains_db() == {"IF": 40, "BB": 20}   # the total back; the stages by name
+        assert sim.set_rx_gain(units.dB(60)) is not None and sim.get_rx_gain_db() == 60 and sim.get_rx_gains_db() == {"IF": 40, "BB": 20}   # the total back; the stages by name
         assert sim._gain == {"if": 40, "bb": 20}
 
     def test_generic_default(self, sim):
         want = {"IF": ConfigSim.stage("rx", "IF").default, "BB": ConfigSim.stage("rx", "BB").default}
-        assert sim.set_rx_gain_db() == sum(want.values()) and sim.get_rx_gains_db() == want
+        assert sim.set_rx_gain() is not None and sim.get_rx_gain_db() == sum(want.values()) and sim.get_rx_gains_db() == want
 
     def test_device_specific_stages(self, sim):
         assert sim.set_rx_if_gain(12) == 12
@@ -229,12 +232,12 @@ class TestGain:
             warnings.simplefilter("error")
             sim.set_rx_gain(0.5)   # 51 dB: IF 40 and BB 11, which rounds to BB's 2 dB step
         assert sim.get_rx_gains_db() == {"IF": 40, "BB": 10}
-        assert not sim._quiet_gain_rounding
+        assert not rounding_is_quiet()
         sim.strict = True
         sim.set_rx_gain(0.5)       # (rounding a fraction is never an invalid value)
         sim.strict = False
         with pytest.warns(Warning, match="multiple of 2"):
-            sim.set_rx_gain_db(51)   # decibels asked for that can't be set: still said
+            sim.set_rx_gain(units.dB(51))   # decibels asked for that can't be set: still said
 
     def test_freq_and_rate_clamped(self, sim):
         with pytest.warns(Warning):
@@ -250,7 +253,7 @@ class TestSampleFormats:
     def test_tone_survives_every_layout(self, fmt):
         dev = Sim(realtime=False, block_samples=4096, sample_format=fmt)
         dev.open()
-        dev.initialize(Fs=1e6)
+        dev.initialize(rate=1e6)
         dev.pump(4)
         x = dev.get_samples()
         assert x.dtype == np.complex64 and len(x) == 4 * 4096
@@ -268,7 +271,7 @@ class TestSampleFormats:
     def test_threaded_stream(self, fmt):
         dev = Sim(realtime=True, block_samples=4096, sample_format=fmt)   # paced: no ring overflow
         dev.open()
-        dev.initialize(Fs=1e6)
+        dev.initialize(rate=1e6)
         dev.start_rx()
         time.sleep(0.05)
         dev.stop_rx()
@@ -293,7 +296,7 @@ class TestBuiltSignal:
     def make(self, **kwargs):
         dev = Sim(realtime=False, block_samples=4096, **kwargs)
         dev.open()
-        dev.initialize(cf=100e6, Fs=1e6)
+        dev.initialize(freq=100e6, rate=1e6)
         return dev
 
     def test_tones_and_noise(self):
@@ -328,13 +331,13 @@ class TestBuiltSignal:
 
     def test_gain_ref_scales_and_clips(self):
         dev = self.make(tones=[(125_000, -20)], gain_ref=32)
-        dev.set_rx_gain_db(32)
+        dev.set_rx_gain(units.dB(32))
         dev.pump(1)
         assert np.abs(dev.get_samples()).max() == pytest.approx(0.1, abs=0.01)
-        dev.set_rx_gain_db(42)
+        dev.set_rx_gain(units.dB(42))
         dev.pump(1)
         assert np.abs(dev.get_samples()).max() == pytest.approx(0.316, abs=0.02)
-        dev.set_rx_gain_db(80)
+        dev.set_rx_gain(units.dB(80))
         dev.pump(1)
         x = dev.get_samples()
         assert np.abs(x.real).max() <= 1.0 and np.mean(np.abs(x.real) > 0.98) > 0.5   # the ADC clips
@@ -384,7 +387,7 @@ class TestMisbehaving:
     def live(self):
         dev = Sim(realtime=True, block_samples=4096)
         dev.open()
-        dev.initialize(cf=100e6, Fs=1e6)
+        dev.initialize(freq=100e6, rate=1e6)
         dev.start_rx()
         yield dev
         dev.close()
@@ -426,7 +429,7 @@ class TestOnDrop:
     def live(self):
         dev = Sim(realtime=True, block_samples=4096)
         dev.open()
-        dev.initialize(cf=100e6, Fs=1e6)
+        dev.initialize(freq=100e6, rate=1e6)
         dev.start_rx()
         yield dev
         dev.close()
@@ -491,7 +494,7 @@ class TestLatest:
     def live(self):
         dev = Sim(realtime=True, block_samples=4096, tones=[{"freq": 100.2e6, "level": -6}])
         dev.open()
-        dev.initialize(cf=100e6, Fs=1e6)
+        dev.initialize(freq=100e6, rate=1e6)
         dev.start_rx()
         yield dev
         dev.close()
@@ -525,7 +528,7 @@ class TestLost:
     def live(self):
         dev = Sim(realtime=True, block_samples=4096)
         dev.open()
-        dev.initialize(cf=100e6, Fs=1e6)
+        dev.initialize(freq=100e6, rate=1e6)
         dev.start_rx()
         yield dev
         dev.close()
@@ -558,8 +561,8 @@ def test_a_flushed_gain_change_discards_the_block_being_made(monkeypatch):
     monkeypatch.setattr(Sim, "_run", lambda self: None)   # the blocks are delivered here, by hand
     dev = Sim(realtime=False, block_samples=4096, tones=[(125_000, -20)], gain_ref=32)
     dev.open()
-    dev.initialize(cf=100e6, Fs=1e6)
-    dev.set_rx_gain_db(50)
+    dev.initialize(freq=100e6, rate=1e6)
+    dev.set_rx_gain(units.dB(50))
     dev.start_rx()
     built, go = threading.Event(), threading.Event()
     received = dev._received
@@ -572,7 +575,7 @@ def test_a_flushed_gain_change_discards_the_block_being_made(monkeypatch):
     block = threading.Thread(target=dev._deliver)
     block.start()
     assert built.wait(5)
-    change = threading.Thread(target=dev.set_rx_gain_db, args=(30,), kwargs={"flush": True})
+    change = threading.Thread(target=dev.set_rx_gain, args=(units.dB(30),), kwargs={"flush": True})
     change.start()
     change.join(0.3)    # (it may wait for the block: that is the fix)
     go.set()
@@ -592,7 +595,7 @@ class TestFindGain:
     def make(self, **kwargs):
         dev = Sim(realtime=True, block_samples=4096, tones=[(125_000, -20)], gain_ref=32, **kwargs)
         dev.open()
-        dev.initialize(cf=100e6, Fs=1e6)
+        dev.initialize(freq=100e6, rate=1e6)
         return dev
 
     @staticmethod
@@ -623,7 +626,7 @@ class TestFindGain:
     def test_weak_signal_gets_full_gain(self):
         dev = Sim(realtime=True, block_samples=4096, tones=[(125_000, -110)], gain_ref=32)
         dev.open()
-        dev.initialize(cf=100e6, Fs=1e6)
+        dev.initialize(freq=100e6, rate=1e6)
         assert dev.find_gain(count=4096) == 1.0
         dev.close()
 
@@ -645,7 +648,7 @@ class TestFindGain:
         dev = Sim(realtime=True, block_samples=4096, tones=[(125_000, -40)], gain_ref=32,
                   bursts=[{"offset": -200_000, "level": -10, "period": 0.1, "duration": 0.005}], seed=3)
         dev.open()
-        dev.initialize(cf=100e6, Fs=1e6)
+        dev.initialize(freq=100e6, rate=1e6)
         dev.find_gain(count=4096, confirm=250_000)
         assert dev.get_rx_gain_db() <= 32 + 10 + 1   # where the bursts (not the -40 dBFS tone) reach full scale
         dev.close()
@@ -669,7 +672,7 @@ def test_sigmf_sink_annotates_a_gap_inside_a_block_once(tmp_path):
     from pysdrlib.file import FileSink
     dev = Sim(realtime=True, block_samples=4096)
     dev.open()
-    dev.initialize(cf=100e6, Fs=1e6)
+    dev.initialize(freq=100e6, rate=1e6)
     dev.start_rx()
     try:
         dev.read(10_000, timeout=1.0)
@@ -685,8 +688,8 @@ def test_sigmf_sink_annotates_a_gap_inside_a_block_once(tmp_path):
 
 
 def dev_settings(dev):
-    from pysdrlib.base.device import _gain_settings
-    return _gain_settings(dev.caps.gains["rx"])
+    from pysdrlib.base.gain import settings_of
+    return settings_of(dev.caps.gains["rx"])
 
 
 class TestOpenArguments:
@@ -719,7 +722,7 @@ class TestOpenArguments:
 
 def test_a_lower_rate_while_receiving_is_not_a_shortfall():
     with pysdrlib.open("sim") as dev:
-        dev.initialize(Fs=20e6)
+        dev.initialize(rate=20e6)
         dev.on_drop = "raise"
         dev.start_rx()
         dev.read(100_000, timeout=2)

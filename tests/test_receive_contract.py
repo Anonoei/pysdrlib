@@ -169,7 +169,7 @@ def rig(request, monkeypatch):
             reader = watch() if kind.endswith("viewer") else owner
         hosted.device.stall_timeout = None   # samples come only when a test delivers them
         yield Rig(owner, reader, _served(hosted, spec), TRANSIT, watch)
-        assert reader._shm_mode == (transport == "shm")
+        assert (reader._receiver.kind == "shm") == (transport == "shm")
     finally:
         for d in reversed(opened):
             if d.state["open"]:   # (a test may have closed it)
@@ -248,6 +248,55 @@ def test_flush_discards_what_has_arrived(started):
     started.deliver(500)
     x, m = started.reader.read(500, timeout=2, meta=True)
     started.check(x, m, 2000)
+
+
+def test_a_retune_right_after_a_flush_is_an_event(started):
+    started.deliver(1000)
+    started.reader.read(100, timeout=2)
+    started.reader.flush()
+    started.owner.set_rx_freq(RETUNED)
+    started.settle()
+    started.deliver(1000)
+    x, m = started.reader.read(1000, timeout=2, meta=True)
+    started.check(x, m, 1000)
+    assert m.freq == RETUNED and [(e.offset, e.kind, e.value) for e in m.events] == [(0, "freq", RETUNED)]
+
+
+def test_a_flushed_retune_is_not_an_event(started):
+    started.deliver(1000)
+    started.owner.set_rx_freq(RETUNED, flush=True)
+    started.settle()
+    started.deliver(started.retune_settle + 1000)
+    _, m = started.reader.read(100, timeout=2, meta=True)
+    assert not m.events
+
+
+@pytest.mark.parametrize("count", [100, 2_000_000])
+def test_two_channels_read_more_than_the_queues_hold(monkeypatch, count):
+    """The channels' queues fill together, each with half a second here: a read of two seconds loses nothing"""
+    spec = BY_NAME["uhd"]
+    monkeypatch.setattr(spec.device_module, "lib", fake_lib(spec))
+    sdr = spec.device_class()
+    sdr.open()
+    sdr.stall_timeout = None
+    sdr.set_rx_sample_rate(1e6)
+    sdr.start_rx(channels=(0, 1))
+    device, sent = sdr.device, [0]
+    wait_and_read = device.read_rx_into
+
+    def while_time_passes(out, timeout, slot=0):
+        ring = device._rings[slot]
+        while ring.available < min(len(out), 400_000):   # what a read waits for arrives, for every channel
+            device.deliver(spec.encode(ramp(sent[0], 10_000)))
+            sent[0] += 10_000
+        return wait_and_read(out, timeout, slot)
+    device.read_rx_into = while_time_passes
+    x, metas = sdr.read((count), timeout=30, meta=True, channel=(0, 1), on_drop="raise")
+    expected = ramp(0, count)
+    for row, m in zip(x, metas):
+        assert m.index == 0 and m.count == count and not m.gaps
+        np.testing.assert_allclose(row, expected, atol=spec.atol)
+    sdr.close()
 
 
 def test_get_samples_returns_everything_across_a_retune_and_a_read(started):

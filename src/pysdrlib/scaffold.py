@@ -16,6 +16,7 @@ import sys
 from pathlib import Path
 
 PACKAGE = Path(__file__).parent
+CHECKOUT = PACKAGE.parents[1]   # where src/ and csrc/ are
 
 def camel(name):
     return "".join(part.capitalize() for part in name.split("_"))
@@ -109,20 +110,20 @@ class @CLASS@(NativeDevice):
             raise err.NoDevice("No @CLASS@ devices found!") from exc
 
     # --- tuning --- #
-    def _set_rx_sample_rate(self, Fs, channel=0):
-        self.device.set_sample_rate(Fs)
+    def _set_rx_sample_rate(self, rate, channel=0):
+        # Where the radio can choose another rate: return it, and size the queue for it (`self._rate_changed(chosen)`)
+        self.device.set_sample_rate(rate)
         self._rate_changed()   # sizes the receive queue for the new rate
     def _set_rx_freq(self, freq, channel=0):
         self.device.set_freq(int(freq))
 
     # --- gain: one hook per stage in CAPS applies it (set_rx_main_gain is made from CAPS) --- #
-    # `set_rx_gain_db(total)` splits a total across the stages; `set_rx_gain(fraction)` is the same by fraction; the stage setter sets one.
+    # `set_rx_gain(units.dB(total))` splits a total across the stages; `set_rx_gain(fraction)` is the same by fraction; the stage setter sets one.
     # Return the dB actually set where the hardware chose another, else nothing (never a status code: it'd be taken as the gain)
     def _set_rx_main_gain(self, gain, channel=0):
         self.device.set_rx_gain(float(gain))
 
-    def _set_bias_t(self, bias):
-        raise err.NotSupported(f"{type(self).NAME} has no bias tee")
+    # A control the radio lacks is left out (a bias tee: `_set_bias_t`): it raises err.NotSupported, and `caps` omits it
 
     # --- what this unit can do, beyond CAPS: see pysdrlib.base.caps --- #
     def _capabilities(self, caps):
@@ -137,7 +138,6 @@ DEVICE_PY = '''import numpy as np
 
 from ..base.device import Device as _Device
 from ..base.caps import Capabilities, GainStage, Range
-from .. import err
 
 
 class @CLASS@(_Device):
@@ -163,7 +163,7 @@ class @CLASS@(_Device):
     def _close(self):
         pass
 
-    def _set_rx_sample_rate(self, Fs, channel=0):
+    def _set_rx_sample_rate(self, rate, channel=0):
         pass   # TODO
     def _set_rx_freq(self, freq, channel=0):
         pass   # TODO
@@ -178,9 +178,6 @@ class @CLASS@(_Device):
 
     def _set_rx_main_gain(self, gain, channel=0):   # applies the stage; set_rx_main_gain is made from CAPS
         pass   # TODO
-
-    def _set_bias_t(self, bias):
-        raise err.NotSupported(f"{type(self).NAME} has no bias tee")
 '''
 
 LIB_INIT = '''from . import _@NAME@ as @NAME@
@@ -204,21 +201,20 @@ LIB = utils.VendorLibrary(
     missing_hints=("lib@NAME@",),
     help=("TODO: how to install the library, or what a build of the bundled copy needs "
           "(e.g. `apt install cmake libusb-1.0-0-dev`)."),
+    # TODO: what a wheel needs to carry it (tools/bundle.py): vcpkg packages on Windows, what Linux links in (deps)
+    bundle=utils.Bundle(windows=("libusb",), deps=("libusb",)),
 )
-
-mk_lib = LIB.build
-load_library = LIB.load
 
 def get():
     """The Extension setup.py builds. None while the driver is unfinished: it is left out of the build until then.
-    TODO: when _native/@NAME@/ compiles, return the line below instead of None."""
+    TODO: when csrc/pysdrlib_native/@NAME@/ compiles, return the line below instead of None."""
     return None
     # return utils.pybind_extension("@NAME@", "src/pysdrlib/@NAME@/vendor/@NAME@/include", "@NAME@.h")
 '''
 
 # --------------------------------------------------------------------------- out-of-tree templates
 # A driver that lives in its own package: the Python-only device with absolute imports, an entry point, and a test.
-DEVICE_OUT = DEVICE_PY.replace("from ..base.", "from pysdrlib.base.").replace("from .. import err", "from pysdrlib import err")
+DEVICE_OUT = DEVICE_PY.replace("from ..base.", "from pysdrlib.base.")
 
 INIT_OUT = '''from .@NAME@ import @CLASS@
 
@@ -334,7 +330,7 @@ CPP = '''#include "@NAME@_device.hpp"
 //     dispatch_rx(data, valid_bytes);
 // It converts to complex64 and queues on that thread, with no Python involved; a non-zero return asks you to stop.
 // Report samples the hardware says it lost with skip_rx(count), so readers see the gap.
-// See _native/rtl_sdr/ (a callback driver) and _native/uhd/ (a polled one) for the whole of it.
+// See csrc/pysdrlib_native/rtl_sdr/ (a callback driver) and .../uhd/ (a polled one) for the whole of it.
 
 void @NAME@_check(int result, const char* what) {
     if (result >= 0) return;
@@ -416,7 +412,7 @@ PYBIND11_MODULE(_@NAME@, m) {
 '''
 
 def files(name, cls, native=True, out_of_tree=False):
-    """{Path relative to the pysdrlib package (or, out of tree, to the folder that holds the new project): text} of a
+    """{Path relative to the pysdrlib checkout (or, out of tree, to the folder that holds the new project): text} of a
     new driver"""
     names = {"NAME": name, "CLASS": cls, "UPPER": name.upper(), "DIST": name.replace("_", "-")}
     if out_of_tree:
@@ -430,7 +426,8 @@ def files(name, cls, native=True, out_of_tree=False):
             project / "tests" / f"test_{name}.py": TEST_OUT,
         }
         return {path: _fill(text, names) for path, text in out.items()}
-    driver, native_dir = Path(name), Path("_native") / name
+    package = Path("src") / "pysdrlib"
+    driver, native_dir = package / name, Path("csrc") / "pysdrlib_native" / name
     out = {
         driver / "__init__.py": DOC + (INIT if native else INIT_PY),
         driver / f"{name}.py": DEVICE if native else DEVICE_PY,
@@ -438,7 +435,7 @@ def files(name, cls, native=True, out_of_tree=False):
     if native:
         out.update({
             driver / "lib" / "__init__.py": LIB_INIT,
-            Path("_ext") / f"{name}.py": EXT,
+            package / "_ext" / f"{name}.py": EXT,
             native_dir / f"{name}_device.hpp": HPP,
             native_dir / f"{name}_device.cpp": CPP,
             native_dir / f"{name}_pybind.cpp": PYBIND,
@@ -446,19 +443,21 @@ def files(name, cls, native=True, out_of_tree=False):
     return {path: _fill(text, names) for path, text in out.items()}
 
 def new_driver(name, cls=None, native=True, root=None, out_of_tree=False):
-    """Write the skeleton of the driver `name` under `root` (default: the pysdrlib package). Returns the paths written;
+    """Write the skeleton of the driver `name` under `root` (default: the checkout pysdrlib is in). Returns the paths written;
     raises FileExistsError, writing nothing, if any already exists.
     out_of_tree: a project of its own, `pysdrlib-<name>/` under `root` (default: the current folder), which pysdrlib
     finds through an entry point once installed. It is always a Python-only driver (`native` is ignored)"""
     from . import devices
     if not re.fullmatch(r"[a-z][a-z0-9_]*", name) or name in ("base", "file", "remote", "testing", "scaffold") \
-            or name in devices.ls() or name in devices._packages():
+            or name in devices.ls() or name in devices.packages():
         raise ValueError(f"{name!r}: a driver name is lower case letters, digits and underscores, starting with a letter, "
                          "and not one pysdrlib already uses")
     cls = cls or camel(name)
     if not cls.isidentifier():
         raise ValueError(f"{cls!r} is not a valid class name")
-    root = Path(root) if root else (Path.cwd() if out_of_tree else PACKAGE)
+    if not root and not out_of_tree and PACKAGE.parent.name != "src":
+        raise ValueError(f"{PACKAGE} is not in a source checkout: give root, or use out_of_tree")
+    root = Path(root) if root else (Path.cwd() if out_of_tree else CHECKOUT)
     planned = {root / path: text for path, text in files(name, cls, native, out_of_tree).items()}
     existing = [str(p) for p in planned if p.exists()]
     if existing:
@@ -479,7 +478,7 @@ def next_steps(name, cls, native=True, out_of_tree=False):
         ])
     steps = [
         f"1. Fill in every TODO: src/pysdrlib/{name}/{name}.py, starting with CAPS (the radio's limits and gain stages)"
-        + (f", then the C++ in src/pysdrlib/_native/{name}/ and _ext/{name}.py (make get() return the extension)." if native else "."),
+        + (f", then the C++ in csrc/pysdrlib_native/{name}/ and src/pysdrlib/_ext/{name}.py (make get() return the extension)." if native else "."),
         "2. Check it as you go:  python -c \"from pysdrlib import testing; "
         f"print(*testing.check_package('{name}'), sep='\\n')\"",
         f"3. Add a Spec for it to tests/devices.py (the contract tests then run on it), and tests/test_{name}_api.py "
@@ -496,7 +495,7 @@ def main(argv=None):
     parser.add_argument("--python-only", action="store_true", help="no compiled extension: a Device written in Python")
     parser.add_argument("--out-of-tree", action="store_true",
                         help="a project of its own that pysdrlib finds once installed (implies --python-only)")
-    parser.add_argument("--root", help="directory to write into (default: the installed pysdrlib package; "
+    parser.add_argument("--root", help="directory to write into (default: the pysdrlib checkout; "
                                        "with --out-of-tree, the current folder)")
     args = parser.parse_args(argv)
     try:
@@ -504,7 +503,7 @@ def main(argv=None):
     except (ValueError, FileExistsError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
-    base = Path(args.root) if args.root else (Path.cwd() if args.out_of_tree else PACKAGE)
+    base = Path(args.root) if args.root else (Path.cwd() if args.out_of_tree else CHECKOUT)
     for path in written:
         print("created", path.relative_to(base))
     print()

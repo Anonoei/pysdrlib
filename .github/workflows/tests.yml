@@ -89,7 +89,10 @@ jobs:
           sudo systemd-run --scope -p MemoryMax=4G -p MemorySwapMax=0 --uid="$(id -u)" \
             env PYSDRLIB_CACHE=/tmp/vendor-libs /tmp/clean/bin/pysdrlib build --all --force
           # each one is in the cache that was named, complete (the stamp is written last)
-          for name in rtlsdr hackrf uhd bladeRF sddc_core; do test -s "/tmp/vendor-libs/$name/$name.stamp"; done
+          cd /tmp
+          names=$(/tmp/clean/bin/python -c 'from pysdrlib._ext import build; print(*(lib.name for lib in build.libraries().values()))')
+          test -n "$names"
+          for name in $names; do test -s "/tmp/vendor-libs/$name/$name.stamp"; done
 
   # The wheel as it is released. On Linux it is then tried on an image with no vendor, -dev or libusb package: it needs
   # nothing from them
@@ -106,10 +109,10 @@ jobs:
       # Windows: what vcpkg compiled, kept between runs (Boost takes most of the job otherwise)
       - name: Cache vcpkg's builds
         if: runner.os == 'Windows'
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: vcpkg-cache
-          key: vcpkg-${{ runner.os }}-${{ hashFiles('tools/bundle.py') }}
+          key: vcpkg-${{ runner.os }}-${{ hashFiles('tools/bundle.py', 'src/pysdrlib/_ext/*.py') }}
           restore-keys: vcpkg-${{ runner.os }}-
       - run: mkdir -p vcpkg-cache
         shell: bash
@@ -117,18 +120,32 @@ jobs:
       # through /host; bundle.py rebuilds one whose pinned source or recipe has changed
       - name: Cache the dependencies built in the container
         if: runner.os == 'Linux'
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ${{ runner.temp }}/bundle/prefix
             ${{ runner.temp }}/bundle/*.tar.*
-          key: bundle-${{ matrix.os }}-${{ hashFiles('tools/bundle.py') }}
+          key: bundle-${{ matrix.os }}-${{ hashFiles('tools/bundle.py', 'src/pysdrlib/_ext/*.py') }}
           restore-keys: bundle-${{ matrix.os }}-
+      # The vendor libraries as last built (UHD takes most of the Windows job). bundle.py checks what each was built from
+      # and rebuilds one that differs; releases (python-publish.yml) neither cache nor reuse. The runner image is in the
+      # key so that a newer compiler gets a cache of its own
+      - name: Name the runner image
+        id: image
+        shell: bash
+        run: echo "version=$ImageVersion" >> "$GITHUB_OUTPUT"
+      - name: Cache the built vendor libraries
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.os == 'Windows' && 'build/bundle/vendor' || format('{0}/bundle/vendor', runner.temp) }}
+          key: vendorlibs-${{ matrix.os }}-${{ steps.image.outputs.version }}-${{ hashFiles('.github/workflows/tests.yml', 'tools/bundle.py', 'src/pysdrlib/_ext/*.py', 'src/pysdrlib/*/vendor/**') }}
+          restore-keys: vendorlibs-${{ matrix.os }}-
       - uses: pypa/cibuildwheel@v3.3.1
         env:
+          PYSDRLIB_BUNDLE_REUSE: "1"
           VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}/vcpkg-cache
           PYSDRLIB_BUNDLE_WORK: ${{ runner.os == 'Linux' && format('/host{0}/bundle', runner.temp) || '' }}
-          CIBW_ENVIRONMENT_PASS_LINUX: PYSDRLIB_BUNDLE_WORK
+          CIBW_ENVIRONMENT_PASS_LINUX: PYSDRLIB_BUNDLE_WORK PYSDRLIB_BUNDLE_REUSE
           CIBW_BUILD: cp312-${{ runner.os == 'Windows' && 'win_amd64' || 'manylinux*' }}
         with:
           output-dir: wheelhouse

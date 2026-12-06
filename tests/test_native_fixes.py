@@ -27,18 +27,18 @@ def two_slots():
 class TestResizingSeveralQueues:
     def test_a_resize_between_the_slots_of_a_delivery_keeps_them_aligned(self):
         dev = two_slots()
-        dev._dispatch_rx(BLOCK, None, 0)
+        dev.dispatch_rx(BLOCK, None, 0)
         dev.set_rx_buffer(200_000, 2)
-        dev._dispatch_rx(BLOCK, None, 1)   # the rest of a delivery whose start was discarded
+        dev.dispatch_rx(BLOCK, None, 1)   # the rest of a delivery whose start was discarded
         for slot in (0, 1):
-            dev._dispatch_rx(BLOCK, None, slot)
+            dev.dispatch_rx(BLOCK, None, slot)
         assert [dev.rx_counters(slot)[1] for slot in (0, 1)] == [1000, 1000]
 
     def test_losses_and_stamps_wait_for_the_first_slot_too(self):
         dev = two_slots()
-        dev._skip_rx(10, 0)
+        dev.skip_rx(10, 0)
         dev.set_rx_buffer(200_000, 2)
-        dev._skip_rx(10, 1)
+        dev.skip_rx(10, 1)
         dev.stamp_rx(1.0, 1)
         assert dev.rx_counters(1)[1] == 0 and not dev.take_rx_stamps(1)
 
@@ -49,7 +49,7 @@ class TestResizingSeveralQueues:
             def deliver():
                 while not stop.is_set():
                     for slot in (0, 1):
-                        dev._dispatch_rx(BLOCK, None, slot)
+                        dev.dispatch_rx(BLOCK, None, slot)
             thread = threading.Thread(target=deliver)
             thread.start()
             time.sleep(0.001)
@@ -62,8 +62,8 @@ class TestResizingSeveralQueues:
     def test_returns_how_far_the_stream_had_got(self):
         dev = _samples.NullDevice()
         assert dev.set_rx_buffer(100_000) == 0
-        dev._dispatch_rx(BLOCK)
-        dev._skip_rx(5)
+        dev.dispatch_rx(BLOCK)
+        dev.skip_rx(5)
         assert dev.set_rx_buffer(100_000) == 1005
 
 
@@ -74,7 +74,7 @@ def stalled_sim():
     sdr.open()
     sdr.on_drop = "ignore"
     sdr.stall_timeout = None
-    sdr.initialize(Fs=1e6)
+    sdr.initialize(rate=1e6)
     sdr.stall()
     sdr.start_rx()
     time.sleep(0.05)
@@ -85,19 +85,19 @@ def stalled_sim():
 
 def test_flush_discards_what_is_queued_past_a_gap(stalled_sim):
     sdr = stalled_sim
-    sdr.device._dispatch_rx(BLOCK)
-    sdr.device._skip_rx(500)
-    sdr.device._dispatch_rx(BLOCK)
+    sdr.device.dispatch_rx(BLOCK)
+    sdr.device.skip_rx(500)
+    sdr.device.dispatch_rx(BLOCK)
     assert sdr.flush() == 2000
     samples, index = sdr.read_available()
     assert not len(samples)
-    sdr.device._dispatch_rx(BLOCK)
+    sdr.device.dispatch_rx(BLOCK)
     assert sdr.read_available()[1] == index   # where the stream is now
 
 
 def test_hw_time_follows_a_rate_change():
     with pysdrlib.open("sim") as sdr:
-        sdr.initialize(Fs=1e6)
+        sdr.initialize(rate=1e6)
         sdr.start_rx()
         sdr.read(700_000, timeout=5)
         before = sdr.read(100_000, timeout=5, meta=True)[1]
@@ -110,10 +110,10 @@ def test_hw_time_follows_a_rate_change():
 def test_a_stamp_from_before_a_rate_change_is_not_extrapolated(stalled_sim):
     sdr = stalled_sim
     sdr.device.stamp_rx(100.0)
-    sdr.device._dispatch_rx(BLOCK)
+    sdr.device.dispatch_rx(BLOCK)
     assert sdr.read(500, timeout=1, meta=True)[1].hw_time is not None
     sdr.set_rx_sample_rate(2e6)
-    sdr.device._dispatch_rx(BLOCK)   # a driver that doesn't stamp the new queue
+    sdr.device.dispatch_rx(BLOCK)   # a driver that doesn't stamp the new queue
     assert sdr.read(500, timeout=1, meta=True)[1].hw_time is None
 
 
@@ -126,7 +126,7 @@ def test_an_endless_wait_waits(timeout):
     thread.start()
     thread.join(0.2)
     assert thread.is_alive(), got
-    dev._dispatch_rx(BLOCK)
+    dev.dispatch_rx(BLOCK)
     thread.join(5)
     assert got == [1000]
 

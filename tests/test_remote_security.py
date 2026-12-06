@@ -15,6 +15,7 @@ import pysdrlib
 from pysdrlib import err
 from pysdrlib.remote import Client, Server, protocol
 from pysdrlib.remote import server as server_mod
+from pysdrlib.remote import settings
 from pysdrlib.shm import ShmReader, ring, stream
 
 
@@ -51,7 +52,7 @@ def local(ep):
 class TestFrames:
     def test_a_request_of_the_wrong_number_of_frames_is_answered_not_fatal(self, server):
         raw(server.endpoint, [b"a", b"b"]).close()
-        assert ask(server.endpoint, {"op": "hello"})["ok"]
+        assert ask(server.endpoint, {"op": "hello", "version": protocol.VERSION})["ok"]
         assert server._thread.is_alive()
 
     def test_a_device_control_socket_survives_one_too(self, server):
@@ -68,7 +69,7 @@ class TestFrames:
             assert all(t.is_alive() for t in worker._threads)
 
     def test_a_message_over_the_limit_is_refused(self, server):
-        big = b'{"id":1,"op":"status","pad":"' + b"A" * server_mod.MAX_REQUEST_BYTES + b'"}'
+        big = b'{"id":1,"op":"status","pad":"' + b"A" * settings.worker.MAX_REQUEST_BYTES + b'"}'
         with pysdrlib.device("remote", server.endpoint, "sim") as dev:
             ctrl = zmq.Context.instance().socket(zmq.DEALER)
             ctrl.setsockopt(zmq.LINGER, 0)
@@ -87,7 +88,7 @@ class TestSubscriptions:
             dev.start_rx()
             dev.read(4096, timeout=5)
             worker, topic = server.workers[dev.id], dev.id.encode()
-            assert worker._subs.get(topic) == 1
+            assert worker.publisher.subscribers(topic) == 1
             x = zmq.Context.instance().socket(zmq.XSUB)
             x.setsockopt(zmq.LINGER, 0)
             x.connect(local(dev._endpoints["rx"]))
@@ -97,7 +98,7 @@ class TestSubscriptions:
             time.sleep(0.5)
             dev.flush()
             assert len(dev.read(4096, timeout=5)) == 4096
-            assert worker._subs.get(topic) == 1
+            assert worker.publisher.subscribers(topic) == 1
             x.close()
         finally:
             dev.close()
@@ -123,10 +124,17 @@ class TestLimits:
             assert c.list() == []
 
     def test_a_driver_takes_from_a_client_no_host_file_or_device_string(self, server):
-        policy = Server("tcp://127.0.0.1:0", devices=["sim"]).client_args
-        for dtype in ("tcpiq", "file", "shm", "uhd", "x310", "bladerf", "rtl_sdr", "hackrf"):
-            allowed = set(policy.get(dtype, policy["*"])["open"]) | set(policy.get(dtype, policy["*"])["init"])
-            assert not allowed & {"host", "port", "path", "tx_path", "directory", "args", "listen"}, dtype
+        s = Server("tcp://127.0.0.1:0", devices=["sim"])
+        try:
+            for dtype in ("tcpiq", "file", "shm", "uhd", "x310", "bladerf", "rtl_sdr", "hackrf"):
+                try:
+                    got = s.client_args(dtype)
+                except ImportError:
+                    continue   # (a driver that can't load here: no client can open it either)
+                allowed = set(got["open"]) | set(got["init"])
+                assert not allowed & {"host", "port", "path", "tx_path", "directory", "args", "listen"}, dtype
+        finally:
+            s.stop()   # (one left to the garbage collector can hang it)
 
     def test_methods_that_hold_the_device_or_look_at_the_machine_are_not_remote(self, server):
         with pysdrlib.device("remote", server.endpoint, "sim") as dev:
@@ -149,15 +157,30 @@ class TestLimits:
     def test_find_gain_within_the_limits_still_works(self, server):
         with pysdrlib.device("remote", server.endpoint, "sim") as dev:
             assert 0 <= dev.find_gain(0, 4096, timeout=float("inf")) <= 1
-            assert 0 <= dev.find_gain(count=server_mod.MAX_FIND_GAIN_SAMPLES // 2, confirm=0) <= 1
+            assert 0 <= dev.find_gain(count=settings.worker.MAX_FIND_GAIN_SAMPLES // 2, confirm=0) <= 1
 
     def test_a_refused_argument_says_so_when_the_server_picks_the_radio(self, server, monkeypatch):
         unit = pysdrlib.devices.DeviceInfo("sim", "Sim A", "AAA", 0, {"serial": "AAA"})
         monkeypatch.setattr(server_mod.devices, "find", lambda *a, **k: [unit])
         reply = ask(server.endpoint, {"op": "open", "type": "sim", "need": {"channels": 1},
-                                      "init_kwargs": {"bogus": 1}})
+                                      "init_kwargs": {"bogus": 1}, "program": "test"})
         assert reply["error"]["type"] == "InvalidValue"
         assert not server.workers
+
+    @pytest.mark.parametrize("op", ["open", "attach", "claim"])
+    @pytest.mark.parametrize("program", [None, "", "  \n "])
+    def test_a_controller_or_viewer_has_to_name_itself(self, server, op, program):
+        worker, _ = server.open_device("sim")
+        msg = {"op": op, "type": "sim", "device": worker.id, **({} if program is None else {"program": program})}
+        reply = ask(server.endpoint, msg)
+        assert reply["error"]["type"] == "ProtocolError" and "program" in reply["error"]["msg"]
+        assert ask(server.endpoint, {**msg, "program": "pyspecan"}).get("error") is None
+
+    def test_the_client_library_names_itself(self, server):
+        from pysdrlib.remote import protocol
+        with pysdrlib.open(f"{server.endpoint}/sim", claim=True) as sdr:
+            assert sdr.program == protocol.default_program() != ""
+            assert server.workers[sdr.id].program == sdr.program
 
 
 class TestStrings:
@@ -227,3 +250,35 @@ class TestSharedMemory:
         loose.chmod(0o777)
         with stream.ShmStream("again", 1e6, 1e8, directory=str(loose), capacity=1 << 18):
             assert loose.stat().st_mode & 0o022 == 0     # ours: tightened
+
+
+def test_the_log_says_who_each_client_is(server, caplog):
+    import logging
+    with caplog.at_level(logging.INFO, logger="pysdrlib"):
+        with pysdrlib.open(f"{server.endpoint}/sim", claim=True, program="pyspecan") as sdr:
+            sdr.start_rx()
+    text = "\n".join(r.getMessage() for r in caplog.records)
+    assert "client at 127.0.0.1: pysdrlib" in text
+    assert "pyspecan at 127.0.0.1 in control" in text and "start_rx by pyspecan at 127.0.0.1" in text
+    assert "closed by its controller, pyspecan at 127.0.0.1" in text
+
+
+def test_a_radio_that_comes_back_has_the_id_it_had(server):
+    for _ in range(3):
+        with pysdrlib.open(f"{server.endpoint}/sim", claim=True) as sdr:
+            assert sdr.id == "sim-0"
+    first = server.open_device("sim")[0]
+    second = server.open_device("sim")[0]
+    server._close_worker(first)
+    assert server.open_device("sim")[0].id == first.id and second.id == "sim-1"
+
+
+def test_list_says_where_the_controller_is(server):
+    from pysdrlib.remote import Client
+    with pysdrlib.open(f"{server.endpoint}/sim", claim=True, program="pyspecan") as sdr:
+        with Client(server.endpoint) as c:
+            (listed,) = c.list()
+            assert listed["program"] == "pyspecan" and listed["client"] == "127.0.0.1"
+            assert c.metrics()["devices"][sdr.id]["client"] == "127.0.0.1"
+    with Client(server.endpoint) as c:
+        assert not c.list() or c.list()[0]["client"] is None

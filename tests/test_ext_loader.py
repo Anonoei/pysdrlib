@@ -2,6 +2,8 @@
 (installed, or built before), or `pysdrlib build <driver>` builds it on the user's machine. Covers pysdrlib._ext for every
 device in tests/devices.py without needing cmake, libusb or a device.
 """
+import importlib.util
+import dataclasses
 import os
 import sys
 from pathlib import Path
@@ -180,13 +182,13 @@ class TestStaleCache:
         inputs = lib.stamp_inputs()
         assert any(p.name == "CMakeLists.txt" for p in inputs)
         assert any(p.name == "PROVENANCE" for p in inputs), "the vendored snapshot's PROVENANCE names its upstream commit"
-        assert all((utils.PATH_MOD / p) in inputs for p in lib.inputs)
         assert all(p.is_file() for p in inputs)
 
     def test_changing_an_input_changes_the_fingerprint(self, lib, tmp_path, monkeypatch):
-        shim = tmp_path / "shim.cpp"
+        shim = tmp_path / "shim" / "shim.cpp"
+        shim.parent.mkdir()
         shim.write_text("int a;")
-        monkeypatch.setattr(lib, "inputs", (*lib.inputs, shim))   # absolute: PATH_MOD / abs is abs
+        monkeypatch.setattr(lib, "source", tmp_path)
         before = lib.fingerprint()
         shim.write_text("int b;")
         assert lib.fingerprint() != before
@@ -541,3 +543,68 @@ class TestBundled:
                 raise OSError("no")
         monkeypatch.setattr(utils, "load_global", load)
         assert lib.load() == "system library libsystem.so"
+
+
+def _bundle_tool():
+    spec = importlib.util.spec_from_file_location("bundle", ROOT / "tools" / "bundle.py")
+    if not Path(spec.origin).is_file():
+        pytest.skip("no tools here")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class TestBundleNeeds:
+    """Every vendor library says how a wheel carries it: tools/bundle.py leaves none out quietly"""
+
+    def test_each_declares_them(self):
+        from pysdrlib._ext import build
+        libs = build.libraries()
+        assert libs and all(lib.bundle and lib.bundle.windows and lib.bundle.deps for lib in libs.values())
+
+    def test_a_built_library_is_reused_only_for_the_same_key(self, lib, tmp_path, monkeypatch):
+        bundle = _bundle_tool()
+        builds = []
+
+        def build():
+            builds.append(1)
+            (tmp_path / lib.files[0]).write_bytes(b"built")
+            return tmp_path / lib.files[0]
+
+        def run(key, **kwargs):
+            return bundle.build_or_reuse(lib, tmp_path, lambda: key, build, **kwargs)
+
+        monkeypatch.delenv("PYSDRLIB_BUNDLE_REUSE", raising=False)
+        run("a")
+        run("a")
+        assert len(builds) == 2   # (not asked for: always built)
+        monkeypatch.setenv("PYSDRLIB_BUNDLE_REUSE", "1")
+        run("a")
+        assert run("a") == tmp_path / lib.files[0] and len(builds) == 3
+        run("b")
+        assert len(builds) == 4
+        run("b", also=("missing.lib",))
+        assert len(builds) == 5
+
+    def test_the_reuse_key_covers_vendored_files_and_flags(self, tmp_path, monkeypatch):
+        bundle = _bundle_tool()
+        vendor = tmp_path / "src" / "pysdrlib" / "radio" / "vendor"
+        vendor.mkdir(parents=True)
+        source = vendor / "a.c"
+        source.write_text("int a;")
+        monkeypatch.setattr(bundle, "ROOT", tmp_path)
+        monkeypatch.setattr(bundle, "__file__", str(tmp_path / "bundle.py"))
+        first = bundle.reuse_key("radio", "cc 1", ("-O2",))
+        assert bundle.reuse_key("radio", "cc 1", ("-O2",)) == first
+        assert bundle.reuse_key("radio", "cc 2", ("-O2",)) != first
+        assert bundle.reuse_key("radio", "cc 1", ("-O3",)) != first
+        source.write_text("int b;")
+        assert bundle.reuse_key("radio", "cc 1", ("-O2",)) != first
+
+    @pytest.mark.parametrize("platform", ["linux", "win32"])
+    def test_one_without_them_is_refused(self, platform, lib):
+        bundle = _bundle_tool()
+        libs = {"a": dataclasses.replace(lib, bundle=None)}
+        assert bundle.undeclared(["a"], libs, platform) == ["a"]
+        libs["a"] = dataclasses.replace(lib, bundle=utils.Bundle(windows=("libusb",)))
+        assert bundle.undeclared(["a"], libs, platform) == []

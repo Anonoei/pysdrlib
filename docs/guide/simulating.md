@@ -31,6 +31,6 @@ so `pysdrlib.open("shm@air-lab.<pid>-0")` receives one transmitter raw.
 
 ## Channels of your own
 
-Anything can transmit into an air, or receive from it, without a `Sim`: `air.tx_channel(Fs, cf, clock)` and
+Anything can transmit into an air, or receive from it, without a `Sim`: `air.tx_channel(rate, freq, clock)` and
 `air.rx_channel()` (close them when done). The clocks, lifetimes and limits are on the
 [`pysdrlib.air`](../api/air.md) page.

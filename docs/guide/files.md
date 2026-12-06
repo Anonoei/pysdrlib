@@ -59,12 +59,15 @@ pysdrlib play capture.sigmf --serve tcp://0.0.0.0:5555 --loop    host it: client
 
 ## Weak signals in integer formats
 
-`FileSink("weak.sigmf", "ci8", scale=True, digital_gain=50, ...)` stores the samples multiplied by 50, so a weak signal uses
+`FileSink("weak.sigmf", "ci8", digital_gain=50, ...)` stores the samples multiplied by 50, so a weak signal uses
 more than a few of the format's levels. The factor is kept in the metadata (`pysdrlib:gain`), and
-`File("weak.sigmf", scale=True)` and replay divide it out. Other SigMF readers see the multiplied values. Raise the
+`File("weak.sigmf")` and replay divide it out. Other SigMF readers see the multiplied values. Raise the
 radio's gain first: this one can't recover what the radio didn't resolve.
 
 ## Recording from Python
+
+`record(..., channel=(0, 1))` writes a file per channel (`cap-ch0.sigmf`, `cap-ch1.sigmf`), received together. Writing
+your own, `FileSink.missing(n)` records `n` lost samples where you have no `RxMeta` to say so.
 
 `pysdrlib.record` is what the command below runs, on any opened and configured device:
 
@@ -97,7 +100,7 @@ A device a server already hosts (`radiohost/hackrf-0`) is recorded as it is set,
 receiving. `--freq`, `--rate`, `--rx-gain` and `--set` take control to change what they name (refused if someone else has
 it), and the device stays hosted afterwards. A type (`radiohost/hackrf`) is opened for the recording and closed after it.
 
-`--rx-gain` is a fraction of the gain range, decibels (`30dB`), or `auto`: [`find_gain`](controls.md) measures the
+`-c 0,1` records several channels, a file each. `--rx-gain` is a fraction of the gain range, decibels (`30dB`), or `auto`: [`find_gain`](controls.md) measures the
 signal present before recording starts and sets the highest gain that doesn't clip, less `--headroom` dB. A burst that
 misses that measurement isn't seen.
 

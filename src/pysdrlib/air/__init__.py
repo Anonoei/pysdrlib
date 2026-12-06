@@ -4,17 +4,17 @@
     tx = pysdrlib.open("sim", air="lab", transmit=True)       # a simulated radio's transmit channels go into the air
     rx = pysdrlib.open("sim", air="lab")                      # and its receive channel hears it (here, or in any process)
     tx.set_tx_freq(433.92e6); tx.set_tx_sample_rate(1e6); tx.start_tx(); tx.write(x)
-    rx.initialize(cf=433.9e6, Fs=2e6); rx.start_rx(); y = rx.read(65536)
+    rx.initialize(freq=433.9e6, rate=2e6); rx.start_rx(); y = rx.read(65536)
 
 An `Air` is a name and its settings (`loss_db`, `capacity`, `latency`, `directory`); it holds nothing open. What uses it
 attaches channels:
 
-- `air.tx_channel(Fs, cf, clock)` → `TxChannel`: `write(samples, Fs, cf, scale=1.0)` places samples in the air at their
+- `air.tx_channel(rate, freq, clock)` → `TxChannel`: `write(samples, rate, freq, scale=1.0)` places samples in the air at their
   time. Each one is a shared-memory stream (`pysdrlib.shm.ShmStream`, named `air-<name>.<pid>-<n>`, its manifest saying
-  the rate, frequency and time of its samples). A new `Fs` or `cf` is a new generation of the stream.
-- `air.rx_channel()` → `RxChannel`: `receive(first, n, cf, Fs, clock)` is what it hears in its samples first..first+n:
+  the rate, frequency and time of its samples). A new `rate` or `freq` is a new generation of the stream.
+- `air.rx_channel()` → `RxChannel`: `receive(first, n, freq, rate, clock)` is what it hears in its samples first..first+n:
   every transmit channel in the air, shifted by the difference of the frequencies, resampled to its rate, attenuated by
-  the air's `loss_db`, summed. A transmit channel whose centre is beyond +-Fs/2 of the receiver's is not heard. `anchor(t0,
+  the air's `loss_db`, summed. A transmit channel whose centre is beyond +-rate/2 of the receiver's is not heard. `anchor(t0,
   first)` says when its sample `first` is.
 
 Whoever makes a channel closes it. A `Sim` with `air=` (an `Air`, or its name) makes one receive channel and a transmit

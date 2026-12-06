@@ -47,8 +47,8 @@ class FileSink:
     Truncates an existing file unless `append=True` (the format of an existing file is not checked). So opening a sink
     again after `close` starts the file over: `count`, `clipped`, the captures and the annotations start over with it.
     `open=True` opens it on construction.
-    `scale=True` takes samples as a device gives them (full scale at +-1) and stores them at the format's full scale, the
-    inverse of `File(..., scale=True)`. `clip=True` saturates values outside the format's range (and stores NaN as 0 in integer formats)
+    Samples are taken as a device gives them (full scale at +-1) and stored at the format's full scale, the inverse of
+    `File`; `scale=False` stores them as given, in the format's own units. `clip=True` saturates values outside the format's range (and stores NaN as 0 in integer formats)
     instead of raising ValueError, and logs one warning
     ("N samples clipped") when the sink closes. `clipped` holds the running count. Usable as a context manager.
 
@@ -60,7 +60,7 @@ class FileSink:
     samples were lost; `retune(freq)` starts a capture by hand. Closing one that was given no rate logs a warning.
 
     `digital_gain=k` (SigMF only) multiplies the samples by `k` before they are stored, so a weak signal uses more of an integer
-    format's range. It is saved as `pysdrlib:gain`, and `File(..., scale=True)` divides it out again. Samples that `k`
+    format's range. It is saved as `pysdrlib:gain`, and `File` divides it out again. Samples that `k`
     takes past full scale are out of range (see `clip`).
 
     More SigMF metadata: `description="..."` says what the recording is (`core:description`). `extra` adds global
@@ -68,7 +68,7 @@ class FileSink:
     (`core:author`, `core:license`, `core:geolocation`...). `annotate` marks a stretch of samples.
     """
     def __init__(self, path, fmt: str | None = None, append: bool = False, open: bool = False, clip: bool = False,
-                 scale: bool = False, sigmf: bool | None = None, rate: float | None = None, freq: float | None = None, hw: str | None = None,
+                 scale: bool = True, sigmf: bool | None = None, rate: float | None = None, freq: float | None = None, hw: str | None = None,
                  context=None, digital_gain: float | None = None, extra: dict | None = None,
                  description: str | None = None):
         self.log = logger.new("device.FileSink")
@@ -240,6 +240,19 @@ class FileSink:
         # (a gap inside the block moves the index on too: it isn't a jump before the next one. One at offset 0 is before
         # meta.index, already counted above)
         self._last_index = meta.index + meta.count + sum(n for offset, n in meta.gaps if offset)
+
+    def missing(self, count):
+        """Record that `count` samples are missing here, before what is written next: counted in `lost` and, in a SigMF
+        recording, annotated. For a writer without the `RxMeta` that says so (`write(meta=)` does it from that)"""
+        count = int(count)
+        if count < 0:
+            raise ValueError(f"missing() takes a count of samples, not {count}")
+        if not count:
+            return
+        self.lost += count
+        self.annotations.append({"core:sample_start": self.count, "core:comment": f"{count} samples missing before"})
+        if self._last_index is not None:   # (a later `meta` that jumps over them doesn't count them again)
+            self._last_index += count
 
     def _events(self, meta, base):
         for e in meta.events:

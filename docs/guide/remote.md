@@ -41,6 +41,10 @@ they receive the same stream but can't change it. `claim=True` (or `sdr.claim()`
 controls. A program on the server's machine takes samples through shared memory, so five readers cost little more than
 one.
 
+Every controller and viewer has to give the server its name: `pysdrlib.open(..., program="pyspecan")`, or `--program` on
+the command line. Without one the library uses the script's name, and a request that arrives with none is refused. The
+server's log and `list` show the name, and the log adds the client's address.
+
 A controller the server stops hearing from (longer than `--lease`) loses control: it logs that, `is_controller` turns
 False and `write` raises `err.NotController`. `sdr.claim()` takes control again if nobody else has.
 
@@ -52,13 +56,13 @@ server was started with (`--open`) stay.
 ## Letting the server pick
 
 ```python
-sdr = pysdrlib.connect(addr, program="pyspecan",
-                       need={"freq": 433e6, "rate": 2e6},           # a radio that cannot do this is no use to me
-                       want={"freq": 433.92e6, "rate": 10e6})       # and of those, the nearest to this is best
+sdr = pysdrlib.open(f"{addr}/", program="pyspecan",
+                    need={"freq": 433e6, "rate": 2e6},           # a radio that cannot do this is no use to me
+                    want={"freq": 433.92e6, "rate": 10e6})       # and of those, the nearest to this is best
 sdr.id, sdr.granted                                                  # which radio, and what it can do nearest to `want`
 
-sdr = pysdrlib.connect(addr, "hackrf", serial="0000...c3", program="recorder")   # a specific unit
-sdr = pysdrlib.connect(addr, label="RX-888", program="recorder")                 # a unit whose label contains this
+sdr = pysdrlib.open(f"{addr}/hackrf", serial="0000...c3", program="recorder")      # a specific unit
+sdr = pysdrlib.open(f"{addr}/", label="RX-888", program="recorder")            # a unit whose label contains this
 ```
 
 `program` is shown next to the radio you control (`pysdrlib client ADDRESS list`), so someone who finds a radio busy can
@@ -84,8 +88,8 @@ for s in pysdrlib.remote.discover(timeout=2):                       # [{"name", 
     with Client(s["address"]) as c:
         print(s["name"], c.types(), c.list(), c.available())
 
-sdr = pysdrlib.connect(need={"freq": 433e6, "rate": 2e6})           # no address: the best radio of every server found
-sdr = pysdrlib.connect(device="hackrf")                             # a server with a HackRF attached
+sdr = pysdrlib.open("*/", need={"freq": 433e6, "rate": 2e6})           # */: the best radio of every server found
+sdr = pysdrlib.open("*/hackrf")                                      # a server with a HackRF attached
 ```
 
 `PYSDRLIB_SERVERS` lists the servers `pysdrlib.discover()` asks by default.
@@ -96,10 +100,10 @@ Run `pysdrlib server --bind ipc:///tmp/pysdrlib` next to the radio and let each 
 the others watch.
 
 ```python
-sdr = pysdrlib.connect("ipc:///tmp/pysdrlib", "hackrf")                # the one that tunes and records
-sdr.initialize(cf=100e6, Fs=10e6); sdr.start_rx()
+sdr = pysdrlib.open("ipc:///tmp/pysdrlib/hackrf")                     # the one that tunes and records
+sdr.initialize(freq=100e6, rate=10e6); sdr.start_rx()
 
-view = pysdrlib.connect("ipc:///tmp/pysdrlib", sdr.id)                  # another program: a spectrum display, say
+view = pysdrlib.open(f"ipc:///tmp/pysdrlib/{sdr.id}")                  # another program: a spectrum display, say
 x = view.read(65536)                                                    # the same stream, at its own pace
 ```
 
@@ -112,7 +116,7 @@ network. A relay takes it once and shares it locally:
 pysdrlib relay tcp://radiohost:5555 hackrf-0                 # on this machine; then:
 ```
 ```python
-sdr = pysdrlib.connect("tcp://127.0.0.1:5556", "hackrf-0", claim=True)    # the relay is at 127.0.0.1:5556 (--bind)
+sdr = pysdrlib.open("tcp://127.0.0.1:5556/hackrf-0", claim=True)    # the relay is at 127.0.0.1:5556 (--bind)
 ```
 
 ## Command line
@@ -126,13 +130,13 @@ pysdrlib discover [--timeout S] [--list] [--all-versions]
 
 | Client command | What it does |
 | --- | --- |
-| `list` | Device types the server allows and the devices it hosts |
+| `list` | The devices the server hosts, the radios attached to it and not open, and the drivers it allows |
 | `stats [DEVICE] [--json]` | What each hosted device has published, to how many subscribers, and what was lost |
 | `info DEVICE` | A hosted device's capabilities, as JSON |
-| `rx TYPE -o FILE [-f FORMAT] [--sigmf] [--description TEXT] [-n SAMPLES] [-t TIME] [--size SIZE]` | Open a device (`--arg KEY=VALUE` for its `open()`), configure it (`--freq`, `--rate`, `--rx-gain` (a fraction, decibels like `30dB`, or `auto` with `--headroom DB`), `--set KEY=VALUE`) and record |
+| `rx TYPE -o FILE [-f FORMAT] [--sigmf] [--description TEXT] [-n SAMPLES] [-t TIME] [--size SIZE]` | Open a device (`--arg KEY=VALUE` for its `open()`), configure it (`--freq`, `--rate`, `--rx-gain` (a fraction, decibels like `30dB`, or `auto` with `--headroom DB`), `--set KEY=VALUE`, `-c 0,1` for a file per channel) and record |
 | `watch DEVICE -o FILE [--description TEXT] [-n] [-t] [--size]` | Record from an already hosted device without controlling it |
 | `set DEVICE KEY=VALUE...` | Change settings on a hosted device (takes control briefly) |
-| `tx TYPE -i FILE` | Open a device, configure it (`--freq`, `--rate`, `--tx-gain`, `--set`) and transmit; `--loop` repeats |
+| `tx TYPE -i FILE` | Open a device, configure it (`--freq`, `--rate`, `--tx-gain` (a fraction, or decibels like `30dB`), `--set`) and transmit; `--loop` repeats |
 
 - Recordings are raw `complex64` (GNU Radio `.cfile`) unless `-f FORMAT` picks another (`ci16`, `ci8`, `cu8`...).
   Integer formats saturate at full scale.

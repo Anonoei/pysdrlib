@@ -10,44 +10,54 @@ public signatures in one file).
 
 | Where | What |
 | --- | --- |
-| `pysdrlib/__init__.py` | Re-exports: `find`, `open`, `device`, `connect`, `register`, `discover`, `Device`, `Capabilities`, `Range`, `Setting`, `RxMeta`, `RxContext`, `Event`, `File`, `FileSink`, `Formats`, `err`, `warn` |
-| `devices.py` | The driver registry (`ls`, `get`; entry points `pysdrlib.drivers`), `find`, `open`, `device`, `connect`, `register`, `DeviceInfo` |
+| `pysdrlib/__init__.py` | Re-exports: `find`, `open`, `capabilities`, `device`, `register`, `discover`, `record`, `require`, `Device`, `DeviceInfo`, `Radio`, `Recording`, `Capabilities`, `Range`, `Setting`, `Chain`, `SampleFormat`, `sample_format`, `clip_fraction`, `RxMeta`, `RxContext`, `Event`, `File`, `FileSink`, `Formats`, `err`, `warn` |
+| `devices.py` | The driver registry (`ls`, `get`, family names such as `uhd` (`families`, `resolve`); entry points `pysdrlib.drivers`), `find`, `open`, `device`, `register`, `DeviceInfo` |
 | `images.py` | `pysdrlib images`: pinned FPGA/firmware downloads (update with a vendored UHD or libbladeRF bump) |
 | `units.py` | Frequencies, counts, times, sizes and dB as people write them (`Quantity`, `parse_*`, `format`), public for downstream |
 | `recording.py`, `status.py` | `pysdrlib.record` (what `pysdrlib record` runs); the progress line. Both public |
+| `err.py`, `warn.py`, `logger.py` | pysdrlib's exceptions, warnings and loggers |
+| `settings.py`, `<package>/settings.py` | Tuning values, a class a module (`docs/contributing.md`, Settings) |
+| `_env.py` | The one reader of environment variables |
+| `udev.py`, `_update.py` | `pysdrlib udev` and `pysdrlib update` |
 | `__init__.py` imports | Lazy (`_EXPORTS`): a new export goes there, in the `TYPE_CHECKING` block and `__all__` |
 | `options.py` | The command line options that name a radio and open it (`pysdrlib record`, and downstream commands) |
-| `targets.py` | `discover()` and target strings (`"hackrf@SERIAL"`, `"host/hackrf-0"`) |
-| `base/device.py` | `Device`: the API every driver presents, and the generic logic (gain fractions and splitting, range checks, `read`/`stream`/`sweep`, drop and stall reporting) |
+| `choose.py` | Which radio meets `need` and is nearest `want` (`open`, here and on a server) |
+| `targets.py` | `discover()` and target strings (`"hackrf@SERIAL"`, `"host/hackrf-0"`, `"*/"`) |
+| `base/device.py` | `Device`: the API every driver presents, and the generic logic (gain and tuning, range checks, `read`/`stream`, the hooks a driver overrides); what it delegates to is below |
+| `base/lifetime.py` | The open devices, closed at exit and on signals |
+| `base/gain.py` | Gain arithmetic (pure): the split of a total, the settings a device can make, `clip_fraction` |
+| `base/capture.py` | The `sweep` and `find_gain` algorithms, over a device's public calls (documented on `Device`) |
+| `base/rxstate.py`, `base/tx.py` | The receive stream's state (indices, discards, changes, timestamps, `RxMeta`, lining channels up); the transmit queue state and `write`'s loop |
 | `base/native.py` | `NativeDevice`: a `Device` over a compiled extension that streams on its own thread without the GIL |
 | `base/caps.py` | `Capabilities`, `Range`, `GainStage`, `Setting`: what a driver declares (`CAPS`) |
 | `base/stream.py` | `RxMeta` (index, gaps, events, time, hw_time), `Event` |
 | `base/formats.py`, `base/convert.py` | Sample formats on disk and wire (`cf32`, `ci16`, `cu8`...), raw-to-complex64 conversion |
-| `<driver>/` | `rtl_sdr`, `hackrf`, `uhd` (B210, X310, X410), `bladerf`, `extio` (RX-888), `tcpiq`: `__init__.py` (docstring = the radio's page, `Device`, `find`), `<module>.py` (the class), `lib/` (the extension import), `vendor/` (the vendored library) |
-| `_ext/<driver>.py` | `LIB` (how the vendor library is found or built) and `get()` (the extension, for setup.py); `_ext/build.py` is `pysdrlib build` |
-| `_native/<driver>/` | C++: `<name>_device.hpp/.cpp` (the wrapper) and `<name>_pybind.cpp`; `_native/include/` is shared (queue, shm ring) |
+| `base/io.py`, `base/antennas.py`, `base/watchdog.py` | Sample file layouts on disk; antenna standards by name; stream statistics and stall detection |
+| `<driver>/` | `rtl_sdr`, `hackrf`, `uhd` (the drivers `b210`, `x310`, `x410`; `uhd` is their family name), `bladerf`, `extio` (RX-888), `tcpiq`: `__init__.py` (docstring = the radio's page, `Device`, or a family's `DRIVERS`, and `find`), `<module>.py` (the class), `lib/` (the extension import), `vendor/` (the vendored library) |
+| `_ext/<driver>.py` | `LIB` (how the vendor library is found or built, and bundled into a wheel) and `get()` (the extension, for setup.py); `_ext/build.py` is `pysdrlib build`, `_ext/utils.py` the shared loading and building, `_ext/stubs.py` the type stubs |
+| `csrc/pysdrlib_native/<driver>/` | C++: `<name>_device.hpp/.cpp` (the wrapper) and `<name>_pybind.cpp`; `csrc/pysdrlib_native/include/` is shared (queue, shm ring, the polled-library `ThreadedDevice`) |
 | `sim/` | A simulated radio on the real native streaming path: tones, noise, bursts, channels, drops/stalls on demand; with `air=` it transmits into and hears an air |
 | `air/` | `Air` (a name and its settings) and the `TxChannel`/`RxChannel` a device attaches to transmit into it or receive from it, across processes (each transmit channel a `shm` stream) |
 | `file/` | `File`, `FileSink`, SigMF, `Replay` (`open("file", path=...)`: a recording as a radio, and transmit into a file) |
 | `shm/` | Streams in shared memory: `ShmStream` publishes under a name (ring + JSON manifest), the `shm` driver receives it (`open("shm@NAME")`); `ring.py` (`ShmWriter`/`ShmReader`) is also the remote server's local transport |
-| `remote/` | ZeroMQ server/client, controllers and viewers, shared-memory transport on one machine, relays, mDNS discovery, the `pysdrlib server/client/relay/discover` commands |
+| `remote/` | ZeroMQ server/client, controllers and viewers, shared-memory transport on one machine, relays, mDNS discovery, the `pysdrlib server/client/relay/discover` commands. Server side: `server.py` (control socket, leases), `worker.py` (a hosted device), `publisher.py` (its stream out), `relay.py`, `inventory.py` (which radio). Client side: `client.py` (`RemoteDevice`), `receive.py` (socket or shm), `control.py` (`Client`) |
 | `testing.py`, `contributing.py`, `scaffold.py` | Driver checks (`check_driver`, `check_package`), the driver-writing guide (a docstring), the skeleton generator |
-| `cli.py` | The `pysdrlib` command (`build`, `play`, `server`, `client`...) |
+| `cli.py`, `_cli/` | The `pysdrlib` command (`build`, `play`, `server`, `client`...); the code of `ls`, `play` and `record` |
 
 ## The device model
 
 - `pysdrlib.open("hackrf")` returns the device opened. `pysdrlib.device("sim", channels=2)` constructs one and leaves
   `open()` to you. `find()` lists the radios attached; it only asks the drivers whose library is present.
-- `sdr.initialize(cf=..., Fs=...)`, `start_rx()`, then `read(n, timeout=, meta=True)`. `read` returns exactly `n`
+- `sdr.initialize(freq=..., rate=...)`, `start_rx()`, then `read(n, timeout=, meta=True)`. `read` returns exactly `n`
   samples, plus an `RxMeta` (stream index, gaps where samples were lost, retune events). `stream()` and `sweep()` are
   built on it. `get_samples()` is the low-level "whatever has arrived".
 - Every control that differs by direction has `set_rx_*` and `set_tx_*`. There is no `direction=` argument. Every
   control takes `channel=0`. `start_rx(channels=(0, 1))` with `read(n, channel=(0, 1))` returns `(2, n)`.
 - `sdr.caps` says what the radio can do. A control it lacks raises `err.NotSupported`. Out-of-range values are
   clamped, or raise with `sdr.strict = True`.
-- **Two gain layers, both kept.** The generic `set_rx_gain(fraction)` (portable, 0-1) and `set_rx_gain_db(total |
-  stage=)`, *and* each driver's own per-stage setters (`set_rx_lna_gain`...), generated from `CAPS` stage names. Never
-  remove one for the other.
+- **Two gain layers, both kept.** The generic `set_rx_gain(gain)` takes one value: a fraction of the range (portable,
+  0-1), `units.dB(30)` or `"auto"`. *And* each driver's own per-stage setters (`set_rx_lna_gain`...), generated from
+  `CAPS` stage names, with `set_rx_gain_db(db, stage)`. Never remove one for the other.
 - **Samples are `complex64` everywhere.** Drivers convert in C++. Never introduce a `complex128` intermediate.
 - Transmit: `start_tx()`, then `write(complex64 at full scale ±1)`. `write` blocks on a bounded queue and
   `get_tx_stats()` counts underruns.
@@ -82,6 +92,7 @@ python tools/bench/run.py --quick # sample-path overhead table (--check: against
 python tools/dev/api_check.py     # the generic API on a real radio, by eye (tools/dev: hardware check scripts)
 pysdrlib build [DRIVER|--all]     # vendor libraries: status, or build into the per-user cache
 python examples/quickstart.py     # every example runs on the simulated radio
+pysdrlib ls                       # radios attached here, and the drivers
 ```
 
 ## Conventions

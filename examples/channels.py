@@ -2,12 +2,13 @@
 import numpy as np
 
 import pysdrlib
+from pysdrlib import units
 
 # --8<-- [start:channels]
 sdr = pysdrlib.device("sim", channels=2, transmit=True)   # device(): constructor arguments, then open()
 sdr.open()
-sdr.initialize(cf=100e6, Fs=2e6)
-sdr.set_rx_gain_db(30, channel=1)         # every control takes the channel
+sdr.initialize(freq=100e6, rate=2e6)
+sdr.set_rx_gain(units.dB(30), channel=1)  # every control takes the channel
 print(sdr.caps.channels, sdr.caps.shared) # how many per direction; what one setting changes
 
 sdr.start_rx(channels=(0, 1))

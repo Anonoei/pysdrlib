@@ -85,7 +85,7 @@ def test_listing_and_opening_from_several_threads():
 
 def test_closed_device_gain_setters_raise():
     with pytest.raises(lib_err.HackRFError):
-        hackrf.device().set_lna_gain(8)
+        hackrf.device().set_rx_if_gain(8)
 
 
 @pytest.mark.hardware
@@ -130,16 +130,14 @@ class TestHardware:
             for amp in (True, False):
                 dev.set_rx_rf_gain(amp)
                 dev.set_tx_rf_gain(amp)
-                dev.set_amp_enable(amp)
             for g in (0, 8, 16, 24, 32, 40):
                 dev.set_rx_if_gain(g)
-                dev.set_lna_gain(g)
             for g in (0, 2, 30, 62):
                 dev.set_rx_bb_gain(g)
-                dev.set_vga_gain(g)
+                dev.set_rx_bb_gain(g)
             for g in (0, 20, 47):
                 dev.set_tx_if_gain(g)
-                dev.set_txvga_gain(g)
+                dev.set_tx_if_gain(g)
             with pytest.raises(lib_err.INVALID_PARAM):
                 dev.set_rx_if_gain(100)  # out of range (libhackrf rounds 7 down, rejects >40)
             with pytest.raises(lib_err.INVALID_PARAM):

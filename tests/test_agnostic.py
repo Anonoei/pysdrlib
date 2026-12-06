@@ -8,6 +8,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from pysdrlib import units
 from pysdrlib import err
 from pysdrlib.base import convert
 from pysdrlib.base.caps import Capabilities, GainStage, Range
@@ -15,7 +16,7 @@ from pysdrlib.base.device import Device
 
 SRC = Path(__file__).resolve().parents[1] / "src" / "pysdrlib"
 GENERIC = [*(SRC / "base").glob("*.py"), *(SRC / "file").glob("*.py"),
-           *SRC.glob("*.py"), *(SRC / "_native" / "include").glob("hardware_*.hpp")]
+           *SRC.glob("*.py"), *(SRC.parents[1] / "csrc" / "pysdrlib_native" / "include").glob("hardware_*.hpp")]
 
 # Names that only make sense for particular hardware
 VENDOR_NAMES = [
@@ -133,9 +134,9 @@ class TestGenericDevice:
 
     def test_generic_total_uses_overall_limits(self, odd):
         with pytest.warns(Warning):
-            odd.set_rx_gain_db(99)
+            odd.set_rx_gain(units.dB(99))
         assert odd.calls[-1] == ("total", 40)
-        odd.set_rx_gain_db()
+        odd.set_rx_gain()
         assert odd.calls[-1] == ("total", "default")
 
     def test_receive_only_initialize(self, odd):

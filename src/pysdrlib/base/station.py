@@ -1,0 +1,63 @@
+"""What an owner knows about one radio where it stands: its level calibration, and notes on it.
+
+Pure: no hardware. `Device.set_level_table` and `set_station` keep these, `caps.station` shows them, and a
+server fills them from its frontends file (`pysdrlib.remote.frontends`)."""
+import math
+from dataclasses import dataclass
+from typing import Optional
+
+from . import settings
+
+# What `Device.set_station` takes: for people, nothing acts on it
+INFO_KEYS = ("calibrated", "notes", "location", "max_input_dbm")
+
+
+def number(what, value) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        raise ValueError(f"{what} is a number, not {value!r}")
+    return float(value)
+
+
+@dataclass(frozen=True)
+class LevelPoint:
+    """One measurement of what a level in the samples is at the antenna port: dBm = dBFS + offset_db, at this receive gain
+    and within `span` Hz centred on `freq`. gain: the total [dB], or {stage: dB}"""
+    freq: float
+    span: float
+    gain: object
+    offset_db: float
+    accuracy: Optional[float] = None
+    channel: Optional[int] = None
+    port: Optional[str] = None
+
+    KEYS = ("freq", "span", "gain_db", "offset_db", "accuracy", "channel", "port")
+
+    @classmethod
+    def make(cls, table) -> "LevelPoint":
+        """From a dict of `KEYS`; ValueError for what makes no sense"""
+        if not isinstance(table, dict) or set(table) - set(cls.KEYS):
+            raise ValueError(f"a level point is a table of {', '.join(cls.KEYS)}, not {table!r}")
+        missing = [k for k in ("freq", "span", "gain_db", "offset_db") if k not in table]
+        if missing:
+            raise ValueError(f"a level point needs {', '.join(missing)}")
+        gain = table["gain_db"]
+        gain = ({str(k).upper(): number("gain_db", v) for k, v in gain.items()} if isinstance(gain, dict)
+                else number("gain_db", gain))
+        accuracy, channel = table.get("accuracy"), table.get("channel")
+        if accuracy is not None and number("accuracy", accuracy) < 0:
+            raise ValueError("accuracy is a standard error in dB (>= 0)")
+        if channel is not None and (type(channel) is not int or channel < 0):
+            raise ValueError(f"channel is a channel number (>= 0), not {channel!r}")
+        return cls(number("freq", table["freq"]), number("span", table["span"]), gain,
+                   number("offset_db", table["offset_db"]), accuracy, channel, table.get("port"))
+
+    def fits(self, channel, freq, stages, port) -> bool:
+        """Whether it holds for `channel` tuned to `freq` with the gains `stages` ({stage: dB}) on `port`"""
+        if self.channel not in (None, channel) or self.port not in (None, port) or freq is None or not stages:
+            return False
+        if abs(freq - self.freq) > self.span / 2:
+            return False
+        slack = settings.station.GAIN_SLACK
+        if isinstance(self.gain, dict):
+            return set(self.gain) == set(stages) and all(abs(stages[k] - v) <= slack for k, v in self.gain.items())
+        return abs(sum(stages.values()) - self.gain) <= slack

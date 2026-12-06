@@ -94,7 +94,7 @@ def test_discover_and_open_on_a_server(server, monkeypatch):
         hosted = [r for r in pysdrlib.discover(local=False) if r.state == "hosted"]
         assert len(hosted) == 1 and hosted[0].controlled and hosted[0].id == ctl.id
         assert hosted[0].receiving is False and found[0].receiving is None
-        ctl.initialize(cf=100e6, Fs=1e6)
+        ctl.initialize(freq=100e6, rate=1e6)
         ctl.start_rx()
         assert [r.receiving for r in pysdrlib.discover(local=False) if r.state == "hosted"] == [True]
         ctl.stop_rx()

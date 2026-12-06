@@ -40,7 +40,8 @@ def test_dir_enum():
 def test_the_extension_needs_no_boost():
     """The C shim keeps UHD's C++ headers (and Boost) out of the extension's build"""
     from pathlib import Path
-    native = Path(lib.__file__).resolve().parents[3] / "pysdrlib" / "_native" / "uhd"
+    native = Path(lib.__file__).resolve().parents[4] / "csrc" / "pysdrlib_native" / "uhd"
+    assert list(native.glob("uhd_[dp]*.[ch]pp"))
     for file in native.glob("uhd_[dp]*.[ch]pp"):
         text = file.read_text()
         assert "#include <uhd" not in text and "#include <boost" not in text, file.name

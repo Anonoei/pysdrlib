@@ -20,14 +20,14 @@ with File("out.cs16", "ci16") as f:                        # the format of a raw
     for block in f.forward(8192, partial=True):            # blocks until EOF; partial=True yields the short last one
         pass
     f.seek(0)                                              # positions are in samples
-    head = f.next(8192)
+    head = f.read(8192)
     back = f.prev(4096)                                    # step back over the samples just read
     print(f.cur_samp, f.max_samp, f.percent())
 # --8<-- [end:raw]
 
 # --8<-- [start:sigmf]
 sdr = pysdrlib.open("sim")
-sdr.initialize(cf=100e6, Fs=2e6)
+sdr.initialize(freq=100e6, rate=2e6)
 with FileSink("capture.sigmf", "ci16", hw=sdr.NAME) as out, sdr.stream(65536, meta=True) as s:
     for i, (x, m) in enumerate(s):
         out.write(x, meta=m)               # the rate, frequency, retunes and lost samples go into capture.sigmf-meta
@@ -54,7 +54,7 @@ sdr.close()
 
 # --8<-- [start:tx]
 sdr = pysdrlib.open("file", tx_path="sent.sigmf", tx_format="ci16", rate=2e6, realtime=False)
-sdr.initialize(cf=915e6, Fs=2e6)
+sdr.initialize(freq=915e6, rate=2e6)
 sdr.start_tx()
 sdr.write(samples)                         # as to a radio: complex64, full scale +-1
 sdr.stop_tx()

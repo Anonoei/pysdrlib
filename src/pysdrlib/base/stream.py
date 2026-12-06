@@ -6,11 +6,14 @@ samples were received (`Device.get_rx_context`: what a recording keeps of the re
             if m.dropped: ...                      # samples were lost before or inside this block (m.gaps)
             if m.events: ...                       # the frequency / rate / gain changed inside it (m.events)
 """
+import dataclasses
 import time
 from dataclasses import dataclass, field
 from typing import Optional
 
 import numpy as np
+
+from .. import err
 
 @dataclass(frozen=True)
 class Event:
@@ -51,6 +54,15 @@ class RxContext:
     undone: bool = False
 
     @property
+    def antenna_level_offset(self):
+        """dB to add to a level in dBFS for dBm at the antenna: `level_offset` (the radio's connector) less the chain's gain
+        there. `level_offset` itself with nothing between; None when that or the chain's gain isn't known"""
+        if self.level_offset is None or self.chain is None:
+            return self.level_offset
+        gain = self.chain.gain_at(self.freq)
+        return None if gain is None else self.level_offset - gain
+
+    @property
     def inverted(self):
         """Whether these samples are mirrored: an LO above the signal, not yet put right (`undone`)"""
         return bool(self.chain is not None and self.chain.invert and not self.undone)
@@ -84,7 +96,7 @@ class RxMeta:
     time: time.monotonic() at which the first sample was received (estimated from the deliveries, smoothed so it never goes backwards), or None
     freq / rate: what the device was set to for the first sample; events: changes inside the block, each reported once
     (offset 0: at the first sample, or in a gap just before it; a change a flush skipped past is not an event, the
-    whole block being at the new setting)
+    whole block being at the new setting, while one made after a flush is)
     hw_time: the radio's own clock at the first sample (seconds; UHD's device time, a replayed recording's time), for
     devices that timestamp their samples; None otherwise. Unlike `time` it has no host jitter, and two radios
     sharing a clock reference and a time (GPS, PPS) agree on it
@@ -104,6 +116,7 @@ class RxMeta:
     time: Optional[float] = None
     events: tuple = ()
     hw_time: Optional[float] = None
+    gain_db: Optional[float] = None   # the total gain the block was received at, where the reader says (`sweep`)
 
     @property
     def dropped(self):
@@ -139,16 +152,49 @@ class RxMeta:
             return time.time() - (time.monotonic() - self.time)
         return None
 
+@dataclass
+class StreamChanges:
+    """What `Device.take_stream_changes` gives: events [(index, kind, value, channel)], the settings changed along the
+    stream; stamps [(index, seconds, channel)], the radio's clock; discard, the index before which to skip"""
+    events: list
+    stamps: list
+    discard: int
+
+def check_on_drop(on_drop):
+    if on_drop not in (None, "raise"):
+        raise ValueError(f"on_drop is None or 'raise', not {on_drop!r}")
+
+def gap_check(on_drop, samples, meta):
+    """err.Dropped (carrying the block) when on_drop is "raise" and samples were lost inside it"""
+    if on_drop != "raise":
+        return
+    metas = meta if isinstance(meta, list) else [meta]
+    lost = sum(n for m in metas for at, n in m.gaps if at > 0)   # (one before the first sample isn't inside it)
+    if lost:
+        e = err.Dropped(f"{lost:,} samples lost inside a block of {metas[0].count:,}"
+                        + (f" (channels {[m.channel for m in metas if any(at for at, _ in m.gaps)]})" if len(metas) > 1 else ""))
+        e.samples, e.meta, e.lost = samples, meta, lost
+        raise e
+
+class ShortRead(Exception):
+    """A read given up on part way (see `Device._read_into`'s `until`): samples, meta (None with none)"""
+    def __init__(self, samples, meta):
+        super().__init__("read given up")
+        self.samples, self.meta = samples, meta
+
 class RxStream:
     """Fixed-size blocks from a device, receiving started on entry (if it wasn't) and stopped on exit
 
     Iterate it for blocks (or (block, RxMeta) with meta=True); `read()` gets one. channel: one, or several (blocks are
     then (channels, count), aligned; see Device.read). A `timeout` (seconds) bounds each
     block's wait; None waits as long as the device keeps delivering (a stalled device raises err.StreamStalled).
+    stop, cut and the end of a file: see `Device.stream`.
     """
-    def __init__(self, device, count, timeout=None, meta=False, channel=0, flush=True, on_drop=None, latest=False):
+    def __init__(self, device, count, timeout=None, meta=False, channel=0, flush=True, on_drop=None, latest=False,
+                 stop=None, cut=False, *, block):
+        self._block = block     # the device's: the next (samples, meta), or None where the loop ends
         self.device, self.count, self.timeout, self.meta, self.channel = device, int(count), timeout, meta, channel
-        self.on_drop, self.latest = on_drop, latest
+        self.on_drop, self.latest, self.stop, self.cut = on_drop, latest, stop, cut
         self._flush = flush
         self._started = False
 
@@ -172,8 +218,55 @@ class RxStream:
                                 latest=self.latest)
 
     def __iter__(self):
-        while self.device.state["rx"]:
-            yield self.read()
+        while self.device.state["rx"] and not (self.stop is not None and self.stop.is_set()):
+            block = self._next()
+            if block is None:
+                return
+            x, m = block
+            for x, m in (_cut(x, m) if self.cut else ((x, m),)):
+                yield (x, m) if self.meta else x
+
+    def _next(self):
+        """The next (samples, meta) for the loop, or None where it ends"""
+        block = self._block(self.count, self.timeout, self.channel, self.latest, self.stop)
+        if block is not None:
+            gap_check(self.on_drop, *block)
+        return block
+
+def _cut(x, m):
+    """(samples, meta) pieces of a block, split where the frequency or rate changed (`m`: a list for several channels)"""
+    metas = m if isinstance(m, list) else [m]
+    count = x.shape[-1]
+    at = sorted({e.offset for one in metas for e in one.events if e.kind in ("freq", "rate") and 0 < e.offset < count})
+    for a, b in zip([0, *at], [*at, count]):
+        if (a, b) == (0, count):
+            yield x, m
+        else:
+            part = [_piece(one, a, b) for one in metas]
+            yield x[..., a:b], part if isinstance(m, list) else part[0]
+
+def _piece(m, a, b):
+    """The RxMeta of samples a..b of the block `m` describes"""
+    now = {"freq": m.freq, "rate": m.rate}
+    now.update((e.kind, e.value) for e in m.events if e.offset <= a and e.kind in now)
+    lead = sum(n for at, n in m.gaps if at == a)   # lost just before the piece
+    gaps = (((0, lead),) if lead else ()) + tuple((at - a, n) for at, n in m.gaps if a < at < b)
+    later = _elapsed(m, a)
+    return dataclasses.replace(
+        m, index=m.index_at(a), count=b - a, freq=now["freq"], rate=now["rate"], gaps=gaps,
+        discarded=m.discarded if a == 0 else 0,
+        events=tuple(dataclasses.replace(e, offset=e.offset - a) for e in m.events if a <= e.offset < b),
+        time=None if m.time is None else m.time + later, hw_time=None if m.hw_time is None else m.hw_time + later)
+
+def _elapsed(m, a):
+    """Seconds from the first sample of the block `m` describes to its sample `a`, each stretch at the rate it ran at
+    (samples lost at a change are counted at the new rate)"""
+    t, at, rate = 0.0, m.index, m.rate
+    for e in sorted((e for e in m.events if e.kind == "rate" and e.offset <= a), key=lambda e: e.offset):
+        change = m.index_at(e.offset) - sum(n for o, n in m.gaps if o == e.offset > 0)
+        t += (change - at) / rate if rate else 0.0
+        at, rate = change, e.value
+    return t + ((m.index_at(a) - at) / rate if rate else 0.0)
 
 def sample_time(rate, total, age, index):
     """time.monotonic() of sample `index`, from the last delivery: `total` samples were in by `age` seconds ago"""

@@ -45,14 +45,14 @@ def spectrum(sdr, seconds, block=None):
     floor = np.median(np.lib.stride_tricks.sliding_window_view(np.pad(p, 50, mode="edge"), 101), axis=1)
     return np.fft.fftshift(np.fft.fftfreq(nfft, 1 / Fs)), p, floor
 
-def capture(sdr, args, lo, Fs=RATES[1], if_gain=IF_GAINS[0], bb_gain=BB_GAINS[0]):
-    if sdr.get_rx_sample_rate() != Fs:
-        sdr.set_rx_sample_rate(Fs, flush=True)
+def capture(sdr, args, lo, rate=RATES[1], if_gain=IF_GAINS[0], bb_gain=BB_GAINS[0]):
+    if sdr.get_rx_sample_rate() != rate:
+        sdr.set_rx_sample_rate(rate, flush=True)
     sdr.set_rx_gain_db(if_gain, stage="IF", flush=True)
     sdr.set_rx_gain_db(bb_gain, stage="BB", flush=True)
     lo = sdr.set_rx_freq(lo, flush=True)
     offsets, p, floor = spectrum(sdr, args.seconds)
-    return {"lo": lo, "rate": Fs, "offsets": offsets, "p": p, "floor": floor}
+    return {"lo": lo, "rate": rate, "offsets": offsets, "p": p, "floor": floor}
 
 def peaks(run, threshold):
     """Baseband offsets of the peaks `threshold` dB over the floor, the centre's and the edges' left out"""
@@ -94,7 +94,7 @@ def look(sdr, args, freq):
     lo = freq - BELOW
     ref = capture(sdr, args, lo)
     moved = [capture(sdr, args, lo + move) for move in LO_MOVES]
-    rated = [capture(sdr, args, lo, Fs=Fs) for Fs in (RATES[0], RATES[2])]
+    rated = [capture(sdr, args, lo, rate=Fs) for Fs in (RATES[0], RATES[2])]
     gained = {"IF": [(g - IF_GAINS[0], capture(sdr, args, lo, if_gain=g)) for g in IF_GAINS[1]],
               "BB": [(g - BB_GAINS[0], capture(sdr, args, lo, bb_gain=g)) for g in BB_GAINS[1]]}
     return classify(ref, moved, rated, gained, args.threshold), ref
@@ -140,7 +140,7 @@ def main():
 
     saved, counts = {}, collections.Counter()
     with open_device(args) as sdr:
-        sdr.initialize(Fs=RATES[1], cf=args.freq[0] - BELOW)
+        sdr.initialize(rate=RATES[1], freq=args.freq[0] - BELOW)
         sdr.set_rx_gain_db(0, stage="RF")
         sdr.start_rx()
         print(f"{'MHz':>10} {'offset':>8} {'dB':>5}  {'class':<15} {'all rates':<9} {'follows':<8} dB/dB IF, BB")

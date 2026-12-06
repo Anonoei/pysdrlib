@@ -1,6 +1,6 @@
 """The original pure-numpy implementation of pysdrlib.base.convert, kept ONLY as a test oracle.
 
-pysdrlib now does this in C++ (src/pysdrlib/_native/include/hardware_convert.hpp). The tests fuzz the C++ against this
+pysdrlib now does this in C++ (csrc/pysdrlib_native/include/hardware_convert.hpp). The tests fuzz the C++ against this
 code, so any difference between the two is a bug in one of them. Not shipped, not imported by the library.
 """
 """Raw device data <-> pysdrlib samples (complex64), for any ADC layout.

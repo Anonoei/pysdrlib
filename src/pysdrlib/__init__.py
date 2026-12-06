@@ -6,7 +6,7 @@ Guides (installing, receiving, controls, files, remote radios, drivers of your o
 
 | Module | What it is |
 | --- | --- |
-| `pysdrlib.devices` | Finding and opening devices: `pysdrlib.find`, `pysdrlib.open`, `pysdrlib.device`, `pysdrlib.connect` (one a server hosts), `pysdrlib.register` (a driver from outside pysdrlib) |
+| `pysdrlib.devices` | Finding and opening devices: `pysdrlib.find`, `pysdrlib.open`, `pysdrlib.device`, `pysdrlib.register` (a driver from outside pysdrlib) |
 | `pysdrlib.targets` | `pysdrlib.discover`: radios here and on servers (`PYSDRLIB_SERVERS`), each with the target string `pysdrlib.open` takes |
 | `pysdrlib.base.device` | `pysdrlib.Device`, the API every driver implements (start here for method docs) |
 | `pysdrlib.base.caps` | `pysdrlib.Capabilities`, `pysdrlib.Range` and `pysdrlib.Setting`: what a radio can do |
@@ -23,10 +23,11 @@ Guides (installing, receiving, controls, files, remote radios, drivers of your o
 | `pysdrlib.testing`, `pysdrlib.contributing`, `pysdrlib.scaffold` | Adding a driver for a new radio: the checks, the guide, the skeleton |
 """
 
-__version__ = "0.7.3"
+__version__ = "0.8.0"
 __author__ = "Anonoei <to+dev@an0.us>"
 
 import importlib
+import re
 from typing import TYPE_CHECKING
 
 # Imported when first used, so `from pysdrlib import units` (say) doesn't wait for numpy and the rest
@@ -34,11 +35,13 @@ _EXPORTS = {name: module for module, names in (
     (".base.formats", ("Formats",)),
     (".base.device", ("Device",)),
     (".file", ("File", "FileSink")),
-    (".devices", ("device", "find", "open", "connect", "register", "DeviceInfo")),
+    (".devices", ("device", "find", "open", "capabilities", "register", "DeviceInfo")),
     (".targets", ("discover", "Radio")),
-    (".base.caps", ("Capabilities", "Range", "Setting")),
+    (".base.caps", ("Capabilities", "Range", "Setting", "Chain")),
+    (".base.convert", ("SampleFormat", "sample_format")),
     (".base.stream", ("RxMeta", "RxContext", "Event")),
     (".recording", ("record", "Recording")),
+    (".base.gain", ("clip_fraction",)),
 ) for name in names}
 
 if TYPE_CHECKING:
@@ -46,11 +49,13 @@ if TYPE_CHECKING:
     from .base.formats import Formats
     from .base.device import Device
     from .file import File, FileSink
-    from .devices import device, find, open, connect, register, DeviceInfo
+    from .devices import device, find, open, capabilities, register, DeviceInfo
     from .targets import discover, Radio
-    from .base.caps import Capabilities, Range, Setting
+    from .base.caps import Capabilities, Range, Setting, Chain
+    from .base.convert import SampleFormat, sample_format
     from .base.stream import RxMeta, RxContext, Event
     from .recording import record, Recording
+    from .base.gain import clip_fraction
 
 def __getattr__(name):
     if name in _EXPORTS:
@@ -67,12 +72,23 @@ def __getattr__(name):
     globals()[name] = value
     return value
 
+def require(version: str):
+    """Raise ImportError unless this pysdrlib is `version` or newer: `pysdrlib.require("0.8")`, for a program that needs
+    what that release added"""
+    def numbers(text):
+        parts = [int(n) for n in re.match(r"\s*(\d+(?:\.\d+)*)", text)[1].split(".")]
+        return parts + [0] * (3 - len(parts))
+    if not re.match(r"\s*\d+(\.\d+)*\s*$", str(version)):
+        raise ValueError(f"require() takes a version such as '0.8.0', not {version!r}")
+    if numbers(__version__) < numbers(version):
+        raise ImportError(f"pysdrlib {version} or newer is needed, and this is {__version__}: pip install -U pysdrlib")
+
 def __dir__():
     return sorted(set(globals()) | set(__all__))
 
 __all__ = [
     "err", "warn", "devices", "options",
-    "Device", "Formats", "File", "FileSink", "units", "status", "images", "record", "Recording",
-    "device", "find", "open", "connect", "register", "DeviceInfo", "discover", "Radio",
-    "Capabilities", "Range", "Setting", "RxMeta", "RxContext", "Event",
+    "Device", "Formats", "File", "FileSink", "units", "status", "images", "record", "Recording", "clip_fraction",
+    "device", "find", "open", "capabilities", "register", "DeviceInfo", "discover", "Radio",
+    "Capabilities", "Range", "Setting", "Chain", "SampleFormat", "sample_format", "require", "RxMeta", "RxContext", "Event",
 ]

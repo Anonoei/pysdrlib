@@ -13,9 +13,9 @@ class device:
         """
         A closed device; use the module's open() to get an open one.
         """
-    def _dispatch_rx(self, data: collections.abc.Buffer, valid: typing.Any = None, slot: typing.SupportsInt | typing.SupportsIndex = 0) -> int:
+    def dispatch_rx(self, data: collections.abc.Buffer, valid: typing.Any = None, slot: typing.SupportsInt | typing.SupportsIndex = 0) -> int:
         ...
-    def _skip_rx(self, samples: typing.SupportsInt | typing.SupportsIndex, slot: typing.SupportsInt | typing.SupportsIndex = 0) -> None:
+    def skip_rx(self, samples: typing.SupportsInt | typing.SupportsIndex, slot: typing.SupportsInt | typing.SupportsIndex = 0) -> None:
         ...
     def close(self) -> None:
         ...
@@ -88,6 +88,9 @@ class device:
         ...
     @property
     def rtl_tuner(self) -> int:
+        ...
+    @property
+    def rtl_tuner_name(self) -> typing.Any:
         ...
     @property
     def rx_rate(self) -> float:

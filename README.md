@@ -20,7 +20,7 @@ For a more robust C implementation with far more hardware, use [SoapySDR](https:
 | --- | --- | --- |
 | [RTL-SDR](https://anonoei.github.io/pysdrlib/api/rtl_sdr/) | `rtl_sdr` | |
 | [HackRF](https://anonoei.github.io/pysdrlib/api/hackrf/) | `hackrf` | Transmit (half-duplex) |
-| [USRP B210 (UHD)](https://anonoei.github.io/pysdrlib/api/uhd/) | `uhd` | 2 RX and 2 TX channels |
+| [USRP B200, B210 (UHD)](https://anonoei.github.io/pysdrlib/api/uhd/) | `b210` | 2 RX and 2 TX channels |
 | [USRP X310, X410 (UHD)](https://anonoei.github.io/pysdrlib/api/uhd/#x310-and-x410) | `x310`, `x410` | Experimental, untested on hardware; on a network (`find(addresses=...)`), the radio's FPGA image must match UHD 4.9 |
 | [RX-888 (ExtIO)](https://anonoei.github.io/pysdrlib/api/extio/) | `extio` | |
 | [BladeRF 2.0 micro](https://anonoei.github.io/pysdrlib/api/bladerf/) | `bladerf` | 2 RX and 2 TX channels; tested on a 2.0 micro xA4 (receive), transmit checked for plumbing only |
@@ -31,6 +31,9 @@ recording back as a radio, and [`shm`](https://anonoei.github.io/pysdrlib/api/sh
 publishes in shared memory (`ShmStream`). A radio needs its vendor's library: `pysdrlib build` builds the bundled copy
 ([Installing](https://anonoei.github.io/pysdrlib/guide/installing/)).
 
+`uhd` names whichever USRP is there (`open("uhd")`, or `open("uhd", addr=...)` for one on a network). `pysdrlib ls`
+lists the radios attached and the drivers.
+
 ## Quickstart
 
 ```python
@@ -40,7 +43,7 @@ for info in pysdrlib.find(virtual=True):    # radios attached (virtual=True: the
     print(info.driver, info.label, info.serial)
 
 sdr = pysdrlib.open("sim")                 # a driver name; or a DeviceInfo from find(), or "<driver>@<serial>"
-sdr.initialize(cf=100e6, Fs=2e6)           # center frequency and sample rate
+sdr.initialize(freq=100e6, rate=2e6)           # center frequency and sample rate
 sdr.set_rx_gain(0.5)                       # half of this radio's gain range, whatever the radio
 sdr.start_rx()
 x = sdr.read(65536, timeout=1.0)           # exactly 65536 complex64 samples (err.Timeout after 1 s)

@@ -1,4 +1,4 @@
-"""The UHD driver's C++ (`_native/uhd/uhd_device.cpp`: its receive and transmit threads, hardware time, close) and the
+"""The UHD driver's C++ (`csrc/pysdrlib_native/uhd/uhd_device.cpp`: its receive and transmit threads, hardware time, close) and the
 transmit queue under it, built over a stand-in for the UHD shim (fake_uhd/shim.cpp): no libuhd and no radio. Builds
 with the C++ compiler, so it takes a while; skipped without one, without pybind11, and on Windows.
 """
@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 TESTS = Path(__file__).parent
-NATIVE = TESTS.parent / "src" / "pysdrlib" / "_native"
+NATIVE = TESTS.parent / "csrc" / "pysdrlib_native"
 COMPILER = shutil.which(os.environ.get("CXX", "c++"))
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32" or not COMPILER, reason="needs a C++ compiler (not on Windows)")
@@ -47,7 +47,9 @@ def run(built, name):
 @pytest.mark.parametrize("name", ["no_losses_with_a_date_for_a_time", "hw_time_follows_a_rate_change",
                                   "a_dead_transmit_thread_wakes_the_writer", "an_endless_timeout_waits",
                                   "a_receive_error_is_reported", "two_channels_stream_after_one",
-                                  "two_channels_stream_after_a_rate_change",
+                                  "two_channels_stream_after_a_rate_change", "two_channels_survive_a_rate_change",
+                                  "a_clock_change_shows_as_a_gap", "a_clock_two_channels_cannot_have",
+                                  "a_rate_that_moves_the_clock_shows_as_a_gap",
                                   "stop_and_close_from_several_threads"])
 def test_scenario(built, name):
     run(built, name)

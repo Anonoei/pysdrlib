@@ -10,6 +10,8 @@ import types
 import pytest
 
 import pysdrlib
+from pysdrlib.base.gain import GENERATED_SETTERS
+from pysdrlib import units
 from pysdrlib import devices, err, scaffold, testing
 from pysdrlib.base.caps import Setting
 from pysdrlib.base.device import Device
@@ -20,7 +22,7 @@ from pysdrlib.base.native import NativeDevice
 def test_ls_finds_drivers_by_their_device_line():
     names = devices.ls()
     assert names == sorted(names)
-    assert {"hackrf", "rtl_sdr", "uhd", "extio", "sim", "bladerf"} <= set(names)
+    assert {"hackrf", "rtl_sdr", "b210", "x310", "x410", "extio", "sim", "bladerf"} <= set(names)
     assert not {"base", "file", "remote"} & set(names)   # not drivers
     assert not [n for n in names if n.startswith("_")]
 
@@ -132,26 +134,26 @@ def test_camel_case():
 def test_scaffold_writes_the_listed_files_and_never_overwrites(tmp_path):
     written = scaffold.new_driver("probe_radio", root=tmp_path)
     rel = {p.relative_to(tmp_path).as_posix() for p in written}
-    assert rel == {"probe_radio/__init__.py", "probe_radio/probe_radio.py",
-                   "probe_radio/lib/__init__.py",
-                   "_ext/probe_radio.py", "_native/probe_radio/probe_radio_device.hpp",
-                   "_native/probe_radio/probe_radio_device.cpp", "_native/probe_radio/probe_radio_pybind.cpp"}
+    package, native = "src/pysdrlib/", "csrc/pysdrlib_native/probe_radio/probe_radio_"
+    assert rel == {package + "probe_radio/__init__.py", package + "probe_radio/probe_radio.py",
+                   package + "probe_radio/lib/__init__.py", package + "_ext/probe_radio.py",
+                   native + "device.hpp", native + "device.cpp", native + "pybind.cpp"}
     for path in written:
         text = path.read_text()
         assert "@" not in text.replace("@property", "").replace("@staticmethod", ""), path   # every token filled in
         if path.suffix == ".py":
             py_compile.compile(str(path), doraise=True)
-    assert "class ProbeRadio(NativeDevice)" in (tmp_path / "probe_radio/probe_radio.py").read_text()
+    assert "class ProbeRadio(NativeDevice)" in (tmp_path / "src/pysdrlib/probe_radio/probe_radio.py").read_text()
     with pytest.raises(FileExistsError):
         scaffold.new_driver("probe_radio", root=tmp_path)
 
 def test_python_only_scaffold_has_no_extension_files(tmp_path):
     rel = {p.relative_to(tmp_path).as_posix() for p in scaffold.new_driver("probe_py", native=False, root=tmp_path)}
-    assert rel == {"probe_py/__init__.py", "probe_py/probe_py.py"}
+    assert rel == {"src/pysdrlib/probe_py/__init__.py", "src/pysdrlib/probe_py/probe_py.py"}
 
 def test_unfinished_native_driver_is_left_out_of_the_build(tmp_path):
     scaffold.new_driver("probe_radio", root=tmp_path)
-    get = (tmp_path / "_ext/probe_radio.py").read_text().split("def get()")[1]
+    get = (tmp_path / "src/pysdrlib/_ext/probe_radio.py").read_text().split("def get()")[1]
     assert get.split("# return")[0].rstrip().endswith("return None")   # the real line is commented out until it compiles
 
 def _load_generated(tmp_path, name, native):
@@ -159,7 +161,7 @@ def _load_generated(tmp_path, name, native):
     scaffold.new_driver(name, native=native, root=tmp_path)
     sys.modules.pop(f"pysdrlib.{name}", None)
     pkg = types.ModuleType(f"pysdrlib.{name}")
-    pkg.__path__ = [str(tmp_path / name)]
+    pkg.__path__ = [str(tmp_path / "src" / "pysdrlib" / name)]
     pkg.__package__ = f"pysdrlib.{name}"
     sys.modules[pkg.__name__] = pkg
     if native:
@@ -191,13 +193,13 @@ def test_generated_python_driver_passes_the_checker(tmp_path):
     assert not testing.errors(testing.check_driver(module.ProbePy))
     sdr = module.ProbePy()
     sdr.open()
-    assert sdr.set_rx_freq(50e6) == 50e6 and sdr.set_rx_gain_db(10) == 10
+    assert sdr.set_rx_freq(50e6) == 50e6 and sdr.set_rx_gain(units.dB(10)) is not None and sdr.get_rx_gain_db() == 10
     sdr.close()
 
 def test_command_line(tmp_path, capsys):
     assert scaffold.main(["cli_probe", "--python-only", "--root", str(tmp_path)]) == 0
     out = capsys.readouterr().out.replace("\\", "/")
-    assert "created cli_probe/cli_probe.py" in out and "check_package" in out
+    assert "created src/pysdrlib/cli_probe/cli_probe.py" in out and "check_package" in out
     assert scaffold.main(["cli_probe", "--python-only", "--root", str(tmp_path)]) == 1   # exists
     assert "already exists" in capsys.readouterr().err
 
@@ -214,7 +216,7 @@ def test_driver_errors_are_classes_of_their_base(name):
 # ---------------------------------------------------------------- stage setters made from CAPS
 def test_stage_setters_are_made_from_caps():
     from pysdrlib.sim import Sim
-    assert Sim.set_rx_if_gain._generated and Sim.set_rx_if_gain.__qualname__ == "Sim.set_rx_if_gain"
+    assert Sim.set_rx_if_gain in GENERATED_SETTERS and Sim.set_rx_if_gain.__qualname__ == "Sim.set_rx_if_gain"
     assert "0-40" in Sim.set_rx_if_gain.__doc__ and "default" in Sim.set_rx_if_gain.__doc__
     sdr = Sim()
     sdr.open()
@@ -222,11 +224,11 @@ def test_stage_setters_are_made_from_caps():
     assert sdr.set_rx_bb_gain() == sdr.CAPS.stage("rx", "BB").default      # None: the default
 
 def test_a_written_setter_is_kept():
-    try:
-        from pysdrlib.rtl_sdr.rtlsdr import RTLSDR
-    except ImportError as exc:   # the extension isn't built on this platform
-        pytest.skip(f"rtl_sdr unavailable: {exc}")
-    assert not getattr(RTLSDR.set_rx_rf_gain, "_generated", False) and "automatic gain" in RTLSDR.set_rx_rf_gain.__doc__.lower()
+    def set_rx_if_gain(self, gain=None, channel=0):
+        """Said better than CAPS can"""
+    hackrf = _import_or_skip("pysdrlib.hackrf").Device.CAPS
+    cls = _driver(CAPS=hackrf, set_rx_if_gain=set_rx_if_gain)
+    assert cls.set_rx_if_gain is set_rx_if_gain and cls.set_rx_bb_gain in GENERATED_SETTERS
 
 def test_transmit_stages_only_for_transmitters():
     hackrf = _import_or_skip("pysdrlib.hackrf").Device.CAPS

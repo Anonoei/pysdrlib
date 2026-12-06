@@ -1,6 +1,7 @@
 """Controls: what a radio can do (caps), gain as a fraction, in dB and by stage, and the rest of its settings. Every
 device answers the same calls; one it doesn't have raises err.NotSupported. Runs on the simulated radio."""
 import pysdrlib
+from pysdrlib import units
 
 sdr = pysdrlib.open("sim")
 
@@ -13,7 +14,7 @@ print(sdr.rx_gain_stages())              # {stage: GainStage}: the device's own 
 
 # --8<-- [start:gain]
 sdr.set_rx_gain(0.6)                     # a fraction of the device's range (0 least, 1 most): the portable call
-sdr.set_rx_gain_db(40)                   # or in dB: a total the device splits across its stages...
+sdr.set_rx_gain(units.dB(40))            # or in dB: a total the device splits across its stages...
 sdr.set_rx_gain_db(16, stage="IF")       # ... or one stage, by its name
 print(sdr.get_rx_gain(), sdr.get_rx_gain_db(), sdr.get_rx_gains_db())   # fraction, total dB, dB by stage
 # --8<-- [end:gain]
@@ -51,8 +52,8 @@ if "bias_t" in sdr.settings():           # only some radios have one (the simula
 # --8<-- [end:power]
 
 # --8<-- [start:level]
-sdr.initialize(cf=100e6, Fs=2e6)
-sdr.set_rx_gain_db(30)
+sdr.initialize(freq=100e6, rate=2e6)
+sdr.set_rx_gain(units.dB(30))
 sdr.set_level_calibration(-42.0, accuracy=1.0)   # you measured it: dBm = dBFS - 42 at this gain, around this frequency
 print(sdr.get_rx_context().level_offset)         # -42.0 while the gain and frequency still hold, otherwise None
 # --8<-- [end:level]

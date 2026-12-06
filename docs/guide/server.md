@@ -13,7 +13,7 @@ pysdrlib server --bind tcp://0.0.0.0:5555
 | --- | --- |
 | `--bind ENDPOINT` | Default `tcp://127.0.0.1:5555` (this machine only) |
 | `--port-range LOW-HIGH` | Ports of the per-device sockets: open these and the bind port in a firewall |
-| `--devices a,b` | Device types clients may open |
+| `--devices a,b` | Drivers clients may open (`uhd`: `b210`, `x310` and `x410`) |
 | `--frontends FILE` | [Ports, antennas and converters](frontends.md) |
 | `--advertise` | Announce on the [local network](remote.md#finding-servers) |
 | `--open TYPE:KEY=VALUE,...` | Open a device (or a [recording](files.md)) at startup |
@@ -70,6 +70,12 @@ pysdrlib client tcp://192.168.1.10:5555 stats
 | `dropped_blocks` (a client's) | The network, or that client |
 
 Each streaming device also gets a log line every `--stats-interval` seconds (60).
+
+The log says who each client is: a client's program name (every controller and viewer has to send one: the client library
+uses the script's name unless `program=` says otherwise) and its address, as in `hackrf-0: claimed by pyspecan at
+10.0.0.4`; on a local socket it is the process, `pid 4242`. `list` and `stats` show it beside the controller's name. A viewer is
+named when it attaches, and what it then subscribes to is not separately named, since the stream's sockets are anonymous.
+A server started with `-v` also logs every request with its time.
 
 ## Upgrading
 

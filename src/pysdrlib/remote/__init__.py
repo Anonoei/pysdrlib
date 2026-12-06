@@ -13,18 +13,18 @@ command line: the *Remote radios* guide. This page is the reference for what tho
 ## Finding servers
 
 A server can announce itself on the local network (mDNS / DNS-SD, as `_pysdrlib._tcp`, with `--advertise`), so clients
-find it without being told its address: `discover()` lists the servers announcing themselves. `connect` with no address
+find it without being told its address: `discover()` lists the servers announcing themselves. `pysdrlib.open("*/")`
 asks every server it finds which of its radios fit, without opening any, and connects to the best:
 
 - Radios are compared across servers as one server compares its own (see *Saying who you are and what you need*): what fits `need`, nearest `want`, the
   antenna best for the frequency, one attached before one already open with nobody in control. Of equals, a server on this machine wins
   (samples come through shared memory).
-- Every fitting radio of every server is put in one order, and `connect` opens exactly the radio it ranked (the open names
+- Every fitting radio of every server is put in one order, and `open` opens exactly the radio it ranked (the open names
   it, `pick=`): if someone took it in the meantime, the server says `Busy` rather than opening its next best in its
   place, and the next radio in the order is tried, on whichever server it is. A radio that fails to open is passed over
   the same way; `err.NoDevice` says why each was left out.
-- `discover_timeout=` (default 2 s) is how long it listens for servers. A server too old to be asked is tried last,
-  as is one that can open the device type asked for but has none attached (`sim`, say).
+- `discover_timeout=` (default 2 s) is how long it listens for servers. A server that can open the device type asked
+  for but has none attached (`sim`, say) is tried last.
 - The announcement says only where a server is, its protocol and pysdrlib version, and whether it is a `server` or a
   `relay` (`pysdrlib relay --advertise`). What it has is asked of the server itself, so it is never out of date.
 - A server bound to every interface (`0.0.0.0`) announces each of its addresses; `address` is one on a network the client
@@ -44,18 +44,20 @@ A hosted device has at most **one controller** and any number of **viewers**.
 | `get_*` calls | yes | yes |
 | Change settings, start/stop, transmit | yes | no |
 
-- Connecting to a device *type* (`pysdrlib.connect(addr, "hackrf")`) starts a new device and makes you its controller.
+- Connecting to a device *type* (`pysdrlib.open(f"{addr}/hackrf")`) starts a new device and makes you its controller.
   If the radio is open already and nobody is using it, you get that one. `reuse=True` takes over a hosted one nobody
   controls before opening another.
-- Connecting to a hosted device *id* (`pysdrlib.connect(addr, "hackrf-0")`) attaches you as a viewer; `claim=True` also
+- Connecting to a hosted device *id* (`pysdrlib.open(f"{addr}/hackrf-0")`) attaches you as a viewer; `claim=True` also
   takes control if it is free. (`pysdrlib.device("remote", addr, ...)` is the same without choosing for you.)
   `sdr.claim()` takes control if nobody has it, and `sdr.release()` gives it back.
 - A device a client opened lasts as long as that client's session. Once it has had no controller and no viewer for
   `--lease` seconds, the server closes it.
 - `pysdrlib server --open hackrf` hosts a device at startup, with no controller until a client claims it; leaving it
-  does not close it. (A controller's `close()` does.)
-- A client closes its session however its process ends: normally, on an exception, Ctrl+C, SIGTERM or SIGHUP (it closes
-  what it opened and detaches from what it attached to). Nothing can catch SIGKILL or a power cut: the server then
+  does not close it.
+- `close()` removes a device only from the client that put it there (by opening its type). Any other client's `close()`
+  releases and detaches, whether or not it claimed it.
+- A client closes its session however its process ends: normally, on an exception, Ctrl+C, SIGTERM or SIGHUP (as `close()` does).
+  Nothing can catch SIGKILL or a power cut: the server then
   frees the radio by the rules above, as it does for a `RemoteDevice` dropped without `close()`.
 - A controller must keep talking to the server (the client sends heartbeats itself). One that is silent for `--lease`
   seconds (default 15) loses control: receiving and transmitting stop. While it is still connected, or someone else is,
@@ -108,7 +110,7 @@ several times smaller than `complex64`. The client always hands you `complex64`.
 `--wire` / `--rx-wire` (server default or per `rx`), `--tx-wire` (for `tx`), or the `wire=` / `tx_wire=` arguments of
 `RemoteDevice`:
 
-`native` (default), `complex64` (`float32`), `int8`, `uint8`, `int12`, `int12p` (packed), `int16`
+`native` (default), `cf32` (complex64), `ci16`, `ci12` (12-bit in 16-bit words), `ci12p` (12-bit packed), `ci8`, `cu8`
 
 A narrower format than the device's own loses precision; one wider only costs bandwidth.
 
@@ -209,7 +211,9 @@ to `127.0.0.1` unless told otherwise. Use `--bind tcp://0.0.0.0:5555` only on a 
 
 What a stranger who reaches the sockets can do is still bounded:
 
-- A client passes a driver a serial, an index, a UHD radio's `addr` and a simulated radio's signal, and nothing else: the
+- A client passes a driver only what that driver's class allows (`Device.CLIENT_INIT_ARGS`, `CLIENT_OPEN_ARGS`): for
+  pysdrlib's own, a serial or index (where its `open` takes one), a UHD radio's `addr` and a simulated radio's signal. A driver from elsewhere takes
+  nothing from a client unless its class says so, or the operator does. The
   arguments that name a host (`tcpiq`'s `host`, `listen`), a file (`file`'s `path` and `tx_path`, `shm`'s `directory`) or
   a device string (UHD's `args`) are the operator's. `--open TYPE:KEY=VALUE` opens such a device at startup; `--allow-arg
   TYPE:KEY,KEY` (`Server(client_args=...)`) lets clients choose those keys, and then a client can make the server read,
@@ -219,7 +223,8 @@ What a stranger who reaches the sockets can do is still bounded:
 - A server hosts at most `--max-devices` (32) devices, refuses a request over 1 MiB (a block to transmit over 4 MiB), and
   answers a request of the wrong shape with an error. A message that is not a single request frame does not stop it.
 - Each read `find_gain` makes through a server (`count`, `confirm`, `skip`) is at most 4 Mi samples and waits at most 30 s, and `pump`, `sweep` and `find` are not
-  remote methods.
+  remote methods. A client calls only what is on the server's list: the generic `Device` controls, the radio's stage gain
+  setters and settings, and what the driver's class adds in `Device.REMOTE_METHODS`.
 - A subscription only counts when it is one of the device's own two topics, and an unsubscribe only when the last
   subscriber of a topic has gone, so `socket_subscribers` is "someone is subscribed", not an exact count.
 - Streams in shared memory: the manifest directory is private to the user (`0700`) and one that another user owns, or
@@ -233,23 +238,31 @@ thread while it opens.
 
 | File | Contents |
 | --- | --- |
-| `remote/server.py` | `Server` (the C2 socket: lifecycle and ownership) and `DeviceWorker` (one hosted device's sockets) |
-| `remote/client.py` | `Client` (discovery) and `RemoteDevice` (a `Device` backed by a server) |
-| `remote/server.py` also has | `RelayWorker`, a device of another server hosted here (`Server.relay`) |
-| `pysdrlib.shm` | `ShmWriter` (the server's ring in shared memory) and `ShmReader` (a client's view of it), in `shm/ring.py`; the ring is C++ in `_native/include/hardware_shm.hpp` |
+| `remote/server.py` | `Server`: the C2 socket, leases, which radio a request gets |
+| `remote/worker.py` | `DeviceWorker`: one hosted device, its controller, control and TX sockets, streams starting and stopping |
+| `remote/publisher.py` | `Publisher`: the pump thread, stream changes, subscriptions, shared-memory rings |
+| `remote/relay.py` | `RelayWorker`, a device of another server hosted here (`Server.relay`) |
+| `remote/inventory.py` | Attached radios, which are hosted, which fit a request |
+| `remote/client.py` | `RemoteDevice` (a `Device` backed by a server) |
+| `remote/receive.py` | How it holds samples: `SocketReceiver` (blocks), `RingReceiver` (shared memory) |
+| `remote/control.py` | `Client` (what a server has) and the request/reply channel |
+| `pysdrlib.shm` | `ShmWriter` (the server's ring in shared memory) and `ShmReader` (a client's view of it), in `shm/ring.py`; the ring is C++ in `csrc/pysdrlib_native/include/hardware_shm.hpp` |
+| `remote/frontends.py` | The operator's ports, antennas and converters file |
+| `remote/settings.py` | Tuning values |
 | `remote/discovery.py` | `Advertiser` (a server's mDNS announcement) and `discover` |
 | `remote/protocol.py` | Wire format: message framing, sample block headers, wire formats. The file documents the sockets |
-| `remote/cli.py` | The `pysdrlib` command |
+| `remote/cli.py` | The `pysdrlib server`, `relay`, `client` and `discover` commands |
 
 Per hosted device the server runs a control socket (`ROUTER`), an RX stream (`PUB`) and a TX stream (`PUSH`);
-see `remote/protocol.py` for the details. Tests are in `tests/test_remote.py`.
+see `remote/protocol.py` for the details. Tests are in `tests/test_remote*.py` and `tests/test_relay.py`.
 """
 try:
     import zmq  # noqa: F401
 except ImportError as e:
     raise ImportError("pysdrlib's remote support needs pyzmq: pip install pysdrlib[remote]") from e
 
-from .client import Client, RemoteDevice
+from .client import RemoteDevice
+from .control import Client
 from .server import Server
 from .discovery import discover
 

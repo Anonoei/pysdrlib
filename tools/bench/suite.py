@@ -20,6 +20,7 @@ from typing import Callable, Optional
 
 import numpy as np
 from pathlib import Path
+from pysdrlib import units
 
 N = 131072            # complex samples in one HackRF USB transfer (256 KiB)
 MAX_RATE = 20e6       # HackRF's maximum sample rate; the headline "can we keep up" yardstick
@@ -217,8 +218,8 @@ def _block(n=N, seed=0):
 
 @bench("buffer.update", "buffer")
 def _(quick):
-    from pysdrlib.base.buffer import RotatingBuffer
-    block, buf = _block(), RotatingBuffer()
+    from pysdrlib.base.lib import samples
+    block, buf = _block(), samples.Ring()
     buf.reset(4 * N)   # fills within a few calls: this measures the steady, full-ring state
     dst = np.empty(N, np.complex64)
     return Case(lambda: buf.update(block), lambda: np.copyto(dst, block), items=N)
@@ -226,8 +227,8 @@ def _(quick):
 
 @bench("buffer.update_read", "buffer")
 def _(quick):
-    from pysdrlib.base.buffer import RotatingBuffer
-    block, buf = _block(), RotatingBuffer()
+    from pysdrlib.base.lib import samples
+    block, buf = _block(), samples.Ring()
     buf.reset(4 * N)
     dst = np.empty(N, np.complex64)
     def floor():
@@ -239,8 +240,8 @@ def _(quick):
 @bench("buffer.backlog_5M", "buffer", slow=True)
 def _(quick):
     """Consumer finds a 0.5 s backlog (5M samples) and drains it"""
-    from pysdrlib.base.buffer import RotatingBuffer
-    big, buf = _block(5_000_000), RotatingBuffer()
+    from pysdrlib.base.lib import samples
+    big, buf = _block(5_000_000), samples.Ring()
     buf.reset(5_000_000)
     dst = np.empty_like(big)
     def floor():
@@ -252,8 +253,8 @@ def _(quick):
 @bench("buffer.read_chunks", "buffer")
 def _(quick):
     """Drain a 16-block backlog in 8192-sample chunks"""
-    from pysdrlib.base.buffer import RotatingBuffer
-    block, buf = _block(16 * N), RotatingBuffer()
+    from pysdrlib.base.lib import samples
+    block, buf = _block(16 * N), samples.Ring()
     buf.reset(16 * N)
     def fn():
         buf.update(block)
@@ -298,15 +299,15 @@ def _(quick):
     dev = lib.hackrf.device()
     dev.set_rx_buffer(4 * N)
     fmt = HackRF.SAMPLE_FORMAT
-    return Case(lambda: dev._dispatch_rx(raw), lambda: fmt.to_complex64(raw), items=N)
+    return Case(lambda: dev.dispatch_rx(raw), lambda: fmt.to_complex64(raw), items=N)
 
 
 # ------------------------------------------------------------------ benchmarks: generic device layer
-def _sim(Fs=20e6, realtime=False, **kw):
+def _sim(rate=20e6, realtime=False, **kw):
     from pysdrlib.sim import Sim
     dev = Sim(realtime=realtime, **kw)
     dev.open()
-    dev.initialize(cf=100e6, Fs=Fs)
+    dev.initialize(freq=100e6, rate=rate)
     return dev
 
 
@@ -330,7 +331,7 @@ def _(quick):
 @bench("device.set_rx_gain", "device")
 def _(quick):
     dev = _sim()
-    return Case(lambda: dev.set_rx_gain_db(60))
+    return Case(lambda: dev.set_rx_gain(units.dB(60)))
 
 
 @bench("device.get_samples_empty", "device")
@@ -343,7 +344,7 @@ def _(quick):
 def _(quick):
     """Paced at 20 MS/s with a polling consumer: can pysdrlib keep real time without dropping?"""
     seconds = 0.5 if quick else 1.5
-    dev = _sim(Fs=MAX_RATE, realtime=True)
+    dev = _sim(rate=MAX_RATE, realtime=True)
     dev.reset_stats()
     got, deadline = 0, time.perf_counter() + seconds
     dev.start_rx()
@@ -411,14 +412,14 @@ for _name in _FORMATS_WRITE:
 
 @bench("file.next_8192", "file")
 def _(quick):
-    """File.next vs reading the same chunk straight from the format"""
+    """File.read vs reading the same chunk straight from the format"""
     import tempfile
     from pysdrlib.base import Formats
     from pysdrlib.file import File
     tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".bin")
     Formats.i16t.write(tmp, np.arange(M) % 30000)
     tmp.close()
-    f = File()
+    f = File(scale=False)   # (against a floor that reads the stored values)
     f.set_path(tmp.name)
     f.set_fmt("i16t")
     f.open()
@@ -426,7 +427,7 @@ def _(quick):
     def fn():
         if f.cur_samp + 8192 > f.max_samp:
             f.reset()
-        return f.next(8192)
+        return f.read(8192)
     def floor():
         raw.seek(0)
         return Formats.i16t.read(raw, 8192)
@@ -467,7 +468,7 @@ def _stream(name, Fs, cf, seconds):
     import importlib
     device = importlib.import_module(f"pysdrlib.{name}").Device
     with device() as sdr:
-        sdr.initialize(cf=cf, Fs=Fs)
+        sdr.initialize(freq=cf, rate=Fs)
         got, t0 = 0, time.perf_counter()
         sdr.start_rx()   # resets the driver's counters
         while time.perf_counter() - t0 < seconds:

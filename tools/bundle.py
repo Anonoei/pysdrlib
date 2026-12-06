@@ -14,6 +14,9 @@ hotplugged radios through netlink).
 
 On Windows the dependencies come from vcpkg instead (VCPKG_ROOT, or VCPKG_INSTALLATION_ROOT as GitHub's runners set),
 linked statically; each DLL's import library is kept beside it for setup.py to link the extension against.
+
+PYSDRLIB_BUNDLE_REUSE=1 keeps a library built before in the work folder, when nothing that goes into it has changed
+(`reuse_key`). CI's test runs set it; releases don't, and build everything.
 """
 import argparse
 import hashlib
@@ -40,15 +43,11 @@ SOURCES = {   # name: (URL, sha256, licence files in it)
               "1bed88e40401b2cb7a1f76d4bab499e352fa4d0c5f31c0dbae64e24d34d7513b", ("LICENSE_1_0.txt",)),
 }
 BOOST_LIBRARIES = "chrono,filesystem,serialization,thread"
-NEEDS = {"uhd": ("libusb", "boost"), "extio": ("libusb", "fftw")}   # the rest: libusb
+# (what each library needs of these, and its other bundling needs, is its `LIB.bundle`: pysdrlib/_ext/<driver>.py)
 # The dependencies' archives, whose symbols a bundled library keeps to itself. Not ALL: the RX-888's own driver is a
 # static library inside its shared one, and the extension links against it
 HIDDEN = ("libusb-1.0.a", "libfftw3f.a", "libboost_chrono.a", "libboost_filesystem.a", "libboost_thread.a",
           "libboost_atomic.a", "libboost_system.a", "libboost_serialization.a")
-# Smaller libraries, per driver. libuhd exports 2000 C++ symbols the extension never uses: hiding all but its C API
-# (uhd_*) lets the linker drop what only they reached, and LTO takes more. A fifth smaller, and a B210 streams the same
-# (measured to 32 MS/s). driver: (compile flags, link flags, version script)
-TRIM = {"uhd": ("-flto=auto", "-flto=auto", "{ global: uhd_*; local: *; };\n")}
 # What a bundled library may still ask of the host: glibc and the C++ runtime
 ALLOWED = ("libc.so", "libm.so", "libdl.so", "librt.so", "libpthread.so", "libstdc++.so", "libgcc_s.so", "ld-linux")
 
@@ -145,14 +144,68 @@ def place(lib, files) -> Path:
     return target
 
 
-def dependencies_of(drivers) -> list:
-    """What `drivers`' libraries have linked into them on Linux"""
-    return list(dict.fromkeys(n for d in drivers for n in NEEDS.get(d, ("libusb",))))
+def output_of(*cmd) -> str:
+    return subprocess.run([str(c) for c in cmd], check=True, capture_output=True, text=True).stdout
+
+def toolchain(installed: "Path | None" = None) -> str:
+    """The versions of what compiles a library. installed: where vcpkg put the packages (Windows), whose versions are
+    part of it"""
+    found = [platform.system(), platform.machine(), output_of("cmake", "--version")]
+    if installed is None:
+        found += [output_of("cc", "--version"), output_of("c++", "--version"), output_of("ld", "--version")]
+    else:
+        vswhere = Path(os.environ["ProgramFiles(x86)"]) / "Microsoft Visual Studio" / "Installer" / "vswhere.exe"
+        found.append(output_of(vswhere, "-latest", "-products", "*", "-property", "installationVersion"))
+        packages = (installed / "vcpkg" / "status").read_text().split("\n\n")
+        found += sorted(p.strip() for p in packages if p.strip())   # (in whatever order they were installed)
+    return "\n".join(found)
+
+def reuse_key(driver: str, tools: str, settings=()) -> str:
+    """Hash of all that goes into a driver's bundled library: every vendored file, the recipes (this file and
+    pysdrlib/_ext's), the compilers (`toolchain`) and `settings` (CMake's arguments, the flags)"""
+    package = ROOT / "src" / "pysdrlib"
+    ext = package / "_ext"
+    inputs = [Path(__file__).resolve(), ext / "utils.py", ext / "settings.py", ext / f"{driver}.py",
+              *sorted(p for p in (package / driver / "vendor").rglob("*") if p.is_file())]
+    digest = hashlib.sha256()
+    for path in inputs:
+        data = path.read_bytes() if path.is_file() else b"<missing>"
+        digest.update(f"{path.relative_to(ROOT).as_posix()}\0{len(data)}\0".encode() + data)
+    for text in (tools, *settings):
+        digest.update(f"\0{text}".encode())
+    return digest.hexdigest()
+
+def build_or_reuse(lib, folder: Path, key, build, also=()) -> Path:
+    """`build()`, or the library it left in `folder` last time if it did so from the same `key()` and
+    PYSDRLIB_BUNDLE_REUSE is set. also: files that must be beside it"""
+    if os.environ.get("PYSDRLIB_BUNDLE_REUSE") != "1":
+        return build()
+    stamp, wanted = folder / "bundle.key", key()
+    built = lib._first_file(folder)
+    if built and stamp.is_file() and stamp.read_text() == wanted and all((folder / n).is_file() for n in also):
+        print(f"{lib.name}: nothing it is built from has changed: reusing {built}", flush=True)
+        return built
+    stamp.unlink(missing_ok=True)
+    built = build()
+    stamp.write_text(wanted)
+    return built
+
+def dependencies_of(libs) -> list:
+    """What these libraries have linked into them on Linux"""
+    return list(dict.fromkeys(n for lib in libs for n in lib.bundle.deps))
+
+
+def undeclared(drivers, libs, platform: str = sys.platform) -> list:
+    """The drivers whose library doesn't say how to bundle it for `platform`. Not one may be left out quietly: a wheel
+    would ship without its radio"""
+    return [d for d in drivers if libs[d].bundle is None
+            or (platform == "win32" and not libs[d].bundle.windows)
+            or (platform != "win32" and any(n not in SOURCES for n in libs[d].bundle.deps))]
 
 
 def bundle(driver: str, lib, work: Path, prefix: Path):
     """Build `lib` against the static dependencies and put it, its stamp and the licences in OUT"""
-    cflags, ldflags, exports = TRIM.get(driver, ("", "", ""))
+    cflags, ldflags, exports = lib.bundle.cflags, lib.bundle.ldflags, lib.bundle.exports
     if exports:
         script = work / f"{driver}.map"
         script.write_text(exports)
@@ -166,7 +219,8 @@ def bundle(driver: str, lib, work: Path, prefix: Path):
     old = {k: os.environ.get(k) for k in env}
     os.environ.update(env)
     try:
-        built = lib.build()
+        built = build_or_reuse(lib, work / "vendor" / lib.name, lambda: reuse_key(
+            driver, toolchain(), (env["CFLAGS"], env["LDFLAGS"], exports)), lib.build)
     finally:
         for key, value in old.items():
             if value is None:
@@ -180,7 +234,7 @@ def bundle(driver: str, lib, work: Path, prefix: Path):
     run("strip", "--strip-unneeded", target / built.name)
 
 
-def licences(drivers, work: Path, dependencies=True):
+def licences(drivers, work: Path, dependencies=()):
     """Each licence of what the bundled libraries hold, under OUT/licenses/"""
     target = OUT / "licenses"
     for driver in drivers:
@@ -190,7 +244,7 @@ def licences(drivers, work: Path, dependencies=True):
                 to = target / driver / path.relative_to(vendor)
                 to.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(path, to)
-    for name in dependencies_of(drivers) if dependencies else ():
+    for name in dependencies:
         (target / name).mkdir(parents=True, exist_ok=True)
         folder = source(name, work)
         for file in SOURCES[name][2]:
@@ -201,19 +255,6 @@ def licences(drivers, work: Path, dependencies=True):
 
 # ------------------------------------------------------------------ Windows
 TRIPLET = "x64-windows-static-md"
-WINDOWS = {   # driver: the vcpkg packages its library needs 
-    "hackrf": ("libusb",),
-    "rtl_sdr": ("libusb",),
-    "bladerf": ("libusb", "pthreads"),
-    "extio": ("libusb", "fftw3"),
-    "uhd": ("libusb", *(f"boost-{n}" for n in (
-        "algorithm", "asio", "assign", "bind", "chrono", "circular-buffer", "container", "crc", "date-time", "dll",
-        "dynamic-bitset", "endian", "filesystem", "format", "function", "graph", "heap", "icl", "interprocess",
-        "lexical-cast", "lockfree", "math", "numeric-conversion", "optional", "property-tree", "serialization", "signals2", "smart-ptr",
-        "thread", "tokenizer", "units", "uuid", "variant"))),
-}
-
-
 def release_only(work: Path) -> Path:
     """Overlay triplets that leave out vcpkg's debug builds, which nothing here uses and which double its time"""
     folder = work / "triplets"
@@ -232,24 +273,19 @@ def vcpkg_root() -> Path:
     sys.exit("error: set VCPKG_ROOT to a bootstrapped vcpkg (https://github.com/microsoft/vcpkg)")
 
 
-def windows_args(driver: str, vcpkg: Path, installed: Path, work: Path) -> list:
-    """CMake's configure arguments for a driver's library: where vcpkg put what each project looks for in its own way"""
+def windows_args(bundle, vcpkg: Path, installed: Path, work: Path) -> list:
+    """CMake's configure arguments for a library (`bundle`: its `LIB.bundle`): where vcpkg put what each project looks
+    for in its own way. Puts the bundle's `copies` in place"""
     root = installed / TRIPLET
-    include, libusb = root / "include" / "libusb-1.0", (root / "lib" / "libusb-1.0.lib").as_posix()
-    args = [f"-DCMAKE_TOOLCHAIN_FILE={(vcpkg / 'scripts' / 'buildsystems' / 'vcpkg.cmake').as_posix()}",
+    paths = {"root": root.as_posix(), "work": work.as_posix(), "include": (root / "include" / "libusb-1.0").as_posix(),
+             "libusb": (root / "lib" / "libusb-1.0.lib").as_posix()}
+    for source, target in bundle.copies:
+        (work / target).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(root / source, work / target)
+    return [f"-DCMAKE_TOOLCHAIN_FILE={(vcpkg / 'scripts' / 'buildsystems' / 'vcpkg.cmake').as_posix()}",
             f"-DVCPKG_TARGET_TRIPLET={TRIPLET}", f"-DVCPKG_INSTALLED_DIR={installed.as_posix()}",
-            f"-DPKG_CONFIG_EXECUTABLE={(installed / 'x64-windows' / 'tools' / 'pkgconf' / 'pkgconf.exe').as_posix()}"]
-    if driver == "hackrf":
-        args += [f"-DLIBUSB_INCLUDE_DIR={include.as_posix()}", f"-DLIBUSB_LIBRARY={libusb}"]
-    elif driver == "bladerf":   # upstream expects the folder of a pthreads-win32 release, licence and all
-        pthreads, lib = work / "pthreads", (root / "lib" / "pthreadVC3.lib").as_posix()
-        pthreads.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(root / "share" / "pthreads" / "copyright", pthreads / "COPYING.LIB")
-        args += ["-DLIBUSB_SKIP_VERSION_CHECK=ON", f"-DLIBUSB_HEADER_FILE={(include / 'libusb.h').as_posix()}",
-                 f"-DLIBUSB_LIBRARIES={libusb}", f"-DLIBPTHREADSWIN32_PATH={pthreads.as_posix()}",
-                 f"-DLIBPTHREADSWIN32_HEADER_FILE={(root / 'include' / 'pthread.h').as_posix()}",
-                 f"-DPTHREAD_LIBRARY={lib}", f"-DPTHREAD_DLL={lib}"]   # (static: there is no DLL to ship)
-    return args
+            f"-DPKG_CONFIG_EXECUTABLE={(installed / 'x64-windows' / 'tools' / 'pkgconf' / 'pkgconf.exe').as_posix()}",
+            *(arg.format(**paths) for arg in bundle.cmake_args)]
 
 
 def windows(drivers, libs, work: Path) -> None:
@@ -258,7 +294,7 @@ def windows(drivers, libs, work: Path) -> None:
     tool = [vcpkg / "vcpkg.exe", "install", f"--x-install-root={installed}", f"--vcpkg-root={vcpkg}",
             f"--overlay-triplets={release_only(work)}"]
     run(*tool, "pkgconf:x64-windows", cwd=work)
-    packages = dict.fromkeys(p for d in drivers for p in WINDOWS[d])
+    packages = dict.fromkeys(p for d in drivers for p in libs[d].bundle.windows)
     run(*tool, *(f"{p}:{TRIPLET}" for p in packages), cwd=work)
     os.environ["PKG_CONFIG_PATH"] = str(installed / TRIPLET / "lib" / "pkgconfig")
     os.environ["PYSDRLIB_CACHE"] = str(work / "vendor")
@@ -266,11 +302,14 @@ def windows(drivers, libs, work: Path) -> None:
     for driver in drivers:
         lib = libs[driver]
         name = f"{lib.name}.lib"
-        built = lib.build(cmake_args=windows_args(driver, vcpkg, installed, work), also=(name,))
+        args = windows_args(lib.bundle, vcpkg, installed, work)
+        built = build_or_reuse(lib, work / "vendor" / lib.name,
+                               lambda: reuse_key(driver, toolchain(installed), (*args, os.environ["CL"])),
+                               lambda: lib.build(cmake_args=args, also=(name,)), also=(name,))
         if not (built.parent / name).is_file():
             sys.exit(f"error: the {driver} build left no import library {name}")
         place(lib, [built, built.parent / name])
-    licences(drivers, work, dependencies=False)
+    licences(drivers, work)
     for package in packages:
         to = OUT / "licenses" / package
         to.mkdir(parents=True, exist_ok=True)
@@ -289,11 +328,11 @@ def main(argv=None) -> int:
     sys.path.insert(0, str(ROOT / "src"))
     from pysdrlib._ext import build, utils
     libs = build.libraries()
-    if sys.platform == "win32":
-        libs = {d: lib for d, lib in libs.items() if d in WINDOWS}
     drivers = args.drivers or list(libs)
     if unknown := [d for d in drivers if d not in libs]:
         sys.exit(f"error: no library for {', '.join(unknown)} (have: {', '.join(libs)})")
+    if missing := undeclared(drivers, libs):
+        sys.exit(f"error: {', '.join(missing)}: no bundle needs for this platform (LIB.bundle in pysdrlib/_ext/)")
     work = args.work.resolve()
     if sys.platform == "win32":
         work.mkdir(parents=True, exist_ok=True)
@@ -302,11 +341,12 @@ def main(argv=None) -> int:
     prefix = work / "prefix"
     prefix.mkdir(parents=True, exist_ok=True)
     jobs = utils.build_jobs()
-    for name in dependencies_of(drivers):
+    deps = dependencies_of(libs[d] for d in drivers)
+    for name in deps:
         build_dependency(name, work, prefix, jobs)
     for driver in drivers:
         bundle(driver, libs[driver], work, prefix)
-    licences(drivers, work)
+    licences(drivers, work, deps)
     for path in sorted(OUT.glob("*/lib*.so*")):
         print(f"{path.stat().st_size / 1e6:6.2f} MB  {path.relative_to(ROOT)}  needs {', '.join(needed(path))}")
     return 0

@@ -1,0 +1,10 @@
+"""Tuning values of pysdrlib's root modules, a class a module (docs/contributing.md, Settings)"""
+
+class targets:
+    PORT = 5555   # a server's C2 port, where an address names none
+
+class choose:
+    OVER = 0.1    # cost of a radio that can only do more rate than wanted (it has to run faster than the program asked)
+
+class recording:
+    CHUNK_SAMPLES = 65536   # samples `record` (and `pysdrlib client tx`) takes at a time

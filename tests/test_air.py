@@ -9,8 +9,10 @@ import numpy as np
 import pytest
 
 import pysdrlib
+from pysdrlib import units
 from pysdrlib.sim import Sim
 from pysdrlib.air import Air, airs
+from pysdrlib.shm import settings as shm_settings
 
 
 @pytest.fixture
@@ -23,7 +25,7 @@ def pair(air, rx_cf=100e6, rx_fs=2e6, block=8192, **rx_kw):
     rx = Sim(realtime=False, air=air, block_samples=block, **rx_kw)
     tx.open()
     rx.open()
-    rx.initialize(cf=rx_cf, Fs=rx_fs)
+    rx.initialize(freq=rx_cf, rate=rx_fs)
     return tx, rx
 
 
@@ -77,7 +79,7 @@ def test_out_of_band_and_loss(tmp_path):
     assert abs(np.abs(heard(rx, 1)[:4096]).mean() - 0.09) < 0.01   # 20 dB down
     far = Sim(realtime=False, air=a, block_samples=8192)
     far.open()
-    far.initialize(cf=101e6, Fs=1e6)   # 0.8 MHz away: beyond +-Fs/2
+    far.initialize(freq=101e6, rate=1e6)   # 0.8 MHz away: beyond +-Fs/2
     assert np.abs(heard(far, 1)).max() == 0
     for d in (tx, rx, far):
         d.close()
@@ -96,7 +98,7 @@ def test_a_transmission_outlives_stop_tx(air):
 
 def test_noise_and_gain_still_apply(air):
     tx, rx = pair(air, rx_cf=100e6, rx_fs=1e6, block=4096, gain_ref=10)
-    rx.set_rx_gain_db(16)   # 6 dB over the reference: twice the amplitude, clipped at full scale
+    rx.set_rx_gain(units.dB(16))   # 6 dB over the reference: twice the amplitude, clipped at full scale
     tx.set_tx_freq(100e6)
     tx.set_tx_sample_rate(1e6)
     tx.start_tx()
@@ -126,7 +128,7 @@ def test_across_processes_in_time(tmp_path):
         """)
     rx = Sim(air=Air("x", directory=str(tmp_path)), block_samples=16384)
     rx.open()
-    rx.initialize(cf=433.9e6, Fs=500e3)
+    rx.initialize(freq=433.9e6, rate=500e3)
     rx.start_rx()
     p = subprocess.Popen([sys.executable, "-c", code])
     blocks, deadline = [], time.monotonic() + 30
@@ -149,7 +151,7 @@ def test_a_transmission_starting_mid_block_is_heard_whole(air):
     import time
     rx = Sim(air=air, block_samples=12000)   # 50 ms blocks
     rx.open()
-    rx.initialize(cf=100e6, Fs=240e3)
+    rx.initialize(freq=100e6, rate=240e3)
     rx.start_rx()
     def send():
         time.sleep(0.12)   # (inside a block)
@@ -195,7 +197,7 @@ def test_two_receivers_one_behind(air):
     tx, ahead = pair(air, rx_cf=100e6, rx_fs=1e6, block=4096)
     behind = Sim(realtime=False, air=air, block_samples=4096)
     behind.open()
-    behind.initialize(cf=100e6, Fs=1e6)
+    behind.initialize(freq=100e6, rate=1e6)
     tx.set_tx_freq(100e6)
     tx.set_tx_sample_rate(1e6)
     tx.start_tx()
@@ -272,10 +274,12 @@ def test_a_wall_retune_does_not_overlap(air):
     for c in (rx, at_b):   # (seen before the retune ends the ring it is on)
         c.anchor(t - 0.1)
         c.receive(0, 1, 100e6, 1e6, "wall")
-    tx.write(np.full(40_000, 0.5 + 0j, np.complex64), cf=100.8e6)   # (each out of the other's receiver)
+    tx.write(np.full(40_000, 0.5 + 0j, np.complex64), freq=100.8e6)   # (each out of the other's receiver)
     air.channels()
-    at_a = rx.receive(0, 200_000, 100e6, 1e6, "wall")
-    b = at_b.receive(0, 200_000, 100.8e6, 1e6, "wall")
+    # (a second of it: a machine under load may take its time between the two writes, and the second one starts when
+    # it was made, if that is later than the end of the first)
+    at_a = rx.receive(0, 1_000_000, 100e6, 1e6, "wall")
+    b = at_b.receive(0, 1_000_000, 100.8e6, 1e6, "wall")
     on_a, on_b = np.abs(at_a) > 0.4, np.abs(b) > 0.4
     assert on_a.sum() == 40_000 and on_b.sum() == 40_000 and not (on_a & on_b).any()
     for c in (tx, rx, at_b):
@@ -287,7 +291,7 @@ def test_a_long_wall_write_is_heard_whole(tmp_path):
     a = Air("long", directory=str(tmp_path), capacity=1 << 18)   # 0.26 s at 1 MS/s
     rx = Sim(air=a, block_samples=16384)
     rx.open()
-    rx.initialize(cf=100e6, Fs=1e6)
+    rx.initialize(freq=100e6, rate=1e6)
     rx.start_rx()
     tx = Sim(transmit=True, air=a)
     tx.open()
@@ -310,7 +314,7 @@ def test_open_takes_the_air(air):
     tx.open(air=air, transmit=True)
     rx = pysdrlib.device("sim", realtime=False, block_samples=4096)
     rx.open(air=air)
-    rx.initialize(cf=100e6, Fs=1e6)
+    rx.initialize(freq=100e6, rate=1e6)
     assert tx.caps.channels["tx"] == 1 and rx.air is air
     tx.set_tx_freq(100e6)
     tx.set_tx_sample_rate(1e6)
@@ -330,7 +334,7 @@ def test_tx_gain(air):
     tx.set_tx_freq(100e6)
     tx.set_tx_sample_rate(1e6)
     tx.start_tx()
-    assert tx.set_tx_gain_db(27) == 27 and tx.set_tx_pa_gain(27) == 27   # 20 dB below full scale
+    assert tx.set_tx_gain(units.dB(27)) is not None and tx.get_tx_gain_db() == 27 and tx.set_tx_pa_gain(27) == 27   # 20 dB below full scale
     tx.write(np.full(4096, 0.9 + 0j, np.complex64))
     assert abs(np.abs(heard(rx, 1)).mean() - 0.09) < 0.01
     tx.close()
@@ -373,10 +377,9 @@ def test_samples_after_a_pause_are_at_their_time(air, first, n):
 
 
 def test_a_receiver_lapped_hears_what_is_left_at_its_time(tmp_path):
-    from pysdrlib.shm import ring
-    air = Air("lap", directory=str(tmp_path), capacity=ring.MIN_CAPACITY)
+    air = Air("lap", directory=str(tmp_path), capacity=shm_settings.ring.MIN_CAPACITY)
     tx, rx = air.tx_channel(1000, 0, "samples"), air.rx_channel()
-    n = ring.MIN_CAPACITY + 1000
+    n = shm_settings.ring.MIN_CAPACITY + 1000
     tx.write((np.arange(n) % 1000).astype(np.complex64))
     y = rx.receive(500, 1000, 0, 1000, "samples")      # 500..999 are overwritten
     assert not y[:500].any() and np.array_equal(y[500:].real, np.arange(1000, 1500) % 1000)

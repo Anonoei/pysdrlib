@@ -11,12 +11,12 @@ server.start()                                          # or server.serve_foreve
 address = server.endpoint
 
 # --8<-- [start:connect]
-sdr = pysdrlib.connect(address, "sim", program="example")   # a new device on the server: you control it
-sdr.initialize(cf=100e6, Fs=2e6)
+sdr = pysdrlib.open(f"{address}/sim", program="example")   # a new device on the server: you control it
+sdr.initialize(freq=100e6, rate=2e6)
 sdr.start_rx()
 x = sdr.read(65536)                                          # complex64, like any device
 
-view = pysdrlib.connect(address, sdr.id)                     # another program attaches to the same device
+view = pysdrlib.open(f"{address}/{sdr.id}")                     # another program attaches to the same device
 y, m = view.read(65536, meta=True)                           # the same stream, at its own pace; it can't retune it
 # --8<-- [end:connect]
 

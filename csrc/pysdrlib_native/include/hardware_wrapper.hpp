@@ -1,0 +1,174 @@
+#pragma once
+
+// Generic, device-agnostic pieces shared by every C++ driver wrapper.
+// Device-specific wrappers live in their own folder next to this one: csrc/pysdrlib_native/<device>/.
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <chrono>
+#include <cstdint>
+#include <mutex>
+#include <stdexcept>
+#include <string>
+
+#include "hardware_format.hpp"
+#include "hardware_rx.hpp"
+#include "hardware_tx.hpp"
+
+// Error carrying the vendor library's numeric error code.
+class HardwareError : public std::runtime_error {
+public:
+    HardwareError(int code, const std::string& what)
+        : std::runtime_error(what), code_(code) {}
+    int code() const noexcept { return code_; }
+private:
+    int code_;
+};
+
+// Owns a native device handle. Child classes implement open/close, streaming and the device-specific
+// controls; they report failures by throwing HardwareError. Everything the Python bindings need to
+// treat devices alike (see hardware_pybind.hpp) is in this interface.
+template <typename HandleT>
+class HardwareDevice {
+public:
+    HardwareDevice() = default;
+    HardwareDevice(const HardwareDevice&) = delete;
+    HardwareDevice& operator=(const HardwareDevice&) = delete;
+    virtual ~HardwareDevice() = default;
+
+    virtual void close() = 0;
+    bool is_open() const { return handle_ != nullptr; }
+
+    // Layout of the raw receive stream (what the driver hands `dispatch_rx`)
+    virtual SampleFormat rx_sample_format() const = 0;
+
+    // Receive: each transfer is converted to complex64 and queued on the streaming thread, without Python.
+    // `samples` is how many the queue holds before it drops the oldest.
+    //
+    // A device streaming several channels at once queues each in its own slot (slot k: the k-th channel of the
+    // stream); everything else uses slot 0. Its driver serves slot 0 first, each time round (dispatch_rx, skip_rx and
+    // stamp_rx alike): the queues are resized all at once, possibly between two of those calls, and the other slots
+    // take nothing more until slot 0 has been served, so equal indices stay the same instant.
+    // Returns the index slot 0's stream had reached (its stats' `total`) when the queues were discarded: nothing is
+    // queued between that count and the new queues.
+    static constexpr size_t MAX_RX_SLOTS = 8;
+    uint64_t set_rx_buffer(size_t samples, size_t slots = 1) {
+        if (slots < 1 || slots > MAX_RX_SLOTS) throw std::invalid_argument("rx slots must be 1-" + std::to_string(MAX_RX_SLOTS));
+        std::lock_guard<std::mutex> gate(rx_gate_);
+        const uint64_t reached = rx_[0].stats().total;
+        for (size_t k = 0; k < MAX_RX_SLOTS; k++)
+            if (k < slots || rx_[k].enabled()) rx_[k].configure(rx_sample_format(), k < slots ? samples : 0);
+        rx_slots_ = slots;
+        rx_begun_ = false;
+        ++rx_generation_;
+        return reached;
+    }
+    // How many times the queues have been (re)sized: a driver that stamps its stream (stamp_rx) stamps it again when
+    // this changes, as a resize discards the stamps
+    uint64_t rx_generation() const { return rx_generation_.load(); }
+    // Discard what a slot has queued (gaps and all); returns how many samples
+    size_t flush_rx(size_t slot = 0) { return rx_.at(slot).discard(); }
+    size_t rx_slots() const { return rx_slots_; }
+    void reset_rx_stats() { for (auto& r : rx_) r.reset_stats(); }
+    size_t rx_available(size_t slot = 0) const { return rx_.at(slot).available(); }
+    size_t read_rx(hw::cfloat* dst, size_t max_count, uint64_t* first = nullptr, size_t slot = 0) { return rx_.at(slot).read(dst, max_count, first); }
+    // Block (GIL released by the binding) until `samples` are queued or `timeout` seconds pass; returns how many are
+    size_t wait_rx(size_t samples, double timeout, size_t slot = 0) { return rx_.at(slot).wait(samples, timeout); }
+    // The driver's thread: `samples` were lost before reaching us (the hardware said so); readers see the gap
+    void skip_rx(size_t samples, size_t slot = 0) const {
+        if (slot >= MAX_RX_SLOTS) return;
+        std::lock_guard<std::mutex> gate(rx_gate_);
+        if (serve_rx(slot)) rx_[slot].skip(samples);
+    }
+    // The driver's thread: the next sample delivered to `slot` was taken at `t` seconds by the radio's own clock (a
+    // hardware timestamp: UHD's time_spec). Call it whenever that clock and the sample count part (the first packet,
+    // after an overflow, a rate change); readers extrapolate from each at the sample rate (RxMeta.hw_time)
+    void stamp_rx(double t, size_t slot = 0) const {
+        if (slot >= MAX_RX_SLOTS) return;
+        std::lock_guard<std::mutex> gate(rx_gate_);
+        if (serve_rx(slot)) rx_[slot].stamp(t);
+    }
+    std::vector<std::pair<uint64_t, double>> take_rx_stamps(size_t slot = 0) { return rx_.at(slot).take_stamps(); }
+    hw::RingStats rx_stats(size_t slot = 0) const { return rx_.at(slot).stats(); }
+
+    virtual void start_rx() = 0;
+    virtual void stop_rx() = 0;
+    virtual bool is_streaming() const = 0;
+
+    // Transmit (a transmitter overrides start_tx/stop_tx/is_transmitting/tx_error; see hw::bind_tx). Python writes
+    // complex64 into a queue per channel slot; the driver's transmit thread or callback reads it and encodes to the
+    // hardware's format without the GIL. Several channels go out sample for sample together (slot k: the k-th channel).
+    static constexpr size_t MAX_TX_SLOTS = 4;
+    void set_tx_buffer(size_t samples) { for (auto& q : tx_) q.configure(samples); }
+    // Queue up to `n` samples, waiting up to `timeout` seconds (see hw::unlimited) for room; returns how many. Returns
+    // early when the stream is stopped, or has died (tx_died: every queue is then closed)
+    size_t write_tx(const hw::cfloat* src, size_t n, double timeout, size_t slot = 0) {
+        using clock = std::chrono::steady_clock;
+        constexpr double SLICE = 0.1;
+        hw::TxQueue& q = tx_.at(slot);
+        const bool forever = hw::unlimited(timeout);
+        const auto start = clock::now();
+        size_t done = 0;
+        for (;;) {
+            double left = SLICE;
+            if (!forever) left = timeout - std::chrono::duration<double>(clock::now() - start).count();
+            done += q.write(src + done, n - done, left > 0 ? std::min(left, SLICE) : 0.0);
+            if (done == n || q.closed() || q.capacity() == 0) break;
+            if (tx_died()) {
+                for (auto& each : tx_) each.close();
+                break;
+            }
+            if (!forever && !(left > SLICE)) break;   // that was the last of the time
+        }
+        return done;
+    }
+    hw::TxQueue::Stats tx_stats(size_t slot = 0) const { return tx_.at(slot).stats(); }
+    virtual void start_tx() { throw std::logic_error("this device cannot transmit"); }
+    virtual void stop_tx() {}
+    virtual bool is_transmitting() const { return false; }
+    virtual std::string tx_error() const { return ""; }              // non-empty if the transmit stream died under us
+    virtual uint64_t tx_async_errors() const { return 0; }           // transmit problems the hardware reported
+
+    // What a driver's streaming thread calls with each buffer: queues it (see set_rx_buffer), or returns -1 (stop
+    // streaming) when there is no queue. Public so tests can drive the real path without hardware.
+    int dispatch_rx(const void* data, size_t valid_bytes, size_t slot = 0) const {
+        if (slot < MAX_RX_SLOTS && rx_[slot].enabled()) {
+            std::lock_guard<std::mutex> gate(rx_gate_);
+            if (serve_rx(slot)) rx_[slot].push(data, valid_bytes);
+            return 0;
+        }
+        return -1;
+    }
+
+protected:
+    // True when the transmit stream ended with nothing to close its queues. A driver whose transmit thread closes them
+    // itself as it exits needn't say; one fed by a vendor library's callback, which just stops being called, must
+    virtual bool tx_died() const { return false; }
+
+    // The handle, or a HardwareError (see not_open_error) if the device isn't open
+    HandleT require() const {
+        if (!handle_) throw not_open_error();
+        return handle_;
+    }
+    virtual HardwareError not_open_error() const = 0;
+
+    HandleT handle_ = nullptr;
+    mutable std::array<hw::RxPipeline, MAX_RX_SLOTS> rx_;
+    std::array<hw::TxQueue, MAX_TX_SLOTS> tx_;
+    size_t rx_slots_ = 1;
+    // A driver holds this in start, stop and close (and in whatever else uses the handle that close() frees), as they can
+    // come from different threads. Its streaming threads and callbacks must never take it: stop and close wait for them
+    mutable std::recursive_mutex life_;
+
+private:
+    // Under rx_gate_: whether `slot` takes what it is being given (see set_rx_buffer)
+    bool serve_rx(size_t slot) const {
+        if (slot == 0) rx_begun_ = true;
+        return rx_begun_;
+    }
+
+    mutable std::mutex rx_gate_;      // between a resize of all the queues and the driver's thread filling one
+    mutable bool rx_begun_ = false;   // slot 0 has been served since the last resize
+    std::atomic<uint64_t> rx_generation_{0};
+};

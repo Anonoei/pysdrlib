@@ -1,6 +1,6 @@
 """The ring: complex64 samples in a named shared-memory segment, one writer and any number of readers
 
-The ring itself is C++ (`_native/include/hardware_shm.hpp`, the ShmRing class in `pysdrlib/base/lib/_samples`), correct
+The ring itself is C++ (`csrc/pysdrlib_native/include/hardware_shm.hpp`, the ShmRing class in `pysdrlib/base/lib/_samples`), correct
 across processes; this maps the memory and cleans up. `ShmStream` (in `stream`) adds the manifest that names it; a
 `pysdrlib server` uses the ring alone, and tells its clients the segment's name (see `pysdrlib.remote.protocol`).
 
@@ -29,18 +29,18 @@ from multiprocessing import shared_memory
 from pathlib import Path
 
 from ..base.lib import samples as _samples
+from . import settings
 
 SEGMENT_NAME = re.compile(r"psdr-[0-9a-f]{10}-[0-9]{1,10}")   # what `ShmWriter` names a segment
-MIN_CAPACITY = 1 << 18   # samples
-MAX_CAPACITY = 1 << 24
 
 
 SHM = Path("/dev/shm")   # where Linux keeps shared memory segments
 
-def fit_capacity(wanted: int, floor: int = MIN_CAPACITY) -> int:
+def fit_capacity(wanted: int, floor: int | None = None) -> int:
     """`wanted` samples, held to what the machine can map: a segment is only filled as it is written, so one larger than
     /dev/shm has room for would crash the writer when it runs out. Returns 0 if not even the smallest ring fits"""
-    wanted = min(MAX_CAPACITY, max(floor, int(wanted)))
+    floor = settings.ring.MIN_CAPACITY if floor is None else floor
+    wanted = min(settings.ring.MAX_CAPACITY, max(floor, int(wanted)))
     try:
         free = shutil.disk_usage(SHM).free
     except (OSError, AttributeError):   # no /dev/shm to ask (macOS, Windows): the system decides

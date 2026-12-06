@@ -7,6 +7,7 @@
 
 | Command | |
 | --- | --- |
+| `pysdrlib ls` | The radios attached to this machine, and the drivers |
 | `pysdrlib build [DRIVER...] [--all] [--force]` | Show or build [vendor libraries](installing.md#vendor-libraries) |
 | `pysdrlib update` | Install the latest release |
 | `pysdrlib play FILE` | Describe, play or serve a [recording](files.md#pysdrlib-play) |
@@ -17,8 +18,9 @@
 | `pysdrlib client ADDRESS COMMAND` | [Use a server's radios](remote.md#command-line) |
 | `pysdrlib relay ADDRESS (DEVICE \| --open TYPE)` | [Share a far radio](remote.md#relaying-a-radio-on-another-machine) |
 | `pysdrlib discover [--list]` | [Find servers](remote.md#finding-servers) |
+| `pysdrlib frontends check FILE` | [Check a frontends file](frontends.md#checking-a-file) |
 
-`server`, `client`, `relay`, `discover` and `play --serve` need `pysdrlib[remote]`.
+`server`, `client`, `relay`, `discover`, `frontends` and `play --serve` need `pysdrlib[remote]`.
 
 ## Environment variables
 
@@ -36,3 +38,4 @@
 | `PYSDRLIB_IMAGES=auto` | Fetch a radio's missing images when it is opened |
 | `PYSDRLIB_SYSTEM_LIBS=1` | Load the system's libraries before the wheel's (or names, `uhd,hackrf`) |
 | `UHD_LOG_CONSOLE_LEVEL` | UHD's console log level |
+| `PYSDRLIB_SET_<NAME>` | Written by pysdrlib beside a variable it sets itself, so a child process can tell it from yours |

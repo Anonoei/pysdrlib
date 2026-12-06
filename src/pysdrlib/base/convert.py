@@ -8,7 +8,7 @@ describes that layout and converts it to complex64 scaled to [-1, 1]; `from_comp
 
 Nothing in here is specific to a device. `valid` lengths are in bytes, as drivers report them.
 
-The conversion itself is C++ (`_native/include/hardware_convert.hpp`), the same code a device's streaming thread runs.
+The conversion itself is C++ (`csrc/pysdrlib_native/include/hardware_convert.hpp`), the same code a device's streaming thread runs.
 This module describes the layouts and checks them.
 """
 from dataclasses import dataclass

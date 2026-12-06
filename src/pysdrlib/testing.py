@@ -23,6 +23,7 @@ from pathlib import Path
 
 from . import devices
 from .base import convert
+from .base import gain as _gain
 from .base.device import Device
 from .base.native import NativeDevice
 
@@ -149,7 +150,7 @@ def _check_signatures(cls, add):
         if not name.startswith("_") or name.startswith("__") or not inspect.isfunction(base):
             continue
         mine = inspect.getattr_static(cls, name, None)
-        if not inspect.isfunction(mine) or mine is base or getattr(mine, "_generated", False):
+        if not inspect.isfunction(mine) or mine is base or mine in _gain.GENERATED_SETTERS:
             continue
         want, got = _required(base), _required(mine)
         if want is not None and got is not None and want != got:
@@ -173,36 +174,45 @@ def _check_settings(cls, add):
 
 def check_package(name) -> list:
     """[Problem] with the driver package `pysdrlib.<name>`: that it exposes `Device` and `find()`, and (for a driver on a
-    compiled extension) has the `lib/` and `_ext/<name>.py` that load it. Also runs `check_driver` on its Device"""
+    compiled extension) has the `lib/` and `_ext/<name>.py` that load it. Also runs `check_driver` on its Device.
+    name: a package, or a driver of a family (`pysdrlib.devices`); a family's package is checked with every driver of it"""
     problems = []
 
     def add(level, message):
         problems.append(Problem(level, f"{name} package", message))
 
+    family = devices.family_of(name)
+    package = family or name
+    drivers = devices.members(name)
     try:
-        module = devices.get(name)
+        module = devices.get(package)
+        classes = [getattr(devices.get(driver), "Device", None) for driver in drivers]
     except Exception as exc:   # a missing library is the machine's problem, not the driver's: say what happened
         add(ERROR, f"cannot be imported: {exc}")
         return problems
-    device = getattr(module, "Device", None)
-    if device is None:
+    if None in classes:
         add(ERROR, "does not define `Device` in its __init__.py")
         return problems
-    problems += check_driver(device)
+    for cls in classes:
+        problems += check_driver(cls)
+    if package in devices.families() and not callable(getattr(module, "find_for", None)):
+        add(ERROR, "has no find_for(open_args): the units a family name's open() could open")
     if not callable(getattr(module, "find", None)):
         add(WARNING, "has no find(): pysdrlib.find() cannot list its units")
-    if name not in devices._packages():   # a driver from outside pysdrlib: no package of ours to look into
+    if package not in devices.packages():   # a driver from outside pysdrlib: no package of ours to look into
         return problems
     folder = Path(module.__file__).parent
     if len((module.__doc__ or "").strip().splitlines()) < 3:
         add(WARNING, "has no docstring in its __init__.py (what it is, its specs, what to install: its page in the docs)")
-    if issubclass(device, NativeDevice) and name not in ("sim", "file", "shm"):   # they stream through pysdrlib's NullDevice
-        if importlib.util.find_spec(f"pysdrlib._ext.{name}") is None:
-            add(ERROR, f"has no _ext/{name}.py (how its vendor library is found or built, and its extension)")
+    if any(issubclass(c, NativeDevice) and c.OWN_EXTENSION for c in classes):
+        if importlib.util.find_spec(f"pysdrlib._ext.{package}") is None:
+            add(ERROR, f"has no _ext/{package}.py (how its vendor library is found or built, and its extension)")
         else:
-            ext = importlib.import_module(f"pysdrlib._ext.{name}")
+            ext = importlib.import_module(f"pysdrlib._ext.{package}")
             if not hasattr(ext, "LIB"):   # LIB = None: an extension that needs no vendor library (tcpiq)
-                add(ERROR, f"_ext/{name}.py defines no LIB (a utils.VendorLibrary, or None if it needs no library)")
+                add(ERROR, f"_ext/{package}.py defines no LIB (a utils.VendorLibrary, or None if it needs no library)")
+            elif ext.LIB is not None and ext.LIB.bundle is None:
+                add(ERROR, f"_ext/{package}.py: LIB declares no bundle (a utils.Bundle: how a wheel carries the library)")
         for needed in ("lib/__init__.py",):
             if not (folder / needed).is_file():
                 add(ERROR, f"has no {needed} (the compiled extension's import and its error classes)")

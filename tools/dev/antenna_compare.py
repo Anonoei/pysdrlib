@@ -29,7 +29,7 @@ def measure(args):
     norm = np.sum(window**2) * NFFT
     out_f, out_mean, out_max, clipped = [], [], [], []
     with open_device(args) as sdr:
-        sdr.initialize(Fs=RATE, cf=freqs[0])
+        sdr.initialize(rate=RATE, freq=freqs[0])
         for stage, gain in (("RF", 0), ("IF", args.if_gain), ("BB", args.bb_gain)):
             sdr.set_rx_gain_db(gain, stage=stage)
         for freq, x in sdr.sweep(freqs, count=CHUNK * args.chunks, timeout=5):

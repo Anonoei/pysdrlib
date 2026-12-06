@@ -16,11 +16,11 @@ then fill in each `TODO`, checking as you go with `pysdrlib.testing`.
 | `<name>/<name>.py` | The `Device` subclass: the hooks below |
 | `<name>/__init__.py` | Its docstring (the radio's page in the docs: what it is, specs, what to install), `Device = <class>` and `find()` |
 | `<name>/lib/__init__.py` | The compiled extension's import (its error classes, `lib.err`, come from the extension) |
-| `_ext/<name>.py` | `LIB` (how the vendor library is found or built) and `get()` (the extension, for setup.py) |
-| `_native/<name>/` | `<name>_device.hpp/.cpp` (the wrapper) and `<name>_pybind.cpp` (its Python binding) |
+| `_ext/<name>.py` | `LIB` (how the vendor library is found or built, and in `LIB.bundle` how a wheel carries it) and `get()` (the extension, for setup.py) |
+| `csrc/pysdrlib_native/<name>/` | `<name>_device.hpp/.cpp` (the wrapper) and `<name>_pybind.cpp` (its Python binding) |
 | `tests/devices.py` | A `Spec`, which puts the driver under every contract test |
 
-Nothing else is edited: `pysdrlib.devices.ls()` finds a driver by its `Device = ...` line, and setup.py builds every
+`csrc/` and `tests/` are at the top of the checkout, the rest is in `src/pysdrlib/`. Nothing else is edited: `pysdrlib.devices.ls()` finds a driver by its `Device = ...` line, and setup.py builds every
 `_ext/<name>.py` whose `get()` returns an extension. (Until it does, the driver is left out of the build.)
 
 ## 1. Describe the radio: `CAPS`
@@ -46,24 +46,25 @@ stall and drop detection, and `read()`. A driver implements only what is particu
 | Hook | Does |
 | --- | --- |
 | `_open(serial_number=None, ...)` | Returns the extension's device. Map "not found" to `err.NoDevice` |
-| `_set_rx_freq(freq)`, `_set_rx_sample_rate(Fs)` | Tune the receiver (and the transmitter too, when `DUPLEX` is False: one synthesizer). Call `self._rate_changed()` after a rate change |
-| `_set_tx_freq(freq)`, `_set_tx_sample_rate(Fs)` | Only a `DUPLEX` transmitter, whose transmit side is tuned separately. Where tx and rx share a synthesizer these call the `_set_rx_*` hooks already |
+| `_set_rx_freq(freq)`, `_set_rx_sample_rate(rate)` | Tune the receiver (and the transmitter too, when `DUPLEX` is False: one synthesizer). A rate hook returns the rate the hardware chose, when it isn't the one asked for, and calls `self._rate_changed(rate)` with it (see below) |
+| `_set_tx_freq(freq)`, `_set_tx_sample_rate(rate)` | Only a `DUPLEX` transmitter, whose transmit side is tuned separately. Where tx and rx share a synthesizer these call the `_set_rx_*` hooks already |
 | `_set_<dir>_<stage>_gain(gain)` | Apply one gain stage (one per stage in CAPS). Returns the dB actually set (a float), or nothing |
-| `set_<dir>_<stage>_gain(gain=None)` | Not written: made from CAPS for each stage (write one yourself only to document it better; it calls `self._set_gain_stage("RX", "AMP", gain, self._set_rx_amp_gain)`) |
+| `set_<dir>_<stage>_gain(gain=None)` | Not written: made from CAPS for each stage (write one yourself only to document it better; it calls `self._set_gain_stage("rx", "AMP", gain, self._set_rx_amp_gain)`) |
 | `_capabilities(caps)` | Refine `caps` for the attached unit |
 | `_set_bandwidth`, `_set_antenna`, `_set_gain_mode`, `_set_clock_source`, `_set_bias_t` | Only the controls the hardware has. A control left out raises `err.NotSupported` |
-| `_set_rx_channels`, `_set_tx_channels` | Only if it has several channels (see `caps.channels`, `caps.shared`) |
+| `_set_rx_channels`, `_set_tx_channels` | Only if it has several channels (see `caps.channels`, `caps.shared`). Over a `ThreadedDevice` extension, `base.native.MultiChannelNativeDevice` has these |
 | `_tx_write(samples, timeout, slot)`, `_start_tx`, `_stop_tx`, `_tx_check`, `_tx_stats` | Only if `CAN_TRANSMIT` |
 | `_rx_lost()`, `_rx_failed()` | Why the device is gone (`err.Lost`), or why its receive thread gave up (`err.StreamStalled`); None otherwise |
 
 Class attributes: `NAME`, `CAPS`, `CAN_TRANSMIT`, `DUPLEX` (separate receive and transmit synthesizers),
-`SAMPLE_FORMAT` (the raw stream the extension delivers), `RETUNE_SAMPLES` and `RETUNE_SETTLE` (what a retune leaves in
+`SAMPLE_FORMAT` (the raw stream the extension delivers), `OWN_EXTENSION` (False only for a source that streams through
+pysdrlib's hardware-less device, as `sim` does), `RETUNE_SAMPLES` and `RETUNE_SETTLE` (what a retune leaves in
 flight and how long it takes to settle: measure them, as the comments in the shipped drivers do), `SETTINGS` (anything else the radio
 has, as `caps.Setting`s a user reaches with `set_setting`), `GAIN_RESERVE` and `GAIN_BALANCE` (how a total gain is split
 across stages), `TUNE_AT_OPEN` (True for a radio: `open` sets the receive rate and frequency `get_rx_*` report, as the
 radio powers on with its own).
 
-**Two layers of API stay in step.** The generic calls (`set_rx_gain` as a fraction of the range, `set_rx_gain_db` in decibels, which split a total over the stages)
+**Two layers of API stay in step.** The generic calls (`set_rx_gain`, as a fraction of the range or `units.dB`, which split a total over the stages)
 work on every device. Each stage also has its own setter (`set_rx_amp_gain`) under the hardware's name. You provide only
 CAPS's declaration of the stage and `_set_<dir>_<stage>_gain`, which applies it; the setter is made from them.
 
@@ -71,6 +72,23 @@ A hook takes the arguments the base class's does, including its keywords (`_set_
 `_set_<dir>_<stage>_gain(gain, channel=0)`, `_set_bandwidth(direction, bandwidth, channel=0)`, `slot=0` on the receive and
 transmit hooks): a driver with one channel ignores `channel`. `testing.check_driver` reports a hook that needs other
 arguments or leaves a keyword out. A `Setting` whose method takes `channel=` sets `per_channel=True`.
+
+**Tuning: a hook says what happened, the base class keeps it.** `_set_rx_sample_rate` and `_set_tx_sample_rate` return
+the rate the hardware chose (None: the one asked for). A hook never stores it. What a driver may read and call besides:
+
+| Member | Is |
+| --- | --- |
+| `self._rx_rate`, `self._rx_freq` | The receive rate and channel 0's frequency now (read-only). In a rate hook `_rx_rate` is already the rate being set |
+| `self._rate_changed(rate=None)` | (`NativeDevice`) Size the queue and the stall watchdog for the new receive rate: pass the one chosen, if not `_rx_rate` |
+| `self._tuned_value(kind, direction, channel=0)` | The "freq" or "rate" last set, None if never |
+| `self._record_tuning(kind, direction, value)` | A value the radio changed by itself (a shared clock moved the other direction's rate), for every channel of `direction` |
+| `self._record_gain_mode(direction, mode, channel=0)` | A gain mode the radio went to by itself |
+| `self._ppm_scale()` | The factor between a nominal frequency or rate and what the hardware is asked for (`set_freq_correction`) |
+| `self._assume(freq=, rate=)` | In `_open`, for a source whose frequency and rate are given (a recording), not set |
+| `self.rx_channels`, `self.tx_channels` | The channels streaming |
+
+A source that also changes them while streaming has `self._stream_starts_at(channel, freq=, rate=)` (from
+`_start_rx`) and `self._record_change(index, kind, value, channel)` (an `RxMeta` event).
 
 **What a gain hook returns** is taken as the gain: where the hardware sets another one than asked (its steps depend on
 the input, say), return the dB actually set, as a float, and that is what the setter returns and `get_rx_gain_db`
@@ -85,12 +103,12 @@ this from CAPS, so a driver never validates its own limits. `_set_gain_stage` sn
 
 ## 3. The extension (C++)
 
-`_native/<name>/` wraps the vendor's C API in a `HardwareDevice` (`include/hardware_wrapper.hpp`) and binds it with
+`csrc/pysdrlib_native/<name>/` wraps the vendor's C API in a `HardwareDevice` (`include/hardware_wrapper.hpp`) and binds it with
 `hw::bind_device` (`include/hardware_pybind.hpp`), which adds everything devices share: start and stop, the queue,
 statistics. Your code:
 
 - opens and closes the handle, and throws `HardwareError(code, message)` on failure;
-- on its streaming thread, passes each buffer to `dispatch_rx(data, valid_bytes, buffer_bytes)`, and reports samples
+- on its streaming thread, passes each buffer to `dispatch_rx(data, valid_bytes, slot)` (`slot`: the channel's queue, 0 for a single channel), and reports samples
   the hardware says it lost with `skip_rx(count)` so readers see the gap. With several channels (one queue slot
   each), serve slot 0 first every time round, and if it stamps the stream (`stamp_rx`), stamp it again when
   `rx_generation()` changes (new queues);
@@ -98,13 +116,22 @@ statistics. Your code:
   `tx_died()`, so a writer never waits on a dead stream. Start, stop and close take `life_`;
 - exposes the device's controls (`set_freq`, `set_sample_rate`...) as methods, bound in `<name>_pybind.cpp`.
 
-The error codes you throw are listed once, in `<name>_pybind.cpp`'s `hw::register_errors(m, "MyRadioError", {{code, "NAME", "doc"}, ...})`: it makes the Python classes (`lib.err.NAME`, all subclasses of `MyRadioError`) and raises the right one for each code. `_native/rtl_sdr/` (a vendor callback) and
-`_native/uhd/` (several channels, transmit) are complete examples.
+A vendor library that is polled rather than calls back, with several channels, builds on `ThreadedDevice`
+(`include/hardware_threaded.hpp`) instead: it runs the receive and transmit threads, keeps the choice of channels and
+closes in order, and has `gather_tx`, the transmit thread's wait for every channel's samples (silence when there are
+none). The driver supplies the vendor calls and the two loops.
+
+The error codes you throw are listed once, in `<name>_pybind.cpp`'s `hw::register_errors(m, "MyRadioError", {{code, "NAME", "doc"}, ...})`: it makes the Python classes (`lib.err.NAME`, all subclasses of `MyRadioError`) and raises the right one for each code. `csrc/pysdrlib_native/rtl_sdr/` (a vendor callback) and
+`csrc/pysdrlib_native/uhd/` (a `ThreadedDevice`: several channels, transmit) are complete examples.
 
 The extension is built **without linking** the vendor library: its symbols resolve when `_ext/<name>.py`'s `LIB` loads
 the library at first import (installed, or built before by `pysdrlib build <name>` from the vendored sources with cmake, no
 network). Importing never builds it. Vendored
-sources go in `<name>/vendor/`, written by `tools/vendor.py` from a recipe in `tools/vendor/<name>/` (`vendor.toml`: the upstream repo, a tag or commit, and which files to keep; `mode = "copy"` for a small library, the default traces a build of the whole upstream tree), so the repository holds only what the build uses. Give `LIB.help` a message a user can act on, `LIB.driver` your driver's name (it is what `pysdrlib build <name>` takes), and `LIB.note` a warning if building is slow.
+sources go in `<name>/vendor/`, written by `tools/vendor.py` from a recipe in `tools/vendor/<name>/` (`vendor.toml`: the upstream repo, a tag or commit, and which files to keep; `mode = "copy"` for a small library, the default traces a build of the whole upstream tree), so the repository holds only what the build uses. Sources of your own that the library compiles in (a fix at link time) go in the recipe's `shim/`, which is copied into the snapshot. Give `LIB.help` a message a user can act on, `LIB.driver` your driver's name (it is what `pysdrlib build <name>` takes), and `LIB.note` a warning if building is slow. A variable the library reads as it loads goes in `LIB.env`.
+
+`LIB.bundle` (a `utils.Bundle`) is what `tools/bundle.py` needs to put the library in a wheel: the vcpkg packages and
+CMake arguments on Windows, what is linked in on Linux (`deps`, names in bundle.py's `SOURCES`) and how it is trimmed.
+bundle.py refuses a library that doesn't declare it, rather than leave the radio out of the wheel.
 
 ## 4. Finding units: `find()`
 
@@ -123,6 +150,19 @@ Probing a network is opt-in: without `addresses`, `find()` must not touch it. Pu
 (`{"addr": ...}`) and take it in `_open`. A source that can't be enumerated at all (a TCP stream) has no `find()` to
 write: the default lists nothing, and it is opened by name (`pysdrlib.open("tcpiq", host=..., port=...)`).
 
+Several drivers over one vendor library and interface may share a package, whose name is then their family name
+(`pysdrlib.devices`, "Families"): instead of `Device`, its `__init__.py` has `DRIVERS = {"name": "ClassName"}`, `find()`
+returning every member's units with `DeviceInfo.driver` set to the member's name, and `find_for(open_args)`, the units
+those `open` arguments could open. Each class's `find` classmethod lists its own.
+
+## What a server's clients may do
+
+A server lets a client call only what is listed (`pysdrlib.remote.protocol.REMOTE_METHODS`), plus the driver's stage
+setters and `Setting` methods. Name any other public method of yours that clients should call in the class's
+`REMOTE_METHODS`. A client also passes nothing to `open` or the constructor, not even a serial, unless the class names
+the arguments in `CLIENT_OPEN_ARGS` or `CLIENT_INIT_ARGS`. Name only what is safe from a stranger on the network: no
+paths, hosts or addresses. A subclass doesn't inherit them.
+
 ## 5. Check it
 
 After changing a binding, regenerate the extension's type stubs (`pip install pybind11-stubgen`, then
@@ -132,7 +172,7 @@ After changing a binding, regenerate the extension's type stubs (`pip install py
     print(*testing.check_package("my_radio"), sep="\\n")
 
 `testing.check_driver` reports a gain stage with no setter, a `Setting` naming a method that does not exist, a
-default outside its range, a missing `SAMPLE_FORMAT`, `CAN_TRANSMIT` without a `_tx_write`. Errors are broken; warnings
+default outside its range, a missing `SAMPLE_FORMAT`, a `LIB` without a `bundle`, `CAN_TRANSMIT` without a `_tx_write`. Errors are broken; warnings
 are missing polish. `tests/test_conformance.py` runs it on every driver.
 
 Tests run without hardware. Add a `Spec` for the driver to `tests/devices.py`: it says how to encode a known sample

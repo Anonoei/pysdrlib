@@ -6,9 +6,10 @@ from devices import BY_NAME, UHD_FAKE, FakeDevice, fake_lib
 
 pytest.importorskip("pysdrlib.uhd", exc_type=ImportError)
 
+from pysdrlib import units
 from pysdrlib import err
 from pysdrlib.uhd import images
-from pysdrlib.uhd import Device as B210
+from pysdrlib.uhd import B210
 
 config = B210.CAPS
 from pysdrlib.uhd.lib import err as lib_err
@@ -42,8 +43,8 @@ def test_a_server_matches_a_frontends_serial_when_opened_by_type(make_sdr):
     make_sdr()   # the driver over its fake, for the server too
     lnb = Chain(lo=9.75e9, name="lnb")
     fitted = frontends.Frontends([({"serial": "ABC123"}, [lnb])])
-    with Server("tcp://127.0.0.1:0", devices=["uhd"], lease=0, frontends=fitted) as server:
-        worker, _ = server.open_device("uhd")
+    with Server("tcp://127.0.0.1:0", devices=["b210"], lease=0, frontends=fitted) as server:
+        worker, _ = server.open_device("b210")
         assert worker.device.caps.chains == [lnb]
         assert worker.serial() == "ABC123"
 
@@ -73,8 +74,8 @@ class TestGain:
             assert sdr.set_rx_pga_gain(500) == config.stage("rx", "PGA").max
 
     def test_generic_gain_is_the_pga(self, sdr):
-        sdr.set_rx_gain_db(30)
-        sdr.set_tx_gain_db(None)
+        sdr.set_rx_gain(units.dB(30))
+        sdr.set_tx_gain()
         assert calls(sdr, "set_rx_gain")[-1] == (30.0, 0)
         assert calls(sdr, "set_tx_gain")[-1] == (float(config.stage("tx", "PGA").default), 0)
 
@@ -152,7 +153,9 @@ class TestMasterClock:
         sdr.set_rx_sample_rate(10e6)
         names = sdr.device.names()
         i = names.index("set_master_clock_rate")
-        assert names[i - 2:i] == ["stop_tx", "stop_rx"] and names[i + 1:i + 3] == ["start_rx", "start_tx"]
+        streams = ("stop_tx", "pause_rx", "resume_rx", "start_tx")
+        assert sorted(n for n in names[:i] if n in streams) == ["pause_rx", "stop_tx"]   # (neither runs across it)
+        assert sorted(n for n in names[i:] if n in streams) == ["resume_rx", "start_tx"]
 
     def test_pinned_clock_is_left_alone(self, sdr):
         sdr.set_setting("master_clock_rate", 32e6)
@@ -250,6 +253,36 @@ class TestSharedMasterClock:
             is_streaming=lambda: sdr.state["rx"], is_transmitting=lambda: sdr.state["tx"])
         return state
 
+    def test_the_rate_asked_for_comes_back_after_a_pinned_clock(self, sdr, radio):
+        sdr.set_rx_sample_rate(4e6)
+        sdr.set_setting("master_clock_rate", 61.44e6)   # 61.44 / 15: 4.096 MS/s
+        assert sdr.get_rx_sample_rate() == pytest.approx(4.096e6)
+        sdr.set_setting("master_clock_rate", 0)
+        assert sdr.get_rx_sample_rate() == radio["rx"] == pytest.approx(4e6)
+
+    def test_a_rate_set_while_stopped_is_not_limited_by_the_last_streams_channels(self, sdr, radio):
+        sdr.set_rx_sample_rate(4e6)
+        sdr.start_rx(channels=(0, 1))
+        sdr.stop_rx()
+        sdr.strict = True
+        assert sdr.set_rx_sample_rate(56e6) == pytest.approx(56e6) and radio["mcr"] == pytest.approx(56e6)
+        sdr.start_rx(channels=(0,))
+        assert radio["rx"] == pytest.approx(56e6)
+
+    def test_starting_the_last_two_channels_fits_a_rate_set_since(self, sdr, radio):
+        sdr.set_rx_sample_rate(4e6)
+        sdr.start_rx(channels=(0, 1))
+        sdr.stop_rx()
+        sdr.set_rx_sample_rate(20e6)   # 40 MHz suits one channel
+        sdr.start_rx()                 # ... and these two need at most 30.72
+        assert radio["mcr"] <= 30.72e6 and radio["rx"] == pytest.approx(20e6)
+        sdr.stop_rx()
+        sdr.set_rx_sample_rate(56e6)
+        with pytest.warns(Warning, match="USB"):
+            sdr.start_rx()
+        assert radio["mcr"] <= 30.72e6 and radio["rx"] == sdr.get_rx_sample_rate() == pytest.approx(30.72e6)
+        assert sdr.read_available()[1] == 0 and sdr.stream_start()["rate"] == [[0, 30.72e6], [1, 30.72e6]]
+
     def test_a_clock_that_gives_both_rates_is_chosen(self, sdr, radio):
         sdr.set_rx_sample_rate(7.68e6)
         sdr.set_tx_sample_rate(10.24e6 / 2)   # 30.72 MHz gives both: 30.72 / 7.68 = 4, / 5.12 = 6
@@ -261,7 +294,7 @@ class TestSharedMasterClock:
         with pytest.warns(Warning, match="RX rate"):
             sdr.set_tx_sample_rate(7e6)
         assert sdr.get_tx_sample_rate() == pytest.approx(7e6)
-        assert radio["rx"] != 10e6 and sdr.get_rx_sample_rate() == radio["rx"] == sdr._Fs
+        assert radio["rx"] != 10e6 and sdr.get_rx_sample_rate() == radio["rx"] == sdr._rx_rate
 
     def test_a_transmit_rate_the_clock_cannot_keep_is_reported_even_when_strict(self, sdr, radio):
         sdr.set_tx_sample_rate(10e6)
@@ -277,7 +310,7 @@ class TestSharedMasterClock:
         with pytest.raises(err.Busy, match="stop_rx"):
             sdr.set_tx_sample_rate(7e6)
         assert not {"stop_rx", "start_rx", "set_master_clock_rate", "set_tx_rate"} & set(sdr.device.names())
-        assert sdr.get_rx_sample_rate() == sdr._Fs == 10e6 and sdr.get_tx_sample_rate() is None
+        assert sdr.get_rx_sample_rate() == sdr._rx_rate == 10e6 and sdr.get_tx_sample_rate() is None
 
     def test_one_the_running_clock_gives_is_not(self, sdr, radio):
         sdr.set_rx_sample_rate(10e6)
@@ -372,3 +405,19 @@ class TestOneOwner:
         monkeypatch.setattr(native, "open", lambda args="": FakeDevice({**UHD_FAKE, "info": lambda: {"mboard_serial": "A1"}}))
         with pytest.raises(err.Busy, match="A1"):
             b.open()
+
+
+class TestRefusedRate:
+    @pytest.mark.parametrize("direction", ["rx", "tx"])
+    def test_a_refused_rate_is_not_kept_for_later(self, sdr, direction):
+        getattr(sdr, f"set_{direction}_sample_rate")(2e6)
+
+        def refuse(*args):
+            raise RuntimeError("no")
+
+        native = sdr.device
+        original = native._returns.get(f"set_{direction}_rate")
+        native._returns[f"set_{direction}_rate"] = refuse
+        with pytest.raises(RuntimeError):
+            getattr(sdr, f"set_{direction}_sample_rate")(5e6)
+        assert sdr._hw_rate(direction) == pytest.approx(2e6)

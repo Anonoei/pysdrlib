@@ -8,6 +8,7 @@ import pytest
 zmq = pytest.importorskip("zmq")
 
 import pysdrlib
+from pysdrlib import units
 from pysdrlib import err
 from pysdrlib.base import convert
 from pysdrlib.remote import Client, RemoteDevice, Server, protocol
@@ -59,7 +60,7 @@ class TestProtocol:
             assert np.array_equal(protocol.unpack_block(header, memoryview(payload).cast("B"))[2], x), fmt
 
     def test_event_roundtrip(self):
-        change = protocol.change(4, [(1000, "freq", 101e6, 0)], 1500)
+        change = protocol.change(4, [(1000, "freq", 101e6, 0)], 1500, 1)
         header, payload = protocol.pack_event(2.0, change)
         assert protocol.is_event(header) and protocol.unpack_event(payload) == change
         assert not protocol.is_event(protocol.pack_block(0, 0.0, np.zeros(4, np.complex64))[0])
@@ -91,7 +92,7 @@ class TestRemoteDevice:
             RemoteDevice(server.endpoint, "sim", id="sim-0")
 
     def test_settings_and_state(self, dev):
-        dev.initialize(cf=433e6, Fs=2e6)
+        dev.initialize(freq=433e6, rate=2e6)
         assert dev.get_rx_freq() == 433e6 and dev.get_rx_sample_rate() == 2e6 and dev.get_rx_freq() == 433e6
         assert dev.set_rx_freq(1e9) == 1e9 and dev.get_rx_freq() == 1e9
         dev.set_rx_sample_rate(1e6)
@@ -102,7 +103,7 @@ class TestRemoteDevice:
         dev.initialize()
         assert dev.set_rx_if_gain(12) == 12          # not defined on RemoteDevice: resolved from capabilities
         assert "set_rx_if_gain" in dir(dev)
-        assert dev.set_rx_gain_db(30) == 30 and dev.get_rx_gains_db() == {"IF": 30, "BB": 0}   # generic layer still works alongside
+        assert dev.set_rx_gain(units.dB(30)) is not None and dev.get_rx_gain_db() == 30 and dev.get_rx_gains_db() == {"IF": 30, "BB": 0}   # generic layer still works alongside
         with pytest.raises(AttributeError):
             dev.set_nonexistent_gain(1)
 
@@ -111,7 +112,7 @@ class TestRemoteDevice:
             RemoteDevice(dev.address, id=dev.id).start_rx()
         with pytest.raises(AttributeError):   # (the server's refusal, sent round the client's own check)
             dev._ctrl.exchange("call", method="_open", args=[], kwargs={}, token=dev.token)
-        with pytest.raises(err.NotSupported, match="which has no _open"):   # the client's: not a method the server has
+        with pytest.raises(err.NotSupported, match="no remote method _open"):   # the client's: not a method the server has
             dev._call("_open")
 
     def test_capabilities(self, dev):
@@ -122,7 +123,7 @@ class TestRemoteDevice:
         assert caps["methods"]["get_rx_freq"]["readonly"] and not caps["methods"]["set_rx_freq"]["readonly"]
 
     def test_rx_stream(self, dev):
-        dev.initialize(cf=100e6, Fs=1e6)
+        dev.initialize(freq=100e6, rate=1e6)
         dev.start_rx()
         assert dev.state["rx"]
         x = dev.read(300_000, timeout=10)
@@ -152,7 +153,7 @@ class TestRemoteDevice:
 
 class TestOwnership:
     def test_viewer_reads_but_cannot_control(self, server, dev):
-        dev.initialize(cf=50e6, Fs=1e6)
+        dev.initialize(freq=50e6, rate=1e6)
         dev.start_rx()
         with RemoteDevice(server.endpoint, id=dev.id) as v:
             assert not v.is_controller
@@ -165,7 +166,7 @@ class TestOwnership:
         assert dev.get_rx_freq() == 50e6
 
     def test_a_viewer_that_attached_before_the_start_reads_once_it_starts(self, server, dev):
-        dev.initialize(cf=50e6, Fs=1e6)
+        dev.initialize(freq=50e6, rate=1e6)
         with RemoteDevice(server.endpoint, id=dev.id) as v:
             assert not v.state["rx"]
             with pytest.raises(err.NotStreaming, match="hasn't started it"):
@@ -176,7 +177,7 @@ class TestOwnership:
             assert v.state["rx"]
 
     def test_multiple_viewers_each_get_samples(self, server, dev):
-        dev.initialize(Fs=1e6)
+        dev.initialize(rate=1e6)
         dev.start_rx()
         with RemoteDevice(server.endpoint, id=dev.id) as a, RemoteDevice(server.endpoint, id=dev.id) as b:
             assert a.read(50_000, timeout=10).size == 50_000
@@ -194,10 +195,14 @@ class TestOwnership:
             v.release()
 
     def test_release_stops_streaming(self, server, dev):
-        dev.initialize(Fs=1e6)
+        dev.initialize(rate=1e6)
         dev.start_rx()
         dev.release()
-        assert not dev.state["rx"] and not dev.is_controller
+        assert not dev.is_controller
+        deadline = time.monotonic() + 5.0   # (the server stops the streams on a thread of its own, after replying)
+        while time.monotonic() < deadline and (dev.refresh(), dev.state["rx"])[1]:
+            time.sleep(0.02)
+        assert not dev.state["rx"]
 
     def test_viewer_cannot_close_device(self, server, dev):
         v = RemoteDevice(server.endpoint, id=dev.id)
@@ -224,21 +229,22 @@ class TestVersions:
             assert c.info["version"] == protocol.VERSION and c.info["pysdrlib"] == pysdrlib.__version__
 
     def test_server_refuses_another_version(self, server):
-        from pysdrlib.remote.client import _Channel
+        from pysdrlib.remote.control import Channel as _Channel
         c2 = _Channel(server.endpoint, 5.0)
         try:
             with pytest.raises(err.ProtocolError, match="update the client"):
                 c2.request("hello", version=protocol.VERSION - 1, pysdrlib="0.0.1")
             with pytest.raises(err.ProtocolError, match="update the server"):
                 c2.request("hello", version=protocol.VERSION + 1, pysdrlib="9.9.9")
-            assert c2.request("hello")["version"] == protocol.VERSION   # a client from before versions were sent
+            with pytest.raises(err.ProtocolError, match="update the client"):
+                c2.request("hello")   # says no version
         finally:
             c2.close()
 
     def test_client_refuses_an_old_server(self, server, monkeypatch):
         monkeypatch.setattr(protocol, "VERSION", protocol.VERSION + 1)   # this client is newer than the server...
         monkeypatch.setattr(server, "_dispatch", lambda msg, real=server._dispatch: dict(   # ... which doesn't check
-            real({k: v for k, v in msg.items() if k not in ("version", "pysdrlib")}), version=protocol.VERSION - 1)
+            real({**msg, "version": protocol.VERSION}), version=protocol.VERSION - 1)
             if msg.get("op") == "hello" else real(msg))
         with pytest.raises(err.ProtocolError, match="update the server"):
             Client(server.endpoint)
@@ -278,7 +284,7 @@ class TestServer:
 
     def test_constructor_kwargs(self, server):
         with pysdrlib.device("remote", server.endpoint, "sim", init_kwargs={"block_samples": 4096}) as d:
-            d.initialize(Fs=1e6)
+            d.initialize(rate=1e6)
             d.start_rx()
             assert d.read(8192, timeout=10).size == 8192
 
@@ -318,7 +324,7 @@ class TestServer:
             sim._rx_wait = rx_wait
             with RemoteDevice(s.endpoint, id=worker.id) as d:
                 d.claim()
-                d.initialize(cf=100e6, Fs=1e6)
+                d.initialize(freq=100e6, rate=1e6)
                 d.start_rx()
                 time.sleep(0.5)
                 assert sum("stopped delivering" in m for m in records) == 1
@@ -335,7 +341,7 @@ def test_lease_expiry_releases_controller():
     with Server("tcp://127.0.0.1:0", devices=["sim"], lease=0.5) as s:
         d = RemoteDevice(s.endpoint, "sim")
         d.open()
-        d.initialize(Fs=1e6)
+        d.initialize(rate=1e6)
         d.start_rx()
         d._beat_stop.set()          # stop the heartbeat: the controller "dies"
         d._beat.join()
@@ -358,7 +364,7 @@ class TestSlowDevice:
             server = Server("tcp://127.0.0.1:0", devices=["sim"], lease=lease).start()
             d = RemoteDevice(server.endpoint, "sim")
             d.open()
-            d.initialize(Fs=1e6)
+            d.initialize(rate=1e6)
             d.start_rx()
             device = server.workers[d.id].device
             real_stop, stops = device.stop_rx, []
@@ -388,7 +394,7 @@ class TestSlowDevice:
         stopping.start()
         time.sleep(0.3)   # the control thread is in stop_rx, holding the device
         info = self.answers_quickly(server, d.id)
-        assert info["busy"] and info["controlled"] and info["Fs"] == 1e6
+        assert info["busy"] and info["controlled"] and info["rate"] == 1e6
         stopping.join()
         info = self.answers_quickly(server, d.id)
         assert not info.get("busy") and not info["state"]["rx"] and stops
@@ -461,7 +467,7 @@ class TestCli:
         assert f.fmt is pysdrlib.Formats.ci8t and f.max_samp == 100_000
         assert f.rate == 1e6 and f.freq == 433e6 and f.meta.raw["global"]["core:hw"].startswith("sim")
         with f:
-            x = f.next(4096)
+            x = f.read(4096)
         assert 0.4 < np.abs(x).mean() < 0.6   # sim's tone, at half scale, survived the trip through int8
 
         raw = tmp_path / "cap.cu8"
@@ -491,7 +497,7 @@ class TestCli:
             out = tmp_path / "copy.sigmf"
             cli(["client", s.endpoint, "rx", "file", "--arg", f"path={rec}", "--arg", "loop=true", "-n", "25000",
                  "-o", str(out)])
-            assert "cf=144,000,000" in capsys.readouterr().out
+            assert "freq=144,000,000" in capsys.readouterr().out
             f = pysdrlib.File(out)
             assert f.max_samp == 25_000 and f.freq == 144e6 and f.rate == 1e6
             dtype, kwargs = rcli._open_spec(f"file:path={rec},loop=false")
@@ -502,7 +508,7 @@ class TestCli:
         dev = pysdrlib.device("remote", server.endpoint, "sim", transport="zmq", program="stats test")
         dev.open()
         try:
-            dev.initialize(cf=100e6, Fs=1e6)
+            dev.initialize(freq=100e6, rate=1e6)
             dev.start_rx()
             dev.read(50_000, timeout=5)
             with Client(server.endpoint) as c:
@@ -514,7 +520,7 @@ class TestCli:
             assert m["control"]["calls"] >= 3 and m["control"]["errors"] == 0
             cli(["client", server.endpoint, "stats"])
             out = capsys.readouterr().out
-            assert f"{dev.id} (sim, controlled by stats test, streaming" in out and "subscribers: 1 socket" in out
+            assert f"{dev.id} (sim, controlled by stats test at " in out and "subscribers: 1 socket" in out
             cli(["client", server.endpoint, "stats", dev.id, "--json"])
             assert '"rx_samples"' not in capsys.readouterr().out   # the shaped metrics, not the raw counters
             dev.stop_rx()
@@ -528,7 +534,7 @@ class TestCli:
         with Server("tcp://127.0.0.1:0", devices=["sim"], lease=0, stats_interval=0.2) as s:
             dev = pysdrlib.device("remote", s.endpoint, "sim")
             dev.open()
-            dev.initialize(cf=100e6, Fs=1e6)
+            dev.initialize(freq=100e6, rate=1e6)
             dev.start_rx()
             with caplog.at_level(logging.INFO, logger="pysdrlib.remote.server"):
                 t = time.monotonic()
@@ -550,65 +556,65 @@ class TestCli:
 
 class TestWire:
     def test_native_is_the_default_and_smaller(self, dev):
-        assert dev.capabilities["native_wire"] == "int8" and dev.wire == "int8"
-        dev.initialize(Fs=1e6)
+        assert dev.capabilities["native_wire"] == "ci8" and dev.wire == "ci8"
+        dev.initialize(rate=1e6)
         dev.start_rx()
         dev.read(10_000, timeout=10)
-        assert dev.wire == "int8"
+        assert dev.wire == "ci8"
 
     def test_native_is_lossless(self, server):
         # The sim's tone is exactly representable in int8, so what arrives equals the driver's own output
         with pysdrlib.device("remote", server.endpoint, "sim", init_kwargs={"block_samples": 4096}) as d:
-            d.initialize(Fs=1e6)
+            d.initialize(rate=1e6)
             sim = server.workers[d.id].device
             expected = sim.SAMPLE_FORMAT.to_complex64(sim._raw)
             d.start_rx()
             assert np.array_equal(d.read(4096, timeout=10), expected)
 
-    @pytest.mark.parametrize("name", ["native", "complex64", "int8", "int16", "int12p", "uint8"])
+    @pytest.mark.parametrize("name", ["native", "cf32", "ci8", "ci16", "ci12p", "cu8"])
     def test_select_each_format(self, server, name):
         with pysdrlib.device("remote", server.endpoint, "sim", wire=name) as d:
-            d.initialize(Fs=1e6)
+            d.initialize(rate=1e6)
             d.start_rx()
             x = d.read(50_000, timeout=10)
             assert x.dtype == np.complex64 and np.max(np.abs(x)) <= 1.0
             assert abs(np.abs(x).mean() - 0.5) < 0.02       # the sim's 0.5 amplitude tone, whatever the format
 
     def test_switch_while_streaming(self, dev):
-        dev.initialize(Fs=1e6)
+        dev.initialize(rate=1e6)
         dev.start_rx()
         dev.read(10_000, timeout=10)
-        assert dev.set_wire("complex64") == "complex64" and dev.wire == "complex64"
+        assert dev.set_wire("cf32") == "cf32" and dev.wire == "cf32"
         assert dev.read(300_000, timeout=10).size == 300_000
-        assert dev.set_wire("native") == "int8"
+        assert dev.set_wire("native") == "ci8"
         assert dev.read(300_000, timeout=10).size == 300_000
         assert dev.dropped_blocks == 0
 
     def test_viewer_sees_and_cannot_change(self, server, dev):
-        dev.set_wire("int16")
+        dev.set_wire("ci16")
         with RemoteDevice(server.endpoint, id=dev.id) as v:
-            assert v.wire == "int16"
+            assert v.wire == "ci16"
             with pytest.raises(err.NotController):
-                v.set_wire("int8")
+                v.set_wire("ci8")
 
     def test_bad_format_rejected(self, dev):
         with pytest.raises(ValueError, match="unknown wire format"):
             dev.set_wire("int3")
-        assert dev.wire == "int8"
+        assert dev.wire == "ci8"
 
     def test_server_default(self):
-        with Server("tcp://127.0.0.1:0", devices=["sim"], wire="complex64") as s:
+        with Server("tcp://127.0.0.1:0", devices=["sim"], wire="cf32") as s:
             with RemoteDevice(s.endpoint, "sim") as d:
-                assert d.wire == "complex64"
+                assert d.wire == "cf32"
         with pytest.raises(ValueError):
             Server("tcp://127.0.0.1:0", wire="int3")
 
     @pytest.mark.parametrize("flag", ["--rx-wire", "--wire"])
     def test_cli_wire(self, server, tmp_path, capsys, flag):
-        cli(["client", server.endpoint, "rx", "sim", flag, "int16", "--rate", "1e6", "-n", "20000", "-o", str(tmp_path / "w")])
-        assert "wire=int16" in capsys.readouterr().out
+        cli(["client", server.endpoint, "rx", "sim", flag, "ci16", "--rate", "1e6", "-n", "20000", "-o", str(tmp_path / "w")])
+        assert "wire=ci16" in capsys.readouterr().out
 
-    @pytest.mark.parametrize("wire, atol", [("native", 1 / 127), ("int16", 2 / 32768), ("complex64", 1e-7)])
+    @pytest.mark.parametrize("wire, atol", [("native", 1 / 127), ("ci16", 2 / 32768), ("cf32", 1e-7)])
     def test_cli_tx(self, server, tmp_path, capsys, monkeypatch, wire, atol):
         from pysdrlib.sim.sim import Sim
         made, init = [], Sim.__init__
@@ -618,7 +624,7 @@ class TestWire:
         cli(["client", server.endpoint, "tx", "sim", "-i", str(tmp_path / "in.cfile"), "--init", "transmit=True",
              "--rate", "1e6", "--tx-wire", wire])
         out = capsys.readouterr().out
-        assert "transmitted 150,000 samples" in out and "tx_wire=" + ("int8" if wire == "native" else wire) in out
+        assert "transmitted 150,000 samples" in out and "tx_wire=" + ("ci8" if wire == "native" else wire) in out
         (sim,) = made
         assert np.allclose(np.concatenate(sim.transmitted[0]), a, atol=atol)
 
@@ -633,7 +639,7 @@ class TestGenericControlsRemotely:
         assert dev.set_freq_correction(5.0) == 5.0 and dev.get_freq_correction() == 5.0
 
     def test_read_with_meta(self, dev):
-        dev.initialize(cf=100e6, Fs=1e6)
+        dev.initialize(freq=100e6, rate=1e6)
         dev.start_rx()
         try:
             _, a = dev.read(1000, timeout=5, meta=True)
@@ -644,7 +650,7 @@ class TestGenericControlsRemotely:
 
     def test_retune_is_marked_and_flush_skips_the_old_samples(self, dev):
         # as on a local device (test_generic_api): the server's changes reach the client in the stream
-        dev.initialize(cf=100e6, Fs=1e6)
+        dev.initialize(freq=100e6, rate=1e6)
         dev.start_rx()
         try:
             dev.read(1000, timeout=5)
@@ -660,7 +666,7 @@ class TestGenericControlsRemotely:
         assert m2.index >= m.index + 200_000
 
     def test_sweep_runs_on_the_client(self, dev):
-        dev.initialize(cf=100e6, Fs=1e6)
+        dev.initialize(freq=100e6, rate=1e6)
         steps = list(dev.sweep(100e6, 103e6, 1e6, 2000, timeout=5, meta=True))
         assert [f for f, _, _ in steps] == [100e6, 101e6, 102e6, 103e6]
         assert all(m.freq == f and not m.events and len(x) == 2000 for f, x, m in steps)
@@ -668,7 +674,7 @@ class TestGenericControlsRemotely:
         assert not dev.state["rx"]
 
     def test_hardware_time_reaches_the_client(self, dev):
-        dev.initialize(cf=100e6, Fs=1e6)
+        dev.initialize(freq=100e6, rate=1e6)
         t = time.time()
         dev.start_rx()
         try:
@@ -679,7 +685,7 @@ class TestGenericControlsRemotely:
         assert [round(b.hw_time - a.hw_time, 6) for a, b in zip(metas, metas[1:])] == [0.005, 0.005]
 
     def test_a_new_stream_forgets_the_last_ones_flush(self, dev):
-        dev.initialize(cf=100e6, Fs=1e6)
+        dev.initialize(freq=100e6, rate=1e6)
         dev.start_rx()
         dev.read(50_000, timeout=5)
         dev.set_rx_freq(101e6, flush=True)
@@ -715,7 +721,7 @@ def dual(server, transport):
     d = pysdrlib.device("remote", server.endpoint, "sim", transport=transport,
                         init_kwargs={"channels": 2, "transmit": True})
     d.open()
-    d.initialize(cf=100e6, Fs=1e6)
+    d.initialize(freq=100e6, rate=1e6)
     yield d, server.workers[d.id].device
     for flag, stop in (("rx", d.stop_rx), ("tx", d.stop_tx)):
         if d.state["open"] and d.state[flag]:
@@ -760,7 +766,7 @@ class TestChannelsRemotely:
 class TestTransmitRemotely:
     def test_rows_reach_their_channels(self, dual):
         d, sim = dual
-        d.set_tx_wire("complex64")      # exact; the default (native) quantises to the device's own layout
+        d.set_tx_wire("cf32")      # exact; the default (native) quantises to the device's own layout
         d.start_tx(channels=(0, 1))
         a = np.exp(2j * np.pi * 0.01 * np.arange(50_000)).astype(np.complex64)
         assert d.write(np.stack((a, -a))) == 50_000
@@ -779,7 +785,7 @@ class TestTransmitRemotely:
 
     def test_native_is_the_default_and_quantises_to_the_device_layout(self, dual):
         d, sim = dual
-        assert d.tx_wire == "native" and d.tx_wire_name == d.capabilities["native_wire"] == "int8"
+        assert d.tx_wire == "native" and d.tx_wire_name == d.capabilities["native_wire"] == "ci8"
         a = np.exp(2j * np.pi * 0.01 * np.arange(20_000)).astype(np.complex64)
         d.start_tx()
         assert d.write(a) == 20_000
@@ -788,7 +794,7 @@ class TestTransmitRemotely:
         grid = np.stack((got.real, got.imag)) * 128
         assert np.array_equal(grid, np.round(grid))    # on the int8 grid: that is what crossed the wire
 
-    @pytest.mark.parametrize("name", ["complex64", "int16"])
+    @pytest.mark.parametrize("name", ["cf32", "ci16"])
     def test_other_formats(self, dual, name):
         d, sim = dual
         assert d.set_tx_wire(name) == name
@@ -801,7 +807,7 @@ class TestTransmitRemotely:
         d, sim = dual
         a = np.full(4000, 0.5 + 0.25j, np.complex64)
         d.start_tx()
-        d.set_tx_wire("complex64")
+        d.set_tx_wire("cf32")
         d.write(a)
         d.set_tx_wire("native")
         d.write(a)
@@ -873,7 +879,7 @@ class TestOverload:
             dev = pysdrlib.device("remote", server.endpoint, "sim", init_kwargs={"realtime": False})
             dev.open()
             try:
-                dev.initialize(cf=100e6, Fs=60e6)
+                dev.initialize(freq=100e6, rate=60e6)
                 dev.start_rx()
                 t0 = time.monotonic()
                 for _ in range(5):
@@ -910,7 +916,7 @@ class TestLatestAndLost:
     """read(latest=True) and a lost or stalled server-side radio, seen from a client"""
 
     def test_latest(self, dev):
-        dev.initialize(Fs=1e6)
+        dev.initialize(rate=1e6)
         dev.start_rx()
         dev.read(4096, timeout=2.0)
         time.sleep(0.3)
@@ -920,17 +926,17 @@ class TestLatestAndLost:
 
     def test_a_reader_slower_than_the_radio_does_not_queue_without_limit(self, server):
         """Past a point nothing more is taken in: the rest stays with the socket, which bounds it"""
-        with pysdrlib.connect(server.endpoint, "sim", transport="zmq") as dev:
-            dev.initialize(Fs=2e6)
+        with pysdrlib.open(f"{server.endpoint}/sim", transport="zmq") as dev:
+            dev.initialize(rate=2e6)
             dev.start_rx()
             until = time.monotonic() + 2.5
             while time.monotonic() < until:
                 dev.read(4096, timeout=2.0)
                 time.sleep(0.02)   # 0.2 MS/s taken of 2 MS/s
-            assert dev._queued(0) < 3_000_000   # (what may wait, and one more look: without a limit, 4.5M by now)
+            assert dev._receiver.queued(0) < 3_000_000   # (what may wait, and one more look: without a limit, 4.5M by now)
 
     def test_radio_lost_on_the_server(self, server, dev):
-        dev.initialize(Fs=1e6)
+        dev.initialize(rate=1e6)
         dev.start_rx()
         dev.read(4096, timeout=2.0)
         dev.stall_timeout = 0.3
@@ -939,7 +945,7 @@ class TestLatestAndLost:
             dev.read(10_000_000, timeout=10.0)
 
     def test_radio_stalled_on_the_server(self, server, dev):
-        dev.initialize(Fs=1e6)
+        dev.initialize(rate=1e6)
         dev.start_rx()
         dev.read(4096, timeout=2.0)
         dev.stall_timeout = 0.3
@@ -952,7 +958,7 @@ class TestLatestAndLost:
         s = Server("tcp://127.0.0.1:0", devices=["sim"], lease=0).start()
         d = pysdrlib.device("remote", s.endpoint, "sim", timeout=1.0)
         d.open()
-        d.initialize(Fs=1e6)
+        d.initialize(rate=1e6)
         d.start_rx()
         d.read(4096, timeout=2.0)
         d.stall_timeout = 0.3
@@ -963,7 +969,7 @@ class TestLatestAndLost:
         assert time.monotonic() - t < 5.0
         try:
             d.close()
-        except (TimeoutError, err._Error):
+        except (TimeoutError, err.Error):
             pass
 
     def test_hosted_status_has_health(self, server, dev):
@@ -975,7 +981,7 @@ def test_find_gain_remotely(server):
     d = pysdrlib.device("remote", server.endpoint, "sim", init_kwargs={"tones": [[125_000, -20]], "gain_ref": 32})
     d.open()
     try:
-        d.initialize(Fs=1e6)
+        d.initialize(rate=1e6)
         span = d.caps.gain_range("rx")
         f = d.find_gain(count=8192, timeout=2.0)
         assert f * (span.hi - span.lo) + span.lo == pytest.approx(52, abs=3)   # a -20 dBFS tone at 32 dB clips above 52
@@ -992,7 +998,7 @@ def test_a_hosted_radio_says_how_it_receives(tmp_path):
     lnb = Chain(lo=5.15e9, invert=True, name="C-band LNB")
     with Server("tcp://127.0.0.1:0", devices=["sim"], lease=0, frontends=frontends.Frontends([({"driver": "sim"}, [lnb])])) as s:
         with RemoteDevice(s.endpoint, "sim") as d:
-            d.initialize(cf=3.9e9, Fs=1e6)
+            d.initialize(freq=3.9e9, rate=1e6)
             d.set_freq_correction(2.5)
             c = d.get_rx_context()
             assert isinstance(c, pysdrlib.RxContext) and c.chain == lnb and c.inverted
@@ -1006,13 +1012,13 @@ def test_a_hosted_radio_says_how_it_receives(tmp_path):
         assert sigmf.read(tmp_path / "rec.sigmf").context.chain == lnb
 
 
-def test_an_older_server_says_it_has_no_such_method(monkeypatch, tmp_path):
-    """A server older than 0.5.1 has no get_rx_context: NotSupported naming the method and its version, and a SigMF
-    recording (the only kind that keeps a context) says so; a raw one doesn't need it"""
-    monkeypatch.setattr(protocol, "BLOCKED_METHODS", protocol.BLOCKED_METHODS | {"get_rx_context"})
+def test_a_method_the_server_does_not_offer_is_not_supported(monkeypatch, tmp_path):
+    """NotSupported naming it, and a SigMF recording (the only kind that keeps a context) says so; a raw one doesn't
+    need it"""
+    monkeypatch.setattr(protocol, "REMOTE_METHODS", protocol.REMOTE_METHODS - {"get_rx_context"})
     with Server("tcp://127.0.0.1:0", devices=["sim"], lease=0) as s:
         with RemoteDevice(s.endpoint, "sim") as d:
-            with pytest.raises(err.NotSupported, match=r"pysdrlib \S+, which has no get_rx_context: update it"):
+            with pytest.raises(err.NotSupported, match="no remote method get_rx_context"):
                 d.get_rx_context()
         rx = ["client", s.endpoint, "rx", "sim", "--freq", "100e6", "--rate", "1e6", "-n", "4096", "-o"]
         with pytest.raises(SystemExit, match="get_rx_context"):
@@ -1024,7 +1030,7 @@ def test_an_older_server_says_it_has_no_such_method(monkeypatch, tmp_path):
 def test_how_well_the_reference_is_known_crosses_the_wire():
     with Server("tcp://127.0.0.1:0", devices=["sim"], lease=0) as s:
         with RemoteDevice(s.endpoint, "sim") as d:
-            d.initialize(cf=100e6, Fs=1e6)
+            d.initialize(freq=100e6, rate=1e6)
             d.set_freq_correction(-1.5, accuracy=0.2)
             assert d.get_freq_correction_accuracy() == 0.2 and d.get_rx_context().ppm_accuracy == 0.2
             cal = d.set_level_calibration(-55.0, accuracy=1.0)
@@ -1045,7 +1051,7 @@ def test_ports_over_the_server(transport):
                 d.set_ports(None)
             with pytest.raises(err.NotSupported):
                 d.set_rx_order([1, 0])
-            d.initialize(cf=100e6, Fs=1e6)
+            d.initialize(freq=100e6, rate=1e6)
             d.start_rx(ports=("A", "B"))
             assert d.rx_ports == ("A", "B")
             assert d.read(64, timeout=5, port="B").shape == (64,)
@@ -1069,10 +1075,10 @@ def test_an_entry_the_radio_cant_take():
     fitted = frontends.parse({"radio": [{"driver": "sim", "ports": {"A": {"channel": 5, "rx": True}}}]})
     with Server("tcp://127.0.0.1:0", devices=["sim"], lease=0, frontends=fitted) as s:
         with pytest.raises(err.InvalidValue, match="radio"):
-            pysdrlib.connect(s.endpoint, "sim")
+            pysdrlib.open(f"{s.endpoint}/sim")
         assert s.workers == {}
         s.frontends = frontends.Frontends()
-        with pysdrlib.connect(s.endpoint, "sim") as d:
+        with pysdrlib.open(f"{s.endpoint}/sim") as d:
             assert d.caps.ports == {}
 
 
@@ -1081,7 +1087,7 @@ def test_a_controller_reading_by_port_asks_the_server_once(monkeypatch):
     with Server("tcp://127.0.0.1:0", devices=["sim"], lease=0) as s:
         with RemoteDevice(s.endpoint, "sim", init_kwargs={"channels": 2}) as d:
             s.workers[d.id].device.set_ports({"A": Port(0, rx=True), "B": Port(1, rx=True)})
-            d.initialize(cf=100e6, Fs=1e6)
+            d.initialize(freq=100e6, rate=1e6)
             d.start_rx(ports="A")
             asked, real = [], d._call
             monkeypatch.setattr(d, "_call", lambda m, *a, **k: asked.append(m) or real(m, *a, **k))
@@ -1096,3 +1102,37 @@ def test_a_controller_reading_by_port_asks_the_server_once(monkeypatch):
                 d.stop_rx()
                 d.start_rx(ports="A")             # a viewer asks every time: it isn't the one changing it
                 assert viewer.get_rx_ports() == ("A",)
+
+
+def test_gain_values_cross_to_a_server():
+    assert protocol.unpack(protocol.pack({"gain": [units.dB(3)]})) == {"gain": [units.dB(3)]}
+    with Server("tcp://127.0.0.1:0", devices=["sim"]) as s:
+        with RemoteDevice(s.endpoint, "sim") as dev:
+            dev.initialize(rx_gain={"IF": units.dB(8)})
+            assert dev.get_rx_gain_db("IF") == 8
+            assert dev.set_rx_gain(units.dB(30)) == units.dB(30)
+            assert dev.get_rx_gain_db() == 30
+            assert 0 <= dev.set_rx_gain("auto") <= 1
+            dev.initialize(rx_gain="auto")
+
+
+def test_close_removes_only_what_this_client_put_there():
+    with Server("tcp://127.0.0.1:0", devices=["sim"], lease=30) as s:
+        s.open_device("sim")                                   # the operator's
+        with Client(s.endpoint) as c:
+            def hosted():
+                return [d["id"] for d in c.list()]
+
+            dev = RemoteDevice(s.endpoint, id="sim-0")
+            dev.open()
+            dev.claim()
+            dev.close()                                        # claimed, not put there: released and left
+            assert hosted() == ["sim-0"] and not c.list()[0]["controlled"]
+            mine = RemoteDevice(s.endpoint, "sim")
+            mine.open()
+            mine.release()
+            mine.claim()
+            there = mine.id
+            assert there in hosted()
+            mine.close()
+            assert hosted() == ["sim-0"]

@@ -10,6 +10,8 @@ from . import lib
 class RTLSDR(NativeDevice):
     TUNE_AT_OPEN = True
     NAME = "RTL-SDR"
+    CLIENT_OPEN_ARGS = ("serial", "serial_number", "index")
+    REMOTE_METHODS = ("set_agc",)
     # The R820T/R820T2/R828D tuner on nearly every current dongle. The older E4000 (52 - 2200 MHz, with a gap) and
     # FC00xx tuners differ; the driver rejects what they can't tune.
     # The RTL2832U accepts 225,001 - 300,000 and 900,001 - 3,200,000 Hz (`SAMPLE_RATE_GAP` is between them). Over
@@ -56,34 +58,31 @@ class RTLSDR(NativeDevice):
                 raise
         return device
 
-    def _set_rx_sample_rate(self, Fs, channel=0):
+    def _set_rx_sample_rate(self, rate, channel=0):
         low, high = self.SAMPLE_RATE_GAP
-        if low < Fs < high: # the hardware has no rates between these
-            snapped = low if Fs - low < high - Fs else high
+        chosen = None   # the rate set, where it isn't the one asked for
+        if low < rate < high: # the hardware has no rates between these
+            snapped = low if rate - low < high - rate else high
             self._invalid(f"Sample rate must be at most {low:,} or at least {high:,}, using {snapped:,}")
-            self._Fs = Fs = snapped
-        actual = self.device.set_sample_rate(int(Fs))
-        if abs(actual - Fs) >= 1:
-            self._invalid(f"Sample rate {Fs:,} is not available, using {actual:,}")
-            self._Fs = actual
-        self._rate_changed()
+            rate = chosen = snapped
+        actual = self.device.set_sample_rate(int(rate))
+        if abs(actual - rate) >= 1:
+            self._invalid(f"Sample rate {rate:,} is not available, using {actual:,}")
+            chosen = actual
+        self._rate_changed(chosen)
+        return chosen
     def _set_rx_freq(self, freq, channel=0):
         self.device.set_freq(int(freq))
 
     # The tuner has a single gain control, with discrete steps; the driver snaps to the nearest.
     # `set_rx_gain` is the same control.
-    def set_rx_rf_gain(self, gain=None, channel=0):
-        """Tuner gain, 0-49.6 dB. Turns automatic gain off"""
-        self._check_channel("rx", channel)
-        return self._set_gain_stage("RX", "RF", gain, self._set_rx_rf_gain, channel)
-
     def _set_rx_gain(self, gain, channel=0):
         if gain == "default":
             gain = self.caps.gains["rx"]["RF"].default
         return {"rf": self.set_rx_rf_gain(gain, channel=channel)}
     def _set_rx_rf_gain(self, gain, channel=0):
         self.device.set_rx_rf_gain(float(gain))
-        self._gain_mode[("rx", channel)] = "manual"   # setting a gain turns the tuner's automatic gain off
+        self._record_gain_mode("rx", "manual", channel)   # setting a gain turns the tuner's automatic gain off
 
     def set_agc(self, enable):
         """Let the tuner choose its gain, or (False) return to the gain last set: `set_rx_gain_mode("auto" / "manual")`"""
@@ -103,7 +102,7 @@ class RTLSDR(NativeDevice):
         super().set_freq_correction(ppm - whole, channel, accuracy)
         return ppm
     def get_freq_correction(self, channel=0):
-        return self._ppm_hw + self._ppm
+        return self._ppm_hw + super().get_freq_correction(channel)
 
     # --- generic controls --- #
     def _capabilities(self, caps):

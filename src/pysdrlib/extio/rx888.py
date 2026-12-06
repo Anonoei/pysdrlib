@@ -8,6 +8,7 @@ from . import lib
 class RX888(NativeDevice):
     TUNE_AT_OPEN = True
     NAME = "RX-888"
+    CLIENT_OPEN_ARGS = ()
     # The ADC runs at 64 MHz and the DDC decimates by powers of two.
     # Both gain stages are in dB and move in model- and input-dependent steps (HF: attenuator -31.5..0, VGA about
     # -25..33; VHF: tuner 0..49.6 and -4.7..40.8). These are the outer limits across inputs; the driver snaps to the
@@ -41,32 +42,34 @@ class RX888(NativeDevice):
         except lib.err.NOT_FOUND as exc:
             raise err.NoDevice("No RX888 found, or no permission to access it (`pysdrlib udev` gives the rules)") from exc
 
-    def _set_rx_sample_rate(self, Fs, channel=0):
-        actual = self.device.set_sample_rate(Fs)
-        if actual != Fs:
-            self._invalid(f"Sample rate must be one of {self.device.sample_rates()}, using {actual:,}")
-            self._Fs = actual
-        self._rate_changed()
+    def _set_rx_sample_rate(self, rate, channel=0):
+        # A running stream is restarted for another rate, which takes some tenths of a second: paused around the change, so
+        # the queue is resized with nothing arriving and what went by is counted as lost (`RxMeta.gaps`)
+        nearest = min(self.device.sample_rates(), key=lambda r: abs(r - rate))
+        restart = self.state["rx"] and nearest != self.get_rx_sample_rate(channel)
+        with self._reconfiguring():
+            if restart:
+                self.device.pause_rx()
+            try:
+                actual = self.device.set_sample_rate(rate)
+                if actual != rate:
+                    self._invalid(f"Sample rate must be one of {self.device.sample_rates()}, using {actual:,}")
+                self._rate_changed(actual)
+            finally:
+                if restart:
+                    self.device.resume_rx()
+        return actual
     def _set_rx_freq(self, freq, channel=0):
         was_vhf = self.device.is_vhf
         self.device.set_freq(int(freq))
         if self.device.is_vhf != was_vhf:   # the other input has its own gain steps: record what it is given
             for stage, gain in dict(self._asked).items():
                 setter = self._set_rx_rf_gain if stage == "RF" else self._set_rx_if_gain
-                self._set_gain_stage("RX", stage, gain, setter, channel)
+                self._set_gain_stage("rx", stage, gain, setter, channel)
 
     # Gain stages, in dB. Their meaning depends on the active input (chosen by the frequency, so set
     # the frequency first): HF direct sampling has an attenuator (RF) and a VGA (IF); VHF/UHF has the
     # tuner's RF and IF gain. The original RX888 has no IF stage on HF.
-    def set_rx_rf_gain(self, gain=None, channel=0):
-        """RF attenuator (HF) / tuner RF gain (VHF), in dB. Returns the gain set"""
-        self._check_channel("rx", channel)
-        return self._set_gain_stage("RX", "RF", gain, self._set_rx_rf_gain, channel)
-    def set_rx_if_gain(self, gain=None, channel=0):
-        """VGA (HF) / tuner IF gain (VHF), in dB. Returns the gain set"""
-        self._check_channel("rx", channel)
-        return self._set_gain_stage("RX", "IF", gain, self._set_rx_if_gain, channel)
-
     def _set_rx_gain(self, gain, channel=0):
         """Total gain: the IF stage takes what it can, the rest goes to the RF stage (or attenuates it)"""
         stages = self.caps.gains["rx"]

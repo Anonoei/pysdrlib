@@ -62,8 +62,9 @@ all-ones (`0xFF`) is a "negative zero" that reads as 0. It is read into the matc
 and written back the same way. You'll only need `i4o`/`i8o`/`i16o` for hardware or files that use them.
 
 ## What reading and writing do
-- **Nothing is scaled** unless you ask. A `ci8t` file of full-scale samples reads back as values from -128 to 127, not
-  -1 to 1. `File(path, fmt, scale=True)` (or `Formats.<name>.scale(samples)`) gives the `[-1, 1]` that devices return
+- **`File` and `FileSink` scale**, to the `[-1, 1]` that devices return. With `scale=False`, and from
+  `Formats.<name>.read`, nothing is: a `ci8t` file of full-scale samples reads back as values from -128 to 127.
+  `Formats.<name>.scale(samples)` scales those
   (an unsigned format is centred first: `cui8` mid-scale 127.5 is 0); `Formats.<name>.full_scale` is the value that
   maps to 1.0.
 - **Real formats** read as their natural numpy type (`i16t` -> `int16`, `f32` -> `float32`).
@@ -226,6 +227,12 @@ class Formats(Enum):
         if offset:
             x = x + (x.dtype.type(offset * (1 + 1j)) if x.dtype.kind == "c" else x.dtype.type(offset))
         return x
+
+    @property
+    def dtype(self):
+        """numpy dtype of one value (I or Q) as stored, byte order included, as for `numpy.memmap`: a complex format
+        has two per sample. None for the 4-bit formats, two values to a byte (one's complement reads as unsigned)"""
+        return self.value.dtype
 
     @property
     def bits(self):

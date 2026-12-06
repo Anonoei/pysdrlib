@@ -106,16 +106,16 @@ class TestSharing:
         worker = near.relay(far.endpoint, far.radio.id)
         ctl = local(near, worker.id)
         ctl.claim()
-        ctl.initialize(cf=100e6, Fs=2e6)
+        ctl.initialize(freq=100e6, rate=2e6)
         ctl.start_rx()
         viewers = [local(near, worker.id) for _ in range(3)]
         try:
-            assert all(v._shm_mode for v in viewers) and ctl._shm_mode
+            assert all((v._receiver.kind == "shm") for v in viewers) and (ctl._receiver.kind == "shm")
             catch_up(ctl, viewers)
             reads = [self._read(dev) for dev in (ctl, *viewers)]
             got = [dict(zip(index, samples)) for index, samples, _ in reads]
             seen = [(min(i, default=None), max(i, default=None), len(i), blocks) for i, _, blocks in reads]
-            assert far.radio._subs == {far.radio.id.encode(): 1}              # four programs here, one connection there
+            assert far.radio.publisher._subs == {far.radio.id.encode(): 1}              # four programs here, one connection there
             for other in got[1:]:                                              # and the same samples
                 common = sorted(set(got[0]) & set(other))
                 assert len(common) > 1000, f"(first, last, kept, [(index, gaps)]) per reader: {seen}"
@@ -140,7 +140,7 @@ class TestSharing:
         worker = near.relay(far.endpoint, far.radio.id)
         ctl = local(near, worker.id)
         ctl.claim()
-        ctl.initialize(cf=100e6, Fs=2e6)
+        ctl.initialize(freq=100e6, rate=2e6)
         assert ctl.set_rx_freq(433e6) == 433e6 and far.radio.device.get_rx_freq() == 433e6
         assert ctl.set_rx_if_gain(12) == 12 and far.radio.device.get_rx_gain_db("IF") == 12   # a method of the far driver
         assert ctl.get_rx_freq() == 433e6
@@ -162,7 +162,7 @@ class TestSharing:
         theirs = pysdrlib.device("remote", far.endpoint, id=far.radio.id)   # someone upstream controls the radio
         theirs.open()
         theirs.claim()
-        theirs.initialize(cf=100e6, Fs=2e6)
+        theirs.initialize(freq=100e6, rate=2e6)
         theirs.start_rx()
         worker = near.relay(far.endpoint, far.radio.id)
         assert not worker.upstream.token                                      # so the relay only watches
@@ -186,7 +186,7 @@ class TestSharing:
         ctl = local(near, worker.id)
         ctl.claim()
         try:
-            ctl.initialize(cf=100e6, Fs=2e6)
+            ctl.initialize(freq=100e6, rate=2e6)
             ctl.start_tx()
             sent = (np.arange(4096) % 100 / 100).astype(np.complex64)
             ctl.write(sent)
@@ -201,7 +201,7 @@ class TestWatching:
         theirs = pysdrlib.device("remote", far.endpoint, id=far.radio.id)
         theirs.open()
         theirs.claim()
-        theirs.initialize(cf=100e6, Fs=2e6)
+        theirs.initialize(freq=100e6, rate=2e6)
         worker = near.relay(far.endpoint, far.radio.id)
         ctl = local(near, worker.id)
         try:
@@ -275,3 +275,19 @@ class TestCommand:
             cli(["relay", far.endpoint])
         with pytest.raises(SystemExit, match="device"):
             cli(["relay", far.endpoint, far.radio.id, "--open", "sim"])
+
+
+def test_the_relay_shows_the_far_servers_station_information(tmp_path, near):
+    from pysdrlib.remote import frontends
+    file = frontends.parse({"radio": [{"driver": "sim", "description": "bench", "location": "roof", "tx": False}]})
+    with Server("tcp://127.0.0.1:0", devices=["sim"], lease=0, shm=False, frontends=file) as far:
+        worker, _ = far.open_device("sim", kwargs={"transmit": True}, init_kwargs=SIM)
+        near.relay(far.endpoint, worker.id)
+        with Client(near.endpoint) as client:
+            (listed,) = client.list()
+        assert listed["description"] == "bench"
+        sdr = local(near, worker.id)
+        try:
+            assert sdr.caps.station["location"] == "roof" and sdr.caps.channels["tx"] == 0
+        finally:
+            sdr.close()

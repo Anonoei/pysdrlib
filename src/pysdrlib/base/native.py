@@ -5,6 +5,8 @@ the Python side: draining the queue, the stall watchdog, drop reporting (`on_dro
 extension's queue. A driver subclasses it and implements only what is particular to its hardware: see
 `pysdrlib.contributing`.
 """
+import contextlib
+
 import numpy as np
 
 from .. import err, warn
@@ -12,7 +14,7 @@ from .device import Device
 from .watchdog import StreamStats, Watchdog
 
 class NativeDevice(Device):
-    """A Device driven by a compiled extension (pybind11, see `_native/include/hardware_pybind.hpp`).
+    """A Device driven by a compiled extension (pybind11, see `csrc/pysdrlib_native/include/hardware_pybind.hpp`).
 
     The extension's device object, `self.device`, streams on a thread of its own. That thread converts the
     raw samples to complex64 (with the device's sample format) and queues them, all in C++ and without the
@@ -32,6 +34,7 @@ class NativeDevice(Device):
       ("warn": `warn.Dropped`, "raise": `err.Dropped`, "ignore", or a function called with the count and a message)
     `stats` has the counts; `read(..., meta=True)` says where in the stream they were lost.
     """
+    OWN_EXTENSION = True   # streams through an extension of its package's (False: pysdrlib's hardware-less NullDevice)
     BUFFER_SECONDS = 0.5   # how much stream `get_samples` may fall behind by before dropping the oldest
     MAX_BUFFER_SAMPLES = None   # caps that queue, for a device whose declared rate can be anything (None: no cap)
     STALL_TIMEOUT = 1.0    # seconds without samples before the stream is considered stalled; None: never
@@ -59,36 +62,34 @@ class NativeDevice(Device):
         self._watchdog.observe(native["samples"], native["age"], native["max_chunk"])
         return self._watchdog.stats(native["dropped"])
 
-    def _rate_changed(self):
-        """Size the queue, and judge the stream, for the current sample rate; call when it changes"""
-        size = int(type(self).BUFFER_SECONDS * self._Fs)
+    def _rate_changed(self, rate=None):
+        """Size the queue, and judge the stream, for a new sample rate; call when it changes. rate: the one the hardware
+        chose, where it isn't the one being set (`_rx_rate`)"""
+        rate = self._rx_rate if rate is None else rate
+        size = int(type(self).BUFFER_SECONDS * rate)
         if type(self).MAX_BUFFER_SAMPLES is not None:
             size = min(size, type(self).MAX_BUFFER_SAMPLES)
         reached = self.device.set_rx_buffer(size, len(self._rx_channels))   # a queue per channel
-        if self.state["rx"]:   # resizing the queue discards it and restarts its count: keep the stream's indices going
+        if self._state["rx"]:   # resizing the queue discards it and restarts its count: keep the stream's indices going
             self._rx_base += reached
-            self._rx_discard = max(self._rx_discard, self._rx_base)
-            self._forget_stamps()
+            self._rxstate.discard_before(self._rx_base)
+            # (the driver's thread stamps the new queue; until then, or if it doesn't, `hw_time` is None)
+            self._rxstate.forget_stamps()
         self._dropped_reported = 0
-        self._watchdog.set_rate(self._Fs)
+        self._watchdog.set_rate(rate)
 
-    def _forget_stamps(self):
-        """The hardware timestamps taken so far counted samples at the rate before: extrapolating from them at the new one
-        would be wrong. (The driver's thread stamps the new queue; until then, or if it doesn't, `hw_time` is None)"""
-        for change in tuple(self._rx_events):
-            if change[1] == "hw_time" and change in self._rx_events:
-                self._rx_events.remove(change)
-        for key in tuple(self._rx_now):
-            if key[0] == "hw_time":
-                self._rx_now.pop(key, None)
+    @contextlib.contextmanager
+    def _reconfiguring(self):
+        """Around a change that interrupts the receive stream for a while (a restart in the vendor library, a new
+        clock): the gap is not a stall or a shortfall, and the stream is judged from what arrives after it"""
+        self._watchdog.hold()
+        try:
+            yield
+        finally:
+            self._watchdog.release()
 
     def _close(self):
         self.device.close()
-
-    def _rx_lost(self):
-        """Why the device is known to be gone (unplugged...), or None, saying what to do about it. A driver that can tell
-        overrides it, so `read` raises err.Lost, not err.StreamStalled after `stall_timeout`"""
-        return None
 
     def _rx_failed(self):
         """Why the receive stream ended on an error while the device is still there (the driver's thread gave up), or None.
@@ -100,7 +101,7 @@ class NativeDevice(Device):
         self._rx_base = 0
         self._rate_changed()
         self.device.reset_rx_stats()
-        self._watchdog.start(self._Fs)   # before the device starts, so its startup counts
+        self._watchdog.start(self._rx_rate)   # before the device starts, so its startup counts
         self.device.start_rx()
     def _stop_rx(self):
         self._watchdog.stop()
@@ -136,11 +137,11 @@ class NativeDevice(Device):
         return n, self._rx_base + first
 
     def _take_stamp(self, slot):
-        """The driver's hardware timestamps (`stamp_rx`) become stream events, so they reach RxMeta.hw_time here, and
-        the clients of a server, like a retune"""
+        """The driver's hardware timestamps (`stamp_rx`) go into the stream's state, so they reach RxMeta.hw_time here,
+        and the clients of a server"""
         for index, t in self.device.take_rx_stamps(slot):
             index += self._rx_base
-            self._rx_events.append((index, "hw_time", [index, t], self._rx_channels[slot]))
+            self._rxstate.stamp(index, t, self._rx_channels[slot])
     def _rx_position(self, slot=0):
         _, total, _, _, age = self.device.rx_counters(slot)
         return self._rx_base + total, None if age < 0 else age
@@ -150,7 +151,7 @@ class NativeDevice(Device):
     # --- transmitting (Device.write) on the native transmit queues, one per channel of the stream --- #
     # The extension's transmit thread (or callback) encodes complex64 to the hardware's format without the GIL
     def _start_tx(self):
-        self.device.set_tx_buffer(int(self.TX_BUFFER_SECONDS * self._Fs))
+        self.device.set_tx_buffer(int(self.TX_BUFFER_SECONDS * (self.get_tx_sample_rate(self.tx_channels[0]) or self._rx_rate)))
         self.device.start_tx()
     def _stop_tx(self):
         self.device.stop_tx()
@@ -193,7 +194,7 @@ class NativeDevice(Device):
             self._report_drop(count, f"{type(self).NAME}: {count:,} samples dropped because they were not read "
                                      f"within {type(self).BUFFER_SECONDS}s")
         if report.shortfall_start:   # once per episode; stats.missing keeps the total
-            self._report_drop(report.missing, f"{type(self).NAME}: delivering fewer samples than {self._Fs:,.0f} "
+            self._report_drop(report.missing, f"{type(self).NAME}: delivering fewer samples than {self._rx_rate:,.0f} "
                                               f"samples/s requires (about {report.missing:,} missing in the last window)")
         if not have_samples:
             why = self._rx_lost()
@@ -209,3 +210,29 @@ class NativeDevice(Device):
                 f"{type(self).NAME} stopped delivering samples {stats.age:.1f}s ago ({stats.samples:,} received "
                 "since start_rx). Call stop_rx() and start_rx() to restart it; if that does not help, close and "
                 "reopen the device.")
+
+class MultiChannelNativeDevice(NativeDevice):
+    """A `NativeDevice` with several channels each way, over an extension whose device runs the streaming threads
+    itself (C++ `ThreadedDevice`): it offers `num_rx_channels`/`num_tx_channels`, `set_rx_channels`/
+    `set_tx_channels`, `set_rx_bandwidth`/`set_tx_bandwidth` (which return the bandwidth chosen) and `rx_error`.
+    """
+
+    def _channels(self, direction):
+        return range(self.device.num_rx_channels() if direction == "rx" else self.device.num_tx_channels())
+
+    def _rx_failed(self):
+        """What ended the receive thread, if an error did"""
+        if self.device is None or not self._state["rx"]:
+            return None
+        return self.device.rx_error() or None
+
+    def _set_bandwidth(self, direction, bandwidth, channel=0):
+        if direction == "rx":
+            return self.device.set_rx_bandwidth(float(bandwidth), channel)
+        return self.device.set_tx_bandwidth(float(bandwidth), channel)
+
+    # --- which channels stream --- #
+    def _set_rx_channels(self, channels):
+        self.device.set_rx_channels(list(channels))
+    def _set_tx_channels(self, channels):
+        self.device.set_tx_channels(list(channels))

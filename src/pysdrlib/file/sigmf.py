@@ -23,9 +23,9 @@ from ..base import Formats
 from ..base.io import retry_busy
 
 VERSION = "1.2.0"
-EXTENSION, EXTENSION_VERSION = "pysdrlib", "1.3.0" # Our namespace in a recording's global object (`pysdrlib:rx`);
+EXTENSION, EXTENSION_VERSION = "pysdrlib", "1.4.0" # Our namespace in a recording's global object (`pysdrlib:rx`);
                                                    # 1.1.0: ppm_accuracy, the chain's lo_accuracy; 1.2.0: level_offset,
-                                                   # level_accuracy, the chain's channel and polarization;
+                                                   # level_accuracy, the chain's channel and polarization; 1.4.0: the chain's gain_db, pointing, notes;
                                                    # 1.3.0: pysdrlib:gain
 _SUFFIXES = (".sigmf-data", ".sigmf-meta", ".sigmf")
 

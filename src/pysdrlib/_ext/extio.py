@@ -18,14 +18,10 @@ LIB = utils.VendorLibrary(
     source=utils.PATH_MOD / "extio" / "vendor",   # CMake project wrapping the vendored ExtIO_sddc/Core
     files=("libsddc_core.so", "libsddc_core.dylib", "sddc_core.dll"),
     missing_hints=("sddc",),
-    # linked into the library, or (msvc/) used to build it: see the vendor CMakeLists.txt
-    inputs=tuple(Path("_native/extio") / name for name in ("usb_guard.cpp", "msvc/unistd.h", "msvc/msvc_compat.h")),
     help=("Install cmake, a C++17 compiler and the libusb-1.0 and fftw3f development files (e.g. "
           "`apt install cmake libusb-1.0-0-dev libfftw3-dev`) so pysdrlib can build its bundled copy."),
+    bundle=utils.Bundle(deps=("libusb", "fftw"), windows=("libusb", "fftw3")),
 )
-
-mk_lib = LIB.build
-load_library = LIB.load
 
 def get():
     return utils.pybind_extension("extio", Path("src/pysdrlib/extio/vendor/ExtIO_sddc/Core"), "RadioHandler.h")

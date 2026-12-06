@@ -12,7 +12,7 @@ from typing import Callable
 import numpy as np
 import pytest
 
-from pysdrlib.base.buffer import RotatingBuffer
+from pysdrlib.base.lib import samples as _samples
 
 HW = os.environ.get("PYSDRLIB_HW") == "1"
 
@@ -34,6 +34,11 @@ class Spec:
     atol: float = 0                 # how far converted SAMPLES may be from the originals (quantization)
     freq_call: str = "set_freq"             # the driver call that tunes the receiver (its first argument is the frequency)
     rate_call: str = "set_sample_rate"      # ... and sets its sample rate
+    per_open: Callable = None  # () -> fake returns that differ from one open unit to another
+    driver: str = ""                # the driver name, where it is not the package's (a family's package: one member)
+
+    def __post_init__(self):
+        self.driver = self.driver or self.name
 
     def freqs(self, sdr):
         """The frequencies the driver was asked for, in order"""
@@ -101,12 +106,11 @@ class FakeDevice:
         self._returns = dict(returns)      # a copy: a test that changes one must not change the spec for the rest
         self.format = fmt
         self.clock = time.monotonic        # a test may replace it, with the watchdog's
-        self._ring = RotatingBuffer()
+        self._ring = _samples.Ring()
         self._rings = [self._ring]          # one per slot (channel of a multi-channel stream), fed together
         self._reset_counts()
 
     def _reset_counts(self):
-        self._ring._dropped = 0
         self._samples = self._max_chunk = self._calls = 0
         self._last = None
 
@@ -128,7 +132,7 @@ class FakeDevice:
     def set_rx_buffer(self, samples, slots=1):
         self.calls.append(("set_rx_buffer", samples) if slots == 1 else ("set_rx_buffer", samples, slots))
         reached = self._rings[0].total
-        self._rings = [self._ring] + [RotatingBuffer() for _ in range(slots - 1)]
+        self._rings = [self._ring] + [_samples.Ring() for _ in range(slots - 1)]
         for ring in self._rings:
             ring.reset(samples)
         return reached
@@ -192,10 +196,8 @@ def fake_lib(spec, open_error=None):
         if open_error:
             raise open_error
         returns = spec.fake_returns
-        if spec.name == "uhd":      # each open is of another unit: the driver refuses one it holds
-            from pysdrlib.uhd.uhd import _HELD
-            serial = next(s for s in ("ABC123", *(f"ABC123-{n}" for n in range(1, 100))) if s not in _HELD)
-            returns = {**returns, "info": lambda: {"mboard_serial": serial}}
+        if spec.per_open:
+            returns = {**returns, **spec.per_open()}
         return FakeDevice(returns, spec.device_class.SAMPLE_FORMAT)
     native = SimpleNamespace(open=open_, open_by_serial=open_, init=lambda: None, find=lambda *args: [])
     return SimpleNamespace(**{spec.name: native, "err": spec.lib.err})
@@ -240,6 +242,12 @@ UHD_FAKE = {
     "get_time_source": lambda: "internal", "mboard_sensors": lambda: {}, "rx_sensors": lambda c=0: {}, "tx_sensors": lambda c=0: {},
 }
 
+def _uhd_per_open():
+    """Each open is of another unit: the driver refuses one it holds"""
+    from pysdrlib.uhd.uhd import _HELD
+    serial = next(s for s in ("ABC123", *(f"ABC123-{n}" for n in range(1, 100))) if s not in _HELD)
+    return {"info": lambda: {"mboard_serial": serial}}
+
 def _bladerf_configure(device):
     device.set_rx_rate(10e6, 0)
     device.set_rx_freq(100_000_000, 0)
@@ -259,12 +267,12 @@ SPECS = [
     Spec("hackrf", "HackRF", "hackrf",
          encode=lambda iq: (iq.view(np.float32) * 128).astype(np.int8),
          rate=10e6,
-         closed_calls=(("start_rx",), ("stop_rx",), ("set_freq", 100_000_000), ("set_lna_gain", 8)),
+         closed_calls=(("start_rx",), ("stop_rx",), ("set_freq", 100_000_000), ("set_rx_if_gain", 8)),
          present=_hackrf_present, configure=_hackrf_configure),
-    Spec("uhd", "B210", "uhd",
+    Spec("uhd", "B210", "uhd", driver="b210",
          encode=lambda iq: (iq.view(np.float32) * 32768).clip(-32768, 32767).astype(np.int16),
          rate=10e6, atol=1 / 32768, freq_call="set_rx_freq", rate_call="set_rx_rate",
-         fake_returns=UHD_FAKE,
+         fake_returns=UHD_FAKE, per_open=_uhd_per_open,
          closed_calls=(("start_rx",), ("stop_rx",), ("set_rx_freq", 100_000_000, 0), ("set_rx_gain", 10.0, 0),
                        ("set_rx_agc", True, 0)),
          present=_uhd_present, configure=_uhd_configure),
