@@ -198,7 +198,11 @@ class TestOwnership:
         dev.initialize(rate=1e6)
         dev.start_rx()
         dev.release()
-        assert not dev.state["rx"] and not dev.is_controller
+        assert not dev.is_controller
+        deadline = time.monotonic() + 5.0   # (the server stops the streams on a thread of its own, after replying)
+        while time.monotonic() < deadline and (dev.refresh(), dev.state["rx"])[1]:
+            time.sleep(0.02)
+        assert not dev.state["rx"]
 
     def test_viewer_cannot_close_device(self, server, dev):
         v = RemoteDevice(server.endpoint, id=dev.id)
