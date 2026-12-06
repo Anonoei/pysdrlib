@@ -44,7 +44,9 @@ def test_a_recording_ends_the_loop_with_what_is_left(tmp_path, realtime):
 
 
 def test_cut_splits_at_a_retune():
-    with pysdrlib.open("sim", realtime=False, block_samples=1000) as sdr:
+    # (paced: a sim that runs ahead as fast as it can has queued more samples at the old frequency than the stream asks
+    # for, on a fast machine, and nothing of the new one reaches it)
+    with pysdrlib.open("sim", realtime=True, block_samples=1000) as sdr:
         sdr.initialize(freq=100e6, rate=1e6)
         sdr.start_rx()
         sdr.read(1500)
