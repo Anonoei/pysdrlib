@@ -1713,6 +1713,8 @@ class Device:
         label = f"{direction.upper()} {stage}".replace("_", " ")
         self.log.trace("set_%s_%s_gain(%s)", direction, stage.lower(), gain)
         self._ensure_open(f"set_{direction}_{stage.lower()}_gain")
+        if direction == "tx" and not self.caps.channels.get("tx"):
+            raise err.NotSupported(f"{type(self).NAME} can't transmit")   # (a radio that can't, or `disable_tx`)
         spec = self.caps.stage(direction, stage)
         if spec is None:
             raise err.NotSupported(f"{type(self).NAME} has no {label} gain stage")

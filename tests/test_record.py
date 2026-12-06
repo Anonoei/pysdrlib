@@ -95,6 +95,8 @@ def test_records_until_interrupted(tmp_path, signum):
 @pytest.mark.parametrize("signum", ["SIGINT", "SIGTERM", "SIGHUP"])
 def test_a_signal_during_the_first_write_still_counts_it(tmp_path, capsys, monkeypatch, signum):
     """Arriving between a channel's write and the other's: both are written and counted, and reported"""
+    if signal.getsignal(getattr(signal, signum)) is signal.SIG_IGN:
+        pytest.skip(f"{signum} is ignored here (started in the background by a shell?): there is nothing to catch")
     write, sent = pysdrlib.FileSink.write, []
 
     def interrupted(self, *args, **kwargs):

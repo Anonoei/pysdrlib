@@ -22,6 +22,8 @@ def test_a_unit_with_transmit_disabled_does_not_transmit(sim):
     assert not sim.state["tx"] and sim.caps.channels["tx"] == 0
     with pytest.raises(err.NotSupported):
         sim.start_tx()
+    with pytest.raises(err.NotSupported):
+        sim.set_tx_pa_gain(3)                  # nor does a driver's own gain setter
     sim.initialize(freq=433e6, rate=1e6)       # the receiver as before
     sim.disable_tx(False)
     sim.start_tx()

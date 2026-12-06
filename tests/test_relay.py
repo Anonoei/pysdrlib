@@ -275,3 +275,19 @@ class TestCommand:
             cli(["relay", far.endpoint])
         with pytest.raises(SystemExit, match="device"):
             cli(["relay", far.endpoint, far.radio.id, "--open", "sim"])
+
+
+def test_the_relay_shows_the_far_servers_station_information(tmp_path, near):
+    from pysdrlib.remote import frontends
+    file = frontends.parse({"radio": [{"driver": "sim", "description": "bench", "location": "roof", "tx": False}]})
+    with Server("tcp://127.0.0.1:0", devices=["sim"], lease=0, shm=False, frontends=file) as far:
+        worker, _ = far.open_device("sim", kwargs={"transmit": True}, init_kwargs=SIM)
+        near.relay(far.endpoint, worker.id)
+        with Client(near.endpoint) as client:
+            (listed,) = client.list()
+        assert listed["description"] == "bench"
+        sdr = local(near, worker.id)
+        try:
+            assert sdr.caps.station["location"] == "roof" and sdr.caps.channels["tx"] == 0
+        finally:
+            sdr.close()
