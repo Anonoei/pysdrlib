@@ -221,6 +221,15 @@ class TestRxContext:
             line = next(l for l in describe(f, 1e6) if "received" in l)
         assert "C-band LNB (LO 5.15 GHz, inverted)" in line and "port RX2" in line and "+14.8 ppm" in line
 
+    def test_the_chains_gain_pointing_and_notes_travel_too(self, tmp_path):
+        from pysdrlib.base.caps import Chain
+        chain = Chain(gain_db=[[10e9, 52], [12e9, 48]], azimuth=140, elevation=35, height=6, notes="dish")
+        ctx = pysdrlib.RxContext(freq=11e9, rate=1e6, chain=chain, level_offset=-40)
+        with FileSink(tmp_path / "rec.sigmf", "cf32", context=ctx, scale=False) as s:
+            s.write(tone(100))
+        got = sigmf.read(tmp_path / "rec.sigmf").context
+        assert got.chain == chain and got.antenna_level_offset == -90
+
     def test_numpy_numbers_in_the_context_are_written(self, tmp_path):
         # (a gain split across stages, or a frequency given as numpy, is a numpy scalar)
         ctx = pysdrlib.RxContext(freq=np.float32(1e9), rate=np.float64(1e6), ppm=np.float32(1.5),
