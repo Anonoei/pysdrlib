@@ -91,6 +91,24 @@ def test_records_until_interrupted(tmp_path, signum):
     assert "wrote" in text and pysdrlib.File(out).max_samp == data.stat().st_size // 8 > 0
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="sends signals")
+@pytest.mark.parametrize("signum", ["SIGINT", "SIGTERM", "SIGHUP"])
+def test_a_signal_during_the_first_write_still_counts_it(tmp_path, capsys, monkeypatch, signum):
+    """Arriving between a channel's write and the other's: both are written and counted, and reported"""
+    write, sent = pysdrlib.FileSink.write, []
+
+    def interrupted(self, *args, **kwargs):
+        write(self, *args, **kwargs)
+        if not sent:
+            sent.append(True)
+            signal.raise_signal(getattr(signal, signum))
+    monkeypatch.setattr(pysdrlib.FileSink, "write", interrupted)
+    assert record("sim", "--init", "channels=2", "--rate", "1M", "-c", "0,1", "-o", str(tmp_path / "a.cfile")) == 0
+    assert "wrote 65,536 samples each" in capsys.readouterr().out
+    assert [(tmp_path / f"a-ch{ch}.cfile").stat().st_size for ch in (0, 1)] == [65536 * 8] * 2
+    assert getattr(signal.getsignal(getattr(signal, signum)), "__name__", "") != "hold"
+
+
 def test_the_options_take_units():
     args = cli.build_parser().parse_args(["record", "sim", "--freq", "1200.36M", "--rate", "250k", "-n", "1M", "-t", "5min",
                                           "--size", "2MB", "--rx-gain", "30dB", "-o", "x"])

@@ -2,6 +2,7 @@
 
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <map>
 #include <mutex>
@@ -35,6 +36,13 @@ public:
     ~UHDDevice() override;
 
     void open(const std::string& args);
+
+    // Around a change the receive stream can't run through (the master clock, or the rate of several channels):
+    // pause_rx stops a running stream, resume_rx starts it again. The queues stay as they are, and what went by in
+    // between is put into them as lost samples, so readers see a gap. stop_rx in between ends it
+    void pause_rx();
+    void resume_rx();
+    void stop_rx() override;
 
     // UHD delivers (and takes) sc16: interleaved signed 16-bit I/Q
     SampleFormat rx_sample_format() const override { return {SampleKind::Int, 16, 16, false}; }
@@ -100,4 +108,11 @@ private:
     std::atomic<bool> rx_clock_moved_{false}; // the rate or the device time changed: don't compare timestamps across it
     size_t rx_streamed_ = 0;   // channels of the last receive stream (0: none yet)
     double rx_multi_rate_ = 0.0;   // the rate of the last one of several channels
+    bool rx_paused_ = false;                    // (under life_)
+    std::atomic<bool> rx_resuming_{false};      // the next stream continues the last: count what went by
+    // Where the last stream got to (the receive thread's; read by the next one, after a join)
+    std::chrono::steady_clock::time_point rx_last_delivery_{};
+    int64_t rx_next_full_ = 0;
+    double rx_next_frac_ = 0;
+    bool rx_next_known_ = false;
 };

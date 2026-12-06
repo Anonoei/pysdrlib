@@ -16,6 +16,9 @@ each block, and stops the recording by returning True:
 
 `pysdrlib.units` reads times and sizes written as people write them.
 """
+import contextlib
+import signal
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -63,6 +66,31 @@ def _channel_path(path, ch):
     path = Path(path)
     return path.with_name(f"{path.stem}-ch{ch}{path.suffix}")
 
+@contextlib.contextmanager
+def _signals_held():
+    """A Ctrl-C (or another signal the program handles) arriving in here is handled on the way out, so that what is
+    written to the files is also counted. A second one is handled at once (should a write hang)"""
+    before, pending = {}, []
+
+    def hold(signum, frame):
+        if pending:
+            before[signum](signum, frame)
+        pending.append((signum, frame))
+    try:
+        if threading.current_thread() is threading.main_thread():   # (only it takes signals, or may say how)
+            for name in ("SIGINT", "SIGTERM", "SIGHUP", "SIGBREAK"):
+                signum = getattr(signal, name, None)
+                if signum is not None and callable(handler := signal.getsignal(signum)):
+                    before[signum] = handler
+                    signal.signal(signum, hold)
+        yield
+    finally:
+        for signum, handler in before.items():
+            signal.signal(signum, handler)
+    if pending:
+        signum, frame = pending[0]
+        before[signum](signum, frame)
+
 def record(sdr, path, fmt=None, *, samples=None, seconds=None, size=None, gain=None, headroom_db=0.0,
            channel=0, timeout=5.0, sigmf=None, extra=None, description=None,
            progress=None) -> Recording:
@@ -81,7 +109,8 @@ def record(sdr, path, fmt=None, *, samples=None, seconds=None, size=None, gain=N
     cap-ch1.sigmf..., each with its own lost samples; their samples line up. `size` is each file's.
 
     Starts receiving if the device wasn't, and stops it again. An exception (Ctrl-C too) ends the recording, with the
-    file closed, and is raised"""
+    file closed, and is raised. A KeyboardInterrupt has the `Recording` so far as its `recording`: Ctrl-C waits for the
+    block being written, so that it counts what the files hold"""
     if samples is None and seconds is None and size is None and progress is None:
         raise ValueError("give a stop: samples, seconds, size, or a progress that returns True")
     if headroom_db and gain != "auto":
@@ -138,15 +167,16 @@ def record(sdr, path, fmt=None, *, samples=None, seconds=None, size=None, gain=N
             count = settings.recording.CHUNK_SAMPLES if limit is None else min(settings.recording.CHUNK_SAMPLES, limit - count_done)
             x, m = sdr.read(count, timeout=timeout + count / rate, meta=True, channel=chans if multi else channel)
             rows, metas = (x, m) if multi else ((x,), (m,))
-            for sink, part, row, meta in zip(sinks, parts, rows, metas):
-                sink.write(row, meta=meta)
-                part.samples, part.clipped, part.lost = sink.count, sink.clipped, sink.lost
-                part.bytes = sink.count * width
-            count_done = sinks[0].count
-            if multi:
-                out.samples = count_done
-                out.bytes, out.clipped, out.lost = (sum(getattr(p, k) for p in parts) for k in ("bytes", "clipped", "lost"))
-            out.elapsed = time.monotonic() - start
+            with _signals_held():
+                for sink, part, row, meta in zip(sinks, parts, rows, metas):
+                    sink.write(row, meta=meta)
+                    part.samples, part.clipped, part.lost = sink.count, sink.clipped, sink.lost
+                    part.bytes = sink.count * width
+                count_done = sinks[0].count
+                if multi:
+                    out.samples = count_done
+                    out.bytes, out.clipped, out.lost = (sum(getattr(p, k) for p in parts) for k in ("bytes", "clipped", "lost"))
+                out.elapsed = time.monotonic() - start
             done = [out.samples / limit] if limit else []
             done += [out.elapsed / seconds] if seconds else []
             out.fraction = min(max(done), 1.0) if done else None
@@ -158,6 +188,11 @@ def record(sdr, path, fmt=None, *, samples=None, seconds=None, size=None, gain=N
         out.elapsed = time.monotonic() - start
         for part in parts:
             part.elapsed = out.elapsed
+    except KeyboardInterrupt as exc:
+        for part in parts:
+            part.elapsed = out.elapsed
+        exc.recording = out
+        raise
     finally:
         for sink in opened:
             sink.close()

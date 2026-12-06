@@ -1,7 +1,9 @@
 #include "extio_device.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <memory>
+#include <thread>
 
 // In the library (usb_guard.cpp): Windows can't import its global variables as they are declared
 extern "C" void pysdrlib_adc_clock(uint32_t* adc_rate, uint32_t* bandswitch);
@@ -83,13 +85,24 @@ void ExtIODevice::close() {
     delete fx3_;
     fx3_ = nullptr;
     streaming_ = false;
+    rx_paused_ = false;
+    rx_resuming_ = false;
     rf_gain_.reset();
     if_gain_.reset();
 }
 
 void ExtIODevice::rx_trampoline(void* context, const float* data, uint32_t length) {
     const size_t bytes = static_cast<size_t>(length) * 2 * sizeof(float);   // `length` counts I/Q pairs
-    static_cast<ExtIODevice*>(context)->dispatch_rx(data, bytes);
+    ExtIODevice* self = static_cast<ExtIODevice*>(context);
+    const auto now = std::chrono::steady_clock::now();
+    if (self->rx_resuming_.load()) {   // after pause_rx: what went by, less what this transfer holds, is lost
+        const double rate = rate_at(self->rate_index_);
+        const double away = std::chrono::duration<double>(now - self->rx_last_delivery_).count() - length / rate;
+        self->skip_rx(static_cast<size_t>(std::max(1.0, away * rate + 0.5)));
+        self->rx_resuming_ = false;
+    }
+    self->rx_last_delivery_ = now;
+    self->dispatch_rx(data, bytes);
 }
 
 void ExtIODevice::start_rx() {
@@ -97,7 +110,11 @@ void ExtIODevice::start_rx() {
     RadioHandlerClass* h = require();
     // Until the first tuning picks an input (HF or VHF), the ADC is idle: the stream would start and deliver nothing
     if (h->GetmodeRF() == NOMODE) throw HardwareError(EXTIO_ERROR_INVALID_PARAM, "Tune the RX888 (set_freq) before start_rx");
-    h->Start(rate_index_);   // stops a running stream first
+    h->Stop();   // (Start would too, but nothing may deliver while these are set)
+    rx_paused_ = false;
+    rx_resuming_ = false;
+    rx_last_delivery_ = std::chrono::steady_clock::now();
+    h->Start(rate_index_);
     streaming_ = true;
 }
 
@@ -105,6 +122,31 @@ void ExtIODevice::stop_rx() {
     std::lock_guard<std::recursive_mutex> life(life_);
     require()->Stop();
     streaming_ = false;
+    rx_paused_ = false;
+    rx_resuming_ = false;
+}
+
+void ExtIODevice::pause_rx() {
+    std::lock_guard<std::recursive_mutex> life(life_);
+    RadioHandlerClass* h = require();
+    if (!streaming_) return;
+    h->Stop();
+    streaming_ = false;
+    rx_paused_ = true;
+}
+
+void ExtIODevice::resume_rx() {
+    std::lock_guard<std::recursive_mutex> life(life_);
+    RadioHandlerClass* h = require();
+    if (!rx_paused_) return;
+    rx_paused_ = false;
+    rx_resuming_ = true;
+    h->Start(rate_index_);
+    streaming_ = true;
+    // Until the gap is in the queue, so that what the caller does next (a flush, say) comes after it
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+    while (rx_resuming_.load() && std::chrono::steady_clock::now() < until)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
 }
 
 void ExtIODevice::set_freq(uint64_t freq_hz) {
@@ -125,8 +167,10 @@ double ExtIODevice::set_sample_rate(double rate_hz) {
     for (int i = 1; i < rate_count(); i++) {
         if (std::abs(rate_at(i) - rate_hz) < std::abs(rate_at(best) - rate_hz)) best = i;
     }
+    const bool changed = best != rate_index_;
+    if (changed && streaming_) h->Stop();   // (the streaming thread reads rate_index_)
     rate_index_ = best;
-    if (streaming_) h->Start(rate_index_);
+    if (changed && streaming_) h->Start(rate_index_);
     return rate_at(best);
 }
 

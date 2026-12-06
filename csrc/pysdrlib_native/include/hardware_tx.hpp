@@ -97,10 +97,11 @@ public:
         return take;
     }
 
-    // Driver thread: it had nothing to send for `n` samples and sent silence instead
+    // Driver thread: it had nothing to send for `n` samples and sent silence instead. Before the first sample is
+    // written nothing is behind (a library may fill its first transfers while starting), so that silence isn't counted
     void note_underrun(size_t n) {
         std::lock_guard<std::mutex> lock(m_);
-        underruns_ += n;
+        if (written_) underruns_ += n;
     }
 
     struct Stats { uint64_t written, sent, underruns, pending; };

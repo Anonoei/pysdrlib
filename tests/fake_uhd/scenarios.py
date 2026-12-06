@@ -142,6 +142,83 @@ def two_channels_stream_after_a_rate_change():
     sdr.close()
 
 
+def _lost_around(sdr, change, channels=(0, 1)):
+    """Receive, `change`, and read on: every channel still streams, and says samples were lost, at the same place"""
+    sdr.start_rx(channels=channels)
+    sdr.read(50_000, timeout=5, channel=channels)
+    change()
+    gaps = [[] for _ in channels]
+    index = None
+    until = time.monotonic() + 0.5
+    while time.monotonic() < until or not gaps[0]:
+        x, metas = sdr.read(20_000, timeout=5, meta=True, channel=channels)
+        for k, m in enumerate(metas):
+            gaps[k] += [(m.index_at(at), n) for at, n in m.gaps]
+        assert len({m.index for m in metas}) == 1 and (index is None or metas[0].index > index)
+        index = metas[0].index
+        assert time.monotonic() < until + 2, "no gap marked"
+    assert all(g == gaps[0] for g in gaps), gaps
+    assert sdr.device.rx_lost() > 0 and not sdr.device.rx_error()
+
+
+def two_channels_survive_a_rate_change():
+    sdr = radio(4e6)
+    _lost_around(sdr, lambda: sdr.set_rx_sample_rate(8e6))
+    assert sdr.read(10_000, timeout=5, meta=True)[1].rate == 8e6
+    sdr.close()
+
+
+def a_clock_change_shows_as_a_gap():
+    sdr = radio(1e6)
+    _lost_around(sdr, lambda: sdr.set_setting("master_clock_rate", 16e6), channels=(0,))
+    sdr.close()
+
+
+def a_rate_that_moves_the_clock_shows_as_a_gap():
+    sdr = radio(1e6)   # (a 40 MHz clock, which cannot give 7 MS/s: 28 can)
+    sdr.start_rx()
+    sdr.read(50_000, timeout=5)
+    sdr.set_rx_sample_rate(7e6)
+    assert sdr.device.get_master_clock_rate() == 28e6
+    _, m = sdr.read(20_000, timeout=5, meta=True)
+    assert m.rate == 7e6 and m.gaps and m.gaps[0][0] == 0 and m.dropped > 0, m
+    sdr.close()
+
+
+def a_clock_two_channels_cannot_have():
+    sdr = radio(4e6)
+    sdr.start_rx(channels=(0, 1))
+    sdr.read(10_000, timeout=5, channel=(0, 1))
+    before = sdr.device.get_master_clock_rate()
+    sdr.strict = True
+    try:
+        sdr.set_setting("master_clock_rate", 32e6)
+        raise AssertionError("accepted")
+    except err.InvalidValue:
+        pass
+    assert sdr.device.get_master_clock_rate() == before and sdr.get_setting("master_clock_rate") == before
+    sdr.read(10_000, timeout=5, channel=(0, 1))
+    sdr.strict = False
+    import warnings
+    with warnings.catch_warnings(record=True) as seen:
+        warnings.simplefilter("always")
+        sdr.set_setting("master_clock_rate", 32e6)
+    assert any("allow at most" in str(w.message) for w in seen), seen
+    assert sdr.device.get_master_clock_rate() == 30.72e6
+    sdr.read(100_000, timeout=5, channel=(0, 1))
+    # pinned over what two channels allow while stopped: starting them is refused, with the reason
+    sdr.stop_rx()
+    sdr.start_rx(channels=(0,))
+    sdr.set_setting("master_clock_rate", 40e6)
+    sdr.stop_rx()
+    try:
+        sdr.start_rx(channels=(0, 1))
+        raise AssertionError("started")
+    except err.InvalidValue:
+        assert not sdr.state["rx"]
+    sdr.close()
+
+
 def stop_and_close_from_several_threads():
     for _ in range(30):
         sdr = radio(1e6)

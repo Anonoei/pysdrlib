@@ -153,7 +153,9 @@ class TestMasterClock:
         sdr.set_rx_sample_rate(10e6)
         names = sdr.device.names()
         i = names.index("set_master_clock_rate")
-        assert names[i - 2:i] == ["stop_tx", "stop_rx"] and names[i + 1:i + 3] == ["start_rx", "start_tx"]
+        streams = ("stop_tx", "pause_rx", "resume_rx", "start_tx")
+        assert sorted(n for n in names[:i] if n in streams) == ["pause_rx", "stop_tx"]   # (neither runs across it)
+        assert sorted(n for n in names[i:] if n in streams) == ["resume_rx", "start_tx"]
 
     def test_pinned_clock_is_left_alone(self, sdr):
         sdr.set_setting("master_clock_rate", 32e6)
@@ -250,6 +252,36 @@ class TestSharedMasterClock:
             set_tx_rate=lambda r, c=0: state.update(tx=actual(r)), get_tx_rate=lambda c=0: state["tx"],
             is_streaming=lambda: sdr.state["rx"], is_transmitting=lambda: sdr.state["tx"])
         return state
+
+    def test_the_rate_asked_for_comes_back_after_a_pinned_clock(self, sdr, radio):
+        sdr.set_rx_sample_rate(4e6)
+        sdr.set_setting("master_clock_rate", 61.44e6)   # 61.44 / 15: 4.096 MS/s
+        assert sdr.get_rx_sample_rate() == pytest.approx(4.096e6)
+        sdr.set_setting("master_clock_rate", 0)
+        assert sdr.get_rx_sample_rate() == radio["rx"] == pytest.approx(4e6)
+
+    def test_a_rate_set_while_stopped_is_not_limited_by_the_last_streams_channels(self, sdr, radio):
+        sdr.set_rx_sample_rate(4e6)
+        sdr.start_rx(channels=(0, 1))
+        sdr.stop_rx()
+        sdr.strict = True
+        assert sdr.set_rx_sample_rate(56e6) == pytest.approx(56e6) and radio["mcr"] == pytest.approx(56e6)
+        sdr.start_rx(channels=(0,))
+        assert radio["rx"] == pytest.approx(56e6)
+
+    def test_starting_the_last_two_channels_fits_a_rate_set_since(self, sdr, radio):
+        sdr.set_rx_sample_rate(4e6)
+        sdr.start_rx(channels=(0, 1))
+        sdr.stop_rx()
+        sdr.set_rx_sample_rate(20e6)   # 40 MHz suits one channel
+        sdr.start_rx()                 # ... and these two need at most 30.72
+        assert radio["mcr"] <= 30.72e6 and radio["rx"] == pytest.approx(20e6)
+        sdr.stop_rx()
+        sdr.set_rx_sample_rate(56e6)
+        with pytest.warns(Warning, match="USB"):
+            sdr.start_rx()
+        assert radio["mcr"] <= 30.72e6 and radio["rx"] == sdr.get_rx_sample_rate() == pytest.approx(30.72e6)
+        assert sdr.read_available()[1] == 0 and sdr.stream_start()["rate"] == [[0, 30.72e6], [1, 30.72e6]]
 
     def test_a_clock_that_gives_both_rates_is_chosen(self, sdr, radio):
         sdr.set_rx_sample_rate(7.68e6)

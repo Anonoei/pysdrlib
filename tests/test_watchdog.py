@@ -1,7 +1,11 @@
 """The stream watchdog: stalls, and samples a device failed to deliver. Pure logic on a fake clock."""
 import threading
+import warnings
 
+import numpy as np
 import pytest
+
+from devices import BY_NAME, fake_lib
 
 from pysdrlib.base.watchdog import StreamStats, Watchdog
 
@@ -209,6 +213,45 @@ class Driver:
                 self.observe(dog)
                 reports.append(dog.poll())
         return reports
+
+
+@pytest.mark.parametrize("polled_during", [False, True])
+def test_an_rx888_rate_change_is_not_a_shortfall(monkeypatch, clock, polled_during):
+    """The library restarts the stream to change the rate, which takes about half a second; a server's thread may well
+    look at the stream meanwhile, and does right after"""
+    spec = BY_NAME["extio"]
+    monkeypatch.setattr(spec.device_module, "lib", fake_lib(spec))
+    sdr = spec.device_class()
+    sdr.open()
+    sdr._watchdog._clock = sdr.device.clock = clock
+    raw = spec.encode(np.zeros(80_000, np.complex64))
+    sdr.set_rx_sample_rate(8e6)
+    sdr.start_rx()
+
+    def stream(seconds, rate):
+        for _ in range(int(seconds * rate / 80_000)):
+            clock.advance(80_000 / rate)
+            sdr.device.deliver(raw)
+            sdr.read_available()
+            sdr.wait_available(0)
+
+    def restart(rate):
+        clock.advance(0.5)
+        if polled_during:
+            sdr.wait_available(0)
+        return rate
+    sdr.device._returns["set_sample_rate"] = restart
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        stream(1, 8e6)
+        sdr.set_rx_sample_rate(4e6)
+        sdr.wait_available(0)
+        clock.advance(0.01)
+        sdr.wait_available(0)
+        stream(1, 4e6)
+    with pytest.warns(Warning, match="fewer samples"):   # ... and a stream that really falls short afterwards still is
+        stream(1, 2e6)
+    sdr.close()
 
 
 class TestObserve:

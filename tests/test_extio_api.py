@@ -1,4 +1,5 @@
 """RX888's own Python behaviour over a fake driver. What every device does is in test_device_contract.py."""
+import numpy as np
 import pytest
 
 from devices import BY_NAME
@@ -60,6 +61,54 @@ class TestSampleRate:
             assert sdr.set_rx_sample_rate(5e6) == 4e6
         assert sdr.get_rx_sample_rate() == 4e6
         assert sdr.device.of("set_rx_buffer")[-1] == (int(type(sdr).BUFFER_SECONDS * 4e6),)   # sized for the rate it got
+
+
+class TestRateChangeWhileStreaming:
+    LOST = 1_000_000
+
+    @pytest.fixture
+    def streaming(self, sdr):
+        """Receiving, with a fake that puts the lost samples into the queue as it resumes, as the extension does"""
+        sdr.start_rx()
+        device = sdr.device
+        def resume_rx():
+            device.calls.append(("resume_rx",))
+            device._ring.skip(self.LOST)
+        device.resume_rx = resume_rx
+        return sdr
+
+    def deliver(self, sdr, spec, n):
+        sdr.device.deliver(spec.encode(np.zeros(n, np.complex64)))
+
+    def test_what_went_by_is_a_gap(self, streaming, spec):
+        sdr = streaming
+        self.deliver(sdr, spec, 1000)
+        _, before = sdr.read(1000, timeout=2, meta=True)
+        start = len(sdr.device.calls)
+        sdr.set_rx_sample_rate(16e6)
+        names = [n for n in sdr.device.names()[start:] if n in ("pause_rx", "set_sample_rate", "set_rx_buffer", "resume_rx")]
+        assert names == ["pause_rx", "set_sample_rate", "set_rx_buffer", "resume_rx"]
+        self.deliver(sdr, spec, 1000)
+        _, m = sdr.read(1000, timeout=2, meta=True)
+        assert before.index + before.count == 1000 and m.index == 1000 + self.LOST
+        assert m.gaps == ((0, self.LOST),) and m.rate == 16e6
+        assert [(e.offset, e.kind, e.value) for e in m.events] == [(0, "rate", 16e6)]
+
+    def test_the_same_rate_does_not_interrupt(self, streaming):
+        streaming.set_rx_sample_rate(config.default_rate)
+        assert "pause_rx" not in streaming.device.names()
+
+    def test_a_stopped_stream_is_not_paused(self, sdr):
+        sdr.set_rx_sample_rate(16e6)
+        assert "pause_rx" not in sdr.device.names()
+
+    def test_resumed_when_the_change_fails(self, streaming):
+        def fail(rate):
+            raise RuntimeError("no")
+        streaming.device.set_sample_rate = fail
+        with pytest.raises(RuntimeError):
+            streaming.set_rx_sample_rate(16e6)
+        assert streaming.device.names()[-1] == "resume_rx"
 
 
 class TestGain:

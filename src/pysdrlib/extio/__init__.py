@@ -8,6 +8,8 @@
 - Frequency (10 kHz - 1.75 GHz)
   - Below half the ADC rate (32 MHz) the ADC samples the HF input directly; above it the VHF/UHF tuner is used
 - Sample rate (2, 4, 8, 16, 32 MHz): 64 MHz ADC, decimated by the driver's DDC. Other rates snap to the nearest
+- A rate change while streaming restarts the stream: what goes by meanwhile (a few tenths of a second) shows as lost
+  samples (`RxMeta.gaps`)
 - Samples (complex float32, from the ADC's 16 bit samples)
 - Gain (dB, in model/input dependent steps; the driver snaps to the nearest, and the gain returned and reported is the
   one set, 0 for a stage the active input lacks)

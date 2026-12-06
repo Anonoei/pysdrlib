@@ -108,6 +108,12 @@ class TestHelpers:
         assert discovery._reachable_first(["192.168.122.1", "10.0.1.2", "100.64.0.1"]) == \
             ["10.0.1.2", "192.168.122.1", "100.64.0.1"]
 
+    def test_a_link_local_address_is_not_announced_beside_a_real_one(self, monkeypatch):
+        monkeypatch.setattr(discovery, "_interface_addresses", lambda: ["169.254.17.2", "10.0.1.2"])
+        assert discovery._addresses("tcp://0.0.0.0:5555") == (["10.0.1.2"], 5555)
+        monkeypatch.setattr(discovery, "_interface_addresses", lambda: ["169.254.17.2"])   # a direct cable: all there is
+        assert discovery._addresses("tcp://0.0.0.0:5555") == (["169.254.17.2"], 5555)
+
     def test_without_zeroconf(self, monkeypatch):
         monkeypatch.setitem(sys.modules, "zeroconf", None)
         with pytest.raises(err.NotSupported, match="zeroconf"):

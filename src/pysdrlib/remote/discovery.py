@@ -62,6 +62,11 @@ def _addresses(endpoint):
     host, _, port = rest.rpartition(":")
     if host in ("*", "0.0.0.0"):
         addresses = _interface_addresses()
+        # A link-local address (169.254...) beside a real one is as a rule an adapter with nothing on it (Windows gives
+        # a disconnected one such an address), which a client could pick and never reach
+        routable = [a for a in addresses if not ipaddress.ip_address(a).is_link_local
+                    and not ipaddress.ip_address(a).is_loopback]
+        addresses = routable or addresses
     else:
         try:
             addresses = [socket.gethostbyname(host)]

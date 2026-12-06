@@ -85,6 +85,8 @@ PYBIND11_MODULE(_uhd, m) {
         .def("tx_sensors", [](UHDDevice& d, size_t c) { return d.sensors(Dir::TX, c); }, py::arg("channel") = 0, nogil)
 
         // motherboard
+        .def("pause_rx", &UHDDevice::pause_rx, nogil)
+        .def("resume_rx", &UHDDevice::resume_rx, nogil)
         .def("set_master_clock_rate", &UHDDevice::set_master_clock_rate, nogil)
         .def("get_master_clock_rate", &UHDDevice::master_clock_rate, nogil)
         .def("set_clock_source", &UHDDevice::set_clock_source, nogil)

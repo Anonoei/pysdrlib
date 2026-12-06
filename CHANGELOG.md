@@ -139,6 +139,28 @@ Environment:
 
 ### Fixed
 
+- HackRF no longer counts the silence it sends before the first `write` (524,288 samples on every `start_tx`) as
+  underruns.
+- USRP B2xx: changing the sample rate while two channels stream no longer ends the stream (UHD's
+  ERROR_CODE_ALIGNMENT). The stream is started again around the change, as it already was around a master clock change,
+  and what goes by meanwhile now shows as lost samples (`RxMeta.gaps`) instead of nowhere.
+- USRP B2xx: `master_clock_rate` over 30.72 MHz while two channels stream is clamped with a warning (an error with
+  `strict`) instead of raising a bare `ValueError` and leaving the stream dead. `start_rx` of two channels with such a
+  clock pinned raises `err.InvalidValue`.
+- USRP B2xx: a rate set while stopped is no longer limited by the channel count of the last stream; `start_rx` fits the
+  clock (and, over 30.72 MS/s with two channels, the rate) to what it starts.
+- USRP B2xx: returning `master_clock_rate` to automatic (0) goes back to the rate asked for, not the one the pinned
+  clock rounded it to.
+- A `read` of several channels longer than the receive queues (half a second) no longer loses samples: the channels are
+  read in turn, a block at a time.
+- A retune (or other change) right after `flush()` is reported in `RxMeta.events`.
+- RX-888: changing the sample rate no longer warns that fewer samples were delivered than the rate requires.
+- `pysdrlib record`: a Ctrl-C (or SIGTERM, SIGHUP) right as samples were first written no longer says "stopped before
+  any samples" of a file that has them, and one during a write no longer leaves the counts (or the files of several
+  channels) a block apart. `pysdrlib.record`'s KeyboardInterrupt now has the `Recording` so far as `.recording`.
+- RX-888: what goes by while a sample rate change restarts the stream (a few tenths of a second) now shows as lost samples
+  (`RxMeta.gaps`) instead of nowhere. Setting the rate it already has no longer restarts the stream.
+- A server bound to every interface no longer announces a link-local (169.254...) address beside a routable one.
 - A `find_gain` or a fraction of gain on one thread no longer silences another thread's rounding warnings.
 - On servers: `err.Lost`, `Overflow`, `Underflow` and `UnknownFormat` reach the client as themselves; the client's
   frequency and rate stay channel 0's after setting another channel; a call waiting for a busy radio is refused if its

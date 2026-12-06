@@ -1,7 +1,8 @@
 // A stand-in for csrc/pysdrlib_native/uhd/uhd_shim.c, so the real uhd_device.cpp and uhd_pybind.cpp run without UHD or a radio (see
 // test_uhd_native.py). The radio is lossless, and its clock is exact. FAKE_RXFAIL / FAKE_TXFAIL: the receive / transmit
 // calls that work before one fails. FAKE_TXPART: a send takes only this many samples, as one that timed out does. As a
-// B2xx does, the first stream of several channels after one of a single channel fails to line them up
+// B2xx does, the first stream of several channels after one of a single channel fails to line them up, as does one
+// whose rate changes while it runs; and two channels can't be streamed with a master clock over 30.72 MHz
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -75,6 +76,7 @@ int ushim_set_rate(ushim* s, int dir, double r, size_t) {
         s->base_frac = frac;
         s->samples = 0;
     }
+    if (dir == 0 && s->streaming && s->rx_channels > 1 && r != s->rate[0]) s->unaligned = true;
     s->rate[dir] = r;
     nap(0.003);   // the stream runs on meanwhile
     return 0;
@@ -98,6 +100,7 @@ int ushim_set_dc_offset(ushim*, int, size_t) { return 0; }
 int ushim_set_iq_balance(ushim*, int, size_t) { return 0; }
 int ushim_channel_sensors(ushim*, int, size_t, char* o, size_t c) { return text(o, c, "a=1"); }
 int ushim_rx_open(ushim* s, const size_t*, size_t n, size_t* max) {
+    if (n > 1 && s->clock > 30.72e6 + 1) return 4;
     if (s->rx_channels == 1 && n > 1) s->unaligned = true;
     if (n > 1) {
         if (s->multi_rate && s->multi_rate != s->rate[0]) s->unaligned = true;

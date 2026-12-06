@@ -23,6 +23,8 @@ PYBIND11_MODULE(_extio, m) {
         .def("set_freq", &ExtIODevice::set_freq)
         .def("set_sample_rate", &ExtIODevice::set_sample_rate, py::call_guard<py::gil_scoped_release>())   // may restart the stream
         .def("sample_rates", &ExtIODevice::sample_rates)
+        .def("pause_rx", &ExtIODevice::pause_rx, py::call_guard<py::gil_scoped_release>())
+        .def("resume_rx", &ExtIODevice::resume_rx, py::call_guard<py::gil_scoped_release>())
 
         // device-specific controls
         .def("set_rx_rf_gain", &ExtIODevice::set_rx_rf_gain)

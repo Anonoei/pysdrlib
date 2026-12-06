@@ -642,7 +642,9 @@ class RemoteDevice(Device):
             self._rxstate.record(int(index), kind, value, ch)
         for index, seconds, ch in change.get("stamps", ()):
             self._rxstate.stamp(int(index), seconds, ch)
-        self._rxstate.discard_before(int(change.get("discard", 0)))
+        discard = int(change.get("discard", 0))
+        if discard > self._rxstate.discard:   # (the same one again says nothing about the changes since)
+            self._rxstate.discard_before(discard)
 
     def _seed_now(self, kind, channel):
         """Before a change of `kind` is recorded: what was in effect until then (the blocks before it are labelled

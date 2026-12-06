@@ -224,8 +224,10 @@ def record_and_report(dev, args):
                    channel=args.channel if len(args.channel) > 1 else args.channel[0], samples=args.samples, seconds=args.time, size=args.size,
                    timeout=args.timeout, sigmf=bool(args.sigmf) or None,
                    description=getattr(args, "description", None), progress=progress)
-        except KeyboardInterrupt:
-            pass
+        except KeyboardInterrupt as exc:   # (it may have come before `progress` heard of what was written)
+            done = getattr(exc, "recording", None)
+            if done is not None and done.samples:
+                last[:] = [done]
     if not last:
         print("stopped before any samples")
         return

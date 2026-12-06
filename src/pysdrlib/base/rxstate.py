@@ -51,6 +51,7 @@ class RxState:
         self.discard = 0     # samples before this index are skipped (flush=True)
         self._next = {}      # channel -> index the next sample returned should have (0 at first)
         self.events = []     # (index, kind, value, channel) setting changes not yet past
+        self._passed = set()   # of those, the ones a flush skipped past: not reported as events
         self.stamps = []     # (index, seconds, channel): how the radio's clock reads, not yet past
         self._now = {}       # (kind, channel) -> value at the last block's start
         self._stamp = {}     # channel -> (index, seconds): the stamp in effect there
@@ -68,7 +69,9 @@ class RxState:
         self._next[channel] = index
 
     def discard_before(self, index):
-        """Skip what comes before `index` (a flush, or settling): not reported as lost"""
+        """Skip what comes before `index` (a flush, or settling): not reported as lost. The changes noted so far that
+        it reaches are skipped past with it (one noted afterwards, at the same index, is not)"""
+        self._passed.update(change for change in tuple(self.events) if change[0] <= index)
         self.discard = max(self.discard, index)
 
     def accept(self, out, got, n, index, channel, skip_to, gaps):
@@ -124,6 +127,7 @@ class RxState:
         """(changes, stamps) recorded since they were last taken or reported by a block, and forget them: for a relaying
         server, which reads without `RxMeta`"""
         events, self.events = self.events, []
+        self._passed.clear()
         stamps, self.stamps = self.stamps, []
         return events, stamps
 
@@ -158,8 +162,9 @@ class RxState:
                 self._now[(kind, ch)] = value           # in effect at the block's start
                 # at its first sample (or in a gap before it), not yet reported. A change a flush skipped past isn't
                 # one: the whole block is at the new setting, as RxMeta says
-                if index >= before and count and not discarded:
+                if index >= before and count and change not in self._passed:
                     events.append(Event(0, kind, value, ch))
+                self._passed.discard(change)
                 self.events.remove(change)
             elif index < end:
                 events.append(Event(offset_of(index, first, gaps, count), kind, value, ch))
@@ -211,6 +216,15 @@ class RxState:
         out -= np.complex64(dc)
 
 # --- lining channels up --- #
+def joined(m, more):
+    """The RxMeta of a block (`m`, None: nothing yet) with the block read after it (`more`) added at its end"""
+    if m is None:
+        return more
+    gaps = m.gaps + tuple((at + m.count, n) for at, n in more.gaps)
+    events = m.events + tuple(dataclasses.replace(e, offset=e.offset + m.count) for e in more.events)
+    return dataclasses.replace(m, count=m.count + more.count, gaps=gaps, events=events,
+                               discarded=m.discarded + more.discarded)
+
 def offset_of(index, first, gaps, count):
     """The offset in a block (starting at stream index `first`, with these RxMeta gaps) of its first sample at stream
     index `index` or later (`count`: it has none)"""

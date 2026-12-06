@@ -5,6 +5,8 @@ the Python side: draining the queue, the stall watchdog, drop reporting (`on_dro
 extension's queue. A driver subclasses it and implements only what is particular to its hardware: see
 `pysdrlib.contributing`.
 """
+import contextlib
+
 import numpy as np
 
 from .. import err, warn
@@ -75,6 +77,16 @@ class NativeDevice(Device):
             self._rxstate.forget_stamps()
         self._dropped_reported = 0
         self._watchdog.set_rate(rate)
+
+    @contextlib.contextmanager
+    def _reconfiguring(self):
+        """Around a change that interrupts the receive stream for a while (a restart in the vendor library, a new
+        clock): the gap is not a stall or a shortfall, and the stream is judged from what arrives after it"""
+        self._watchdog.hold()
+        try:
+            yield
+        finally:
+            self._watchdog.release()
 
     def _close(self):
         self.device.close()

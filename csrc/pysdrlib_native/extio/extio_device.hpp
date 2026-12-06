@@ -1,5 +1,7 @@
 #pragma once
 
+#include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -35,6 +37,11 @@ public:
     void start_rx() override;
     void stop_rx() override;
     bool is_streaming() const override { return streaming_; }
+    // Around a change the stream is restarted for (the sample rate): pause_rx stops a running stream, resume_rx starts
+    // it again. What went by in between is put into the queue (resized meanwhile, or not) as lost samples, so readers
+    // see a gap. stop_rx in between ends it
+    void pause_rx();
+    void resume_rx();
 
     // Tuning. Frequencies are for the active input, chosen from the frequency: HF direct sampling below
     // half the ADC rate, otherwise the VHF/UHF tuner.
@@ -67,5 +74,9 @@ private:
     fx3class* fx3_ = nullptr;
     int rate_index_ = 0;
     bool streaming_ = false;
+    bool rx_paused_ = false;                  // (under life_)
+    std::atomic<bool> rx_resuming_{false};    // the next transfer follows a pause: count what went by
+    // The streaming thread's; read and set otherwise only while it is stopped
+    std::chrono::steady_clock::time_point rx_last_delivery_{};
     std::optional<double> rf_gain_, if_gain_;
 };

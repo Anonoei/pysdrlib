@@ -137,6 +137,39 @@ void UHDDevice::rx_prime(size_t max_samps) {
     }
 }
 
+void UHDDevice::pause_rx() {
+    std::lock_guard<std::recursive_mutex> life(life_);
+    require();
+    if (!is_streaming()) return;
+    ThreadedDevice::stop_rx();
+    rx_paused_ = true;
+}
+
+void UHDDevice::resume_rx() {
+    std::lock_guard<std::recursive_mutex> life(life_);
+    require();
+    if (!rx_paused_) return;
+    rx_paused_ = false;
+    rx_resuming_ = true;
+    try {
+        start_rx();
+    } catch (const std::exception& e) {   // the stream is gone: its readers must hear of it
+        rx_resuming_ = false;
+        set_rx_error(std::string("could not restart the stream: ") + e.what());
+        throw;
+    }
+    // Until the gap is in the queues, so that what the caller does next (a flush, say) comes after it
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+    while (rx_resuming_.load() && is_streaming() && std::chrono::steady_clock::now() < until)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+}
+
+void UHDDevice::stop_rx() {
+    std::lock_guard<std::recursive_mutex> life(life_);
+    rx_paused_ = false;
+    ThreadedDevice::stop_rx();
+}
+
 // Stop the radio first and let the thread read what is still in flight until the stream goes quiet: packets left
 // behind would reach the next stream (UHD's sequence errors, and a radio that stops answering after a clock change)
 void UHDDevice::request_rx_stop() { ushim_rx_stop(handle_); }
@@ -154,16 +187,36 @@ void UHDDevice::rx_loop() {
     // Every channel lost the same ones: their queues skip them, so readers see the gap and the channels stay aligned
     // Times are kept as UHD gives them, whole seconds and a fraction: one double holding a date (Unix or GPS time) is
     // only good to ~2e-7 s, several samples, which would look like losses
-    int64_t next_full = 0;
-    double next_frac = 0;
+    int64_t& next_full = rx_next_full_;
+    double& next_frac = rx_next_frac_;
     bool have_time = false;
+    bool resuming = rx_resuming_.load();   // after pause_rx
+    if (!resuming) rx_next_known_ = false;
     uint64_t stamped = 0;   // the queues the stream was last stamped in (rx_generation)
     auto account = [&](size_t got) {
         int64_t full = 0;
         double frac = 0;
         const double rate = rx_rate_.load();
         if (rx_clock_moved_.exchange(false)) have_time = false;
-        if (ushim_rx_time(s, &full, &frac) != 0 || rate <= 0) { have_time = false; return; }
+        const bool timed = ushim_rx_time(s, &full, &frac) == 0;
+        const auto now = std::chrono::steady_clock::now();
+        if (resuming) {
+            // What went by while the stream was paused: lost. The radio's clock says how much, unless the change
+            // moved it too (a new master clock), then ours does, roughly
+            double away = std::chrono::duration<double>(now - rx_last_delivery_).count() - (rate > 0 ? got / rate : 0);
+            if (timed && rx_next_known_) {
+                const double clocked = static_cast<double>(full - next_full) + (frac - next_frac);
+                if (clocked > 0 && std::abs(clocked - away) < 0.25) away = clocked;
+            }
+            const size_t lost = static_cast<size_t>(std::max(1.0, away * rate + 0.5));
+            for (size_t k = 0; k < n; k++) skip_rx(lost, k);
+            rx_lost_ += lost;
+            resuming = false;
+            rx_resuming_ = false;
+            have_time = false;
+        }
+        rx_last_delivery_ = now;
+        if (!timed || rate <= 0) { have_time = false; rx_next_known_ = false; return; }
         const uint64_t generation = rx_generation();   // new queues lost the stamps
         bool restamp = !have_time;
         if (have_time) {
@@ -184,6 +237,7 @@ void UHDDevice::rx_loop() {
         next_full = full + static_cast<int64_t>(whole);
         next_frac = end - whole;
         have_time = true;
+        rx_next_known_ = true;
     };
     auto deliver = [&](size_t got) {   // every channel's samples, each to its slot; false: stop
         if (!got) return true;

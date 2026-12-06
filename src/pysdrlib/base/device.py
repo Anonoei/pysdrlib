@@ -41,7 +41,7 @@ from . import capture as _capture
 from . import gain as _gain
 from . import lifetime
 from . import settings
-from .rxstate import RxState, offset_of, realigned
+from .rxstate import RxState, joined, offset_of, realigned
 from .stream import RxContext, RxMeta, RxStream, ShortRead, StreamChanges, check_on_drop, gap_check
 from .tx import TxState
 
@@ -1194,12 +1194,32 @@ class Device:
     def _read_aligned(self, count, timeout, meta, channels, until=None):
         deadline = None if timeout is None else time.monotonic() + timeout
 
-        def read(n, channel, skip_to=0):
-            left = None if deadline is None else max(0.0, deadline - time.monotonic())
-            x = np.empty(n, dtype=np.complex64)
-            return x, self._read_into(x, left, channel, skip_to, until)
+        def left():
+            return None if deadline is None else max(0.0, deadline - time.monotonic())
 
-        rows = [list(read(count, ch)) for ch in channels]
+        def read(n, channel, skip_to=0):
+            x = np.empty(n, dtype=np.complex64)
+            return x, self._read_into(x, left(), channel, skip_to, until)
+
+        # A block of each channel in turn: the channels' queues fill together, and one read for all of `count` before
+        # the next is begun would leave the others to overflow
+        out = np.empty((len(channels), count), dtype=np.complex64)
+        metas = [None] * len(channels)
+        rate = self._now_rate or 0
+        block = settings.device.ALIGNED_BLOCK
+        if rate:
+            block = min(block, max(1024, int(rate * 0.02)))
+        for start in range(0, max(count, 1), block):
+            if start and until is not None and until(False):
+                raise ShortRead(np.empty(0, dtype=np.complex64), None)
+            for k, ch in enumerate(channels):
+                try:
+                    m = self._read_into(out[k, start:start + block], left(), ch, 0, until)
+                except err.Timeout:
+                    raise err.Timeout(f"{type(self).NAME}: got {start} of {count} samples of channels "
+                                      f"{list(channels)} in {timeout}s") from None
+                metas[k] = joined(metas[k], m)
+        rows = [[out[k], metas[k]] for k in range(len(channels))]
         while count:   # a channel that lost samples the others didn't is behind: bring it up to them
             start = max(m.index for _, m in rows)
             late = [k for k, (_, m) in enumerate(rows) if m.index < start]
@@ -1209,12 +1229,10 @@ class Device:
                 x, m = rows[k]
                 early = offset_of(start, m.index, m.gaps, count)   # how many of the row's samples come before `start`
                 more, tail = read(early, channels[k], skip_to=start if early == count else 0)
-                rows[k] = [np.concatenate((x[early:], more)), realigned(m, early, tail)]
+                x[:] = np.concatenate((x[early:], more))
+                rows[k] = [x, realigned(m, early, tail)]
             if deadline is not None and time.monotonic() >= deadline and len({m.index for _, m in rows}) > 1:
                 raise err.Timeout(f"{type(self).NAME}: channels {list(channels)} didn't line up in {timeout}s")
-        out = np.empty((len(channels), count), dtype=np.complex64)
-        for k, (x, _) in enumerate(rows):
-            out[k] = x
         metas = [m for _, m in rows]
         return (out, metas) if meta else out
     def read_into(self, out, timeout=None, meta=False, channel=0, on_drop=None):

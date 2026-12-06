@@ -43,10 +43,21 @@ class RX888(NativeDevice):
             raise err.NoDevice("No RX888 found, or no permission to access it (`pysdrlib udev` gives the rules)") from exc
 
     def _set_rx_sample_rate(self, rate, channel=0):
-        actual = self.device.set_sample_rate(rate)
-        if actual != rate:
-            self._invalid(f"Sample rate must be one of {self.device.sample_rates()}, using {actual:,}")
-        self._rate_changed(actual)
+        # A running stream is restarted for another rate, which takes some tenths of a second: paused around the change, so
+        # the queue is resized with nothing arriving and what went by is counted as lost (`RxMeta.gaps`)
+        nearest = min(self.device.sample_rates(), key=lambda r: abs(r - rate))
+        restart = self.state["rx"] and nearest != self.get_rx_sample_rate(channel)
+        with self._reconfiguring():
+            if restart:
+                self.device.pause_rx()
+            try:
+                actual = self.device.set_sample_rate(rate)
+                if actual != rate:
+                    self._invalid(f"Sample rate must be one of {self.device.sample_rates()}, using {actual:,}")
+                self._rate_changed(actual)
+            finally:
+                if restart:
+                    self.device.resume_rx()
         return actual
     def _set_rx_freq(self, freq, channel=0):
         was_vhf = self.device.is_vhf
