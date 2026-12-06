@@ -197,7 +197,7 @@ def rank(servers, device=None, serial=None, label=None, need=None, want=None, ti
                 except err.NoDevice:
                     if choosing or device is None:
                         raise
-                    offered = [None]    # none of the type attached, but it can open one (a driver nothing finds, like sim)
+                    offered = [None]    # none of the type attached, but it can open one (a driver that lists no units)
         except err.NoDevice as e:
             reasons.append(f"{where}: {e}")
             continue

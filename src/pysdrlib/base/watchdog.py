@@ -63,8 +63,12 @@ class Watchdog:
     def set_rate(self, rate):
         """The stream's rate changed: judge it by the new rate from now on"""
         with self._lock:
+            if rate == self._rate:
+                return   # (set again and again, it must not keep a dead stream from being judged)
             self._rate = rate
+            stalled = self._stalled
             self._restart_judging()
+            self._stalled = stalled   # until something arrives
 
     def hold(self):
         """The stream is being reconfigured (it may pause): judge nothing until `release`"""

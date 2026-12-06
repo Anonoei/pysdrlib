@@ -517,10 +517,23 @@ class Server:
             if info.driver not in by_driver:
                 by_driver[info.driver] = self._class_caps(info.driver)
             offers.append(inventory.Offer("unit", info, info.driver, info.label, info.serial, by_driver[info.driver]))
+        offers += self._virtual_offers(dtype, need, offers)
         found, reasons = inventory.select(offers, dtype, serial, label, need, wish, self.frontends.apply)
         if not found:
             raise inventory.nothing_fits(dtype, serial, label, need, reasons, self.available())
         return found
+
+    def _virtual_offers(self, dtype, need, offers):
+        """The simulated radios of a type the request names, which `scan` leaves out (as `devices.open_here` has them when
+        named). None when a radio of that type already offered meets `need`: a hosted one is taken over before another
+        is made"""
+        if dtype is None or any(o.driver == dtype and (o.caps is None or not choose.problems(o.caps, need)) for o in offers):
+            return []
+        units = [i for i in devices.find(dtype, virtual=True) if i.extra.get("virtual")]
+        if not units:
+            return []
+        caps = self._class_caps(dtype)
+        return [inventory.Offer("unit", i, i.driver, i.label, i.serial, caps) for i in units]
 
     def candidates(self, dtype=None, serial=None, label=None, need=None, want=None):
         """`choose` for a client that has not decided which server to use: the radios that fit the request, best first, as

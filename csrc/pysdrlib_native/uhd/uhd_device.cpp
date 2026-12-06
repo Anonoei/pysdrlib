@@ -168,6 +168,7 @@ void UHDDevice::stop_rx() {
     std::lock_guard<std::recursive_mutex> life(life_);
     rx_paused_ = false;
     ThreadedDevice::stop_rx();
+    rx_resuming_ = false;   // (a resume that saw no packet: the next stream is a new one, with nothing lost before it)
 }
 
 // Stop the radio first and let the thread read what is still in flight until the stream goes quiet: packets left

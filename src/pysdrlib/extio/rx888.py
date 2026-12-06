@@ -8,7 +8,7 @@ from . import lib
 class RX888(NativeDevice):
     TUNE_AT_OPEN = True
     NAME = "RX-888"
-    CLIENT_OPEN_ARGS = ("serial", "serial_number", "index")
+    CLIENT_OPEN_ARGS = ()
     # The ADC runs at 64 MHz and the DDC decimates by powers of two.
     # Both gain stages are in dB and move in model- and input-dependent steps (HF: attenuator -31.5..0, VGA about
     # -25..33; VHF: tuner 0..49.6 and -4.7..40.8). These are the outer limits across inputs; the driver snaps to the

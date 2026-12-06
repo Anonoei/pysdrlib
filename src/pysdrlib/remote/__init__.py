@@ -212,7 +212,7 @@ to `127.0.0.1` unless told otherwise. Use `--bind tcp://0.0.0.0:5555` only on a 
 What a stranger who reaches the sockets can do is still bounded:
 
 - A client passes a driver only what that driver's class allows (`Device.CLIENT_INIT_ARGS`, `CLIENT_OPEN_ARGS`): for
-  pysdrlib's own, a serial, an index, a UHD radio's `addr` and a simulated radio's signal. A driver from elsewhere takes
+  pysdrlib's own, a serial or index (where its `open` takes one), a UHD radio's `addr` and a simulated radio's signal. A driver from elsewhere takes
   nothing from a client unless its class says so, or the operator does. The
   arguments that name a host (`tcpiq`'s `host`, `listen`), a file (`file`'s `path` and `tx_path`, `shm`'s `directory`) or
   a device string (UHD's `args`) are the operator's. `--open TYPE:KEY=VALUE` opens such a device at startup; `--allow-arg

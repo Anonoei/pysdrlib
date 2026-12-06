@@ -151,7 +151,7 @@ class NativeDevice(Device):
     # --- transmitting (Device.write) on the native transmit queues, one per channel of the stream --- #
     # The extension's transmit thread (or callback) encodes complex64 to the hardware's format without the GIL
     def _start_tx(self):
-        self.device.set_tx_buffer(int(self.TX_BUFFER_SECONDS * self._rx_rate))
+        self.device.set_tx_buffer(int(self.TX_BUFFER_SECONDS * (self.get_tx_sample_rate(self.tx_channels[0]) or self._rx_rate)))
         self.device.start_tx()
     def _stop_tx(self):
         self.device.stop_tx()

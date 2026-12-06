@@ -41,7 +41,7 @@ class BladeRF(MultiChannelNativeDevice):
     """
     TUNE_AT_OPEN = True
     NAME = "bladeRF"
-    CLIENT_OPEN_ARGS = ("serial", "serial_number", "index")
+    CLIENT_OPEN_ARGS = ("serial", "serial_number")
     REMOTE_METHODS = ("sensors",)
     RX_ORDERABLE = False   # libbladeRF streams both channels as 0 then 1
     # The receive gain range depends on the frequency (libbladeRF clamps to it): 1 to 77 dB below 1.3 GHz, -4 to 71 up to

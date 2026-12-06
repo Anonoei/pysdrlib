@@ -199,7 +199,7 @@ class B210(USRP):
     """
     NAME = "UHD B210"
     DRIVER = "b210"
-    CLIENT_OPEN_ARGS = ("serial", "serial_number", "index", "addr")
+    CLIENT_OPEN_ARGS = ("serial", "serial_number", "addr")
     # 61.44 MS/s with one channel, 30.72 MS/s with two (USB 3 carries sc16 at that rate). The gain is the AD9361 PGA,
     # the only gain the B210 exposes through UHD
     CAPS = Capabilities(
@@ -391,6 +391,17 @@ class B210(USRP):
         raise err.Busy(f"{type(self).NAME}: {what} needs a {mcr:,.0f} Hz master clock, and changing it would interrupt "
                        "reception: stop_rx() first")
 
+    @contextlib.contextmanager
+    def _asking(self, direction, rate):
+        """`rate` is what `direction` is asked to run at (see `_hw_rate`), unless the radio then refuses it"""
+        before = self._asked.get(direction)
+        self._asked[direction] = rate * self._ppm_scale()
+        try:
+            yield
+        except BaseException:
+            self._asked[direction] = before
+            raise
+
     def _set_rx_sample_rate(self, rate, channel=0):
         """Every receive channel at `rate` (a stream's channels run at one rate). Returns the rate set"""
         several = len(self.rx_channels) > 1 and self._receiving()
@@ -398,7 +409,6 @@ class B210(USRP):
             self._invalid(f"{rate:,.0f} S/s on {len(self.rx_channels)} channels is more than USB carries: using "
                           f"{self.SAMPLE_RATE_MAX_DUAL:,}")
             rate = self.SAMPLE_RATE_MAX_DUAL
-        self._asked["rx"] = rate * self._ppm_scale()
         # A stream of several channels fails to line them up after a rate change made under it (UHD's
         # ERROR_CODE_ALIGNMENT): start it again around one. So is any stream where the master clock has to move, once for
         # the clock and the rate, so the gap is in the queue the new rate's samples go to
@@ -406,7 +416,7 @@ class B210(USRP):
         if self._receiving() and not self._mcr_pinned:
             mcr = self._master_clock_for(rate, also=self._hw_rate("tx"))
             restart = restart or (mcr is not None and mcr != self.device.get_master_clock_rate())
-        with self._rx_paused() if restart else contextlib.nullcontext():
+        with self._asking("rx", rate), self._rx_paused() if restart else contextlib.nullcontext():
             self._fit_rate_clock(rate, "rx")
             for ch in self._channels("rx"):
                 self.device.set_rx_rate(float(rate), ch)
@@ -415,9 +425,9 @@ class B210(USRP):
         return actual
     def _set_tx_sample_rate(self, rate, channel=0):
         self._fit_rate_clock(rate, "tx")
-        self._asked["tx"] = rate * self._ppm_scale()
-        for ch in self._channels("tx"):
-            self.device.set_tx_rate(float(rate), ch)
+        with self._asking("tx", rate):
+            for ch in self._channels("tx"):
+                self.device.set_tx_rate(float(rate), ch)
         return self.device.get_tx_rate(0)
 
     # Every channel of the direction: they share the synthesizer, but each has its own DSP tuning, and two channels
@@ -549,7 +559,7 @@ class X310(_XSeries):
     The link sets the rate: 10 GbE carries up to 200 MS/s of sc16, 1 GbE about 25 MS/s. Converting that to complex64
     on the host is what limits Python at high rates."""
     NAME = "UHD X310"
-    CLIENT_OPEN_ARGS = ("serial", "serial_number", "index", "addr")
+    CLIENT_OPEN_ARGS = ("serial", "serial_number", "addr")
     DRIVER = "x310"
     MODEL = "USRP X300/X310"
     # Placeholders until open() reads the daughterboards': 10 MHz - 6 GHz is a UBX's range
@@ -575,7 +585,7 @@ class X410(_XSeries):
     One overall gain per channel: `set_rx_rf_gain` / `set_tx_rf_gain`, or the generic `set_rx_gain` / `set_tx_gain`.
     Converting 400 MS/s to complex64 on the host is more than Python keeps up with: expect `warn.Dropped` there."""
     NAME = "UHD X410"
-    CLIENT_OPEN_ARGS = ("serial", "serial_number", "index", "addr")
+    CLIENT_OPEN_ARGS = ("serial", "serial_number", "addr")
     DRIVER = "x410"
     MODEL = "USRP X410"
     CAPS = Capabilities(

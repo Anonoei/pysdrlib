@@ -422,10 +422,12 @@ class RemoteDevice(Device):
         args = dict(channel=channel, count=count, max_clip=max_clip, clip_level=clip_level, headroom_db=headroom_db,
                     confirm=confirm, timeout=timeout, skip=skip)
         found = self._call("find_gain", **args)
+        multi = not np.isscalar(channel)
+        if multi:   # (the wire's JSON makes the channels' numbers strings)
+            found = {int(ch): gain for ch, gain in found.items()}
         if capture is None:
             return found
-        multi = not np.isscalar(channel)
-        found = {ch: found[str(ch)] if str(ch) in found else found[ch] for ch in channel} if multi else {channel: found}
+        found = dict(found) if multi else {channel: found}
         started = not self.state["rx"]
         if started:
             self.start_rx(channels=None if tuple(found) == (0,) and 0 in self.rx_channels else tuple(found))

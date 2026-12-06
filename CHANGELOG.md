@@ -100,6 +100,7 @@ Environment:
 
 ### Added
 
+- `pysdrlib.options.add_record_command(sub)`: the whole of `pysdrlib record` as a subcommand of your own command.
 - `pysdrlib ls`: the radios attached to this machine and the drivers, opening nothing and probing no network.
 - `pysdrlib.open()` picks a radio attached here, and `label`, `need` and `want` work without a server.
 - `pysdrlib.capabilities(name or target)`: what a radio can do, also a server's, without opening it.
@@ -139,6 +140,20 @@ Environment:
 
 ### Fixed
 
+- A server's open argument allow lists name only what each driver's `open` takes (an `index=` it didn't take was a
+  `TypeError`).
+- A server's viewer may call the methods that only read, such as `sensors()` and `rx_antenna_info()`.
+- `stream(cut=True)`: the times of pieces after a sample rate change within a block.
+- Native radios size the transmit queue from the transmit rate, not the receive rate.
+- Setting the same sample rate again no longer postpones the report of a stalled stream.
+- USRPs: a rate change that fails is no longer applied by a later one, and a stream started after a failed resume no
+  longer reports the time stopped as lost samples.
+- A server refused a named `sim` asked for with `need=`, `want=` or `label=` ("no radio ... attached").
+- A server refuses `find_gain`'s `capture` from a client, which would have had it read any number of samples with the
+  radio locked. `RemoteDevice.find_gain(capture=)` reads them itself, as before.
+- On a server's radio, `find_gain` (and `set_rx_gain("auto")`) of several channels returns channel numbers as keys, not
+  strings, so recording several channels with `gain="auto"` works.
+- With `dc_correction`, the last short block of a stream over a recording that ended has its DC offset removed too.
 - HackRF no longer counts the silence it sends before the first `write` (524,288 samples on every `start_tx`) as
   underruns.
 - USRP B2xx: changing the sample rate while two channels stream no longer ends the stream (UHD's

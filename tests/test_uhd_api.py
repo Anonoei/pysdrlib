@@ -405,3 +405,19 @@ class TestOneOwner:
         monkeypatch.setattr(native, "open", lambda args="": FakeDevice({**UHD_FAKE, "info": lambda: {"mboard_serial": "A1"}}))
         with pytest.raises(err.Busy, match="A1"):
             b.open()
+
+
+class TestRefusedRate:
+    @pytest.mark.parametrize("direction", ["rx", "tx"])
+    def test_a_refused_rate_is_not_kept_for_later(self, sdr, direction):
+        getattr(sdr, f"set_{direction}_sample_rate")(2e6)
+
+        def refuse(*args):
+            raise RuntimeError("no")
+
+        native = sdr.device
+        original = native._returns.get(f"set_{direction}_rate")
+        native._returns[f"set_{direction}_rate"] = refuse
+        with pytest.raises(RuntimeError):
+            getattr(sdr, f"set_{direction}_sample_rate")(5e6)
+        assert sdr._hw_rate(direction) == pytest.approx(2e6)

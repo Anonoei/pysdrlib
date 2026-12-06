@@ -53,7 +53,7 @@ class Replay(NativeDevice):
         sdr.initialize(freq=915e6, rate=2e6); sdr.start_tx(); sdr.write(samples)"""
     OWN_EXTENSION = False
     NAME = "File replay"
-    CLIENT_OPEN_ARGS = ("serial", "serial_number", "index")
+    CLIENT_OPEN_ARGS = ()
     REMOTE_METHODS = ("seek",)
     CAPS = Capabilities(
         driver="",

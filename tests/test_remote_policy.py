@@ -102,11 +102,13 @@ def test_what_clients_may_pass_each_shipped_driver(server, dtype):
         got = server.client_args(dtype)
     except ImportError as e:
         pytest.skip(str(e))
-    unit = ("serial", "serial_number", "index")
+    serial = ("serial", "serial_number")
     if dtype == "sim":
-        assert set(got["open"]) == set(unit) | set(got["init"]) and "air" in got["init"] and len(got["init"]) == 13
+        assert set(got["open"]) == {*serial, "index"} | set(got["init"]) and "air" in got["init"] and len(got["init"]) == 13
     else:
-        assert got == {"init": (), "open": unit + (("addr",) if dtype in ("uhd", "b210", "x310", "x410") else ())}
+        takes = {"rtl_sdr": serial + ("index",), "hackrf": serial, "bladerf": serial, "shm": serial,
+                 **{usrp: serial + ("addr",) for usrp in ("uhd", "b210", "x310", "x410")}}
+        assert got == {"init": (), "open": takes.get(dtype, ())}   # (only what its `_open` takes)
 
 
 def test_another_driver_takes_nothing_unless_the_operator_says(monkeypatch):

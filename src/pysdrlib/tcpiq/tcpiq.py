@@ -14,7 +14,7 @@ class TcpIq(NativeDevice):
     never held up by Python. Samples not read within `BUFFER_SECONDS` are dropped (oldest first) and reported like any
     native device's (`on_drop`, `warn.Dropped`)."""
     NAME = "TCP IQ"
-    CLIENT_OPEN_ARGS = ("serial", "serial_number", "index")
+    CLIENT_OPEN_ARGS = ()
     CAPS = Capabilities(
         driver="",
         freq=[Range(0, 1e12)], default_freq=100_000_000,

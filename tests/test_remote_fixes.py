@@ -100,8 +100,9 @@ class TestUnitArguments:
         s = Server("tcp://127.0.0.1:0")
         try:
             for kwargs in ({"serial": "30AD123"}, {"serial": "00000001"}, {"addr": "192.168.10.2"},
-                           {"addr": "usrp-1.local"}, {"addr": "fe80::1"}, {"index": 0}, {"serial": None}):
+                           {"addr": "usrp-1.local"}, {"addr": "fe80::1"}, {"serial": None}):
                 s._vet("uhd", kwargs=kwargs)
+            s._vet("rtl_sdr", kwargs={"index": 0})   # (uhd's `open` takes none)
         finally:
             s.stop()
 

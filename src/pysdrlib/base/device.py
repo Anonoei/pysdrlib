@@ -13,7 +13,7 @@ Lifecycle and tuning (`open`, `initialize`, `set_rx_freq`, `set_rx_sample_rate`,
     with sdr.stream(65536, meta=True) as s:
         for x, m in s: ...                   # m: RxMeta (sample index, gaps, retunes inside the block)
 
-Every control takes `channel=0`, and tuning takes `direction` ("rx", "tx", or None for both). `caps.channels` has the
+Every control takes `channel=0`, and what differs by direction has `set_rx_*` and `set_tx_*`. `caps.channels` has the
 channel counts and `caps.shared` what one setting changes (a frequency may be one channel's, shared by a direction's
 channels, or the whole device's). A multi-channel device streams several channels together:
 
@@ -1422,6 +1422,8 @@ class Device:
                     got += n
                     first = int(idx) if first is None else first
                     self._rxstate.handed_out(channel, int(idx) + n)
+                if self.dc_correction and got:
+                    self._rxstate.remove_dc(out[:got], channel, self._now_rate)
                 raise ShortRead(out[:got].copy(),
                                 self._meta(first, got, channel, gaps, discarded) if got else None)
             if n == 0:

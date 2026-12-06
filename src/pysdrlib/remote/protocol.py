@@ -316,6 +316,10 @@ def unpack_block(header: bytes, payload):
         samples = fmt.to_complex64(payload)
     return seq, timestamp, samples, channel, None if index == NO_INDEX else index
 
+# Methods that only read but aren't named get_ or split_ (some are drivers' own)
+_READS = frozenset({"settings", "clock_sources", "rx_antennas", "tx_antennas", "rx_antenna_info", "tx_antenna_info",
+                    "rx_gain_stages", "tx_gain_stages", "rx_gain_modes", "tx_gain_modes", "sensors", "time"})
+
 def is_readonly(method: str) -> bool:
     """Methods a viewer (no controller token) may call"""
-    return method.startswith(("get_", "split_"))
+    return method.startswith(("get_", "split_")) or method in _READS

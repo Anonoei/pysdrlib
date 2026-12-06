@@ -291,6 +291,8 @@ class DeviceWorker:
         bound = inspect.signature(self.device.find_gain).bind(*args, **kwargs)
         bound.apply_defaults()
         given = dict(bound.arguments)
+        if given["capture"] is not None:   # (samples a reply can't carry: the client reads them from the stream)
+            raise err.InvalidValue("find_gain: capture is read by the client, over the stream, not by the server")
         count = given["count"]
         for name, low in (("count", 1), ("confirm", 0), ("skip", 0)):
             value = given[name]

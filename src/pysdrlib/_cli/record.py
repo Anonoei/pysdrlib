@@ -240,12 +240,14 @@ def record_and_report(dev, args):
     print(f"wrote {r.samples:,} samples{each} to {wrote}{' (SigMF)' if r.sigmf else ''}{clipped}{lost}")
 
 def add_arguments(sub):
-    """Add the `record` command to the `pysdrlib` command's subparsers"""
+    """Add the `record` command to the `pysdrlib` command's subparsers (or another's: `options.add_record_command`).
+    -> its parser"""
     p = sub.add_parser("record", help="record from a radio to a file", description=__doc__.split("\n\n")[0])
     options.add_device_args(p, dest="type", settings=False)   # (add_rx_args has --init and --arg)
     add_rx_args(p)
     p.add_argument("--timeout", type=units.parse_time, default=5.0,
                    help="seconds the radio may be late with samples (default %(default)s)")
+    return p
 
 def run(args):
     """`pysdrlib record`; errors exit with a message instead of a traceback"""

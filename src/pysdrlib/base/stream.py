@@ -242,12 +242,22 @@ def _piece(m, a, b):
     now.update((e.kind, e.value) for e in m.events if e.offset <= a and e.kind in now)
     lead = sum(n for at, n in m.gaps if at == a)   # lost just before the piece
     gaps = (((0, lead),) if lead else ()) + tuple((at - a, n) for at, n in m.gaps if a < at < b)
-    later = (m.index_at(a) - m.index) / m.rate if m.rate else 0.0
+    later = _elapsed(m, a)
     return dataclasses.replace(
         m, index=m.index_at(a), count=b - a, freq=now["freq"], rate=now["rate"], gaps=gaps,
         discarded=m.discarded if a == 0 else 0,
         events=tuple(dataclasses.replace(e, offset=e.offset - a) for e in m.events if a <= e.offset < b),
         time=None if m.time is None else m.time + later, hw_time=None if m.hw_time is None else m.hw_time + later)
+
+def _elapsed(m, a):
+    """Seconds from the first sample of the block `m` describes to its sample `a`, each stretch at the rate it ran at
+    (samples lost at a change are counted at the new rate)"""
+    t, at, rate = 0.0, m.index, m.rate
+    for e in sorted((e for e in m.events if e.kind == "rate" and e.offset <= a), key=lambda e: e.offset):
+        change = m.index_at(e.offset) - sum(n for o, n in m.gaps if o == e.offset > 0)
+        t += (change - at) / rate if rate else 0.0
+        at, rate = change, e.value
+    return t + ((m.index_at(a) - at) / rate if rate else 0.0)
 
 def sample_time(rate, total, age, index):
     """time.monotonic() of sample `index`, from the last delivery: `total` samples were in by `age` seconds ago"""

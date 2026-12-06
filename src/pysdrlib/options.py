@@ -12,11 +12,18 @@ A radio is a driver name or a target (`pysdrlib.targets`), or is chosen by `--se
 `--remote SERVER` says the radio is on a server: `--remote radiohost <driver>-0` is "radiohost/<driver>-0".
 A device a server already hosts ("radiohost/<driver>-0") comes back attached as a viewer: `claim()` it to control it, and
 `close()` leaves it hosted. A type there ("radiohost/<driver>") is opened, and `close()` removes it.
+`add_record_command` gives a command of your own the whole of `pysdrlib record` as a subcommand:
+
+    sub = ap.add_subparsers(required=True)
+    options.add_record_command(sub)
+    args = ap.parse_args()          # prog record <driver> -o out.sigmf -t 10
+    raise SystemExit(args.run(args))
+
 `parse_setting` reads the KEY=VALUE of `--init`, `--arg` and a command's own settings.
 """
 from . import devices, err, targets, units
 
-__all__ = ["add_device_args", "open_device", "parse_value", "parse_setting"]
+__all__ = ["add_record_command", "add_device_args", "open_device", "parse_value", "parse_setting"]
 
 # Arguments that are names, never quantities: "5G" is a stream's name, not 5e9
 _TEXT_KEYS = ("serial", "serial_number", "addr", "name", "path", "tx_path", "host", "args", "label", "air", "set_ports")
@@ -70,6 +77,14 @@ def add_device_args(parser, flag: str | None = None, dest: str = "device", setti
                             help="device constructor argument (repeatable)")
         parser.add_argument("--arg", action="append", default=[], metavar="KEY=VALUE",
                             help="argument to the device's open(), e.g. path=cap.sigmf for `file` (repeatable)")
+
+def add_record_command(sub):
+    """Add `record`, with the options of `pysdrlib record`, to a command's subparsers (`add_subparsers`). -> its parser.
+    `args.run(args)` of what it parses records: it returns the exit status, and exits saying why on an error"""
+    from ._cli import record   # (which uses this module)
+    parser = record.add_arguments(sub)
+    parser.set_defaults(run=record.run)
+    return parser
 
 def _open_on_server(t, serial, label, init, open_args):
     """The radio the target `t` names on its server: one it hosts (attached to, as a viewer), or one of a type, opened
