@@ -109,7 +109,7 @@ jobs:
       # Windows: what vcpkg compiled, kept between runs (Boost takes most of the job otherwise)
       - name: Cache vcpkg's builds
         if: runner.os == 'Windows'
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: vcpkg-cache
           key: vcpkg-${{ runner.os }}-${{ hashFiles('tools/bundle.py', 'src/pysdrlib/_ext/*.py') }}
@@ -120,7 +120,7 @@ jobs:
       # through /host; bundle.py rebuilds one whose pinned source or recipe has changed
       - name: Cache the dependencies built in the container
         if: runner.os == 'Linux'
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ${{ runner.temp }}/bundle/prefix
@@ -135,7 +135,7 @@ jobs:
         shell: bash
         run: echo "version=$ImageVersion" >> "$GITHUB_OUTPUT"
       - name: Cache the built vendor libraries
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ${{ runner.os == 'Windows' && 'build/bundle/vendor' || format('{0}/bundle/vendor', runner.temp) }}
           key: vendorlibs-${{ matrix.os }}-${{ steps.image.outputs.version }}-${{ hashFiles('.github/workflows/tests.yml', 'tools/bundle.py', 'src/pysdrlib/_ext/*.py', 'src/pysdrlib/*/vendor/**') }}

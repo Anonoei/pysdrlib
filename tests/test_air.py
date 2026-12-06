@@ -276,8 +276,10 @@ def test_a_wall_retune_does_not_overlap(air):
         c.receive(0, 1, 100e6, 1e6, "wall")
     tx.write(np.full(40_000, 0.5 + 0j, np.complex64), freq=100.8e6)   # (each out of the other's receiver)
     air.channels()
-    at_a = rx.receive(0, 200_000, 100e6, 1e6, "wall")
-    b = at_b.receive(0, 200_000, 100.8e6, 1e6, "wall")
+    # (a second of it: a machine under load may take its time between the two writes, and the second one starts when
+    # it was made, if that is later than the end of the first)
+    at_a = rx.receive(0, 1_000_000, 100e6, 1e6, "wall")
+    b = at_b.receive(0, 1_000_000, 100.8e6, 1e6, "wall")
     on_a, on_b = np.abs(at_a) > 0.4, np.abs(b) > 0.4
     assert on_a.sum() == 40_000 and on_b.sum() == 40_000 and not (on_a & on_b).any()
     for c in (tx, rx, at_b):
