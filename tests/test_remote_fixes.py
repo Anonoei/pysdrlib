@@ -96,13 +96,17 @@ class TestUnitArguments:
         finally:
             s.stop()
 
-    def test_serials_indexes_and_addresses_pass(self):
+    @pytest.mark.parametrize("dtype, passed", [
+        ("uhd", [{"serial": "30AD123"}, {"serial": "00000001"}, {"addr": "192.168.10.2"}, {"addr": "usrp-1.local"},
+                 {"addr": "fe80::1"}, {"serial": None}]),
+        ("rtl_sdr", [{"index": 0}]),   # (uhd's `open` takes no index)
+    ])
+    def test_serials_indexes_and_addresses_pass(self, dtype, passed):
+        pytest.importorskip(f"pysdrlib.{dtype}", exc_type=ImportError)
         s = Server("tcp://127.0.0.1:0")
         try:
-            for kwargs in ({"serial": "30AD123"}, {"serial": "00000001"}, {"addr": "192.168.10.2"},
-                           {"addr": "usrp-1.local"}, {"addr": "fe80::1"}, {"serial": None}):
-                s._vet("uhd", kwargs=kwargs)
-            s._vet("rtl_sdr", kwargs={"index": 0})   # (uhd's `open` takes none)
+            for kwargs in passed:
+                s._vet(dtype, kwargs=kwargs)
         finally:
             s.stop()
 

@@ -125,9 +125,16 @@ class TestLimits:
 
     def test_a_driver_takes_from_a_client_no_host_file_or_device_string(self, server):
         s = Server("tcp://127.0.0.1:0", devices=["sim"])
-        for dtype in ("tcpiq", "file", "shm", "uhd", "x310", "bladerf", "rtl_sdr", "hackrf"):
-            allowed = set(s.client_args(dtype)["open"]) | set(s.client_args(dtype)["init"])
-            assert not allowed & {"host", "port", "path", "tx_path", "directory", "args", "listen"}, dtype
+        try:
+            for dtype in ("tcpiq", "file", "shm", "uhd", "x310", "bladerf", "rtl_sdr", "hackrf"):
+                try:
+                    got = s.client_args(dtype)
+                except ImportError:
+                    continue   # (a driver that can't load here: no client can open it either)
+                allowed = set(got["open"]) | set(got["init"])
+                assert not allowed & {"host", "port", "path", "tx_path", "directory", "args", "listen"}, dtype
+        finally:
+            s.stop()   # (one left to the garbage collector can hang it)
 
     def test_methods_that_hold_the_device_or_look_at_the_machine_are_not_remote(self, server):
         with pysdrlib.device("remote", server.endpoint, "sim") as dev:
