@@ -3,6 +3,13 @@
 What changed in each release, newest first. Each release is tagged `vX.Y.Z` on GitHub, and the same version is on
 PyPI.
 
+## Unreleased
+
+### Fixed
+
+- `Formats.from_extension` (and so `File`, `FileSink` and `pysdrlib record`) recognises a format's own name as an
+  extension: `.ci8t`, `.ci16t`, `.cui8`, `.f32`...
+
 ## 0.8.0 (2026-12-05)
 
 ### Upgrading a deployment

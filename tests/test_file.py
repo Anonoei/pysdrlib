@@ -261,13 +261,18 @@ class TestOpenClose:
 
 class TestExtensions:
     @pytest.mark.parametrize("name, fmt", [("a.cfile", "cf32"), ("a.CF32", "cf32"), ("a.fc32", "cf32"), ("a.cs16", "ci16t"),
-                                           ("a.cs8", "ci8t"), ("a.cu8", "cui8"), ("a.cf64", "cf64")])
+                                           ("a.cs8", "ci8t"), ("a.ci8t", "ci8t"), ("a.ci16t", "ci16t"), ("a.cu8", "cui8"), ("a.cf64", "cf64")])
     def test_format_from_extension(self, tmp_path, name, fmt):
         from pysdrlib import Formats
         path = tmp_path / name
         path.write_bytes(bytes(64))
         assert File(path, scale=False).fmt is Formats[fmt]
         assert File(path, "ci8t", scale=False).fmt is Formats.ci8t   # a given format wins
+
+    def test_every_format_name_is_an_extension(self):
+        from pysdrlib import Formats
+        for fmt in Formats:
+            assert Formats.from_extension(f"x.{fmt.name}") is fmt
 
     def test_unknown_extension_needs_a_format(self, tmp_path):
         path = tmp_path / "a.bin"

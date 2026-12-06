@@ -262,8 +262,9 @@ class Formats(Enum):
     @classmethod
     def from_extension(cls, path):
         """The format a file's extension conventionally means (".cfile", ".cf32" and ".fc32" -> cf32, ".cs16" -> ci16t,
-        ".cu8" -> cui8, ...; see `EXTENSIONS`), or None"""
-        name = EXTENSIONS.get(Path(path).suffix[1:].lower())
+        ".cu8" -> cui8, ...; see `EXTENSIONS`), or None. A format's own name works too (".ci8t", ".ci16t")"""
+        ext = Path(path).suffix[1:].lower()
+        name = EXTENSIONS.get(ext) or (ext if ext in cls.__members__ else None)
         return cls[name] if name else None
 
     @classmethod
