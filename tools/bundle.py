@@ -14,6 +14,9 @@ hotplugged radios through netlink).
 
 On Windows the dependencies come from vcpkg instead (VCPKG_ROOT, or VCPKG_INSTALLATION_ROOT as GitHub's runners set),
 linked statically; each DLL's import library is kept beside it for setup.py to link the extension against.
+
+PYSDRLIB_BUNDLE_REUSE=1 keeps a library built before in the work folder, when nothing that goes into it has changed
+(`reuse_key`). CI's test runs set it; releases don't, and build everything.
 """
 import argparse
 import hashlib
@@ -141,6 +144,52 @@ def place(lib, files) -> Path:
     return target
 
 
+def output_of(*cmd) -> str:
+    return subprocess.run([str(c) for c in cmd], check=True, capture_output=True, text=True).stdout
+
+def toolchain(installed: "Path | None" = None) -> str:
+    """The versions of what compiles a library. installed: where vcpkg put the packages (Windows), whose versions are
+    part of it"""
+    found = [platform.system(), platform.machine(), output_of("cmake", "--version")]
+    if installed is None:
+        found += [output_of("cc", "--version"), output_of("c++", "--version"), output_of("ld", "--version")]
+    else:
+        vswhere = Path(os.environ["ProgramFiles(x86)"]) / "Microsoft Visual Studio" / "Installer" / "vswhere.exe"
+        found.append(output_of(vswhere, "-latest", "-products", "*", "-property", "installationVersion"))
+        packages = (installed / "vcpkg" / "status").read_text().split("\n\n")
+        found += sorted(p.strip() for p in packages if p.strip())   # (in whatever order they were installed)
+    return "\n".join(found)
+
+def reuse_key(driver: str, tools: str, settings=()) -> str:
+    """Hash of all that goes into a driver's bundled library: every vendored file, the recipes (this file and
+    pysdrlib/_ext's), the compilers (`toolchain`) and `settings` (CMake's arguments, the flags)"""
+    package = ROOT / "src" / "pysdrlib"
+    ext = package / "_ext"
+    inputs = [Path(__file__).resolve(), ext / "utils.py", ext / "settings.py", ext / f"{driver}.py",
+              *sorted(p for p in (package / driver / "vendor").rglob("*") if p.is_file())]
+    digest = hashlib.sha256()
+    for path in inputs:
+        data = path.read_bytes() if path.is_file() else b"<missing>"
+        digest.update(f"{path.relative_to(ROOT).as_posix()}\0{len(data)}\0".encode() + data)
+    for text in (tools, *settings):
+        digest.update(f"\0{text}".encode())
+    return digest.hexdigest()
+
+def build_or_reuse(lib, folder: Path, key, build, also=()) -> Path:
+    """`build()`, or the library it left in `folder` last time if it did so from the same `key()` and
+    PYSDRLIB_BUNDLE_REUSE is set. also: files that must be beside it"""
+    if os.environ.get("PYSDRLIB_BUNDLE_REUSE") != "1":
+        return build()
+    stamp, wanted = folder / "bundle.key", key()
+    built = lib._first_file(folder)
+    if built and stamp.is_file() and stamp.read_text() == wanted and all((folder / n).is_file() for n in also):
+        print(f"{lib.name}: nothing it is built from has changed: reusing {built}", flush=True)
+        return built
+    stamp.unlink(missing_ok=True)
+    built = build()
+    stamp.write_text(wanted)
+    return built
+
 def dependencies_of(libs) -> list:
     """What these libraries have linked into them on Linux"""
     return list(dict.fromkeys(n for lib in libs for n in lib.bundle.deps))
@@ -170,7 +219,8 @@ def bundle(driver: str, lib, work: Path, prefix: Path):
     old = {k: os.environ.get(k) for k in env}
     os.environ.update(env)
     try:
-        built = lib.build()
+        built = build_or_reuse(lib, work / "vendor" / lib.name, lambda: reuse_key(
+            driver, toolchain(), (env["CFLAGS"], env["LDFLAGS"], exports)), lib.build)
     finally:
         for key, value in old.items():
             if value is None:
@@ -252,7 +302,10 @@ def windows(drivers, libs, work: Path) -> None:
     for driver in drivers:
         lib = libs[driver]
         name = f"{lib.name}.lib"
-        built = lib.build(cmake_args=windows_args(lib.bundle, vcpkg, installed, work), also=(name,))
+        args = windows_args(lib.bundle, vcpkg, installed, work)
+        built = build_or_reuse(lib, work / "vendor" / lib.name,
+                               lambda: reuse_key(driver, toolchain(installed), (*args, os.environ["CL"])),
+                               lambda: lib.build(cmake_args=args, also=(name,)), also=(name,))
         if not (built.parent / name).is_file():
             sys.exit(f"error: the {driver} build left no import library {name}")
         place(lib, [built, built.parent / name])

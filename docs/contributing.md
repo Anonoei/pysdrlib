@@ -38,6 +38,11 @@ library needs is declared with its recipe (`LIB.bundle` in `pysdrlib/_ext/<drive
 and C++ compiler, `make`, `cmake` 3.24 or newer, `pkg-config` and `patch`, and no vendor `-dev` packages: it downloads
 libusb, FFTW and Boost itself, pinned by checksum.
 
+With `PYSDRLIB_BUNDLE_REUSE=1` it keeps a library it built before in its work folder (`--work`) while nothing that
+goes into it has changed: the driver's vendored files, `bundle.py`, `pysdrlib/_ext/`, the compilers, and the flags
+(`reuse_key`). The Tests workflow sets it and caches those libraries between runs; the release workflow builds all of
+them from source. A recipe input from anywhere else has to be added to `reuse_key`.
+
 To build the wheels as CI does, in its `manylinux_2_28` container, a host needs Docker or Podman
 (`CIBW_CONTAINER_ENGINE=podman`), `cibuildwheel` (`pip install cibuildwheel`) and network access; the container has the
 rest. aarch64 on an x86_64 host also needs QEMU's user emulation, and is far slower.

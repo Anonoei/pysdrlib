@@ -545,6 +545,15 @@ class TestBundled:
         assert lib.load() == "system library libsystem.so"
 
 
+def _bundle_tool():
+    spec = importlib.util.spec_from_file_location("bundle", ROOT / "tools" / "bundle.py")
+    if not Path(spec.origin).is_file():
+        pytest.skip("no tools here")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 class TestBundleNeeds:
     """Every vendor library says how a wheel carries it: tools/bundle.py leaves none out quietly"""
 
@@ -553,13 +562,48 @@ class TestBundleNeeds:
         libs = build.libraries()
         assert libs and all(lib.bundle and lib.bundle.windows and lib.bundle.deps for lib in libs.values())
 
+    def test_a_built_library_is_reused_only_for_the_same_key(self, lib, tmp_path, monkeypatch):
+        bundle = _bundle_tool()
+        builds = []
+
+        def build():
+            builds.append(1)
+            (tmp_path / lib.files[0]).write_bytes(b"built")
+            return tmp_path / lib.files[0]
+
+        def run(key, **kwargs):
+            return bundle.build_or_reuse(lib, tmp_path, lambda: key, build, **kwargs)
+
+        monkeypatch.delenv("PYSDRLIB_BUNDLE_REUSE", raising=False)
+        run("a")
+        run("a")
+        assert len(builds) == 2   # (not asked for: always built)
+        monkeypatch.setenv("PYSDRLIB_BUNDLE_REUSE", "1")
+        run("a")
+        assert run("a") == tmp_path / lib.files[0] and len(builds) == 3
+        run("b")
+        assert len(builds) == 4
+        run("b", also=("missing.lib",))
+        assert len(builds) == 5
+
+    def test_the_reuse_key_covers_vendored_files_and_flags(self, tmp_path, monkeypatch):
+        bundle = _bundle_tool()
+        vendor = tmp_path / "src" / "pysdrlib" / "radio" / "vendor"
+        vendor.mkdir(parents=True)
+        source = vendor / "a.c"
+        source.write_text("int a;")
+        monkeypatch.setattr(bundle, "ROOT", tmp_path)
+        monkeypatch.setattr(bundle, "__file__", str(tmp_path / "bundle.py"))
+        first = bundle.reuse_key("radio", "cc 1", ("-O2",))
+        assert bundle.reuse_key("radio", "cc 1", ("-O2",)) == first
+        assert bundle.reuse_key("radio", "cc 2", ("-O2",)) != first
+        assert bundle.reuse_key("radio", "cc 1", ("-O3",)) != first
+        source.write_text("int b;")
+        assert bundle.reuse_key("radio", "cc 1", ("-O2",)) != first
+
     @pytest.mark.parametrize("platform", ["linux", "win32"])
     def test_one_without_them_is_refused(self, platform, lib):
-        spec = importlib.util.spec_from_file_location("bundle", ROOT / "tools" / "bundle.py")
-        if not Path(spec.origin).is_file():
-            pytest.skip("no tools here")
-        bundle = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(bundle)
+        bundle = _bundle_tool()
         libs = {"a": dataclasses.replace(lib, bundle=None)}
         assert bundle.undeclared(["a"], libs, platform) == ["a"]
         libs["a"] = dataclasses.replace(lib, bundle=utils.Bundle(windows=("libusb",)))

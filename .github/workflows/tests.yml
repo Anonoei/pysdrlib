@@ -127,11 +127,25 @@ jobs:
             ${{ runner.temp }}/bundle/*.tar.*
           key: bundle-${{ matrix.os }}-${{ hashFiles('tools/bundle.py', 'src/pysdrlib/_ext/*.py') }}
           restore-keys: bundle-${{ matrix.os }}-
+      # The vendor libraries as last built (UHD takes most of the Windows job). bundle.py checks what each was built from
+      # and rebuilds one that differs; releases (python-publish.yml) neither cache nor reuse. The runner image is in the
+      # key so that a newer compiler gets a cache of its own
+      - name: Name the runner image
+        id: image
+        shell: bash
+        run: echo "version=$ImageVersion" >> "$GITHUB_OUTPUT"
+      - name: Cache the built vendor libraries
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.os == 'Windows' && 'build/bundle/vendor' || format('{0}/bundle/vendor', runner.temp) }}
+          key: vendorlibs-${{ matrix.os }}-${{ steps.image.outputs.version }}-${{ hashFiles('.github/workflows/tests.yml', 'tools/bundle.py', 'src/pysdrlib/_ext/*.py', 'src/pysdrlib/*/vendor/**') }}
+          restore-keys: vendorlibs-${{ matrix.os }}-
       - uses: pypa/cibuildwheel@v3.3.1
         env:
+          PYSDRLIB_BUNDLE_REUSE: "1"
           VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}/vcpkg-cache
           PYSDRLIB_BUNDLE_WORK: ${{ runner.os == 'Linux' && format('/host{0}/bundle', runner.temp) || '' }}
-          CIBW_ENVIRONMENT_PASS_LINUX: PYSDRLIB_BUNDLE_WORK
+          CIBW_ENVIRONMENT_PASS_LINUX: PYSDRLIB_BUNDLE_WORK PYSDRLIB_BUNDLE_REUSE
           CIBW_BUILD: cp312-${{ runner.os == 'Windows' && 'win_amd64' || 'manylinux*' }}
         with:
           output-dir: wheelhouse
