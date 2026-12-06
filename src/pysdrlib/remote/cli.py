@@ -28,7 +28,7 @@ import time
 from ..base.antennas import format_antenna
 from .. import units
 from .. import settings as root_settings
-from . import settings
+from . import frontends, settings
 from ..status import Status, short
 from .. import devices as devices_mod
 from .._cli.ls import drivers_line, radio_table
@@ -91,6 +91,12 @@ def add_parsers(sub):
     d.add_argument("--timeout", type=units.parse_time, default=2.0, help="seconds to listen (default %(default)s)")
     d.add_argument("--list", action="store_true", help="also ask each server what it has (as `client ADDRESS list`)")
     d.add_argument("--all-versions", action="store_true", help="also show servers speaking another protocol version")
+
+    f = sub.add_parser("frontends", help="check a server's frontends file",
+                       description="Check a frontends file (`pysdrlib server --frontends`). Opens no radio.")
+    check = f.add_subparsers(dest="action", required=True).add_parser(
+        "check", help="read the file, and show which attached radios its entries match")
+    check.add_argument("file", metavar="FILE")
 
     c = sub.add_parser("client", help="talk to a pysdrlib server")
     c.add_argument("address", help="server C2 endpoint, e.g. tcp://host:5555")
@@ -269,6 +275,8 @@ def _serve(args, log):
     except Exception as e:
         server.stop()
         raise SystemExit(f"failed to open device: {e}")
+    for where in server.unmatched_frontends():
+        log.warning("%s matches no radio attached or opened", where)
     try:
         server.serve_forever()
     finally:
@@ -331,6 +339,8 @@ def print_list(c):
         who = f" by {d['program']}" if d.get("program") else ""
         print(f"{d['id']:<14} {d['name']:<20} freq={d['freq']:,.0f} rate={d['rate']:,.0f} "
               f"{d['wire']:<9} {'controlled' + who if d['controlled'] else 'free'} {' '.join(flags)}")
+        if d.get("description"):
+            print(f"{'':<14} {d['description']}")
         for key in ("need", "want"):
             if d.get(key):
                 print(f"{'':<14} {key}: {d[key]}")
@@ -341,7 +351,8 @@ def print_list(c):
     free = [a for a in res.get("available", []) if not a["hosted"]]
     if free:
         print("attached, not open:")
-        for line in radio_table((a["driver"], a["serial"], a["label"]) for a in free):
+        for line in radio_table(
+                (a["driver"], a["serial"], a["label"] + (f' "{a["description"]}"' if a.get("description") else "")) for a in free):
             print(f"  {line}")
     print(drivers_line(c.types()))
 
@@ -389,6 +400,26 @@ def print_stats(metrics):
             print(f"    tx: {tx['samples']:,} samples in {tx['blocks']:,} blocks, {tx['refused']:,} refused"
                   + (f", device {tx['device']}" if tx["device"] else ""))
         print(f"    control: {m['control']['calls']:,} calls, {m['control']['errors']:,} failed")
+
+def run_frontends(args):
+    """`pysdrlib frontends check FILE`: read the file as the server would, and say which radios attached to this machine
+    each entry matches (run it where the server runs). Exits with 1 and says why when the file can't be read or is wrong.
+    No radio is opened, so what only a radio can refuse (an antenna or setting it lacks) shows when the server opens it"""
+    try:
+        read = frontends.load(args.file)
+    except (OSError, ValueError) as e:
+        print(e, file=sys.stderr)
+        raise SystemExit(1)
+    matched = {}
+    for i in devices_mod.find():
+        where = read.entry_for(i.driver, i.serial, i.label)[3]
+        matched.setdefault(where, []).append(f"{i.driver}@{i.serial}" if i.serial else i.driver)
+    width = max([len("ENTRY"), *(len(w) for w in read.sources)])
+    if read.sources:
+        print(f"{'ENTRY':<{width}}  MATCHES")
+    for where in read.sources:
+        print(f"{where:<{width}}  {', '.join(matched.get(where, [])) or 'no radio attached here'}")
+    print(f"{args.file}: {len(read.sources)} entr{'y' if len(read.sources) == 1 else 'ies'}: ok")
 
 def run_client(args):
     """`pysdrlib client`: list, info, stats, rx, watch, set and tx"""
@@ -444,7 +475,7 @@ def run(args):
     except ImportError:
         raise SystemExit("pysdrlib's remote support needs pyzmq: pip install pysdrlib[remote]")
     try:
-        {"server": run_server, "relay": run_relay, "client": run_client, "discover": run_discover}[args.mode](args)
+        {"server": run_server, "relay": run_relay, "client": run_client, "discover": run_discover, "frontends": run_frontends}[args.mode](args)
     except (TimeoutError, OSError) as e:
         raise SystemExit(f"error: {e}")
     except Exception as e:

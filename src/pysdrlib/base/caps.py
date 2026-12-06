@@ -97,6 +97,10 @@ class Chain:
     (empty: the antenna's, else whatever the radio's tuning gives). optimal: [Range] of RF Hz it is best at (empty: the antenna's).
     polarization: what the feed takes in, one of `POLARIZATIONS` ("H", "V", "RHCP", "LHCP"; None: not said). It describes
     the feed, not the signal.
+    gain_db: the gain from the antenna to the radio's connector, negative for a loss (an LNB less its cable): a number, or
+    ((Hz over the air, dB), ...) between which `gain_at` interpolates (None: not said). A level at the connector less this
+    is the level at the antenna. azimuth, elevation [degrees, from true north and the horizon] and height [m]: where the
+    antenna points and is. notes: anything else. These only tell: nothing is set by them.
     """
     direction: str = "rx"
     port: Optional[str] = None
@@ -109,6 +113,11 @@ class Chain:
     name: str = ""
     channel: Optional[int] = None
     polarization: Optional[str] = None
+    gain_db: object = None
+    azimuth: Optional[float] = None
+    elevation: Optional[float] = None
+    height: Optional[float] = None
+    notes: str = ""
     info: dict = field(default_factory=dict, compare=False)     # the antenna's description as the server that sent this chain knew it
 
     def __post_init__(self):
@@ -122,6 +131,25 @@ class Chain:
             raise ValueError(f"a chain's polarization is one of {', '.join(POLARIZATIONS)} (or None), not {self.polarization!r}")
         if self.channel is not None and not (isinstance(self.channel, int) and not isinstance(self.channel, bool) and self.channel >= 0):
             raise ValueError(f"a chain's channel is a channel number (>= 0) or None, not {self.channel!r}")
+        for name in ("azimuth", "elevation", "height"):
+            if getattr(self, name) is not None:
+                object.__setattr__(self, name, _number(f"a chain's {name}", getattr(self, name)))
+        object.__setattr__(self, "gain_db", _gain_table(self.gain_db))
+
+    def gain_at(self, freq=None) -> Optional[float]:
+        """The gain from the antenna to the radio's connector at `freq` Hz over the air [dB]: between the points either
+        side, and the end point's beyond them. None: not said (or it varies and no `freq` is given)"""
+        g = self.gain_db
+        if g is None or isinstance(g, float):
+            return g
+        if freq is None:
+            return None
+        if freq <= g[0][0]:
+            return g[0][1]
+        for (f0, g0), (f1, g1) in zip(g, g[1:]):
+            if freq <= f1:
+                return g0 + (g1 - g0) * (freq - f0) / (f1 - f0)
+        return g[-1][1]
 
     @property
     def identity(self):
@@ -173,7 +201,28 @@ class Chain:
         return {"direction": self.direction, "port": self.port, "antenna": self.antenna, "lo": self.lo, "invert": self.invert,
                 "lo_accuracy": self.lo_accuracy, "channel": self.channel, "polarization": self.polarization,
                 "usable": _ranges_json(self.usable_ranges()), "optimal": _ranges_json(self.optimal_ranges()), "name": self.name,
-                "antenna_info": self.describe()}
+                "antenna_info": self.describe(),
+                "gain_db": [list(p) for p in self.gain_db] if isinstance(self.gain_db, tuple) else self.gain_db,
+                "azimuth": self.azimuth, "elevation": self.elevation, "height": self.height, "notes": self.notes}
+
+def _number(what, value) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        raise ValueError(f"{what} is a number, not {value!r}")
+    return float(value)
+
+def _gain_table(value):
+    """`Chain.gain_db` as a float, a tuple of (Hz, dB) in order of Hz, or None"""
+    if value is None:
+        return None
+    if not isinstance(value, (list, tuple)):
+        return _number("a chain's gain_db", value)
+    try:
+        points = tuple(sorted((_number("gain_db", f), _number("gain_db", g)) for f, g in value))
+    except TypeError:
+        raise ValueError(f"a chain's gain_db is a number or [[Hz, dB], ...], not {value!r}") from None
+    if not points or len({f for f, _ in points}) != len(points):
+        raise ValueError("a chain's gain_db table has one gain per frequency, and at least one")
+    return points
 
 def _standard(name, what):
     if not name:
@@ -186,7 +235,9 @@ def chain_from_json(obj) -> Chain:
     return Chain(direction=obj.get("direction", "rx"), port=obj.get("port"), antenna=obj.get("antenna"), lo=obj.get("lo", 0.0),
                  invert=obj.get("invert", False), lo_accuracy=obj.get("lo_accuracy"), usable=[Range(*r) for r in obj.get("usable", [])],
                  optimal=[Range(*r) for r in obj.get("optimal", [])], name=obj.get("name", ""),
-                 channel=obj.get("channel"), polarization=obj.get("polarization"), info=dict(obj.get("antenna_info") or {}))
+                 channel=obj.get("channel"), polarization=obj.get("polarization"), info=dict(obj.get("antenna_info") or {}),
+                 gain_db=obj.get("gain_db"), azimuth=obj.get("azimuth"), elevation=obj.get("elevation"),
+                 height=obj.get("height"), notes=obj.get("notes", ""))
 
 @dataclass(frozen=True)
 class Port:
@@ -251,6 +302,8 @@ class Capabilities:
     retune_settle: float = 0.0     # seconds of samples after a retune that may still be settling (see Device.set_rx_freq)
     retune_samples: int = 0        # ... plus samples already in flight from before it (the driver's USB transfers)
     info: dict = field(default_factory=dict)            # serial, hardware revision, firmware... as the driver knows them
+    description: str = ""                               # what its owner calls this unit (`Device.set_description`)
+    station: dict = field(default_factory=dict)         # its owner's notes and limits (`Device.set_station`, `set_limits`)
 
     def stage(self, direction, name) -> Optional[GainStage]:
         """The named gain stage of a direction, or None if the device has no such stage"""
@@ -286,6 +339,8 @@ class Capabilities:
             "retune_settle": self.retune_settle,
             "retune_samples": self.retune_samples,
             "info": dict(self.info),
+            "description": self.description,
+            "station": dict(self.station),
         }
 
 _KINDS = {"bool": bool, "int": int, "float": float, "str": str}
@@ -317,6 +372,8 @@ def from_json(obj) -> Capabilities:
         retune_settle=obj.get("retune_settle", 0.0),
         retune_samples=obj.get("retune_samples", 0),
         info=dict(obj.get("info", {})),
+        description=obj.get("description", ""),
+        station=dict(obj.get("station", {})),
     )
 
 def for_class(cls) -> Capabilities:

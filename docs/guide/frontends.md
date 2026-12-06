@@ -22,6 +22,27 @@ each radio the server hosts.
 --8<-- "examples/frontends.py:client"
 ```
 
+## Several files
+
+Antenna definitions get long, and are often the same on several machines. Keep them in files of their own:
+
+```json
+{
+  "include": ["antennas/*.json"],
+  "radio": [{"serial": "0123ABC", "chain": [{"antenna": "MYLPDA"}]}]
+}
+```
+
+Names and `*` patterns are relative to the file that includes them, and an included file has the same keys (it can
+include more). An antenna is defined once among them all. The first radio entry to match wins, the including file's
+before the included ones'. The server still takes one file: `--frontends frontends.json`.
+
+## Naming a radio
+
+`"description": "BlackSDR B210"` in a radio's entry says what you call it. `list` shows it, a program reads it as
+`sdr.caps.description`, and `label=` finds the radio by it (`open("host/", label="BlackSDR")`). An entry may hold a
+description alone, without chains.
+
 ## Examples
 
 This file describes a dual-polarization LNB with a transmit upconverter and HPA (on the simulated radio, which the
@@ -109,13 +130,54 @@ takes its channels in one order only, so it refuses one.
 | `usable` | `[low, high]` pairs of over-the-air Hz it works at (left out: the antenna's) |
 | `optimal` | Where it is best (left out: the antenna's): of radios that fit a request, the better one is picked |
 | `name` | Text to show for it |
+| `gain_db` | Gain from the antenna to the radio's connector, negative for a loss: a number, or `[[Hz, dB], ...]` (interpolated) |
+| `azimuth`, `elevation`, `height` | Where the antenna points [degrees] and is [m]. Only told |
+| `notes` | Anything else. Only told |
 
 A radio entry is picked by any of `driver`, `serial` and `label`, and the first entry that matches wins. Give a
 `label` as part of the driver's name for the radio when clients open it by type: the longer label `list` shows for an
 attached radio is only matched when a client picks it by `serial`, `label`, `need` or `want`.
 
-The file doesn't hold calibrations: set the reference correction (`set_freq_correction`) and level calibration
-(`set_level_calibration`) on the device. It has no key for a stage's gain either.
+## The radio itself
+
+Beside its chains, a radio entry says what the server does when it opens the radio:
+
+| Key | What the server does |
+| --- | --- |
+| `clock_source` | Selects the reference, as `set_clock_source` |
+| `ppm`, `ppm_accuracy` | Corrects the reference's error, as `set_freq_correction` |
+| `rx_antenna`, `tx_antenna` | Selects the antenna: a name, or a list of one per channel |
+| `settings` | Sets the driver's settings, `{name: value}` |
+| `level` | Loads level calibrations measured beforehand (below) |
+| `bias_t` | Powers the antenna connector. Only set it when what is there takes DC |
+| `tx` | `false`: the radio doesn't transmit. Clients see no transmit channels and `start_tx` is refused |
+
+Clients that control the radio can change all of these but `tx`. A value the radio refuses fails the open, naming the
+entry. `tx` holds for this server only, not for another program on the same machine.
+
+These are only told to clients, as `sdr.caps.station`: `calibrated` (when and how), `notes`, `location`, and
+`max_input_dbm` (the strongest signal the input should be given).
+
+Each `level` point is what a level in the samples is at the radio's connector at one gain:
+
+```json
+"level": [{"freq": 433e6, "span": 20e6, "gain_db": 40, "offset_db": -52.5, "accuracy": 1}]
+```
+
+dBm = dBFS + `offset_db`, within `span` Hz centred on `freq`, with `gain_db` (the total, or `{stage: dB}`) in manual
+gain mode. `channel` and `port` narrow a point further. `sdr.get_level_calibration()` returns the point that fits, and
+nothing when none does. A calibration set with `set_level_calibration` wins while it holds. To get the level at the
+antenna, give the chain a `gain_db` and read `get_rx_context().antenna_level_offset`.
+
+## Checking a file
+
+```
+pysdrlib frontends check frontends.json
+```
+
+reads the file as the server would and lists which attached radios each entry matches. It opens no radio, so an antenna
+or setting the radio lacks shows only when the server opens it. A running server logs a warning at startup for an entry
+that matches nothing.
 
 ## Limits
 

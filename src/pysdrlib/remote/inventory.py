@@ -88,11 +88,11 @@ def select(offers, dtype, serial, label, need, wish, adjust):
             continue
         if serial is not None and str(offer.serial) != str(serial):
             continue
-        if not _matches(offer.name, label):
-            continue
         caps = offer.caps
         if offer.kind == "unit":
             caps = adjust(caps, offer.driver, offer.serial, offer.name)
+        if not (_matches(offer.name, label) or _matches(caps.description if caps is not None else None, label)):
+            continue
         who = f"{offer.driver}: {offer.name}" + (f" (serial {offer.serial})" if offer.serial else "")
         bad = choose.problems(caps, need) if caps is not None else []
         if bad:

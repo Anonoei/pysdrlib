@@ -263,6 +263,12 @@ class Server:
         -> the list of `DeviceInfo`"""
         return self.attached.scan(self.types())
 
+    def unmatched_frontends(self):
+        """The frontends entries (where each is said) that match no radio attached at the last scan or hosted now"""
+        radios = [(i["driver"], i["serial"], i["label"]) for i in self.available()]
+        radios += [(w.type, w.serial(), type(w.device).NAME) for w in list(self.workers.values())]
+        return self.frontends.unmatched(radios)
+
     def _scan_loop(self):
         while True:
             try:
@@ -369,13 +375,18 @@ class Server:
         serial = (unit.serial if unit is not None else None) or device.caps.info.get("serial")
         chains, ports, order, where = self.frontends.entry_for(dtype, serial,
                                                                unit.label if unit is not None else module.Device.NAME)
+        description = self.frontends.description_for(dtype, serial, unit.label if unit is not None else module.Device.NAME)
         try:
+            if description:
+                device.set_description(description)
             if ports:
                 device.set_ports(ports)
             if chains:
                 device.set_chains(chains)
             if order is not None:
                 device.set_rx_order(order)
+            frontends_mod.apply_to(device, self.frontends.profile_for(
+                dtype, serial, unit.label if unit is not None else module.Device.NAME))
         except Exception as e:
             device.close()
             raise err.InvalidValue(f"{where}: {e}") from e
@@ -458,9 +469,10 @@ class Server:
         return list(zip(attached, inventory.match_hosted(attached, hosted)))
 
     def available(self):
-        """The radios attached at the last scan, as dicts: driver, label, serial, index and `hosted` (the id of the worker
-        that has it open, or None)"""
-        return [{"driver": info.driver, "label": info.label, "serial": info.serial, "index": info.index, "hosted": hosted}
+        """The radios attached at the last scan, as dicts: driver, label, serial, index, `description` (the frontends
+        file's, or "") and `hosted` (the id of the worker that has it open, or None)"""
+        return [{"driver": info.driver, "label": info.label, "serial": info.serial, "index": info.index, "hosted": hosted,
+                 "description": self.frontends.description_for(info.driver, info.serial, info.label) or ""}
                 for info, hosted in self._hosts()]
 
     def caps_of(self, name):
@@ -545,9 +557,11 @@ class Server:
         out = []
         for kind, target, caps in self.choose(dtype, serial, label, need, want):
             if kind == "hosted":
-                info = {"driver": target.type, "label": type(target.device).NAME, "serial": target.serial(), "id": target.id}
+                info = {"driver": target.type, "label": type(target.device).NAME, "serial": target.serial(), "id": target.id,
+                        "description": caps.description if caps is not None else ""}
             else:
-                info = {"driver": target.driver, "label": target.label, "serial": target.serial, "id": None}
+                info = {"driver": target.driver, "label": target.label, "serial": target.serial, "id": None,
+                        "description": caps.description if caps is not None else ""}
             out.append({"kind": kind, **info, "key": inventory.pick_key(kind, target), "rank": list(choose.rank(caps, wish)),
                         "granted": choose.granted(caps, wish) if caps is not None else None})
         return out

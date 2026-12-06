@@ -23,7 +23,7 @@ LOCAL = {"ls": "._cli.ls", "build": "._ext.build", "play": "._cli.play", "record
          "update": "._update"}
 # These import neither numpy nor the device stack: their parser holds only their own command
 LIGHT = ("build", "images", "udev", "update")
-REMOTE_COMMANDS = ("server", "relay", "client", "discover")
+REMOTE_COMMANDS = ("server", "relay", "client", "discover", "frontends")
 
 
 def _command(name):

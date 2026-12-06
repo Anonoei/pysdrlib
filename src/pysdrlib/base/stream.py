@@ -54,6 +54,15 @@ class RxContext:
     undone: bool = False
 
     @property
+    def antenna_level_offset(self):
+        """dB to add to a level in dBFS for dBm at the antenna: `level_offset` (the radio's connector) less the chain's gain
+        there. `level_offset` itself with nothing between; None when that or the chain's gain isn't known"""
+        if self.level_offset is None or self.chain is None:
+            return self.level_offset
+        gain = self.chain.gain_at(self.freq)
+        return None if gain is None else self.level_offset - gain
+
+    @property
     def inverted(self):
         """Whether these samples are mirrored: an LO above the signal, not yet put right (`undone`)"""
         return bool(self.chain is not None and self.chain.invert and not self.undone)

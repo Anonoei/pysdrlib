@@ -91,7 +91,7 @@ class RelayWorker(DeviceWorker):
 
     def _look(self):
         return {"name": self.upstream.capabilities["name"], **self._now(), "serial": self.serial(),
-                "chains": self._far["chains"]}, False
+                "chains": self._far["chains"], "description": self._far["description"]}, False
 
     def status(self):
         out = super().status()

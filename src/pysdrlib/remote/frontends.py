@@ -12,6 +12,16 @@ just ask for the over-the-air frequency they want (see `choose`, `pysdrlib.base.
       },
       "radio": [{                               // picked by any of driver (or family: "uhd"), serial and label (a part of it, case ignored); first match wins
         "serial": "0123ABCD",
+        // "description": "BlackSDR B210",   // what you call this radio: shown by `list`, matched by `label=` (`caps.description`)
+        // "ppm": -1.3, "ppm_accuracy": 0.1,   // the reference's error, applied when the radio opens (`set_freq_correction`)
+        // "clock_source": "external",         // its reference (`clock_sources()`)
+        // "bias_t": true,                     // power on the antenna connector, for an LNB. Only if what is there takes DC
+        // "rx_antenna": "RX2",                // selected at open; a list gives one per channel. Also "tx_antenna"
+        // "settings": {"dc_offset": true},    // the driver's (`settings()`)
+        // "tx": false,                        // don't transmit with this radio (`disable_tx`)
+        // "level": [{"freq": 433e6, "span": 20e6, "gain_db": 40, "offset_db": -52.5, "accuracy": 1}],   // `set_level_table`
+        // "calibrated": "2026-12-01, against a signal generator", "notes": "...", "location": "roof",
+        // "max_input_dbm": -15,               // these four are only told (`caps.station`)
         // "rx_order": [1, 0],               // a radio whose streams of two channels come back swapped (`Device.set_rx_order`)
         // "ports": {                        // name its connectors, and chains refer to them (`caps.Port`): channel (default 0),
         //   "RX2": {"channel": 0, "rx": "RX2"},                      // and the driver's antenna each way (true: none to pick)
@@ -26,6 +36,8 @@ just ask for the over-the-air frequency they want (see `choose`, `pysdrlib.base.
           "lo": 9.75e9,                         // external LO, Hz (leave out: none): the radio tunes RF - lo, as behind an LNB
           // "lo_accuracy": 25e3,               // how well lo is known, Hz (a standard error; a measured LO's)
           "name": "universal LNB"
+          // "gain_db": [[10.7e9, 52], [12.75e9, 48]]   // antenna to the radio's connector (a number, or by frequency)
+          // "azimuth": 140, "elevation": 35, "height": 6, "notes": "..."
           // "invert": true                     // the LO is above the signal instead: radio tunes lo - RF, spectrum mirrored
           // "usable": [[10.7e9, 12.75e9]], "optimal": [[11e9, 12e9]]    // override the antenna's
         }, {
@@ -38,12 +50,18 @@ just ask for the over-the-air frequency they want (see `choose`, `pysdrlib.base.
       }]
     }
 
+A file can take others in: `"include": ["antennas/*.json", "lab.json"]` reads those too, names and `*` patterns being
+relative to the file that says it. Antennas defined in any of them serve all of them (one name, one definition). Radio
+entries are matched in this file's order first, then the included files' as listed (a pattern's by name), so the file given
+to the server overrides what it includes.
+
 (Comments and `e` notation are for reading here: JSON proper has neither, so write 9750000000 and no comments.) The file is
 read as JSON, unless its name ends in `.toml`; one that is not valid JSON is tried as TOML, with the same keys
 (`[antenna.MYLPDA]`, `[[radio]]`, `[[radio.chain]]`). Whole examples, and what to watch for: the guide
 *Antennas and converters*.
 """
 import copy
+import glob
 import json
 import tomllib
 from pathlib import Path
@@ -51,12 +69,14 @@ from pathlib import Path
 from .. import devices
 from ..base import antennas as _antennas
 from ..base import caps as _caps
+from ..base import station as _station
 
-_ANTENNA_KEYS = {"usable", "optimal", "doc", "kind", "size", "length", "impedance"}
-_RADIO_KEYS = {"driver", "serial", "label", "chain", "ports", "rx_order"}
+_ANTENNA_KEYS = {"usable", "optimal", "doc", "kind", "size", "length", "impedance", "notes"}
+_RADIO_KEYS = {"driver", "serial", "label", "chain", "ports", "rx_order", "description", "ppm", "ppm_accuracy", "clock_source",
+               "bias_t", "rx_antenna", "tx_antenna", "settings", "level", "calibrated", "notes", "location", "max_input_dbm", "tx"}
 _PORT_KEYS = {"channel", "rx", "tx"}
 _CHAIN_KEYS = {"direction", "port", "channel", "antenna", "lo", "invert", "lo_accuracy", "polarization", "usable", "optimal",
-               "name"}
+               "name", "gain_db", "azimuth", "elevation", "height", "notes"}
 
 
 def _check(where, table, allowed):
@@ -78,15 +98,37 @@ def _ranges(where, value):
 
 class Frontends:
     """What is known about each radio, by what picks the radio out. `radios`: [({driver/serial/label: text}, [Chain])], with
-    a third item {"ports": {name: Port}, "rx_order": [channel]} for a radio that has either. path: the file read"""
+    a third item {"ports": {name: Port}, "rx_order": [channel], "description": text} for a radio that has any of them.
+    path: the file read. sources: where each entry is said, for messages"""
 
-    def __init__(self, radios=None, path=None):
+    def __init__(self, radios=None, path=None, sources=None):
         self.radios = list(radios or [])
         self.path = path
+        self.sources = list(sources or [f"[[radio]] #{i + 1}" for i in range(len(self.radios))])
 
     def entry_for(self, driver, serial=None, label=None):
         """(chains, ports, rx_order, where it is said) of the first radio entry that matches this radio
         (([], {}, None, None) when none does)"""
+        i, chains, extra = self._entry(driver, serial, label)
+        if i is None:
+            return [], {}, None, None
+        return chains, dict(extra.get("ports") or {}), extra.get("rx_order"), self.sources[i]
+
+    def description_for(self, driver, serial=None, label=None):
+        """What the first radio entry that matches this radio calls it (None: it doesn't say)"""
+        return self._entry(driver, serial, label)[2].get("description")
+
+    def profile_for(self, driver, serial=None, label=None):
+        """{key: value} of what the first matching entry has the server do to the radio or tell of it (see `apply_to`)"""
+        return {k: v for k, v in self._entry(driver, serial, label)[2].items() if k not in ("ports", "rx_order", "description")}
+
+    def unmatched(self, radios):
+        """The entries (where each is said) that match none of `radios`: [(driver, serial, label)]"""
+        used = {self._entry(*radio)[0] for radio in radios}
+        return [where for i, where in enumerate(self.sources) if i not in used]
+
+    def _entry(self, driver, serial, label):
+        """(index, chains, the rest) of the first radio entry that matches ((None, [], {}) when none does)"""
         for i, (match, chains, *extra) in enumerate(self.radios):
             if "driver" in match and not devices.is_a(driver, match["driver"]):
                 continue
@@ -94,23 +136,93 @@ class Frontends:
                 continue
             if "label" in match and (label is None or match["label"].lower() not in str(label).lower()):
                 continue
-            extra = extra[0] if extra else {}
-            where = f"[[radio]] #{i + 1}" if self.path is None else f"{self.path}: [[radio]] #{i + 1}"
-            return chains, dict(extra.get("ports") or {}), extra.get("rx_order"), where
-        return [], {}, None, None
+            return i, chains, extra[0] if extra else {}
+        return None, [], {}
 
     def chains_for(self, driver, serial=None, label=None):
         """The chains of the first radio entry that matches this radio ([] when none does)"""
         return self.entry_for(driver, serial, label)[0]
 
     def apply(self, caps, driver, serial=None, label=None):
-        """`caps` with the chains this radio has (itself, if it has none)"""
-        chains = self.chains_for(driver, serial, label)
-        if caps is None or not chains:
+        """`caps` with the chains and description this radio has (itself, if it has neither)"""
+        chains, description = self.chains_for(driver, serial, label), self.description_for(driver, serial, label)
+        profile = self.profile_for(driver, serial, label)
+        station = {k: v for k, v in profile.items() if k in _station.INFO_KEYS}
+        no_tx = profile.get("tx") is False
+        if caps is None or not (chains or description or station or no_tx):
             return caps
         out = copy.copy(caps)
-        out.chains = list(chains)
+        if chains:
+            out.chains = list(chains)
+        if description:
+            out.description = description
+        if station:
+            out.station = dict(station)
+        if no_tx:
+            out.channels = {**out.channels, "tx": 0}
         return out
+
+
+def _profile(radio):
+    """The checked values of an entry's keys that a server applies to the radio, or tells of it"""
+    out = {k: radio[k] for k in ("ppm", "ppm_accuracy", "max_input_dbm") if k in radio}
+    out = {k: _station.number(k, v) for k, v in out.items()}
+    if "ppm_accuracy" in out and ("ppm" not in out or out["ppm_accuracy"] < 0):
+        raise ValueError("ppm_accuracy goes with ppm, and is 0 or more")
+    for key in ("bias_t", "tx"):
+        if key in radio:
+            if type(radio[key]) is not bool:
+                raise ValueError(f"{key} is true or false, not {radio[key]!r}")
+            out[key] = radio[key]
+    for key in ("clock_source", "calibrated", "notes"):
+        if key in radio:
+            if not isinstance(radio[key], str):
+                raise ValueError(f"{key} is text, not {radio[key]!r}")
+            out[key] = radio[key]
+    if "location" in radio:
+        out["location"] = radio["location"]
+    for key in ("rx_antenna", "tx_antenna"):
+        if key in radio:
+            names = radio[key] if isinstance(radio[key], list) else [radio[key]]
+            if not names or not all(isinstance(n, str) for n in names):
+                raise ValueError(f"{key} is a name, or a list of one per channel, not {radio[key]!r}")
+            out[key] = radio[key]
+    if "settings" in radio:
+        if not isinstance(radio["settings"], dict):
+            raise ValueError(f"settings is a table of values by name, not {radio['settings']!r}")
+        out["settings"] = dict(radio["settings"])
+    if "level" in radio:
+        if not isinstance(radio["level"], list):
+            raise ValueError(f"level is a list of points, not {radio['level']!r}")
+        for point in radio["level"]:
+            _station.LevelPoint.make(point)
+        out["level"] = list(radio["level"])
+    return out
+
+
+def apply_to(device, profile):
+    """Set up an opened radio as its entry says (`Frontends.profile_for`)"""
+    if profile.get("tx") is False:   # first: nothing below needs the transmitter
+        device.disable_tx()
+    if "clock_source" in profile:
+        device.set_clock_source(profile["clock_source"])
+    if "ppm" in profile:
+        device.set_freq_correction(profile["ppm"], accuracy=profile.get("ppm_accuracy"))
+    for direction in ("rx", "tx"):
+        names = profile.get(f"{direction}_antenna")
+        if names is not None:
+            channels = range(device.caps.channels.get(direction, 1))
+            for ch, name in (zip(channels, names) if isinstance(names, list) else ((ch, names) for ch in channels)):
+                getattr(device, f"set_{direction}_antenna")(name, channel=ch)
+    for name, value in profile.get("settings", {}).items():
+        device.set_setting(name, value)
+    if "level" in profile:
+        device.set_level_table(profile["level"])
+    info = {k: profile[k] for k in _station.INFO_KEYS if k in profile}
+    if info:
+        device.set_station(**info)
+    if "bias_t" in profile:   # last: nothing above failed
+        device.set_bias_t(profile["bias_t"])
 
 
 def _ports(where, table):
@@ -147,13 +259,11 @@ def _on_port(where, chain, port):
     return out
 
 
-def parse(data, path=None) -> Frontends:
-    """A `Frontends` from what `json` or `tomllib` read (registers the antennas it defines). Raises ValueError saying what is wrong"""
-    _check("the file", data, {"antenna", "radio"})
+def _register_antennas(data, prefix):
     for name, table in (data.get("antenna") or {}).items():
-        _check(f"[antenna.{name}]", table, _ANTENNA_KEYS)
+        _check(f"{prefix}[antenna.{name}]", table, _ANTENNA_KEYS)
         if "size" in table and "length" in table:
-            raise ValueError(f"[antenna.{name}] has both 'size' and its old name 'length': keep one")
+            raise ValueError(f"{prefix}[antenna.{name}] has both 'size' and its old name 'length': keep one")
         size = table.get("size", table.get("length"))
         try:
             _antennas.register(_antennas.Antenna(
@@ -163,10 +273,14 @@ def parse(data, path=None) -> Frontends:
                 size=tuple(float(v) for v in size) if size is not None else None,
                 impedance=float(table["impedance"]) if "impedance" in table else None), replace=True)
         except (TypeError, ValueError) as e:
-            raise ValueError(f"[antenna.{name}]: {e}") from None
+            raise ValueError(f"{prefix}[antenna.{name}]: {e}") from None
+
+
+def _radios(data, prefix):
+    """The entries `Frontends` takes, from one file's `radio`"""
     radios = []
     for i, radio in enumerate(data.get("radio") or []):
-        where = f"[[radio]] #{i + 1}"
+        where = f"{prefix}[[radio]] #{i + 1}"
         _check(where, radio, _RADIO_KEYS)
         match = {k: str(radio[k]) for k in ("driver", "serial", "label") if k in radio}
         if not match:
@@ -175,6 +289,13 @@ def parse(data, path=None) -> Frontends:
         order = radio.get("rx_order")
         if order is not None and not (isinstance(order, list) and all(type(c) is int for c in order)):
             raise ValueError(f"{where} rx_order is a list of channel numbers, not {order!r}")
+        description = radio.get("description")
+        if description is not None and not isinstance(description, str):
+            raise ValueError(f"{where} description is text, not {description!r}")
+        try:
+            profile = _profile(radio)
+        except (TypeError, ValueError) as e:
+            raise ValueError(f"{where} {e}") from None
         chains = []
         for j, c in enumerate(radio.get("chain") or []):
             cwhere = f"{where} chain #{j + 1}"
@@ -193,28 +314,87 @@ def parse(data, path=None) -> Frontends:
                                               lo_accuracy=float(c["lo_accuracy"]) if "lo_accuracy" in c else None,
                                               usable=_ranges(f"{cwhere} usable", c.get("usable", [])),
                                               optimal=_ranges(f"{cwhere} optimal", c.get("optimal", [])), name=str(c.get("name", "")),
-                                              channel=c.get("channel"), polarization=c.get("polarization")))
+                                              channel=c.get("channel"), polarization=c.get("polarization"),
+                                              gain_db=c.get("gain_db"), azimuth=c.get("azimuth"), elevation=c.get("elevation"),
+                                              height=c.get("height"), notes=str(c.get("notes", ""))))
             except ValueError as e:
                 raise ValueError(f"{cwhere}: {e}") from None
-        radios.append((match, chains, {"ports": ports, "rx_order": order}) if ports or order is not None else (match, chains))
-    return Frontends(radios, path)
+        extra = {"ports": ports, "rx_order": order, "description": description, **profile}
+        radios.append((match, chains, extra) if ports or order is not None or description or profile else (match, chains))
+    return radios
+
+
+def _files(data, path, above=()):
+    """[(path, data)] of a file and all it includes, itself first. above: the files that led here"""
+    _check("the file" if path is None else str(path), data, {"antenna", "radio", "include", "notes"})
+    include = data.get("include") or []
+    if not (isinstance(include, list) and all(isinstance(i, str) and i for i in include)):
+        raise ValueError(f"include is a list of file names, not {include!r}")
+    out = [(path, data)]
+    if not include:
+        return out
+    if path is None:
+        raise ValueError("include needs the file's own path, which names are relative to")
+    above = (*above, Path(path).resolve())
+    for name in include:
+        full = Path(path).parent / Path(name).expanduser()
+        found = sorted(glob.glob(str(full))) if glob.has_magic(name) else [full]
+        for other in map(Path, found):
+            if other.resolve() in above:
+                raise ValueError(f"{path} includes {other}, which includes it")
+            try:
+                out += _files(_read(other), other, above)
+            except OSError as e:
+                raise ValueError(f"{path} includes {other}, which can't be read: {e}") from None
+    return out
+
+
+def parse(data, path=None) -> Frontends:
+    """A `Frontends` from what `json` or `tomllib` read, with the files it includes (registers the antennas they define).
+    Raises ValueError saying what is wrong"""
+    files, seen = [], set()
+    for file, table in _files(data, path):
+        key = None if file is None else Path(file).resolve()
+        if key not in seen:   # (one that two files include is read once)
+            seen.add(key)
+            files.append(("" if len(seen) == 1 else f"{file}: ", file, table))
+    defined = {}
+    for prefix, file, table in files:
+        for name in table.get("antenna") or {}:
+            if name in defined:
+                raise ValueError(f"antenna {name!r} is defined in both {defined[name]} and {file}")
+            defined[name] = file
+        _register_antennas(table, prefix)
+    radios, sources = [], []
+    for prefix, file, table in files:
+        found = _radios(table, prefix)
+        radios += found
+        shown = "" if file is None else f"{file}: "
+        sources += [f"{shown}[[radio]] #{i + 1}" for i in range(len(found))]
+    return Frontends(radios, path, sources)
+
+
+def _read(path):
+    """One file's table: JSON, or TOML when the name ends in `.toml` or it is not valid JSON"""
+    raw = Path(path).read_bytes()
+    try:
+        if Path(path).suffix.lower() == ".toml":
+            return tomllib.loads(raw.decode())
+        try:
+            return json.loads(raw)
+        except ValueError as first:   # not JSON: TOML, and if that is not either, say why it is not JSON (the default)
+            try:
+                return tomllib.loads(raw.decode())
+            except (tomllib.TOMLDecodeError, UnicodeDecodeError):
+                raise ValueError(f"not valid JSON ({first}), nor TOML") from None
+    except (tomllib.TOMLDecodeError, UnicodeDecodeError, ValueError) as e:
+        raise ValueError(f"{path}: {e}") from None
 
 
 def load(path) -> Frontends:
-    """Read a frontends file: JSON, or TOML when the name ends in `.toml` or it is not valid JSON. Raises ValueError (with the
-    file's name) when it cannot be read or is wrong"""
+    """Read a frontends file and what it includes. Raises ValueError (naming the file) when one cannot be read or is wrong"""
     try:
-        raw = Path(path).read_bytes()
-        if Path(path).suffix.lower() == ".toml":
-            data = tomllib.loads(raw.decode())
-        else:
-            try:
-                data = json.loads(raw)
-            except ValueError as first:      # not JSON: TOML, and if that is not either, say why it is not JSON (the default)
-                try:
-                    data = tomllib.loads(raw.decode())
-                except (tomllib.TOMLDecodeError, UnicodeDecodeError):
-                    raise ValueError(f"not valid JSON ({first}), nor TOML") from None
-        return parse(data, path)
-    except (OSError, tomllib.TOMLDecodeError, ValueError, UnicodeDecodeError) as e:
-        raise ValueError(f"{path}: {e}") from None
+        return parse(_read(path), path)
+    except (OSError, ValueError) as e:
+        text = str(e)
+        raise ValueError(text if text.startswith(str(path)) else f"{path}: {text}") from None

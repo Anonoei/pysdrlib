@@ -14,3 +14,6 @@ class tx:
 
 class io:
     BUSY_SECONDS = 1.0       # how long `retry_busy` waits for another process to let go of a file
+
+class station:
+    GAIN_SLACK = 0.05        # dB two gains may differ and still be the same one (a level calibration's point)

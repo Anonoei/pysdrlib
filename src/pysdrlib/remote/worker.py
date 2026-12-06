@@ -220,7 +220,7 @@ class DeviceWorker:
             "id": self.id,
             "type": self.type,
             "name": cls.NAME,
-            "can_transmit": cls.CAN_TRANSMIT,
+            "can_transmit": cls.CAN_TRANSMIT and bool(self.device.caps.channels.get("tx")),
             "duplex": cls.DUPLEX,
             "methods": methods,
             "native_wire": protocol.wire_name(protocol.resolve_wire("native", self.device)),
@@ -239,19 +239,19 @@ class DeviceWorker:
         """-> (what `status` says of the device, whether it was busy). While a call into the device is under way (a slow
         stop_rx...), what was last seen of it"""
         if not self.lock.acquire(timeout=settings.worker.STATUS_WAIT):
-            seen = self._last_look or {"name": type(self.device).NAME, **self._now(), "serial": None, "chains": []}
+            seen = self._last_look or {"name": type(self.device).NAME, **self._now(), "serial": None, "chains": [], "description": ""}
             return seen, True
         try:
             self.caps_seen = self.device.caps
             self._last_look = {"name": type(self.device).NAME, **self._now(), "serial": self.serial(),
-                               "chains": _chain_list(self.caps_seen)}
+                               "chains": _chain_list(self.caps_seen), "description": self.caps_seen.description}
             return self._last_look, False
         finally:
             self.lock.release()
 
     def status(self) -> dict:
         """What `list` shows clients: id, type, name, state, frequency, sample rate, channels, wire format, chains, serial,
-        health and who controls it. `busy` is set when the device is in a call, and the rest is as last seen"""
+        description, health and who controls it. `busy` is set when the device is in a call, and the rest is as last seen"""
         seen, busy = self._look()
         out = {"id": self.id, "type": self.type, **seen, "wire": protocol.wire_name(self.wire), "health": self.health,
                "controlled": self.token is not None, "program": self.program, "need": self.need, "want": self.want}

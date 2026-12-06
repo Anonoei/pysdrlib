@@ -19,6 +19,11 @@
     {
       "driver": "b210",
       "serial": "0123ABC",
+      "description": "BlackSDR B210",
+      "clock_source": "internal",
+      "ppm": -1.3,
+      "ppm_accuracy": 0.1,
+      "location": "bench",
       "rx_order": [1, 0],
       "ports": {
         "RX1": {"channel": 0, "rx": "RX2"},

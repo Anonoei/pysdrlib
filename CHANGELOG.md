@@ -100,6 +100,15 @@ Environment:
 
 ### Added
 
+- A server's frontends file can set up each radio and describe it: `ppm`, `ppm_accuracy`, `clock_source`, `rx_antenna`,
+  `tx_antenna`, `settings`, `level` (level calibrations measured beforehand), `bias_t`, `tx: false` (don't transmit),
+  and `calibrated`, `notes`, `location`, `max_input_dbm` (`caps.station`). Chains take `gain_db`, `azimuth`,
+  `elevation`, `height` and `notes`, and `RxContext.antenna_level_offset` gives levels at the antenna (SigMF extension
+  1.4.0). `Device.disable_tx`, `set_level_table` and `set_station` do the same without a server.
+- `pysdrlib frontends check FILE`, and a server warns of an entry that matches no radio.
+- A frontends file can `include` others (`"include": ["antennas/*.json"]`), to keep antenna definitions apart.
+- A frontends file's `description` names a radio (`caps.description`, `Device.set_description`): shown by `list` and
+  matched by `label=`.
 - `pysdrlib.options.add_record_command(sub)`: the whole of `pysdrlib record` as a subcommand of your own command.
 - `pysdrlib ls`: the radios attached to this machine and the drivers, opening nothing and probing no network.
 - `pysdrlib.open()` picks a radio attached here, and `label`, `need` and `want` work without a server.

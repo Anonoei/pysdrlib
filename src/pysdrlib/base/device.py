@@ -40,6 +40,7 @@ from . import caps as _caps
 from . import capture as _capture
 from . import gain as _gain
 from . import lifetime
+from . import station as _station
 from . import settings
 from .rxstate import RxState, joined, offset_of, realigned
 from .stream import RxContext, RxMeta, RxStream, ShortRead, StreamChanges, check_on_drop, gap_check
@@ -155,6 +156,10 @@ class Device:
         self._settings = {}         # (name, channel) -> value
         self._chains = None   # chains given with set_chains (None: the driver's own, or a server's frontends file)
         self._ports = None   # {name: caps.Port} given with set_ports (None: none named)
+        self._description = None   # given with set_description (or a server's frontends file)
+        self._info = {}       # set_station
+        self._tx_disabled = False   # disable_tx
+        self._level_table = []   # set_level_table (`station.LevelPoint`s)
         self._rx_order = None   # the order the hardware is asked for several channels in (see set_rx_order)
         self._caps = None
         self._caps_open = False
@@ -458,11 +463,25 @@ class Device:
         "gains", "gain_mode", "holds"}, where freq, span, gains and gain_mode are what it was made at, and holds says whether the gains and
         frequency now are still those"""
         cal = self._level_cal.get(channel)
-        if cal is None:
-            return None
         freq = self.get_rx_freq(channel)
-        holds = cal["gains"] == self._level_gains(channel) and freq is not None and abs(freq - cal["freq"]) <= cal["span"] / 2
-        return {**cal, "gains": dict(cal["gains"]["db"]), "gain_mode": cal["gains"]["mode"], "holds": bool(holds)}
+        if cal is not None:
+            holds = cal["gains"] == self._level_gains(channel) and freq is not None and abs(freq - cal["freq"]) <= cal["span"] / 2
+            cal = {**cal, "gains": dict(cal["gains"]["db"]), "gain_mode": cal["gains"]["mode"], "holds": bool(holds)}
+            if holds:
+                return cal
+        return self._level_point(channel, freq) or cal
+
+    def _level_point(self, channel, freq):
+        """The point of `set_level_table` that holds now (the nearest in frequency), as `get_level_calibration` gives one"""
+        if not self._level_table or self.get_rx_gain_mode(channel) != "manual":
+            return None
+        stages, port = self.get_rx_gains_db(channel), self.get_rx_antenna(channel)
+        fits = [p for p in self._level_table if p.fits(channel, freq, stages, port)]
+        if not fits:
+            return None
+        best = min(fits, key=lambda p: abs(p.freq - freq))
+        return {"offset_db": best.offset_db, "accuracy": best.accuracy, "freq": best.freq, "span": best.span,
+                "gains": dict(stages), "gain_mode": "manual", "holds": True}
     def _level_gains(self, channel):
         """The receive gain state a level calibration is made at: each stage's dB, and the gain mode"""
         return {"db": {str(k): float(v) for k, v in self.get_rx_gains_db(channel).items()},
@@ -975,8 +994,45 @@ class Device:
                 c.chains = list(self._chains)
             if self._ports is not None:
                 c.ports = dict(self._ports)
+            if self._description is not None:
+                c.description = self._description
+            if self._info:
+                c.station = dict(self._info)
+            if self._tx_disabled:
+                c.channels = {**c.channels, "tx": 0}
             self._caps, self._caps_open = c, is_open
         return self._caps
+    def set_description(self, text):
+        """What this unit is to its owner ("BlackSDR B210"), as `caps.description` then says; None or "": nothing. For a
+        radio on this machine (a server's is in its frontends file, `pysdrlib.remote.frontends`)"""
+        if text is not None and not isinstance(text, str):
+            raise TypeError(f"a description is text, not {type(text).__name__}")
+        self._description = text or None
+        self._caps = None
+    def set_station(self, **info):
+        """Notes on this unit for people, as `caps.station` then shows them: calibrated (when and how), notes, location,
+        max_input_dbm (the strongest signal its input should be given). Nothing acts on them. With no arguments:
+        forget them. For a radio on this machine (a server's are in its frontends file)"""
+        unknown = set(info) - set(_station.INFO_KEYS)
+        if unknown:
+            raise TypeError(f"set_station takes {', '.join(_station.INFO_KEYS)}, not {', '.join(sorted(unknown))}")
+        self._info = {k: v for k, v in info.items() if v is not None}
+        self._caps = None
+    def disable_tx(self, disabled=True):
+        """Have this unit not transmit: `caps.channels["tx"]` is 0 and `start_tx` raises `err.NotSupported`, as on a radio
+        that can't. Stops a transmission under way. It holds for calls through this `Device`, not another program. For a
+        radio on this machine (a server's are in its frontends file)"""
+        if disabled and self._state["tx"]:
+            self.stop_tx()
+        self._tx_disabled = bool(disabled)
+        self._caps = None
+
+    def set_level_table(self, points):
+        """Level calibrations measured beforehand: dicts of freq, span, gain_db (total, or {stage: dB}), offset_db and
+        optionally accuracy, channel and port (`station.LevelPoint`). `get_level_calibration` gives the one that fits the
+        tuning and gains in use, unless `set_level_calibration`'s holds. [] or None: none"""
+        self._level_table = [_station.LevelPoint.make(p) for p in points or []]
+
     def set_chains(self, chains):
         """The hardware between this radio and the air (`caps.Chain`: an LNB, a converter, and the antenna on it), for a
         radio on this machine (a server's are in its frontends file, `pysdrlib.remote.frontends`). Frequencies are over
