@@ -54,6 +54,7 @@ methods its settings name, and the ones its class lists in `Device.REMOTE_METHOD
 Endpoints handed out by the server may contain `{host}`, which the client replaces with the host
 it used to reach the C2 socket (so a server bound to 0.0.0.0 doesn't need to know its own address).
 """
+import re
 import json
 import struct
 
@@ -169,12 +170,14 @@ def default_program() -> str:
 
 
 def peer_of(frame):
-    """Where a request came from, "host:port" (None: a local socket says none, or this libzmq doesn't). `frame` is a
+    """Where a request came from: the client's IP address, or "pid N" on a local socket (None: not known). `frame` is a
     received message part, read with `recv_multipart(copy=False)`"""
     try:
-        return frame.get("Peer-Address") or None
+        peer = frame.get("Peer-Address") or None
     except Exception:
         return None
+    local = re.fullmatch(r"localhost:\d+:\d+:(\d+)", peer or "")   # a local (ipc) socket gives uid, gid and pid
+    return f"pid {local.group(1)}" if local else peer
 
 
 def describe_client(program, peer, default="a client") -> str:

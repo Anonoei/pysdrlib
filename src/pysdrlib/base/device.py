@@ -1000,6 +1000,7 @@ class Device:
                 c.station = dict(self._info)
             if self._tx_disabled:
                 c.channels = {**c.channels, "tx": 0}
+                c.chains = [ch for ch in c.chains if ch.direction != "tx"]
             self._caps, self._caps_open = c, is_open
         return self._caps
     def set_description(self, text):

@@ -194,7 +194,9 @@ that matches nothing.
 
 ## Without a server
 
-Chains, ports and the receive order are set on the device: `set_chains`, `set_ports`, `set_rx_order`.
+Chains, ports and the receive order are set on the device: `set_chains`, `set_ports`, `set_rx_order`. So are the rest
+of a radio's entry: `set_description`, `set_station` (calibrated, notes, location, max_input_dbm), `set_level_table`,
+`disable_tx`, `set_freq_correction`, `set_clock_source` and `set_bias_t`.
 
 ```python
 --8<-- "examples/frontends.py:local"

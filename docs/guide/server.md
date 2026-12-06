@@ -73,7 +73,9 @@ Each streaming device also gets a log line every `--stats-interval` seconds (60)
 
 The log says who each client is: a client's program name (every controller and viewer has to send one: the client library
 uses the script's name unless `program=` says otherwise) and its address, as in `hackrf-0: claimed by pyspecan at
-10.0.0.4`. A local socket has no address. A server started with `-v` also logs every request with its time.
+10.0.0.4`; on a local socket it is the process, `pid 4242`. `list` and `stats` show it beside the controller's name. A viewer is
+named when it attaches, and what it then subscribes to is not separately named, since the stream's sockets are anonymous.
+A server started with `-v` also logs every request with its time.
 
 ## Upgrading
 

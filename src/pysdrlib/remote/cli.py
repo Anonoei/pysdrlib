@@ -28,7 +28,7 @@ import time
 from ..base.antennas import format_antenna
 from .. import units
 from .. import settings as root_settings
-from . import frontends, settings
+from . import frontends, protocol, settings
 from ..status import Status, short
 from .. import devices as devices_mod
 from .._cli.ls import drivers_line, radio_table
@@ -336,7 +336,7 @@ def print_list(c):
     devs = res["devices"]
     for d in devs:
         flags = [k for k, v in d["state"].items() if v and k != "open"]
-        who = f" by {d['program']}" if d.get("program") else ""
+        who = f" by {protocol.describe_client(d.get('program'), d.get('client'), 'a client')}" if d.get("program") or d.get("client") else ""
         print(f"{d['id']:<14} {d['name']:<20} freq={d['freq']:,.0f} rate={d['rate']:,.0f} "
               f"{d['wire']:<9} {'controlled' + who if d['controlled'] else 'free'} {' '.join(flags)}")
         if d.get("description"):
@@ -385,7 +385,7 @@ def print_stats(metrics):
         print("  no hosted devices")
     for dev_id, m in metrics["devices"].items():
         rx, dev, tx = m["rx"], m["device"] or {}, m["tx"]
-        who = f"controlled by {m['program'] or 'a client'}" if m["controlled"] else "uncontrolled"
+        who = f"controlled by {protocol.describe_client(m['program'], m.get('client'))}" if m["controlled"] else "uncontrolled"
         print(f"  {dev_id} ({m['type']}, {who}, {'streaming' if m['streaming'] else 'idle'}, up {m['uptime']:.0f}s)")
         print(f"    rx: {rx['samples']:,} samples published, {rx['bytes'] / 1e6:,.1f} MB in {rx['blocks']:,} blocks "
               f"({rx['wire']}); subscribers: {rx['socket_subscribers']} socket, {rx['shm_subscribers']} shm")

@@ -271,3 +271,14 @@ def test_a_radio_that_comes_back_has_the_id_it_had(server):
     second = server.open_device("sim")[0]
     server._close_worker(first)
     assert server.open_device("sim")[0].id == first.id and second.id == "sim-1"
+
+
+def test_list_says_where_the_controller_is(server):
+    from pysdrlib.remote import Client
+    with pysdrlib.open(f"{server.endpoint}/sim", claim=True, program="pyspecan") as sdr:
+        with Client(server.endpoint) as c:
+            (listed,) = c.list()
+            assert listed["program"] == "pyspecan" and listed["client"] == "127.0.0.1"
+            assert c.metrics()["devices"][sdr.id]["client"] == "127.0.0.1"
+    with Client(server.endpoint) as c:
+        assert not c.list() or c.list()[0]["client"] is None

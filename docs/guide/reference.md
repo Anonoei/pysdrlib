@@ -18,8 +18,9 @@
 | `pysdrlib client ADDRESS COMMAND` | [Use a server's radios](remote.md#command-line) |
 | `pysdrlib relay ADDRESS (DEVICE \| --open TYPE)` | [Share a far radio](remote.md#relaying-a-radio-on-another-machine) |
 | `pysdrlib discover [--list]` | [Find servers](remote.md#finding-servers) |
+| `pysdrlib frontends check FILE` | [Check a frontends file](frontends.md#checking-a-file) |
 
-`server`, `client`, `relay`, `discover` and `play --serve` need `pysdrlib[remote]`.
+`server`, `client`, `relay`, `discover`, `frontends` and `play --serve` need `pysdrlib[remote]`.
 
 ## Environment variables
 

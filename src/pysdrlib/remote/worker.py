@@ -254,10 +254,11 @@ class DeviceWorker:
 
     def status(self) -> dict:
         """What `list` shows clients: id, type, name, state, frequency, sample rate, channels, wire format, chains, serial,
-        description, health and who controls it. `busy` is set when the device is in a call, and the rest is as last seen"""
+        description, health and who controls it (`program`, and `client`, the address it last spoke from). `busy` is set when the device is in a call, and the rest is as last seen"""
         seen, busy = self._look()
         out = {"id": self.id, "type": self.type, **seen, "wire": protocol.wire_name(self.wire), "health": self.health,
-               "controlled": self.token is not None, "program": self.program, "need": self.need, "want": self.want}
+               "controlled": self.token is not None, "program": self.program, "client": self.controller_peer if self.token else None,
+               "need": self.need, "want": self.want}
         if busy:
             out["busy"] = True
         return out
@@ -283,6 +284,7 @@ class DeviceWorker:
         return {
             "id": self.id, "type": self.type, "uptime": time.monotonic() - self.hosted_at,
             "streaming": self.streaming.is_set(), "controlled": self.token is not None, "program": self.program,
+            "client": self.controller_peer if self.token else None,
             "rx": self.publisher.metrics(),
             "device": device,
             "tx": {"samples": c["tx_samples"], "blocks": c["tx_blocks"], "refused": self.tx_refused, "device": tx},

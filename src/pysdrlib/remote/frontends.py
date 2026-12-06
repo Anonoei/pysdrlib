@@ -160,6 +160,7 @@ class Frontends:
             out.station = dict(station)
         if no_tx:
             out.channels = {**out.channels, "tx": 0}
+            out.chains = [ch for ch in out.chains if ch.direction != "tx"]
         return out
 
 

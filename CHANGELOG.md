@@ -3,7 +3,7 @@
 What changed in each release, newest first. Each release is tagged `vX.Y.Z` on GitHub, and the same version is on
 PyPI.
 
-## 0.8.0 (unreleased)
+## 0.8.0 (2026-12-05)
 
 ### Upgrading a deployment
 
@@ -136,6 +136,7 @@ Environment:
   with its time, and requests over a second long are logged.
 - A server gives a device the lowest free number in its id (`hackrf-0` again after it is closed and opened), not the next
   one up (`hackrf-12`). An id is held until the device has finished closing.
+- `client list` and `client stats` show the address a controller is at (`list` has `client` beside `program`).
 - A server refuses to open, attach to or claim a radio for a client that sends no `program` (its name). The client
   library sends the script's name when you give none (`program="..."` in `pysdrlib.open`, `--program` on the command
   line), and a relay sends "pysdrlib relay".

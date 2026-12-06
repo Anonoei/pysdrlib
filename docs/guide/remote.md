@@ -41,6 +41,10 @@ they receive the same stream but can't change it. `claim=True` (or `sdr.claim()`
 controls. A program on the server's machine takes samples through shared memory, so five readers cost little more than
 one.
 
+Every controller and viewer has to give the server its name: `pysdrlib.open(..., program="pyspecan")`, or `--program` on
+the command line. Without one the library uses the script's name, and a request that arrives with none is refused. The
+server's log and `list` show the name, and the log adds the client's address.
+
 A controller the server stops hearing from (longer than `--lease`) loses control: it logs that, `is_controller` turns
 False and `write` raises `err.NotController`. `sdr.claim()` takes control again if nobody else has.
 

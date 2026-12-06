@@ -520,7 +520,7 @@ class TestCli:
             assert m["control"]["calls"] >= 3 and m["control"]["errors"] == 0
             cli(["client", server.endpoint, "stats"])
             out = capsys.readouterr().out
-            assert f"{dev.id} (sim, controlled by stats test, streaming" in out and "subscribers: 1 socket" in out
+            assert f"{dev.id} (sim, controlled by stats test at " in out and "subscribers: 1 socket" in out
             cli(["client", server.endpoint, "stats", dev.id, "--json"])
             assert '"rx_samples"' not in capsys.readouterr().out   # the shaped metrics, not the raw counters
             dev.stop_rx()

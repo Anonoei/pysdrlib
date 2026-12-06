@@ -17,15 +17,19 @@ def sim():
 
 
 def test_a_unit_with_transmit_disabled_does_not_transmit(sim):
+    from pysdrlib.base.caps import Chain
+    sim.set_chains([Chain(direction="rx"), Chain(direction="tx")])
     sim.start_tx()
     sim.disable_tx()
     assert not sim.state["tx"] and sim.caps.channels["tx"] == 0
+    assert all(c.direction == "rx" for c in sim.caps.chains)
     with pytest.raises(err.NotSupported):
         sim.start_tx()
     with pytest.raises(err.NotSupported):
         sim.set_tx_pa_gain(3)                  # nor does a driver's own gain setter
     sim.initialize(freq=433e6, rate=1e6)       # the receiver as before
     sim.disable_tx(False)
+    assert {c.direction for c in sim.caps.chains} == {"rx", "tx"}
     sim.start_tx()
 
 
