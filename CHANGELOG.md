@@ -5,12 +5,21 @@ PyPI.
 
 ## 0.9.0 (2026-12-08)
 
-### Changed
+### Upgrading a deployment
 
-- A port with no chain of its own (nor one for any port) has nothing between it and the air: it no longer takes
-  another port's chain (an LNB's LO, a converter's) when it is selected.
-- `targets.parse_tcpiq` is now `targets.parse_stream`, which returns the driver too (`("tcpiq", {...})`), and
-  `targets.is_stream` says whether a string is a stream URL (`tcpiq://`, `udpiq://`).
+- Upgrade servers, relays and clients together: the remote protocol is 7, and doesn't talk to 0.8.
+- A server's device sockets now bind fixed ports, the lowest free from 10 above the bind port (5565-5660 for 5555):
+  open those in a firewall, or give `--port-range any` for any free port as before.
+- Service files and scripts: `pysdrlib record`/`client rx` `--rx-gain` is `--gain`, `pysdrlib play --fmt` is
+  `-f/--format`, and format names lose their `t` (`ci16t` is `ci16`, `cui8` is `cu8`).
+- A frontends entry matched on a USRP's or bladeRF's label with its serial in it needs `serial` instead. A port that
+  had no chain of its own took another's: give each port in use its own (a radio now picks its port by frequency from
+  them, see Added).
+- Recordings get a metadata file beside them by default (`--no-sigmf`, `sigmf=False` for the samples alone).
+
+### Breaking
+
+- The remote protocol is version 7: a server and its clients must both be this release (the version check says so).
 - `Formats` names are the common ones, as SigMF and file extensions have them: `ci16`, `ci8`, `cu8`, `i16`, `u8`...
   (were `ci16t`, `ci8t`, `cui8`, `i16t`, `ui8`). The old names are gone from `Formats` and `sample_format`, so a
   stream's format and a file's are named alike; a file named by an old one (`.ci16t`, `.cui8`) still reads.
@@ -20,8 +29,23 @@ PyPI.
   `cap.cu8.sigmf-meta` beside it naming them (`core:dataset`), which `File` reads back. A format SigMF has no name for,
   and appending, write the samples alone. `pysdrlib record --sigmf` is the default now.
 - `pysdrlib record --rx-gain` is now `--gain` (and `pysdrlib client rx`'s), as programs on pysdrlib name it.
+- `pysdrlib play --fmt` is now `-f/--format`, as in `pysdrlib record`.
+- A USRP's and a bladeRF's label no longer repeats its serial (`DeviceInfo.serial` has it). A frontends entry matched
+  on a label with the serial in it needs `serial` instead.
+- A port with no chain of its own (nor one for any port) has nothing between it and the air: it no longer takes
+  another port's chain (an LNB's LO, a converter's) when it is selected.
+- `targets.parse_tcpiq` is now `targets.parse_stream`, which returns the driver too (`("tcpiq", {...})`), and
+  `targets.is_stream` says whether a string is a stream URL (`tcpiq://`, `udpiq://`).
 - `options.open_device` raises instead of exiting: `ValueError` for options that don't go together, and what
   `pysdrlib.open` raises, so a program with a window can use it. `pysdrlib record` still exits saying why.
+- A bool device setting given as text takes on/off, true/false, yes/no or 1/0 (`"off"` was True); other text is
+  `err.InvalidValue`.
+- `pysdrlib client ADDRESS list` is one table of the server's radios: each with its serial, its name (the frontends
+  file's description), and "free" or who has it and where it is tuned. The list of drivers is gone from it and from
+  `pysdrlib ls`: only radios that are there can be opened.
+
+### Changed
+
 - A command given no radio (`options`) opens `$PYSDRLIB_RADIO`, else the first radio attached, rather than refusing;
   `pysdrlib.open()` takes `$PYSDRLIB_RADIO` too.
 - `"radiohost/"` (a server, no radio named) opens what the server picks, rather than asking for a radio; a server with
@@ -30,9 +54,6 @@ PyPI.
   `pysdrlib.bench` (`formats(names=)`, `storage`, `recording`), for a program's own report.
 - A SigMF recording written from `RxMeta`s is dated by when its first sample was received, not when the file opened
   (where the radio's clock holds no date).
-- A bool device setting given as text takes on/off, true/false, yes/no or 1/0 (`"off"` was True); other text is
-  `err.InvalidValue`.
-- The remote protocol is version 7: a server and its clients must both be this release (the version check says so).
 - A controller whose lease runs out no longer stops receiving: transmitting stops, the stream goes on for whoever
   listens, and the controller has the radio back without asking if it is heard from within two minutes
   (`settings.server.RECLAIM_GRACE`) and nobody claimed it. After that, with nobody listening, receiving stops.
@@ -44,7 +65,6 @@ PyPI.
   `PYSDRLIB_SERVERS`). A server that doesn't answer is told apart: nothing listening, unreachable, or not a pysdrlib
   server.
 - A client warns once when heartbeats fail, and says when the server answers again.
-- `pysdrlib play --fmt` is now `-f/--format`, as in `pysdrlib record`.
 - A stale vendor library's warning names one fix, `pysdrlib build --all`, and no longer its cache path.
 - `pysdrlib` with no command prints its help and succeeds; `pysdrlib --version` says the version.
 - `pysdrlib udev --install` run as a user runs itself again through sudo (with this Python, so a virtual environment's
@@ -56,13 +76,8 @@ PyPI.
 - UHD's own console log shows errors only by default (`UHD_LOG_CONSOLE_LEVEL`, `server --uhd-log`). Its warnings were
   about steps on the way; the driver warns of a rate it couldn't give, and logs an odd decimation (its filter rolls
   off towards the band's edges) once.
-- A USRP's and a bladeRF's label no longer repeats its serial (`DeviceInfo.serial` has it). A frontends entry matched
-  on a label with the serial in it needs `serial` instead.
 - A client waits up to 30 s for a server to open a radio, whatever its `timeout` (a USRP's first open loads its FPGA).
 - Between releases the version is the next one's `.devN`; `require()` accepts such a version.
-- `pysdrlib client ADDRESS list` is one table of the server's radios: each with its serial, its name (the frontends
-  file's description), and "free" or who has it and where it is tuned. The list of drivers is gone from it and from
-  `pysdrlib ls`: only radios that are there can be opened.
 - Faster, by measurement on one machine (`tools/bench_*.py`):
   - `FileSink` writes ci8, cu8 and ci16 3-6 times as fast (763, 827, 566 MS/s), converting in C++; `File` reads
     integer formats in C++ too.
