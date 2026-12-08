@@ -1362,7 +1362,7 @@ class Device:
         return _capture.sweep(self, start, stop, step, count, timeout, meta, channel, repeat, offset, skip, on_drop,
                               retries, gain)
     def find_gain(self, channel=0, count=65536, max_clip=1e-4, clip_level=0.98, headroom_db=0.0, confirm=None,
-                  timeout=None, skip=0, capture=None, goal="clip", report=False, knee_margin_db=6.0):
+                  timeout=None, skip=0, capture=None, goal="clip", report=False, knee_margin_db=6.0, near=None):
         """The highest receive gain at which the signal doesn't clip (or with goal="snr", the least below it with the
         best SNR), found by bisecting the gains the device can set (clipping only grows with gain), and set. Returns it
         as a fraction of the gain range:
@@ -1380,6 +1380,10 @@ class Device:
         already receiving, the channels must be among `rx_channels`. The result holds while the signal stays as it was.
         capture: also return this many samples received at the gain returned, as (gain, samples): if they clip, the gain
         is stepped down and they are read again. For several channels, samples are (channels, count).
+        near: a gain (dB; for several channels, one for all or {channel: dB}) to start the search from, as the last one
+        found on a nearby frequency (`sweep(gain="auto")` passes it): from there it widens (1, 2, 4... settings) until
+        the gain that clips is bracketed, then bisects. Two or three reads where the result hasn't moved, instead of
+        the ~log2(settings) of starting from the most gain.
 
         goal="snr": the gain that doesn't clip is a ceiling, not the aim. Past a point more gain buys no SNR: the noise
         that sets it comes from before the gain (the antenna, the front end) and grows with the signal, while what more
@@ -1387,21 +1391,30 @@ class Device:
         see, and LO leakage. So the noise floor is measured at gains up to the ceiling, the knee where the front end's
         noise takes over found (`gain.noise_knee`: `knee_margin_db` past it, 6 dB, is within 1 dB of the best SNR),
         and the least gain past it chosen; then, while anything grows faster than the gain from a few dB below
-        (`gain.nonlinear_bins`, in two pairs of reads, so a burst is not taken for it), it steps down, at most 10 dB.
+        (`gain.nonlinear_bins`), or the strong signals grow slower than it (`gain.compression`: a front end compressing,
+        which saturates short of full scale and so never clips), it steps down, at most 12 dB (in two pairs of reads,
+        so a burst is not taken for either). Where the ladder of gains already shows the strong signals compressing,
+        the search starts from that step of it instead. A band one signal fills (its floor is the signal): a floor that
+        stops rising at the top is compression, left out of the fit and a cap on the gain; a knee below the least gain
+        measured shows nothing about the least gains (where a radio's noise figure worsens), so the gain is at least
+        12 dB over the least.
         The floor is the median bin of the quietest part of each read (`gain.quiet_floor`: bursts don't raise it),
         leaving DC out; a signal that is always there over more than half the band reads as the floor. Where there are
         strong signals, their own SNR is the check on the knee: if it still grows past it (a busy band, or a radio whose
-        floor the model misreads), the gain goes up to where it stops (`gain.plateau`). On a radio with several
+        floor the model misreads), the gain goes up to where it stops (`gain.plateau`: fitted, as one read's SNR moves
+        a dB or two). Spurs of the radio's own (clocks, the ADC: they don't grow with the gain) are left out of that,
+        and listed in `report`'s `spurs_hz`. On a radio with several
         stages, the splits of the gain chosen are compared, and the one with the least noise for the gain kept, if
         it beats the radio's own split by over 0.5 dB (`capture.best_split`: gain nearer the antenna lowers the
         noise figure, where the antenna's noise doesn't dominate); the split set is `report`'s `stages_db`. A later
         `set_rx_gain` puts the radio's own split back. DC offset and LO leakage don't go with gain: `report`'s `dc_db` says how
         strong they are, and `dc_correction` (or the radio's own, or tuning off the signal: `sweep(offset=)`)
-        removes them. It takes about a dozen reads of `count` more than goal="clip".
+        removes them (at over 10 dB, it says so in the log). It takes about a dozen reads of `count` more than
+        goal="clip" (the clip search's reads serve as the floor's where they fall near the gains it wants).
         report: return a `gain.GainReport` (for several channels, one for each) instead of the fraction: the gain, the
         ceiling, and with goal="snr" the knee, the floors measured, the SNR given up, distortion and DC"""
         return _capture.find_gain(self, channel, count, max_clip, clip_level, headroom_db, confirm, timeout, skip, capture,
-                                  goal, report, knee_margin_db)
+                                  goal, report, knee_margin_db, near)
 
     def read_available(self, channel=0, count=None):
         """What is queued for a channel now (up to `count`), without waiting: (samples, index of the first). Stops at a

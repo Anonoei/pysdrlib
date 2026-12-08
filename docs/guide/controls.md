@@ -53,8 +53,9 @@ over, that noise grows with the signal and SNR stays where it is. Meanwhile more
 
 `find_gain(goal="snr")` (or `set_rx_gain("auto-snr")`, `--rx-gain auto-snr`) measures the noise floor at several
 gains below the one that clips, fits the knee, and takes the least gain 6 dB past it (`knee_margin_db`), which is
-within about 1 dB of the best SNR. Then, while anything in the spectrum grows faster than the gain (distortion), it
-steps down, by at most 10 dB. `report=True` says what it found:
+within about 1 dB of the best SNR. Then it steps down, by at most 12 dB, while anything in the spectrum grows faster
+than the gain (distortion) or the strong signals grow more slowly than it (compression: a front end that compresses
+saturates short of full scale, so it never clips). `report=True` says what it found:
 
 ```python
 --8<-- "examples/controls.py:find-gain-snr"
@@ -62,7 +63,8 @@ steps down, by at most 10 dB. `report=True` says what it found:
 
 Where strong signals are present, their own SNR checks the knee. In a band full of signals (FM broadcast), the
 floor the knee is fitted to is partly signal, so the knee comes too early: if the strongest signals' SNR still grows
-past it, the gain goes up to where it stops growing. On a radio with several gain stages (the HackRF's RF amplifier,
+past it, the gain goes up to where it stops growing (fitted over the gains measured, as one read's SNR moves a dB or
+two). On a radio with several gain stages (the HackRF's RF amplifier,
 LNA and VGA), the splits of the chosen gain between them are compared, and the one with the least noise for that
 gain is kept, if it beats the radio's own split by more than 0.5 dB. Gain nearer the antenna lowers the noise figure,
 but where the antenna's own noise dominates (a busy band) it buys nothing, and there the radio's own, more linear,
@@ -73,7 +75,18 @@ they are. Remove them with `dc_correction`, the radio's own correction (UHD's `d
 the signal and shifting it back (`sweep(offset=)`). Fixed spurs of the radio's own (clocks) don't grow with gain, so
 the distortion test passes over them. The floor is the median bin of the quietest part of each read, so bursts
 don't raise it, and the distortion test compares two pairs of reads, so a burst isn't taken for distortion. A signal
-that is always there and fills more than half the band reads as the floor: there, use goal="clip" with `headroom_db`.
+that is always there and fills more than half the band reads as the floor. The search allows for that: a floor that
+stops rising at the top of the gains is compression and caps the gain, and where the floor rises with the gain from
+the least gain up (a knee below every gain measured), it takes at least 12 dB over the least, as a radio's noise
+figure worsens at its least gains and a floor that is a signal doesn't show it. Spurs of the radio's own (they don't
+grow with the gain) are listed in `report.spurs_hz`.
+
+Measured against the SNR of a real signal, locked and measured with RPPS (the PSS of an LTE cell, 2026-12-08): on a
+B210 the SNR goal set 22-30 dB where the clip goal set 55-65, for the same SNR within 0.6 dB; on an RTL-SDR 3-14 dB
+against 21-28, within 0.6 dB.
+
+`sweep(gain="auto")` (or `"auto-snr"`) starts each step's search from the gain the last one found (`find_gain(near=)`):
+two or three reads where the gain hasn't moved, instead of a bisection from the most gain.
 
 ## Antennas
 

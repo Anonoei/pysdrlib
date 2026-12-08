@@ -1,5 +1,6 @@
 """The algorithms over a device's public calls: `Device.sweep` and `Device.find_gain` (documented there)"""
 import dataclasses
+import math
 
 import numpy as np
 
@@ -27,6 +28,7 @@ def sweep(dev, start, stop, step, count, timeout, meta, channel, repeat, offset,
         dev.start_rx(channels=None if channel in dev.rx_channels else (channel,))
     shift, shift_of = None, None
     auto = isinstance(gain, str) and gain in AUTO
+    near = None   # (auto: the last step's gain, where the next step's search starts)
     try:
         if gain is not None and not auto:
             dev.set_rx_gain(gain, channel=channel, flush=True)
@@ -34,7 +36,8 @@ def sweep(dev, start, stop, step, count, timeout, meta, channel, repeat, offset,
             for f in freqs:
                 tuned = dev.set_rx_freq(float(f) + offset, channel=channel, flush=True) - offset
                 if auto:
-                    dev.find_gain(channel=channel, timeout=timeout, skip=skip, goal=AUTO[gain])
+                    dev.find_gain(channel=channel, timeout=timeout, skip=skip, goal=AUTO[gain], near=near)
+                    near = dev.get_rx_gain_db(channel=channel)
                 if skip:
                     dev.read(int(skip), timeout=timeout, channel=channel)
                 for attempt in range(int(retries) + 1 if on_drop == "retry" else 1):
@@ -68,7 +71,7 @@ AUTO = {"auto": "clip", "auto-snr": "snr"}
 GOALS = ("clip", "snr")
 
 def find_gain(dev, channel, count, max_clip, clip_level, headroom_db, confirm, timeout, skip, capture, goal="clip",
-              report=False, knee_margin_db=6.0):
+              report=False, knee_margin_db=6.0, near=None):
     """`Device.find_gain`"""
     if goal not in GOALS:
         raise err.InvalidValue(f"find_gain: goal is one of {', '.join(GOALS)}, not {goal!r}")
@@ -85,6 +88,8 @@ def find_gain(dev, channel, count, max_clip, clip_level, headroom_db, confirm, t
     confirm = 4 * int(count) if confirm is None else int(confirm)
     steps = {ch: gains.settings_of(dev.rx_gain_stages(ch)) for ch in channels}
     measured = {ch: {} for ch in channels}   # gain in effect [dB] -> share of samples clipping
+    # goal="snr": each read's quiet spectrum and floor, for its ladder ({channel: {gain in effect [dB]: ...}})
+    spectra, floors = {ch: {} for ch in channels}, {ch: {} for ch in channels}
 
     def set_gains(want):
         """Set each channel's gain (dB): {channel: the gain in effect}"""
@@ -112,30 +117,60 @@ def find_gain(dev, channel, count, max_clip, clip_level, headroom_db, confirm, t
         if cache:
             for ch in channels:
                 measured[ch][got[ch]] = share[ch]
+            if goal == "snr":   # (a step of the ladder, if it falls near one)
+                p, floor = np.atleast_2d(gains.quiet_psd(x)), np.atleast_1d(gains.quiet_floor(x))
+                for i, ch in enumerate(channels):
+                    spectra[ch][got[ch]], floors[ch][got[ch]] = p[i], float(floor[i])
         return share
+
+    def start_at(ch):
+        """The index of the setting the search starts at: the highest not over `near`, or the most gain"""
+        want = near.get(ch, near.get(str(ch))) if isinstance(near, dict) else near   # (over JSON: "0")
+        if want is None:
+            return len(steps[ch]) - 1
+        return max(0, int(np.searchsorted(steps[ch], float(want) + 1e-9)) - 1)
 
     started = not dev.state["rx"]
     if started:
         dev.start_rx(channels=None if channels == (0,) and 0 in dev.rx_channels else channels)
     try:
         with gains.quiet_rounding():
-            lo = dict.fromkeys(channels, -1)                          # index of the highest setting known not to clip
-            hi = {ch: len(steps[ch]) for ch in channels}              # ... of the lowest known to clip
-            share = clipping({ch: steps[ch][-1] for ch in channels}, count)
+            # each channel's bracket: lo, the index of the highest setting known not to clip (-1: none), and hi, of the
+            # lowest known to clip (len: none); None while not known. From `near`, it gallops out (1, 2, 4... settings)
+            # until it is known, then halves
+            top = {ch: len(steps[ch]) - 1 for ch in channels}
+            first = {ch: start_at(ch) for ch in channels}
+            share = clipping({ch: steps[ch][first[ch]] for ch in channels}, count)
+            lo, hi, stride = {}, {}, dict.fromkeys(channels, 1)
             for ch in channels:
                 if share[ch] <= max_clip:
-                    lo[ch] = len(steps[ch]) - 1
+                    lo[ch], hi[ch] = first[ch], len(steps[ch]) if first[ch] == top[ch] else None
                 else:
-                    hi[ch] = len(steps[ch]) - 1
-            while any(hi[ch] - lo[ch] > 1 for ch in channels):
-                mid = {ch: (lo[ch] + hi[ch]) // 2 if hi[ch] - lo[ch] > 1 else max(lo[ch], 0) for ch in channels}
-                share = clipping({ch: steps[ch][mid[ch]] for ch in channels}, count)
+                    hi[ch], lo[ch] = first[ch], -1 if first[ch] == 0 or near is None else None
+            while True:
+                probe = {}
                 for ch in channels:
-                    if hi[ch] - lo[ch] > 1:
-                        if share[ch] <= max_clip:
-                            lo[ch] = mid[ch]
-                        else:
-                            hi[ch] = mid[ch]
+                    if hi[ch] is None:
+                        probe[ch] = min(lo[ch] + stride[ch], top[ch])
+                    elif lo[ch] is None:
+                        probe[ch] = max(hi[ch] - stride[ch], 0)
+                    elif hi[ch] - lo[ch] > 1:
+                        probe[ch] = (lo[ch] + hi[ch]) // 2
+                if not probe:
+                    break
+                share = clipping({ch: steps[ch][probe[ch] if ch in probe else max(lo[ch], 0)] for ch in channels}, count)
+                for ch, i in probe.items():
+                    galloping = hi[ch] is None or lo[ch] is None
+                    if share[ch] <= max_clip:
+                        lo[ch] = i
+                        if hi[ch] is None and i == top[ch]:
+                            hi[ch] = len(steps[ch])
+                    else:
+                        hi[ch] = i
+                        if lo[ch] is None and i == 0:
+                            lo[ch] = -1
+                    if galloping:
+                        stride[ch] *= 2
             at = {ch: max(lo[ch], 0) for ch in channels}
             while confirm:   # a longer look: a window can miss a burst
                 share = clipping({ch: steps[ch][at[ch]] for ch in channels}, confirm, cache=False)
@@ -156,7 +191,7 @@ def find_gain(dev, channel, count, max_clip, clip_level, headroom_db, confirm, t
             splits = {}
             if goal == "snr":
                 chosen, splits = snr_gains(dev, channels, steps, chosen, reports, set_gains, look, count, joint,
-                                           knee_margin_db, max_clip, clip_level)
+                                           knee_margin_db, max_clip, clip_level, spectra, floors)
             for ch in channels:
                 if ch in splits:   # (the split found quietest, not the one the total would be given)
                     for stage, db in splits[ch].items():
@@ -180,58 +215,105 @@ def find_gain(dev, channel, count, max_clip, clip_level, headroom_db, confirm, t
     return found if capture is None else (found, x)
 
 def snr_gains(dev, channels, steps, ceiling, reports, set_gains, look, count, joint, knee_margin_db, max_clip,
-              clip_level):
+              clip_level, spectra, floors):
     """`find_gain(goal="snr")`: below each channel's `ceiling` (dB: the most that doesn't clip, less the headroom), the
     least gain past the noise knee (`gains.noise_knee`), stepped down while that grows distortion
-    (`gains.nonlinear_bins`, in two fresh pairs of reads: a burst in one read and not the next is no distortion), no
-    further than `settings.gain.MAX_BACKOFF_DB` below where it began. Where strong signals show that SNR still grows
-    past the knee (a band full of signals raises the floor it is fitted to), up to where it stops. Then, on a radio with
-    several stages, the split of that gain with the least noise (`best_split`). Fills in `reports`.
+    (`gains.nonlinear_bins`) or compresses the strong signals (`gains.compression`), in two fresh pairs of reads (a
+    burst in one read and not the next is neither), no further than `settings.gain.MAX_BACKOFF_DB` below where it
+    began. Where strong signals show that SNR still grows past the knee (a band full of signals raises the floor it is
+    fitted to), up to where it stops (`gains.plateau`). Then, on a radio with several stages, the split of that gain
+    with the least noise (`best_split`). The ladder's steps reuse the clip search's reads (`spectra`, `floors`: {channel:
+    {gain in effect: quiet psd, floor}}) that fall near them. Fills in `reports`.
     ({channel: gain dB}, {channel: {stage: dB}}: the splits found, for channels where one beat the radio's own)"""
     rates = {ch: dev.get_rx_sample_rate(ch) or dev.caps.default_rate or 0.0 for ch in channels}
-    spectra = {ch: {} for ch in channels}   # gain in effect [dB] -> quiet psd (the ladder's)
-    floors = {ch: {} for ch in channels}    # gain in effect [dB] -> noise floor (the quietest part of the read)
+    ladder_db = {ch: set() for ch in channels}   # the gains of the ladder (in effect)
 
     def measure(want, cache=True):
-        """Each channel's psd at the gains wanted ({channel: dB}): {channel: (gain in effect, psd)}. Not cached: a fresh
-        read's `quiet_psd` (what is there all the time)"""
+        """Each channel's psd at the gains wanted ({channel: dB}): {channel: (gain in effect, psd)}. Without cache, a
+        fresh read's `quiet_psd` (what is there all the time), not kept"""
+        if cache and all(want[ch] in spectra[ch] for ch in channels):   # (read already, at a gain it can set)
+            return {ch: (want[ch], spectra[ch][want[ch]]) for ch in channels}
         got = set_gains(want)
         if not cache or not all(got[ch] in spectra[ch] for ch in channels):
             x = look(count)
-            if not cache:
-                p = np.atleast_2d(gains.quiet_psd(x))
-                return {ch: (got[ch], p[i]) for i, ch in enumerate(channels)}
             p = np.atleast_2d(gains.quiet_psd(x))   # (what is there all the time: not a burst)
+            if not cache:
+                return {ch: (got[ch], p[i]) for i, ch in enumerate(channels)}
             floor = np.atleast_1d(gains.quiet_floor(x))
             for i, ch in enumerate(channels):
                 spectra[ch][got[ch]], floors[ch][got[ch]] = p[i], float(floor[i])
         return {ch: (got[ch], spectra[ch][got[ch]]) for ch in channels}
 
-    # the noise floor along a ladder of gains, from the least to the ceiling
+    # the noise floor along a ladder of gains, from the least to the ceiling (a gain read already, if one is near)
     usable = {ch: [g for g in steps[ch] if g <= ceiling[ch]] for ch in channels}
     ladder = max(2, int(settings.gain.LADDER))
     for k in range(ladder):
-        measure({ch: usable[ch][round(k * (len(usable[ch]) - 1) / (ladder - 1))] for ch in channels})
-    chosen, models = {}, {}
+        want = {}
+        for ch in channels:
+            g = usable[ch][round(k * (len(usable[ch]) - 1) / (ladder - 1))]
+            near = (usable[ch][-1] - usable[ch][0]) / (ladder - 1) / 3
+            seen = [s for s in spectra[ch] if abs(s - g) <= near and s <= ceiling[ch] and s not in ladder_db[ch]]
+            want[ch] = min(seen, key=lambda s: abs(s - g)) if k not in (0, ladder - 1) and seen else g
+        for ch, (got, _) in measure(want).items():
+            ladder_db[ch].add(got)
+    chosen, models, spurs, knee_at, lowest, floor_squeeze = {}, {}, {}, {}, {}, {}
     for ch in channels:
-        floor = dict(sorted(floors[ch].items()))
-        knee_db, post, pre, slope = gains.noise_knee(list(floor), list(floor.values()), knee_margin_db)
+        floor = {g: floors[ch][g] for g in sorted(ladder_db[ch])}
+        # a floor that stops rising at the top is compression, not noise (noise from the front end rises 1 dB/dB there):
+        # a band one signal fills, whose floor is the signal. Those steps leave the fit, and cap the gain
+        fit = list(floor)
+        rise = [(floor[b] - floor[a]) / (b - a) for a, b in zip(fit, fit[1:])]   # (dB/dB of each step)
+        last = max((k for k, r in enumerate(rise) if r >= 0.8), default=None)   # the last step rising as noise does
+        if last is not None and last + 1 < len(rise) and all(r < 0.5 for r in rise[last + 1:]):
+            fit = fit[:last + 2]
+        knee_db, post, pre, slope = gains.noise_knee(fit, [floor[g] for g in fit], knee_margin_db)
         reports[ch].knee_db, reports[ch].floor_db = knee_db, floor
         models[ch] = (post, pre, slope)
-        chosen[ch] = next((g for g in usable[ch] if g >= knee_db), usable[ch][-1])
+        # a knee below the least gain measured (the front end's noise, or a signal filling the band, over the noise after
+        # the gain at every gain) shows nothing about the least gains: there a radio's first stages are turned down and
+        # its noise figure worsens, which a floor that is a signal doesn't show (an RTL-SDR on an LTE carrier lost 2 dB
+        # of SNR at 0 dB). So two steps above the least
+        least = fit[0] + 2 * settings.gain.STEP_DB if knee_db < fit[0] else knee_db
+        chosen[ch] = next((g for g in usable[ch] if g >= least), usable[ch][-1])
+        if len(fit) < len(floor):
+            above = list(floor)[len(fit)]   # (the first step dropped: how much less than the gain its floor grew)
+            floor_squeeze[ch] = (above - fit[-1]) - (floor[above] - floor[fit[-1]])
+            chosen[ch] = min(chosen[ch], fit[-1])
+        knee_at[ch] = chosen[ch]
+        # the radio's own spurs: over the floor at the least gain, and no higher a good step above it
+        g0 = min(floor)
+        g1 = next((g for g in floor if g >= g0 + 2 * settings.gain.STEP_DB), max(floor))
+        spurs[ch] = set(gains.fixed_bins(spectra[ch][g0], spectra[ch][g1], g1 - g0, floor[g0],
+                                         most=settings.gain.SPUR_RISE).tolist()) if g1 > g0 else set()
+        nfft, p0 = len(spectra[ch][g0]), spectra[ch][g0]
+        runs = np.split(np.asarray(sorted(spurs[ch]), int), np.flatnonzero(np.diff(sorted(spurs[ch])) > 1) + 1)
+        peaks = [int(run[np.argmax(p0[run])]) for run in runs if len(run)]   # (one for each: the window spreads it)
+        reports[ch].spurs_hz = ((np.asarray(peaks) - nfft // 2) * rates[ch] / nfft).tolist()
     for ch in channels:   # the SNR of the strongest signals itself, where there are any
-        ladder_db = sorted(spectra[ch])
-        top, under = ladder_db[-1], ladder_db[-2]
-        strong = gains.signal_bins(spectra[ch][top], floors[ch][top])
+        ladder = sorted(ladder_db[ch])
+        top, under = ladder[-1], ladder[-2]
+        strong = np.setdiff1d(gains.signal_bins(spectra[ch][top], floors[ch][top]), list(spurs[ch]))
         # (linear ones: a distortion product grows faster than the gain, and its "SNR" with it)
         rise = spectra[ch][top][strong] - spectra[ch][under][strong]
         strong = strong[rise <= 1.2 * (top - under) + 1.0]
         if len(strong) >= 3:
-            snr = {g: float(np.median(p[strong])) - floors[ch][g] for g, p in sorted(spectra[ch].items())}
+            snr = {g: float(np.median(spectra[ch][g][strong])) - floors[ch][g] for g in ladder}
             reports[ch].signal_db = snr
-            plateau = gains.plateau(list(snr), list(snr.values()), settings.gain.PLATEAU_DB)
+            plateau = gains.plateau(list(snr), list(snr.values()), settings.gain.PLATEAU_DB, models[ch][2])
             if plateau > chosen[ch]:
                 chosen[ch] = next((g for g in usable[ch] if g >= plateau), usable[ch][-1])
+            # a front end that compresses doesn't clip (it saturates short of full scale), and its floor stops rising
+            # with the signal: past the first step of the ladder where the strong signals grow well under the gain (3x
+            # the loop's test: one read each, over a long step), the gain is no use. The loop below finds where in the
+            # step it begins, from the top of it down to the bottom
+            for g_lo, g_hi in zip(ladder, ladder[1:]):
+                clear = strong[spectra[ch][g_lo][strong] > floors[ch][g_lo] + 15]   # (out of the noise at both)
+                less = gains.compression(spectra[ch][g_lo], spectra[ch][g_hi], g_hi - g_lo, clear)
+                if less is not None and less > 3 * settings.gain.COMPRESS_DB:
+                    reports[ch].compression_db = less
+                    chosen[ch] = min(chosen[ch], g_hi)
+                    lowest[ch] = min(g_lo - settings.gain.STEP_DB, chosen[ch] - settings.gain.MAX_BACKOFF_DB)
+                    break
     if joint:   # one gain for all: the one past every channel's knee
         top = max(chosen.values())
         chosen = {ch: max([g for g in usable[ch] if g <= top] or usable[ch][:1]) for ch in channels}
@@ -245,21 +327,32 @@ def snr_gains(dev, channels, steps, ceiling, reports, set_gains, look, count, jo
         return ((np.asarray(bins) - nfft // 2) * rates[ch] / nfft).tolist()
 
     def nonlinear(lower, active):
-        """For each of the `active` channels, (gain in effect, the bins that grew faster than the gain, nfft), from
-        two pairs of reads at `lower` and `chosen`"""
+        """For each of the `active` channels, from two pairs of reads at `lower` and `chosen`: (gain in effect, the bins
+        that grew faster than the gain, nfft, how much less than the gain the strong signals grew (None: there are
+        none), whether that is compression (over `settings.gain.COMPRESS_DB` and the two pairs' difference))"""
         pairs = [(measure(lower, cache=False), measure(chosen, cache=False)) for _ in range(2)]
         out = {}
         for ch in active:
             (g_lo, lo1), (g_hi, hi1) = pairs[0][0][ch], pairs[0][1][ch]
             lo2, hi2 = pairs[1][0][ch][1], pairs[1][1][ch][1]
+            step = g_hi - g_lo
             scatter = np.maximum(np.abs(hi1 - hi2), np.abs(lo1 - lo2))   # what each bin does by itself
-            grew = (gains.nonlinear_bins((lo1 + lo2) / 2, (hi1 + hi2) / 2, g_hi - g_lo, scatter_db=scatter)
-                    if g_hi > g_lo else [])
-            out[ch] = (g_hi, set(np.asarray(grew).tolist()), len(hi1))
+            grew = set(np.asarray(gains.nonlinear_bins((lo1 + lo2) / 2, (hi1 + hi2) / 2, step, scatter_db=scatter)
+                                  if step > 0 else []).tolist())
+            hi = (hi1 + hi2) / 2
+            strong = np.setdiff1d(gains.signal_bins(hi, gains.noise_floor(hi)), list(grew | spurs[ch]))
+            each = [gains.compression(lo, hi, step, strong) for lo, hi in ((lo1, hi1), (lo2, hi2))] if step > 0 else []
+            less = None if not each or None in each else float(np.mean(each))
+            squeezed = less is not None and less > settings.gain.COMPRESS_DB + abs(each[0] - each[1])
+            out[ch] = (g_hi, grew, len(hi1), less, squeezed)
         return out
 
-    # distortion: what grows faster than the gain, from a step below to the gain chosen, in two pairs of reads
-    start, done, tested = dict(chosen), set(), {}
+    # distortion and compression: what grows faster than the gain, and strong signals growing slower, from a step below
+    # to the gain chosen, in two pairs of reads; down to `MAX_BACKOFF_DB` below the knee's gain (or the strong signals'
+    # plateau, if lower), or the bottom of the ladder's step where they compress
+    for ch in channels:
+        lowest.setdefault(ch, min(chosen[ch], knee_at[ch]) - settings.gain.MAX_BACKOFF_DB)
+    done, tested = set(), {}
     while True:
         below = {ch: step_below(ch, chosen[ch]) for ch in channels}
         active = [ch for ch in channels if ch not in done and below[ch] is not None]
@@ -267,15 +360,17 @@ def snr_gains(dev, channels, steps, ceiling, reports, set_gains, look, count, jo
             break
         lower = {ch: below[ch] if ch in active else chosen[ch] for ch in channels}
         seen = nonlinear(lower, active)
-        if any(seen[ch][1] for ch in active):   # again: distortion is there every time, a moment's change isn't
+        if any(seen[ch][1] or seen[ch][4] for ch in active):   # again: they are there every time, a moment's change isn't
             again = nonlinear(lower, active)
-            seen = {ch: (g, bins & again[ch][1], n) for ch, (g, bins, n) in seen.items()}
+            seen = {ch: (g, bins & again[ch][1], n, less, squeezed and again[ch][4])
+                    for ch, (g, bins, n, less, squeezed) in seen.items()}
         down = []
         for ch in active:
-            g_hi, grew, nfft = seen[ch]
+            g_hi, grew, nfft, less, squeezed = seen[ch]
             reports[ch].nonlinear_hz = offsets_hz(ch, sorted(grew), nfft)
+            reports[ch].compression_db = less
             tested[ch] = g_hi
-            if grew and below[ch] >= start[ch] - settings.gain.MAX_BACKOFF_DB:
+            if (grew or squeezed) and below[ch] >= lowest[ch]:
                 down.append(ch)
             else:
                 done.add(ch)
@@ -295,13 +390,20 @@ def snr_gains(dev, channels, steps, ceiling, reports, set_gains, look, count, jo
         if ch in splits:
             g, p = splits[ch][1], splits[ch][2]
         if tested.get(ch) != g:   # (distortion seen at another gain is not this one's)
-            reports[ch].nonlinear_hz = []
+            reports[ch].nonlinear_hz, reports[ch].compression_db = [], None
+        if reports[ch].compression_db is None:   # (none measured on signals: the floor's own, where it compressed)
+            reports[ch].compression_db = floor_squeeze.get(ch)
         # (more gain all SNR: the ceiling is the best there is, and what it gives up is unknown)
         reports[ch].snr_loss_db = gains.snr_loss(g, post, pre, slope) if np.isfinite(pre) else None
         reports[ch].dc_db = gains.dc_level(p)
         if reports[ch].nonlinear_hz:
             dev.log.info("find_gain: channel %s shows distortion at %s Hz even at %g dB", ch,
                          ", ".join(f"{f:+.0f}" for f in reports[ch].nonlinear_hz[:5]), g)
+        if (reports[ch].compression_db or 0) > settings.gain.COMPRESS_DB:
+            dev.log.info("find_gain: channel %s compresses %.1f dB even at %g dB", ch, reports[ch].compression_db, g)
+        if reports[ch].dc_db > settings.gain.DC_HINT_DB and not getattr(dev, "dc_correction", True):
+            dev.log.info("find_gain: channel %s has DC %.0f dB over the floor, which gain doesn't remove: dc_correction "
+                         "= True, or tune off the signal (sweep(offset=))", ch, reports[ch].dc_db)
     return {ch: splits[ch][1] if ch in splits else chosen[ch] for ch in channels}, \
         {ch: split for ch, (split, _, _) in splits.items()}
 
@@ -311,35 +413,66 @@ def best_split(dev, channels, chosen, look, count, max_clip, clip_level, reports
     radio's own split stays unless it is noisier than that by more than `settings.gain.SPLIT_TOL_DB`; then, of the
     splits within the tolerance of the quietest, the one with the least gain ahead of the last stage (the most linear).
     Gain in the stages nearer the antenna lowers the noise figure until the antenna's own noise dominates (a busy
-    band): there it buys nothing, and the radio's split stays. Fills in reports' `split_db`. {channel: (split, total dB, psd)} for the
-    channels whose split is to change"""
+    band): there it buys nothing, and the radio's split stays. As that is the shape of it (in order of gain in front, the
+    noise falls, then holds), the ends are read and the rest bisected: about 6 reads of `count` for 12 candidates.
+    Fills in reports' `split_db`. {channel: (split, total dB, psd)} for the channels whose split is to change"""
     own = {ch: dev.get_rx_gains_db(channel=ch) for ch in channels}
     candidates = {ch: [own[ch]] + [c for c in gains.splits_near(dev.rx_gain_stages(ch), chosen[ch], settings.gain.SPLITS)
                                     if c != own[ch]] for ch in channels}
     if all(len(c) < 2 for c in candidates.values()):
         return {}
-    tried = {ch: [] for ch in channels}   # (noise referred to the antenna [dB], split, total, psd)
-    for k in range(max(len(c) for c in candidates.values())):
-        for ch in channels:   # (each channel's k-th, or its own again: a read is of every channel at once)
-            split = candidates[ch][k] if k < len(candidates[ch]) else own[ch]
-            for stage, db in split.items():
+    tried = {ch: {} for ch in channels}   # index -> (noise referred to the antenna [dB], split, total, psd)
+    tol = settings.gain.SPLIT_TOL_DB
+
+    def run(want):
+        """Read with each channel's candidate `want[ch]` (an index; the others at their own split) and keep the
+        comparable ones (a read is of every channel at once)"""
+        for ch in channels:
+            for stage, db in (candidates[ch][want[ch]] if ch in want else own[ch]).items():
                 dev.set_rx_gain_db(db, stage, channel=ch, flush=True)
         x = np.atleast_2d(look(count))
         over = gains.clip_fraction(x, clip_level)
-        p, floor = gains.quiet_psd(x), gains.quiet_floor(x)
+        p, floor = gains.quiet_psd(x), np.atleast_1d(gains.quiet_floor(x))
         for i, ch in enumerate(channels):
-            total = float(sum(candidates[ch][k].values())) if k < len(candidates[ch]) else None
-            # (one that adds gain would look quieter for it where noise after the gain dominates: not one to compare)
-            if total is not None and (k == 0 or (over[i] <= max_clip and total <= tried[ch][0][2] + 1e-9)):
-                tried[ch].append((float(floor[i]) - total, candidates[ch][k], total, p[i]))
+            if ch in want:
+                k = want[ch]
+                total = float(sum(candidates[ch][k].values()))
+                # (one that adds gain would look quieter for it where noise after the gain dominates: not one to compare)
+                if k == 0 or (over[i] <= max_clip and total <= tried[ch][0][2] + 1e-9):
+                    tried[ch][k] = (float(floor[i]) - total, candidates[ch][k], total, p[i])
+
+    def quietest(ch):
+        return min(t[0] for t in tried[ch].values())
+
+    # the radio's own, and the most gain in front (the quietest, where gain in front lowers the noise figure); then,
+    # where the own is noisier than that, the least gain in front within the tolerance, bisecting the candidates in
+    # between (in order of gain in front, the noise falls and then holds)
+    several = [ch for ch in channels if len(candidates[ch]) > 1]
+    run({ch: 0 for ch in several})
+    run({ch: len(candidates[ch]) - 1 for ch in several})
+    lo = {ch: 0 for ch in several if tried[ch][0][0] > quietest(ch) + tol}   # (index 0 is the own: none of the rest)
+    hi = {ch: len(candidates[ch]) - 1 for ch in lo}
+    for ch in lo:   # the top didn't count (it clips, or adds gain): the quietest is another; every one is a candidate
+        if hi[ch] not in tried[ch]:
+            hi[ch] = len(candidates[ch])
+    while True:
+        mid = {ch: (lo[ch] + hi[ch]) // 2 for ch in lo if hi[ch] - lo[ch] > 1}
+        if not mid:
+            break
+        run(mid)
+        for ch, k in mid.items():
+            if k in tried[ch] and tried[ch][k][0] <= quietest(ch) + tol:
+                hi[ch] = k
+            else:
+                lo[ch] = k
     found = {}
-    for ch in channels:
-        mine, quietest = tried[ch][0][0], min(t[0] for t in tried[ch])
-        if mine <= quietest + settings.gain.SPLIT_TOL_DB:
+    for ch in several:
+        mine, least = tried[ch][0][0], quietest(ch)
+        if mine <= least + tol:
             reports[ch].split_db = 0.0
             continue
         front = lambda split: sum(list(split.values())[:-1])
-        noise_db, split, total, p = min((t for t in tried[ch] if t[0] <= quietest + settings.gain.SPLIT_TOL_DB),
+        noise_db, split, total, p = min((t for t in tried[ch].values() if t[0] <= least + tol),
                                         key=lambda t: (front(t[1]), t[0]))
         reports[ch].split_db = mine - noise_db
         found[ch] = (split, total, p)

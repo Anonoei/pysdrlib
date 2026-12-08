@@ -31,6 +31,7 @@ is the front end's (it grows with the gain), and these are not:
               dc=0.01+0.005j,       # a DC offset after the gain (full scale 1)
               lo_leak=-70,          # LO leakage: a tone at DC before the gain (dBFS at gain_ref), growing with it
               oip3=-5,              # third-order distortion after the gain: two tones make products at 2f1-f2, 2f2-f1
+              p1db=-20,             # a front end compressing: 1 dB less gain at -20 dBFS out, saturating smoothly
               spurs=[(250e3, -80)]) # spurs of the radio's own (offset Hz, dBFS), after the gain
 
 Sims can share an air (`air="lab"`, `pysdrlib.air`): what one transmits, every one in it hears, in this process or
@@ -54,7 +55,7 @@ class Sim(NativeDevice):
     OWN_EXTENSION = False
     NAME = "Simulated"
     CLIENT_INIT_ARGS = ("realtime", "block_samples", "tone", "channels", "transmit", "tones", "noise", "bursts", "gain_ref",
-                        "retune_delay", "seed", "channel_db", "air", "adc_noise", "dc", "lo_leak", "oip3", "spurs")
+                        "retune_delay", "seed", "channel_db", "air", "adc_noise", "dc", "lo_leak", "oip3", "p1db", "spurs")
     CLIENT_OPEN_ARGS = ("serial", "serial_number", "index") + CLIENT_INIT_ARGS
     REMOTE_METHODS = ("configure", "set_tone", "get_tone", "drop", "stall", "resume", "disconnect", "reset_stats")
     CAPS = Capabilities(
@@ -75,7 +76,7 @@ class Sim(NativeDevice):
 
     def __init__(self, realtime=True, block_samples=BLOCK_SAMPLES, tone=None, sample_format=convert.INT8, channels=1,
                  transmit=False, *, tones=None, noise=None, bursts=None, gain_ref=None, retune_delay=0.0, seed=None,
-                 channel_db=None, air=None, adc_noise=None, dc=None, lo_leak=None, oip3=None, spurs=None):
+                 channel_db=None, air=None, adc_noise=None, dc=None, lo_leak=None, oip3=None, p1db=None, spurs=None):
         """
         realtime: pace delivery to the sample rate. False delivers as fast as the host allows.
         block_samples: complex samples per callback.
@@ -99,6 +100,9 @@ class Sim(NativeDevice):
         dc: a DC offset added after the gain (a complex number, full scale 1)
         lo_leak: dBFS of LO leakage: a tone at DC, before the gain (at `gain_ref`; it grows with the gain)
         oip3: the output third-order intercept (dBFS) of distortion after the gain: x - x|x|^2 / 10^(oip3/10)
+        p1db: the output (dBFS) at which the gain has fallen 1 dB: a front end compressing smoothly (a Rapp limiter, p=2:
+            x / (1 + (|x|/A)^4)^(1/4)), before the other flaws after the gain. It saturates without folding over, and
+            one tone makes no new products
         spurs: tones of the radio's own after the gain, as `tones` (offset Hz, level dBFS): they don't change with it
 
         Every argument can also be given to `open` (so `pysdrlib.open("sim", channels=2, realtime=False)` and
@@ -128,7 +132,7 @@ class Sim(NativeDevice):
         self._gains = [self._default_gains() for _ in range(self.channels)]
         self.channel_db = [0.0] * self.channels
         self.configure(tones=tones, noise=noise, bursts=bursts, gain_ref=gain_ref, retune_delay=retune_delay, seed=seed,
-                       channel_db=channel_db, adc_noise=adc_noise, dc=dc, lo_leak=lo_leak, oip3=oip3, spurs=spurs)
+                       channel_db=channel_db, adc_noise=adc_noise, dc=dc, lo_leak=lo_leak, oip3=oip3, p1db=p1db, spurs=spurs)
         self._produced = 0          # samples per channel delivered or lost since open
         self._sim_cf = None         # the frequency the signal is at (None: the device's)
         self._pending_cf = None     # (sample index, frequency): a retune not yet showing
@@ -167,11 +171,11 @@ class Sim(NativeDevice):
 
     # --- simulation interface --- #
     SIGNAL = ("tone", "tones", "noise", "bursts", "gain_ref", "retune_delay", "seed", "channel_db",
-              "adc_noise", "dc", "lo_leak", "oip3", "spurs")
+              "adc_noise", "dc", "lo_leak", "oip3", "p1db", "spurs")
 
     def configure(self, **signal):
         """Change the signal: any of the constructor's `tone`, `tones`, `noise`, `bursts`, `gain_ref`, `retune_delay`,
-        `seed` and `channel_db`, and the receiver's flaws `adc_noise`, `dc`, `lo_leak`, `oip3` and `spurs` (also taken by
+        `seed` and `channel_db`, and the receiver's flaws `adc_noise`, `dc`, `lo_leak`, `oip3`, `p1db` and `spurs` (also taken by
         `open`, so `pysdrlib.open("sim", tones=...)` works). Parts beyond
         +-rate/2 of the frequency it is tuned to are not received, as a radio's filters would have it"""
         unknown = set(signal) - set(self.SIGNAL)
@@ -185,7 +189,7 @@ class Sim(NativeDevice):
             self.bursts = [self._part(b) for b in (signal["bursts"] or ())]
         if "gain_ref" in signal:
             self.gain_ref = signal["gain_ref"]
-        for flaw in ("adc_noise", "lo_leak", "oip3"):
+        for flaw in ("adc_noise", "lo_leak", "oip3", "p1db"):
             if flaw in signal:
                 setattr(self, flaw, None if signal[flaw] is None else float(signal[flaw]))
         if "dc" in signal:
@@ -291,7 +295,7 @@ class Sim(NativeDevice):
 
     @property
     def _flawed(self):
-        return bool(self.spurs) or any(v is not None for v in (self.adc_noise, self.dc, self.lo_leak, self.oip3))
+        return bool(self.spurs) or any(v is not None for v in (self.adc_noise, self.dc, self.lo_leak, self.oip3, self.p1db))
 
     @property
     def _clock(self):
@@ -331,6 +335,10 @@ class Sim(NativeDevice):
         out = x * np.complex64(scale * gain)
         if self.lo_leak is not None:
             out += np.complex64(10 ** (self.lo_leak / 20) * gain)
+        if self.p1db is not None:   # (the input amplitude giving p1db out is 0.874 A, and out is 1 dB under it)
+            a = np.float32(10 ** ((self.p1db + 1) / 20) / 0.8744)
+            mag2 = (out.real ** 2 + out.imag ** 2) / (a * a)
+            out /= (1 + mag2 * mag2) ** np.float32(0.25)
         if self.oip3 is not None:
             out -= out * (out.real ** 2 + out.imag ** 2) / np.float32(10 ** (self.oip3 / 10))
         if self.dc is not None:

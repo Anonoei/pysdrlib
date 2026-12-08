@@ -78,7 +78,9 @@ def main():
               f"knee {r.knee_db:.1f} dB, SNR given up "
               + ("unknown (more gain is all SNR)" if r.snr_loss_db is None else f"{r.snr_loss_db:.1f} dB")
               + f", DC {r.dc_db:.1f} dB over the floor"
-              + (f", distortion at {', '.join(f'{f / 1e3:+.0f}' for f in r.nonlinear_hz[:6])} kHz" if r.nonlinear_hz else ""))
+              + (f", distortion at {', '.join(f'{f / 1e3:+.0f}' for f in r.nonlinear_hz[:6])} kHz" if r.nonlinear_hz else "")
+              + (f", compressing {r.compression_db:.1f} dB" if r.compression_db is not None else "")
+              + (f", the radio's own spurs at {', '.join(f'{f / 1e3:+.0f}' for f in r.spurs_hz[:6])} kHz" if r.spurs_hz else ""))
     finally:
         if sdr.state.get("rx"):
             sdr.stop_rx()

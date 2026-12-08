@@ -111,7 +111,7 @@ def noise_knee(gains_db, floors_db, margin_db: float = 6.0):
     """Where more gain stops buying SNR, from the noise floor measured at several gains (dB, dB per bin).
 
     The floor is noise added after the gain (ADC, baseband: flat as the gain changes, or rising slowly where a radio's
-    gain table moves stages around: `slope` dB per dB, 0 to 0.8) and noise from before it (the antenna's and the front
+    gain table moves stages around: `slope` dB per dB, 0 to `settings.gain.MAX_SLOPE`) and noise from before it (the antenna's and the front
     end's: up 1 dB for each dB): floor(g) = 10 log10(10^((post + slope g)/10) + 10^((g + pre)/10)). Below the knee the
     first dominates and each dB of gain is (1 - slope) dB of SNR; above it the second does and SNR holds, while
     distortion keeps growing. The knee is the gain where the front-end noise is `margin_db` over the post-gain noise
@@ -130,7 +130,7 @@ def noise_knee(gains_db, floors_db, margin_db: float = 6.0):
     # least squares on the relative error (each floor counts the same however low): (a S_i + b G_i) / p_i ~ 1, for
     # each slope of the post-gain noise; the slope whose fit is closest (in dB)
     best = None
-    for slope in np.arange(0.0, 0.81, 0.05):
+    for slope in np.arange(0.0, settings.gain.MAX_SLOPE + 0.01, 0.05):
         S = 10 ** (slope * g / 10)
         (a, b), *_ = np.linalg.lstsq(np.stack([S / p, G / p], axis=1), np.ones_like(p), rcond=None)
         if a > 0 and b > 0:
@@ -178,15 +178,56 @@ def signal_bins(p_db, floor_db, above_db: float = 15.0, most: int | None = None,
     most = max(3, p.shape[-1] // 50) if most is None else most
     return idx[np.argsort(p[idx])[::-1][:most]]
 
-def plateau(gains_db, snr_db, within_db: float):
-    """The least gain at which `snr_db` (measured at `gains_db`, ascending) comes within `within_db` of its best,
-    interpolated between the gains measured"""
+def plateau(gains_db, snr_db, within_db: float, slope: float = 0.0):
+    """The least gain at which `snr_db` (measured at `gains_db`, ascending) comes within `within_db` of its best.
+
+    One read's SNR moves a dB or two, so the curve is fitted, not read off point by point: SNR(g) = best - 10 log10(1 +
+    10^((c - (1 - slope) g)/10)), the `noise_knee` model seen from a signal (it grows (1 - slope) dB for each dB while
+    noise after the gain counts, and holds once noise from before it does), with `slope` the post-gain noise's (from
+    `noise_knee`), over the gains up to the best SNR (past it, compression and clipping: another curve). Where it
+    doesn't fit (scatter over 1.5 dB: fewer than 3 gains, or a curve of another shape),
+    interpolated between the gains measured instead. No higher than the most gain measured (the SNR still grows
+    there: more gain is all SNR, up to the ceiling)"""
     g, v = np.asarray(gains_db, float), np.asarray(snr_db, float)
+    peak = int(np.argmax(v))
+    g, v = g[:peak + 1], v[:peak + 1]
+    if len(g) >= 3 and slope < 1:
+        k = 1.0 - slope
+        best = None
+        for c in np.arange(k * g[0] - 30, k * g[-1] + 30, 0.25):
+            loss = 10 * np.log10(1 + 10 ** ((c - k * g) / 10))
+            top = float(np.mean(v + loss))
+            err = float(np.sqrt(np.mean((v - top + loss) ** 2)))
+            if best is None or err < best[0]:
+                best = (err, c)
+        err, c = best
+        if err <= 1.5:
+            at = (c - 10 * math.log10(10 ** (within_db / 10) - 1)) / k
+            return float(min(max(at, g[0]), g[-1]))
     target = v.max() - within_db
     k = int(np.argmax(v >= target))
     if k == 0:
         return float(g[0])
     return float(g[k - 1] + (g[k] - g[k - 1]) * (target - v[k - 1]) / (v[k] - v[k - 1]))
+
+def fixed_bins(p_low, p_high, step_db, floor_db=None, above_db: float = 10.0, most: float = 0.3, dc: int | None = None):
+    """The bins of two `psd`s, at a gain and `step_db` above it, that stand `above_db` over the floor at the lower gain
+    (`floor_db`: its `noise_floor`) and hardly moved (less than `most` of the step): spurs of the radio's own, made
+    after its gain (clocks, the ADC), which more gain lowers against the signal. A signal from the antenna grows with
+    the gain. DC is left out. Their indexes (DC at nfft // 2)"""
+    lo, hi = np.asarray(p_low), np.asarray(p_high)
+    floor = noise_floor(lo, dc) if floor_db is None else floor_db
+    keep = _outside_dc(lo, dc_width(lo.shape[-1]) if dc is None else dc)
+    return np.flatnonzero(keep & (lo > floor + above_db) & (np.abs(hi - lo) < most * step_db))
+
+def compression(p_low, p_high, step_db, bins):
+    """How much less than the gain step (dB) the `bins` (strong signals: `signal_bins`, less distortion and the radio's
+    own spurs) grew from `p_low` to `p_high`, by their median: the front end compressing, which `clip_fraction` can't
+    see (it is the same for every signal: the gain itself falls). None for fewer than 3 bins"""
+    bins = np.asarray(bins, int)
+    if len(bins) < 3:
+        return None
+    return float(step_db - np.median(np.asarray(p_high)[bins] - np.asarray(p_low)[bins]))
 
 def splits_near(stages, total, most: int = 8):
     """Ways a direction's stages ({name: GainStage}, in signal order) can make `total` dB, for comparing their noise:
@@ -234,7 +275,9 @@ class GainReport:
     nonlinear_hz: offsets (Hz) of the distortion seen at the gain set; dc_db: DC and LO leakage over the floor at the
     gain set (`dc_level`); signal_db: the strongest signals over the floor at each gain measured ({gain dB: dB}; empty
     when there were none: `signal_bins`); stages_db: the gain of each stage set; split_db: dB less noise for the gain
-    than the radio's own split of it would have had (0: its own was kept)"""
+    than the radio's own split of it would have had (0: its own was kept); spurs_hz: offsets (Hz) of the radio's own
+    spurs, which don't grow with the gain (`fixed_bins`); compression_db: how much less than the gain step the strong
+    signals grew just below the gain set (`compression`; None: no strong signals)"""
     gain: float
     gain_db: float
     clip_db: float
@@ -246,6 +289,8 @@ class GainReport:
     signal_db: dict = dataclasses.field(default_factory=dict)
     stages_db: dict = dataclasses.field(default_factory=dict)
     split_db: float | None = None
+    spurs_hz: list = dataclasses.field(default_factory=list)
+    compression_db: float | None = None
 
     def to_dict(self):
         """For JSON (a server's reply): infinities as strings"""
@@ -259,7 +304,8 @@ class GainReport:
 
     @classmethod
     def from_dict(cls, d):
-        fields = dict(d)
+        known = {f.name for f in dataclasses.fields(cls)}
+        fields = {k: v for k, v in d.items() if k in known}   # (a newer server's report: what this one knows of it)
         for name in ("knee_db", "snr_loss_db"):
             if isinstance(fields.get(name), str):
                 fields[name] = float(fields[name])

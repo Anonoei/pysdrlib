@@ -110,6 +110,7 @@ class RemoteDevice(Device):
         self._added = False         # this client put the device on the server: `close` removes it
         self.capabilities = None
         self.server_version = None  # the server's pysdrlib (its hello)
+        self._old_find_gain = False  # its find_gain takes no near= (older than it)
         self._init = (list(init_args), dict(init_kwargs or {}))
         self._wire = wire
         protocol.wire_format(tx_wire) if tx_wire != "native" else None    # validate now
@@ -418,13 +419,22 @@ class RemoteDevice(Device):
             self.find_gain(goal=_capture.AUTO[rx_gain])
 
     def find_gain(self, channel=0, count=65536, max_clip=1e-4, clip_level=0.98, headroom_db=0.0, confirm=None,
-                  timeout=None, skip=0, capture=None, goal="clip", report=False, knee_margin_db=6.0):
+                  timeout=None, skip=0, capture=None, goal="clip", report=False, knee_margin_db=6.0, near=None):
         """The gain is found on the server; a `capture` is read here, over the stream"""
         args = dict(channel=channel, count=count, max_clip=max_clip, clip_level=clip_level, headroom_db=headroom_db,
                     confirm=confirm, timeout=timeout, skip=skip)
         if goal != "clip" or report:   # (a server older than goal= takes the call as it always did)
             args.update(goal=goal, report=bool(report), knee_margin_db=knee_margin_db)
-        found = self._call("find_gain", **args)
+        if near is not None and not self._old_find_gain:
+            args["near"] = dict(near) if isinstance(near, dict) else near
+        try:
+            found = self._call("find_gain", **args)
+        except (err.Error, TypeError) as e:   # a server older than near=: only a hint, so the search starts from the top
+            if "near" not in args or "near" not in str(e):
+                raise
+            self._old_find_gain = True
+            del args["near"]
+            found = self._call("find_gain", **args)
         multi = not np.isscalar(channel)
         if multi:   # (the wire's JSON makes the channels' numbers strings)
             found = {int(ch): gain for ch, gain in found.items()}

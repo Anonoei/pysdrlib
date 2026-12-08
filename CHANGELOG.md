@@ -13,12 +13,21 @@ PyPI.
   point buys no SNR, only intermodulation spurs, compression and LO leakage. `find_gain(report=True)` returns a
   `GainReport`: the knee, the floors it measured, the SNR given up, any distortion, and how far DC stands over the floor.
   Where strong signals are present, their own SNR checks the knee (a busy band raises the floor it is fitted to). On
-  a radio with several stages (HackRF), the split of the gain with the least noise is chosen. Tried on a B210, a
-  HackRF and an RTL-SDR: on the HackRF it set 18-20 dB less gain than goal="clip" for the same SNR.
-- The sim has a receiver's flaws for such tests: `adc_noise`, `dc`, `lo_leak`, `oip3` and `spurs`.
+  a radio with several stages (HackRF), the split of the gain with the least noise is chosen. It steps down out of
+  compression too (a compressing front end never clips), and reports the radio's own spurs (`spurs_hz`) and the
+  compression it measured (`compression_db`). Tried on a B210, a HackRF and an RTL-SDR: on the HackRF it set 18-20
+  dB less gain than goal="clip" for the same SNR, and on an LTE cell's PSS, measured with RPPS, the B210 and the
+  RTL-SDR kept their SNR within 0.6 dB with 25-35 dB (B210) and 7-18 dB (RTL-SDR) less gain.
+- `find_gain(near=)`: start the search from a gain, widening until the one that clips is bracketed. `sweep(gain="auto")`
+  passes the last step's gain, so a step whose gain hasn't moved takes two or three reads.
+- The sim has a receiver's flaws for such tests: `adc_noise`, `dc`, `lo_leak`, `oip3`, `p1db` (a front end
+  compressing) and `spurs`.
 
 ### Fixed
 
+- RTL-SDR: a gain, frequency or rate change while samples stream is retried once when USB stalls the control transfer
+  (`LIBUSB_ERROR_PIPE`). An RTL-SDR Blog V4 in an LXC container stalled the first control transfer after about a
+  second of streaming, every time, and a gain search failed with `rtlsdr_set_tuner_gain_mode failed (-9)`.
 - `Formats.from_extension` (and so `File`, `FileSink` and `pysdrlib record`) recognises a format's own name as an
   extension: `.ci8t`, `.ci16t`, `.cui8`, `.f32`...
 
@@ -177,6 +186,9 @@ Environment:
 
 ### Fixed
 
+- RTL-SDR: a gain, frequency or rate change while samples stream is retried once when USB stalls the control transfer
+  (`LIBUSB_ERROR_PIPE`). An RTL-SDR Blog V4 in an LXC container stalled the first control transfer after about a
+  second of streaming, every time, and a gain search failed with `rtlsdr_set_tuner_gain_mode failed (-9)`.
 - A server's open argument allow lists name only what each driver's `open` takes (an `index=` it didn't take was a
   `TypeError`).
 - A server's viewer may call the methods that only read, such as `sensors()` and `rx_antenna_info()`.
@@ -264,6 +276,9 @@ Environment:
 
 ### Fixed
 
+- RTL-SDR: a gain, frequency or rate change while samples stream is retried once when USB stalls the control transfer
+  (`LIBUSB_ERROR_PIPE`). An RTL-SDR Blog V4 in an LXC container stalled the first control transfer after about a
+  second of streaming, every time, and a gain search failed with `rtlsdr_set_tuner_gain_mode failed (-9)`.
 - A USRP already open in this process is refused (`err.Busy`). UHD handed it out again, so two owners, such as two
   clients of one server, changed each other's stream without knowing.
 - `pysdrlib record`, `client rx` and `client watch` write the format the output's extension names (`.cs16`, `.cu8`...)
@@ -318,6 +333,9 @@ Environment:
 
 ### Fixed
 
+- RTL-SDR: a gain, frequency or rate change while samples stream is retried once when USB stalls the control transfer
+  (`LIBUSB_ERROR_PIPE`). An RTL-SDR Blog V4 in an LXC container stalled the first control transfer after about a
+  second of streaming, every time, and a gain search failed with `rtlsdr_set_tuner_gain_mode failed (-9)`.
 - A server no longer keeps a radio busy after the client that opened it has gone (a later client got "Resource busy"),
   and a client asking for a radio nobody is using gets it.
 - The RX-888 library builds on 64-bit ARM Linux.
@@ -345,6 +363,9 @@ Environment:
 
 ### Fixed
 
+- RTL-SDR: a gain, frequency or rate change while samples stream is retried once when USB stalls the control transfer
+  (`LIBUSB_ERROR_PIPE`). An RTL-SDR Blog V4 in an LXC container stalled the first control transfer after about a
+  second of streaming, every time, and a gain search failed with `rtlsdr_set_tuner_gain_mode failed (-9)`.
 - `set_bias_t` on a radio without a bias tee, and a driver's setter for a gain stage the unit lacks, raise
   `err.NotSupported`, not a bare `NotImplementedError`.
 - A device closed and opened again is switched back to the antennas and stream channels it had selected, which it went
@@ -362,6 +383,9 @@ Environment:
 
 ### Fixed
 
+- RTL-SDR: a gain, frequency or rate change while samples stream is retried once when USB stalls the control transfer
+  (`LIBUSB_ERROR_PIPE`). An RTL-SDR Blog V4 in an LXC container stalled the first control transfer after about a
+  second of streaming, every time, and a gain search failed with `rtlsdr_set_tuner_gain_mode failed (-9)`.
 - Where USB hotplug events don't reach a program (an unprivileged container), a long-running one such as a server now
   follows radios that reconnect: a HackRF that was replugged or reset is listed with its serial and opens again (while
   another HackRF is open, not until it is closed), and the first open of an RX-888 after power-on, which loads its
@@ -371,6 +395,9 @@ Environment:
 
 ### Fixed
 
+- RTL-SDR: a gain, frequency or rate change while samples stream is retried once when USB stalls the control transfer
+  (`LIBUSB_ERROR_PIPE`). An RTL-SDR Blog V4 in an LXC container stalled the first control transfer after about a
+  second of streaming, every time, and a gain search failed with `rtlsdr_set_tuner_gain_mode failed (-9)`.
 - A remote client's `read(latest=True)` looked for the newest samples only among those it had already taken in, so it
   could return old ones, and `wait_available(0)` didn't count what had just arrived. A viewer whose controller started
   receiving after it attached got the oldest samples queued on its first such read.

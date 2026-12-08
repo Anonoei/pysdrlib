@@ -13,6 +13,9 @@
   `set_agc(True)` (or `set_rx_gain_mode("auto")`) lets the tuner choose instead, until a gain is set
 - Bias-T (RTL-SDR Blog V3 and V4 only), frequency correction in ppm (`set_freq_correction`)
 - `open(serial_number=None, index=0)` picks a dongle when several are attached
+- On some hosts USB stalls the first control transfer after a pause while samples stream (`LIBUSB_ERROR_PIPE`, -9;
+  an RTL-SDR Blog V4 in an LXC container, after about a second, every time). The driver retries a gain, frequency,
+  rate, correction or bias-T change once, so only librtlsdr's own log (`rtlsdr_demod_write_reg failed with -9`) shows it
 
 ## Setup
 Build the library if the system has none: `pysdrlib build rtl_sdr` (needs `cmake`, a C compiler and the libusb-1.0
