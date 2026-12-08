@@ -40,7 +40,12 @@ PyPI.
 - Faster, by measurement on one machine (`tools/bench_*.py`):
   - `FileSink` writes ci8, cu8 and ci16 3-6 times as fast (763, 827, 566 MS/s), converting in C++; `File` reads
     integer formats in C++ too.
-  - A small `read` (256 samples) takes about 14 us, not 24.
+  - A small `read` (256 samples) takes about 7 us, not 24: a driver's thread converts a transfer into the queue with
+    the queue's lock released, so a read no longer waits for it.
+  - Sample conversion is built for any CPU and with AVX2, and runs the widest the CPU has on every platform: Windows
+    and macOS wheels converted with plain loops before (2-3.5 times slower encoding on Windows). Packed 12-bit decodes
+    with AVX2 too. `PYSDRLIB_SIMD=generic` runs the other build, which gives the same bits; `pysdrlib info` says which
+    runs.
   - A remote client over the socket receives about 2.5 times as fast (about 500 MS/s, unpaced on one machine): blocks
     are decoded straight into the reader's buffer.
   - A cold `pysdrlib.open("sim")` takes about 100 ms, not 210: installed drivers' entry points are read only for a name

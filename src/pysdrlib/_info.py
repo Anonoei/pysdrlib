@@ -39,7 +39,17 @@ def installation():
     from . import __version__
     return {"version": __version__, "path": str(PACKAGE), "kind": "source checkout" if _checkout() else "installed",
             "python": f"{platform.python_implementation()} {platform.python_version()}", "platform": platform.platform(),
-            "cpu": _cpu(), "cpus": os.cpu_count()}
+            "cpu": _cpu(), "cpus": os.cpu_count(), "simd": _simd()}
+
+
+def _simd():
+    """{"level": the build of the conversion's loops running ("avx2", "generic"), "cpu": what the CPU has} (None: the
+    extension isn't built)"""
+    try:
+        from .base.lib import samples
+    except ImportError:
+        return None
+    return {"level": samples.simd(), "cpu": samples.cpu()}
 
 
 def extensions():
@@ -157,7 +167,8 @@ def text(d) -> list:
     """The lines `pysdrlib info` prints for `info()`"""
     p, r = d["pysdrlib"], d["radios"]
     out = [f"pysdrlib {p['version']} ({p['kind']}): {p['path']}",
-           f"  {p['python']} on {p['platform']}", f"  CPU: {p['cpu']}, {p['cpus']} logical CPUs"]
+           f"  {p['python']} on {p['platform']}", f"  CPU: {p['cpu']}, {p['cpus']} logical CPUs"
+           + (f"; conversions: {p['simd']['level']}" if p.get("simd") else "")]
     built = [n for n, ok in d["extensions"].items() if ok]
     missing = [n for n, ok in d["extensions"].items() if not ok]
     out.append("Extensions: " + (", ".join(built) or "none") + (f"; not compiled: {', '.join(missing)}" if missing else ""))

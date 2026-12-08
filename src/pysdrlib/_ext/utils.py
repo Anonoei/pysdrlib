@@ -415,6 +415,47 @@ NATIVE = Path("csrc/pysdrlib_native")   # relative to the repository root, as se
 # FP traps, which nothing uses and which stop the encoder's clamps from being vectorised.
 FP_FLAGS = [] if sys.platform == "win32" else ["-ffp-contract=off", "-fno-trapping-math"]
 
+# The conversion's loops (include/convert/loops.inl), built once for any CPU and once with AVX2, into every extension
+CONVERT = NATIVE / "convert"
+CONVERT_DEPENDS = ("include/convert/loops.inl", "include/convert/table.hpp", "include/hardware_format.hpp")
+
+
+def build_ext_command():
+    """setup.py's build_ext: the conversion's loops compiled once (convert_avx2.cpp alone with the AVX2 flag, on x86-64)
+    before the extensions, which all link them (a file per build: several extensions compiling the same object at
+    once, in parallel, would race)"""
+    from setuptools.command.build_ext import build_ext
+    try:
+        from setuptools.modified import newer_group
+    except ImportError:   # (setuptools < 69)
+        from distutils.dep_util import newer_group
+
+    class BuildExt(build_ext):
+        def build_extensions(self):
+            objects = self._convert_objects(newer_group)
+            for ext in self.extensions:
+                ext.extra_objects = [*ext.extra_objects, *objects]
+                ext.depends = [*ext.depends, *objects]
+            super().build_extensions()
+
+        def _convert_objects(self, newer):
+            msvc = self.compiler.compiler_type == "msvc"
+            x86 = self.plat_name.lower().endswith(("x86_64", "amd64"))   # (a universal macOS build has an ARM half)
+            common = ["/std:c++17", "/O2", "/EHsc"] if msvc else ["-std=c++17", "-O3", "-fvisibility=hidden", *FP_FLAGS]
+            objects = []
+            for name in ("convert_base.cpp", "convert_avx2.cpp"):
+                src = (CONVERT / name).as_posix()
+                flags = common + ((["/arch:AVX2"] if msvc else ["-mavx2"]) if x86 and "avx2" in name else [])
+                obj = self.compiler.object_filenames([src], output_dir=self.build_temp)[0]
+                if self.force or newer([src, *_posix(*(NATIVE / d for d in CONVERT_DEPENDS))], obj):
+                    self.compiler.compile([src], output_dir=self.build_temp, include_dirs=_posix(NATIVE / "include"),
+                                          extra_postargs=flags)
+                objects.append(obj)
+            return objects
+
+    return BuildExt
+
+
 def _posix(*paths) -> list:
     """Paths as setuptools takes them: strings, with forward slashes"""
     return [Path(p).as_posix() for p in paths]
@@ -450,7 +491,8 @@ def pybind_extension(device: str, header_dir, header, extra_sources=(), include_
         include_dirs=_posix(*headers, *include_dirs, shared, src),
         depends=_posix(src / f"{device}_device.hpp", *(d / header for d in headers), shared / "rtl_tuners.hpp",
                        *(shared / f"hardware_{part}.hpp"
-                         for part in ("wrapper", "threaded", "pybind", "format", "convert", "rx", "ring", "tx"))),
+                         for part in ("wrapper", "threaded", "pybind", "format", "convert", "rx", "ring", "tx")),
+                       *(shared / "convert" / f for f in ("cpu.hpp", "table.hpp"))),
         libraries=list(libraries),
         # windows.h defines min and max as macros, which std::min and std::max then trip over
         define_macros=[("NOMINMAX", None)] if windows else [],
@@ -458,7 +500,7 @@ def pybind_extension(device: str, header_dir, header, extra_sources=(), include_
         # there rather than fail the whole build (importing the device then explains it). Elsewhere errors are fatal.
         extra_link_args=[str(link)] if link else
                         ["-undefined", "dynamic_lookup"] if vendor and sys.platform == "darwin" else [],
-        extra_compile_args=FP_FLAGS,
+        extra_compile_args=list(FP_FLAGS),   # (its own: Pybind11Extension adds to it)
         cxx_std=17,
         optional=vendor and windows and link is None,
     )
@@ -476,8 +518,9 @@ def samples_extension():
         sources=_posix(src / "samples_pybind.cpp"),
         include_dirs=_posix(shared),
         depends=_posix(*(shared / f"hardware_{part}.hpp"
-                         for part in ("format", "convert", "ring", "shm", "wrapper", "pybind", "rx", "tx"))),
-        extra_compile_args=FP_FLAGS,
+                         for part in ("format", "convert", "ring", "shm", "wrapper", "pybind", "rx", "tx")),
+                       *(shared / "convert" / f for f in ("cpu.hpp", "table.hpp"))),
+        extra_compile_args=list(FP_FLAGS),   # (its own: Pybind11Extension adds to it)
         cxx_std=17,
     )
 

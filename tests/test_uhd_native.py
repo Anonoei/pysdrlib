@@ -25,9 +25,11 @@ def built(tmp_path_factory):
         pytest.skip("no C++ sources here")
     out = tmp_path_factory.mktemp("fake_uhd")
     includes = [pybind11.get_include(), sysconfig.get_path("include"), NATIVE / "include", NATIVE / "uhd"]
-    command = [COMPILER, "-std=c++17", "-O1", "-shared", "-fPIC", "-fvisibility=hidden", "-pthread",
+    # (the conversion's loops in their two builds, as setup.py links them: here both without the AVX2 flag)
+    command = [COMPILER, "-std=c++17", "-O1", "-shared", "-fPIC", "-fvisibility=hidden", "-pthread", "-ffp-contract=off",
                *(f"-I{path}" for path in includes), str(NATIVE / "uhd" / "uhd_device.cpp"),
                str(NATIVE / "uhd" / "uhd_pybind.cpp"), str(TESTS / "fake_uhd" / "shim.cpp"),
+               str(NATIVE / "convert" / "convert_base.cpp"), str(NATIVE / "convert" / "convert_avx2.cpp"),
                "-o", str(out / ("_uhd" + sysconfig.get_config_var("EXT_SUFFIX")))]
     if sys.platform == "darwin":
         command += ["-undefined", "dynamic_lookup"]

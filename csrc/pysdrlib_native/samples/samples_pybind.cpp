@@ -105,6 +105,15 @@ PYBIND11_MODULE(_samples, m) {
             d.set_format(make_format(kind, bits, storage, packed, false));
         }, "The layout of the raw samples `dispatch_rx` is given (default int8), before the first set_rx_buffer");
 
+    // Which build of the conversion's loops runs here (convert/loops.inl), and what the CPU has
+    m.def("simd", [] { return std::string(converter().avx2 ? "avx2" : "generic"); },
+          "The build of the conversion's loops this process runs: \"avx2\" or \"generic\" (PYSDRLIB_SIMD caps it)");
+    m.def("cpu", [] {
+        py::dict d;
+        d["avx2"] = hw::cpu().avx2;
+        return d;
+    }, "What the CPU has that the conversion can use: {\"avx2\": bool}");
+
     // raw bytes in `kind/bits/storage/packed/big_endian` layout -> complex64 in [-1, 1]. `valid` is how many
     // bytes of `raw` count (default all); a trailing partial sample is ignored.
     m.def("decode", [](py::buffer raw, const std::string& kind, int bits, int storage, bool packed, bool big_endian,

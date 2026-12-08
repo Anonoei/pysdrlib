@@ -6,7 +6,7 @@ import collections.abc
 import numpy
 import numpy.typing
 import typing
-__all__: list[str] = ['MAX_RX_SLOTS', 'MAX_TX_SLOTS', 'NullDevice', 'Ring', 'ShmRing', 'decode', 'decode_into', 'encode', 'outside', 'shm_segment_size']
+__all__: list[str] = ['MAX_RX_SLOTS', 'MAX_TX_SLOTS', 'NullDevice', 'Ring', 'ShmRing', 'cpu', 'decode', 'decode_into', 'encode', 'outside', 'shm_segment_size', 'simd']
 class NullDevice:
     def __init__(self) -> None:
         """
@@ -153,6 +153,10 @@ class ShmRing:
     @property
     def stream_id(self) -> int:
         ...
+def cpu() -> dict:
+    """
+    What the CPU has that the conversion can use: {"avx2": bool}
+    """
 def decode(raw: collections.abc.Buffer, kind: str, bits: typing.SupportsInt | typing.SupportsIndex, storage: typing.SupportsInt | typing.SupportsIndex, packed: bool = False, big_endian: bool = False, valid: typing.Any = None) -> numpy.typing.NDArray[numpy.complex64]:
     ...
 def decode_into(raw: collections.abc.Buffer, out: typing.Annotated[numpy.typing.ArrayLike, numpy.complex64], kind: str, bits: typing.SupportsInt | typing.SupportsIndex, storage: typing.SupportsInt | typing.SupportsIndex, packed: bool = False, big_endian: bool = False) -> int:
@@ -166,6 +170,10 @@ def outside(iq: typing.Annotated[numpy.typing.ArrayLike, numpy.complex64], kind:
 def shm_segment_size(capacity: typing.SupportsInt | typing.SupportsIndex) -> int:
     """
     Bytes of memory a ShmRing of `capacity` samples needs.
+    """
+def simd() -> str:
+    """
+    The build of the conversion's loops this process runs: "avx2" or "generic" (PYSDRLIB_SIMD caps it)
     """
 MAX_RX_SLOTS: int = 8
 MAX_TX_SLOTS: int = 4

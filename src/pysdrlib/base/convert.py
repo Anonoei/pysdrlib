@@ -9,14 +9,16 @@ describes that layout and converts it to complex64 scaled to [-1, 1]; `from_comp
 Nothing in here is specific to a device. `valid` lengths are in bytes, as drivers report them.
 
 The conversion itself is C++ (`csrc/pysdrlib_native/include/hardware_convert.hpp`), the same code a device's streaming thread runs.
-This module describes the layouts and checks them.
+This module describes the layouts and checks them. Its loops are built twice, for any CPU and with AVX2, and each process
+runs the widest its CPU has (`samples.simd()` says which), on every platform; PYSDRLIB_SIMD=generic runs the other, which
+gives the same bits.
 """
 from dataclasses import dataclass
 from enum import Enum
 
 import numpy as np
 
-from .. import err
+from .. import _env, err, warn
 
 try:
     from .lib import samples as _samples
@@ -26,6 +28,10 @@ except ImportError as exc:
         "or an unsupported platform). Install a wheel for your platform, or build it with `pip install -e .` "
         "(or `python setup.py build_ext --inplace`)."
     ) from exc
+
+SIMD_LEVELS = ("generic", "avx2")   # what PYSDRLIB_SIMD takes: the widest build of the loops to run (the CPU's, unset)
+if _env.get("PYSDRLIB_SIMD") not in ("", *SIMD_LEVELS):
+    warn.InvalidValue(f"PYSDRLIB_SIMD={_env.get('PYSDRLIB_SIMD')!r} is not one of {', '.join(SIMD_LEVELS)}: ignored")
 
 @dataclass(frozen=True)
 class SampleFormat:

@@ -243,6 +243,39 @@ class TestRing:
         got[0] += len(ring.read())
         assert got[0] + ring.dropped == 3 * 2000 * 37
 
+    @pytest.mark.parametrize("capacity, chunk", [(1000, 37), (1000, 700), (1000, 1500), (64, 63)])
+    def test_a_read_racing_a_write_sees_only_whole_samples_where_its_index_says(self, capacity, chunk):
+        """A write fills its slots with the lock released: a read must never see one before it is filled, nor a sample
+        anywhere but at its index (each sample's value is its index), however the ring wraps, overflows or a read
+        cuts a write short"""
+        ring = samples.Ring()
+        ring.reset(capacity)
+        total = 400_000 if chunk < capacity else 200_000
+        done, bad = threading.Event(), []
+
+        def produce():
+            for start in range(0, total, chunk):
+                k = np.arange(start, start + chunk)
+                ring.update((k % 4096 + 1j * (k // 4096)).astype(np.complex64))
+            done.set()
+
+        def consume():
+            while not (done.is_set() and ring.available == 0):
+                x, first = ring.read_indexed(capacity)
+                if len(x):
+                    k = np.arange(first, first + len(x))
+                    if not np.array_equal(x, (k % 4096 + 1j * (k // 4096)).astype(np.complex64)):
+                        bad.append(first)
+                        return
+
+        reader = threading.Thread(target=consume)
+        writer = threading.Thread(target=produce)
+        reader.start()
+        writer.start()
+        writer.join(60)
+        reader.join(60)
+        assert not bad and not reader.is_alive()
+
     def test_reading_while_the_gil_is_released_does_not_deadlock_with_writers(self):
         """update/read drop the GIL for the copy: a thread blocked on the ring's lock must not need it"""
         ring = samples.Ring()

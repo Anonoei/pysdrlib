@@ -1,0 +1,59 @@
+// What this CPU has and which build of the conversion's loops it runs (convert/loops.inl), as RPPS's simd/cpu.hpp.
+// PYSDRLIB_SIMD=generic|avx2 in the environment caps the level (never raises it past the CPU's), to compare the builds.
+#pragma once
+
+#include <cstdlib>
+#include <cstring>
+
+#if (defined(__x86_64__) || defined(_M_X64)) && !defined(HW_NO_SIMD)   // (-DHW_NO_SIMD: the portable loops only)
+#define HW_X86 1
+#if defined(_MSC_VER)
+#include <intrin.h>
+#include <immintrin.h>
+#endif
+#endif
+
+namespace hw {
+
+struct Cpu {
+    bool avx2 = false;   // (and the operating system saves its registers)
+};
+
+inline const Cpu& cpu() {
+    static const Cpu c = [] {
+        Cpu r;
+#if defined(HW_X86) && (defined(__GNUC__) || defined(__clang__))
+        __builtin_cpu_init();
+        r.avx2 = __builtin_cpu_supports("avx2");
+#elif defined(HW_X86)
+        int leaf0[4], leaf1[4], leaf7[4];
+        __cpuid(leaf0, 0);
+        if (leaf0[0] >= 7) {
+            __cpuid(leaf1, 1);
+            __cpuidex(leaf7, 7, 0);
+            const bool avx = (leaf1[2] & (1 << 28)) && (leaf1[2] & (1 << 27));   // AVX, and the OS keeps registers (XSAVE)
+            const unsigned long long xcr = avx ? _xgetbv(0) : 0;
+            r.avx2 = (xcr & 6) == 6 && (leaf7[1] & (1 << 5));
+        }
+#endif
+        return r;
+    }();
+    return c;
+}
+
+enum class Simd { generic = 0, avx2 = 1 };
+
+inline const char* simd_name(Simd s) { return s == Simd::avx2 ? "avx2" : "generic"; }
+
+// The widest level the CPU has, capped by PYSDRLIB_SIMD. Another value caps nothing (pysdrlib.base.convert warns of
+// it): the first conversion may be on a driver's streaming thread, where an exception would end the process
+inline Simd simd_level() {
+    const Simd has = cpu().avx2 ? Simd::avx2 : Simd::generic;
+    const char* env = std::getenv("PYSDRLIB_SIMD");
+    if (!env || !*env) return has;
+    for (const Simd s : {Simd::generic, Simd::avx2})
+        if (!std::strcmp(env, simd_name(s))) return s < has ? s : has;
+    return has;
+}
+
+}  // namespace hw
