@@ -9,7 +9,8 @@ threads, so a slow call on one device never blocks another. See `protocol` for t
 
 Ownership: a device has at most one controller (the holder of its token) and any number of viewers.
 Viewers may subscribe to RX and call `get_*` methods. A controller that stops talking to the server
-for `lease` seconds loses control (RX/TX are stopped, the device stays open and can be claimed).
+for `lease` seconds loses control: TX stops, RX goes on for viewers, and the device stays open and can be claimed. The
+controller has it back if it returns within `settings.server.RECLAIM_GRACE` (a network outage) and nobody claimed it.
 
 Samples reach clients two ways. A client on another machine subscribes to the device's id and gets blocks of samples over
 the socket. One on this machine can take them from shared memory instead (see `shm`), which costs the server one copy
@@ -314,9 +315,12 @@ class Server:
         unused = []
         for w in list(self.workers.values()):
             if self.lease > 0 and w.token is not None and now - w.last_seen > self.lease:
-                self.log.warning("%s: controller lease expired after %.0f s of silence (%s)", w.id, now - w.last_seen,
-                                 protocol.describe_client(w.program, w.controller_peer))
-                w.release(wait=False)
+                self.log.warning("%s: controller lease expired after %.0f s of silence (%s): transmitting stops, "
+                                 "receiving goes on for %.0f s for it to come back", w.id, now - w.last_seen,
+                                 protocol.describe_client(w.program, w.controller_peer), settings.server.RECLAIM_GRACE)
+                w.expire()
+            elif w.expired_unheard(now):
+                self.log.info("%s: its controller didn't come back and nobody listens: receiving stopped", w.id)
             if w.in_use():
                 w.last_used = now
             elif w.transient and now - w.last_used > grace:

@@ -110,7 +110,7 @@ was clipped or lost. It shows on a terminal; `--status` writes it every 5 s else
 A radio of a server records with the same options:
 
 ```
-pysdrlib client tcp://host:5555 rx hackrf --freq 100e6 --rate 10e6 -t 5 -f ci8 -o capture.sigmf
+pysdrlib client host rx hackrf --freq 100e6 --rate 10e6 -t 5 -f ci8 -o capture.sigmf
 ```
 
 See [Remote radios](remote.md#command-line).

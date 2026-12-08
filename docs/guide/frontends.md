@@ -8,7 +8,7 @@ the intermediate frequency. A server reads the chains from a file; the format's 
 ## On a server
 
 ```
-pysdrlib server --bind tcp://0.0.0.0:5555 --frontends frontends.json
+pysdrlib server --lan --frontends frontends.json
 ```
 
 The file is read when the server starts: restart it after a change. `pysdrlib client ADDRESS list` shows the chains of

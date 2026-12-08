@@ -1,0 +1,206 @@
+"""Running a server and reaching it made easy: short addresses, why a server didn't answer, --lan, fixed device ports,
+a config file, a systemd unit, and a client that reconnects"""
+import socket
+import sys
+import time
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+zmq = pytest.importorskip("zmq")
+
+from pysdrlib import err
+from pysdrlib.remote import Client, RemoteDevice, Server
+from pysdrlib.remote import cli, control, service
+from pysdrlib.remote import settings as remote_settings
+
+
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+# --- addresses --- #
+
+def test_a_client_takes_host_and_port():
+    with Server("tcp://127.0.0.1:0", devices=["sim"], lease=0) as s:
+        short = s.endpoint.removeprefix("tcp://")
+        with Client(short) as c:
+            assert c.address == s.endpoint and "sim" in c.types()
+        d = RemoteDevice(short, "sim")
+        d.open()
+        try:
+            assert d.address == s.endpoint
+        finally:
+            d.close()
+
+
+def test_nothing_listening_is_told_apart():
+    port = free_port()
+    why = control.unreachable(f"tcp://127.0.0.1:{port}")
+    assert "nothing listens" in why and "--lan" not in why   # (this machine: no point saying it)
+    far = control.unreachable(f"tcp://192.0.2.1:{port}")   # (TEST-NET: nothing answers, or it is refused)
+    assert "--lan" in far or "can't be reached" in far
+    assert control.unreachable("ipc:///tmp/x") == ""
+
+
+def test_a_silent_server_says_why():
+    with pytest.raises(TimeoutError, match="nothing listens"):
+        Client(f"127.0.0.1:{free_port()}", timeout=0.3)
+
+
+def test_client_command_without_a_server_takes_this_machines(monkeypatch):
+    monkeypatch.delenv("PYSDRLIB_SERVERS", raising=False)
+    assert cli.prepare(["client", "list"]) == ["client", "tcp://localhost:5555", "list"]
+    assert cli.prepare(["client", "--timeout", "2", "rx", "sim"])[3] == "tcp://localhost:5555"
+    assert cli.prepare(["client", "host", "list"]) == ["client", "host", "list"]
+    monkeypatch.setenv("PYSDRLIB_SERVERS", "radiohost")
+    assert cli.prepare(["client", "list"])[1] == "tcp://radiohost:5555"
+    monkeypatch.setenv("PYSDRLIB_SERVERS", "a,b")
+    with pytest.raises(SystemExit, match="name one"):
+        cli.prepare(["client", "list"])
+
+
+def test_the_client_command_reaches_a_short_address(capsys):
+    with Server("tcp://127.0.0.1:0", devices=["sim"], lease=0) as s:
+        cli.main(["client", s.endpoint.removeprefix("tcp://"), "list"])
+    assert "no radios" in capsys.readouterr().out
+
+
+# --- the server's options --- #
+
+def server_args(*argv):
+    return cli.build_parser().parse_args(["server", *argv])
+
+
+def test_server_endpoints():
+    assert cli.server_endpoints(server_args()) == ("tcp://127.0.0.1:5555", (5565, 5660))
+    assert cli.server_endpoints(server_args("--lan")) == ("tcp://0.0.0.0:5555", (5565, 5660))
+    assert cli.server_endpoints(server_args("--bind", "tcp://0.0.0.0:7000", "--max-devices", "2")) == ("tcp://0.0.0.0:7000", (7010, 7015))
+    assert cli.server_endpoints(server_args("--port-range", "any"))[1] is None
+    assert cli.server_endpoints(server_args("--port-range", "6000-6100"))[1] == (6000, 6100)
+    assert cli.server_endpoints(server_args("--bind", "ipc:///tmp/x"))[1] is None
+    with pytest.raises(SystemExit, match="--lan"):
+        cli.server_endpoints(server_args("--lan", "--bind", "tcp://10.0.0.5:5555"))
+
+
+def test_device_ports_are_the_lowest_free_in_the_range():
+    low = free_port()
+    with Server("tcp://127.0.0.1:0", devices=["sim"], lease=0, port_range=(low, low + 40)) as s:
+        d = RemoteDevice(s.endpoint, "sim")
+        d.open()
+        try:
+            ports = [int(ep.rpartition(":")[2]) for ep in d._endpoints.values()]
+        finally:
+            d.close()
+    assert all(low <= p <= low + 40 for p in ports) and ports == sorted(ports)
+
+
+def test_a_full_range_says_so():
+    from pysdrlib.remote.worker import Sockets
+    ctx = zmq.Context.instance()
+    net = Sockets(ctx, "tcp", "127.0.0.1", (1, 0))   # (an empty range)
+    sock = net.socket(zmq.PUB)
+    try:
+        with pytest.raises(zmq.ZMQError, match="no free port"):
+            net.bind(sock, "x")
+    finally:
+        sock.close(0)
+
+
+# --- config file, systemd --- #
+
+def test_a_config_file_stands_for_options_and_the_command_line_wins(tmp_path):
+    path = tmp_path / "server.toml"
+    path.write_text('lan = true\ndevices = ["sim", "hackrf"]\nlease = 30\nshm = false\nopen = ["sim", "sim:channels=2"]\n')
+    argv = service.expand(["server", "--config", str(path), "--lease", "5"])
+    args = cli.build_parser().parse_args(argv)
+    assert args.lan and args.devices == "sim,hackrf" and args.lease == 5.0 and args.shm is False
+    assert args.open == ["sim", "sim:channels=2"]
+
+
+@pytest.mark.parametrize("text, why", [("lease = [", "Invalid"), ("[table]\na = 1", "table"), ("config = 'x'", "doesn't go")])
+def test_a_wrong_config_file_says_why(tmp_path, text, why):
+    path = tmp_path / "bad.toml"
+    path.write_text(text)
+    with pytest.raises(SystemExit, match=why):
+        service.config_args(path)
+
+
+def test_the_unit_runs_this_python_with_the_options(tmp_path):
+    options = service._server_options(["--lan", "--config", "rel.toml", "--install-service", "--user"])
+    assert options == ["--lan", "--config", str((tmp_path.cwd() / "rel.toml").resolve())]
+    text = service.unit(options, "radio", user_service=False)
+    assert f"ExecStart={sys.executable} -m pysdrlib server --lan" in text and "User=radio" in text
+    assert "WantedBy=multi-user.target" in text
+    user = service.unit(options, "radio", user_service=True)
+    assert "User=" not in user and "WantedBy=default.target" in user
+
+
+def test_install_user_service(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(service.shutil, "which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    assert service.install(["--lan", "--install-service", "--user"]) == 0
+    unit = tmp_path / "systemd" / "user" / "pysdrlib.service"
+    assert "server --lan" in unit.read_text()
+    assert "systemctl --user daemon-reload" in capsys.readouterr().out
+
+
+def test_install_system_service_asks_sudo(monkeypatch, capsys):
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(service.shutil, "which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(service.os, "geteuid", lambda: 1000)
+    ran = []
+    monkeypatch.setattr(service.subprocess, "run", lambda cmd, **k: ran.append(cmd) or SimpleNamespace(returncode=0))
+    assert service.install(["--lan", "--install-service"]) == 0
+    assert ran == [["sudo", sys.executable, "-m", "pysdrlib", "server", "--lan", "--install-service"]]
+
+
+# --- reconnecting --- #
+
+def test_a_client_reconnects_after_the_server_restarts(monkeypatch):
+    monkeypatch.setattr(remote_settings.client, "RECONNECT_FIRST", 0.1)
+    bind = f"tcp://127.0.0.1:{free_port()}"
+    server = Server(bind, devices=["sim"], lease=0).start()
+    d = RemoteDevice(bind, "sim", reconnect=True, transport="zmq", timeout=1.0)
+    d.open()
+    try:
+        d.stall_timeout = 0.3
+        d.initialize(freq=2e6, rate=1e6)
+        d.set_rx_gain(0.25)
+        d.start_rx()
+        d.read(10_000, timeout=5)
+        server.stop()
+        server = Server(bind, devices=["sim"], lease=0).start()   # (a restart: the device is gone with it)
+        deadline, events = time.monotonic() + 30, []
+        while not any(e.kind == "reconnect" for e in events) and time.monotonic() < deadline:
+            x, meta = d.read(10_000, timeout=20, meta=True)   # (what was queued from the old stream comes first)
+            assert x.dtype == np.complex64 and len(x) == 10_000
+            events += meta.events
+        assert any(e.kind == "reconnect" and e.value > 0 for e in events)
+        assert d.is_controller and d.state["rx"]
+        assert d.get_rx_freq() == 2e6 and d.get_rx_sample_rate() == 1e6
+        assert abs(d.get_rx_gain() - 0.25) < 0.05
+    finally:
+        d.close()
+        server.stop()
+
+
+def test_without_reconnect_a_lost_server_is_an_error(monkeypatch):
+    bind = f"tcp://127.0.0.1:{free_port()}"
+    server = Server(bind, devices=["sim"], lease=0).start()
+    d = RemoteDevice(bind, "sim", transport="zmq", timeout=0.5)
+    d.open()
+    try:
+        d.stall_timeout = 0.3
+        d.initialize(rate=1e6)
+        d.start_rx()
+        d.read(1000, timeout=5)
+        server.stop()
+        with pytest.raises(err.Lost):
+            d.read(10_000_000, timeout=10)
+    finally:
+        d._teardown()

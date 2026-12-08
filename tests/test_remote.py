@@ -337,7 +337,7 @@ class TestServer:
                 assert len(samples) > 0, "the stream did not resume after the stall"
 
 
-def test_lease_expiry_releases_controller():
+def test_lease_expiry_takes_control_and_keeps_receiving():
     with Server("tcp://127.0.0.1:0", devices=["sim"], lease=0.5) as s:
         d = RemoteDevice(s.endpoint, "sim")
         d.open()
@@ -348,7 +348,25 @@ def test_lease_expiry_releases_controller():
         time.sleep(1.5)
         with Client(s.endpoint) as c:
             (info,) = c.list()
-        assert not info["controlled"] and not info["state"]["rx"] and info["state"]["open"]
+        assert not info["controlled"] and info["state"]["rx"] and info["state"]["open"]   # (receiving goes on)
+        d.set_rx_freq(1e6)          # back within the grace: in control again, as if never gone
+        with Client(s.endpoint) as c:
+            (info,) = c.list()
+        assert info["controlled"] and info["freq"] == 1e6
+        d.close()
+
+
+def test_lease_expiry_past_the_grace_is_final(monkeypatch):
+    from pysdrlib.remote import settings as remote_settings
+    monkeypatch.setattr(remote_settings.server, "RECLAIM_GRACE", 0.2)
+    with Server("tcp://127.0.0.1:0", devices=["sim"], lease=0.5) as s:
+        d = RemoteDevice(s.endpoint, "sim")
+        d.open()
+        d.initialize(rate=1e6)
+        d.start_rx()
+        d._beat_stop.set()
+        d._beat.join()
+        time.sleep(1.5)
         with pytest.raises(err.NotController):
             d.set_rx_freq(1e6)
 
@@ -399,8 +417,13 @@ class TestSlowDevice:
         info = self.answers_quickly(server, d.id)
         assert not info.get("busy") and not info["state"]["rx"] and stops
 
-    def test_lease_expiry_does_not_stall_the_server(self, slow):
+    def test_lease_expiry_does_not_stall_the_server(self, slow, monkeypatch):
+        from pysdrlib.remote import settings as remote_settings
+        monkeypatch.setattr(remote_settings.server, "RECLAIM_GRACE", 0.0)   # (it isn't coming back)
         server, d, stops = slow(lease=0.4)
+        worker = server.workers[d.id]
+        monkeypatch.setattr(worker.publisher, "listened", lambda: False)   # (and nobody listens)
+        worker.transient = False    # (hosted by the server: it stays open, and only its stream stops)
         d._beat_stop.set()          # the controller "dies" while streaming
         d._beat.join()
         time.sleep(0.8)             # the lease runs out: the stream is stopped, slowly, off the C2 thread

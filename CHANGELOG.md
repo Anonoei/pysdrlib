@@ -7,6 +7,17 @@ PyPI.
 
 ### Changed
 
+- A controller whose lease runs out no longer stops receiving: transmitting stops, the stream goes on for whoever
+  listens, and the controller has the radio back without asking if it is heard from within two minutes
+  (`settings.server.RECLAIM_GRACE`) and nobody claimed it. After that, with nobody listening, receiving stops.
+- `pysdrlib server` binds the device sockets to fixed ports: the lowest free from 10 above the bind port (5565-5660
+  for 5555; 5556-5564 stay free for a relay),
+  so a firewall rule or an SSH tunnel can be written ahead. `--port-range any` takes any free port, as before.
+- A server, client or relay takes a server as `host`, `host:port` or an endpoint everywhere (`Client`, `RemoteDevice`,
+  `pysdrlib client`/`relay`), and `pysdrlib client` with no server asks this machine's (or the one in
+  `PYSDRLIB_SERVERS`). A server that doesn't answer is told apart: nothing listening, unreachable, or not a pysdrlib
+  server.
+- A client warns once when heartbeats fail, and says when the server answers again.
 - `pysdrlib play --fmt` is now `-f/--format`, as in `pysdrlib record`.
 - A stale vendor library's warning names one fix, `pysdrlib build --all`, and no longer its cache path.
 - `pysdrlib` with no command prints its help and succeeds; `pysdrlib --version` says the version.
@@ -29,6 +40,11 @@ PyPI.
 
 ### Added
 
+- `pysdrlib server --lan`: serve the network (bind every interface) and announce the server on it.
+- `pysdrlib server --config FILE`: the options from a TOML file; and `--install-service [--user]`: a systemd unit that
+  runs the server with the options given (`pysdrlib.remote.service`).
+- `RemoteDevice(reconnect=True)` (`pysdrlib.open("host/hackrf", reconnect=True)`): a server lost is reconnected to,
+  the settings made are made again and receiving starts again; the read goes on, with an Event "reconnect".
 - `pysdrlib info` (`--json`): the version and install, extensions, each driver's library, udev rules, images, radios
   and those on USB that didn't answer, optional packages and `PYSDRLIB_*` variables, ending with what to do and the
   command for each. `pysdrlib build` runs it after building.

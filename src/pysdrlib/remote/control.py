@@ -4,7 +4,7 @@ import time
 
 import zmq
 
-from .. import err
+from .. import err, targets
 from ..base import caps as _caps
 from . import protocol
 from . import settings
@@ -51,10 +51,38 @@ class Channel:
             self.sock.close(0)
 
 
+def unreachable(address) -> str:
+    """Why a server at `address` (an endpoint) didn't answer, as far as a TCP connection tells: nothing listens there,
+    it can't be reached, or something that isn't a pysdrlib server answered ("" for an endpoint that isn't tcp)"""
+    import socket
+    scheme, _, rest = address.partition("://")
+    if scheme != "tcp":
+        return ""
+    host, _, port = rest.rpartition(":")
+    host = host.strip("[]")
+    try:
+        with socket.create_connection((host, int(port)), timeout=settings.control.PROBE):
+            return f"something listens on {host}:{port}, but it didn't answer as a pysdrlib server (another program's port?)"
+    except ConnectionRefusedError:
+        why = f"nothing listens on {host}:{port}: is `pysdrlib server` running there?"
+        if host not in ("localhost", "127.0.0.1", "::1"):
+            why += " A server serves only its own machine unless started with --lan (or --bind tcp://0.0.0.0:PORT)"
+        return why
+    except socket.gaierror as e:
+        return f"no host {host!r} ({e.strerror})"
+    except OSError as e:
+        return f"{host}:{port} can't be reached ({e.strerror or 'no answer'}): a firewall, or the wrong address"
+
+
 def hello(c2, address):
-    """The server's `hello` (its protocol version, lease, device types); `err.ProtocolError` unless it speaks ours"""
+    """The server's `hello` (its protocol version, lease, device types); `err.ProtocolError` unless it speaks ours.
+    TimeoutError says why it may not have answered (`unreachable`)"""
     from .. import __version__
-    info = c2.request(protocol.Op.HELLO, version=protocol.VERSION, pysdrlib=__version__)   # a server refuses a version not its own
+    try:   # a server refuses a version not its own
+        info = c2.request(protocol.Op.HELLO, version=protocol.VERSION, pysdrlib=__version__)
+    except TimeoutError as e:
+        why = unreachable(address)
+        raise TimeoutError(f"{e}: {why}" if why else str(e)) from None
     why = protocol.mismatch(protocol.VERSION, __version__, info.get("version"), info.get("pysdrlib"), "server")
     if why:   # (a server refuses another version itself: this is for one that doesn't speak it at all)
         raise err.ProtocolError(f"{address}: {why}")
@@ -64,7 +92,8 @@ def hello(c2, address):
 class Client:
     """Talks to a server's C2 socket: discovery. Use `RemoteDevice` to work with a device."""
     def __init__(self, address: str, timeout=None):
-        self.address = address
+        """address: the server, as "host", "host:port" or an endpoint ("tcp://host:5555")"""
+        self.address = address = targets.endpoint(address)
         self._c2 = Channel(address, settings.control.TIMEOUT if timeout is None else timeout)
         self.info = hello(self._c2, address)
 

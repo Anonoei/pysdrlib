@@ -60,8 +60,10 @@ A hosted device has at most **one controller** and any number of **viewers**.
   Nothing can catch SIGKILL or a power cut: the server then
   frees the radio by the rules above, as it does for a `RemoteDevice` dropped without `close()`.
 - A controller must keep talking to the server (the client sends heartbeats itself). One that is silent for `--lease`
-  seconds (default 15) loses control: receiving and transmitting stop. While it is still connected, or someone else is,
-  the device stays open and can be claimed again.
+  seconds (default 15) loses control: transmitting stops, receiving goes on for whoever listens. If it comes back
+  within two minutes (`settings.server.RECLAIM_GRACE`: a network outage) and nobody has claimed the radio, it is the
+  controller again without asking: its next heartbeat or call takes control back. After that, with nobody listening,
+  receiving stops. While it is still connected, or someone else is, the device stays open and can be claimed again.
   Time the server spends on a request that holds it up (a radio slow to open) counts against nobody.
 - A client that finds it has lost control (a heartbeat or a call is refused) says so in its log and is a viewer from then
   on: `is_controller` is False, `write` raises `err.NotController`, `claim()` takes control again if it is free
