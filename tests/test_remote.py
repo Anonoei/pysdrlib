@@ -1,5 +1,6 @@
 """Tests for the remote client/server (needs pyzmq). Everything runs against the sim device."""
 import sys
+import threading
 import time
 
 import numpy as np
@@ -293,6 +294,44 @@ class TestServer:
             worker, _ = s.open_device("sim")
             ports = [int(ep.rpartition(":")[2]) for ep in worker.endpoints.values()]
             assert all(47000 <= p <= 47100 for p in ports)
+
+    @staticmethod
+    def _refuse(monkeypatch, refused):
+        """Binding a port in `refused` raises EACCES, as Windows does for one reserved (Hyper-V's ranges...)"""
+        import errno
+        import zmq
+        real = zmq.Socket.bind
+        def bind(sock, addr):
+            port = addr.rpartition(":")[2]
+            if port.isdigit() and int(port) in refused:
+                raise zmq.ZMQError(errno.EACCES)
+            return real(sock, addr)
+        monkeypatch.setattr(zmq.Socket, "bind", bind)
+
+    def test_a_port_windows_refuses_is_skipped(self, monkeypatch):
+        from pysdrlib.remote import worker
+        self._refuse(monkeypatch, {47000, 47001})
+        monkeypatch.setattr(worker.sys, "platform", "win32")
+        with Server("tcp://127.0.0.1:0", port_range=(47000, 47100), devices=["sim"]) as s:
+            worker_, _ = s.open_device("sim")
+            ports = [int(ep.rpartition(":")[2]) for ep in worker_.endpoints.values()]
+            assert all(47002 <= p <= 47100 for p in ports)
+
+    def test_a_device_that_cant_be_bound_leaves_the_server_closable(self, monkeypatch):
+        """Its sockets are closed: one left open held the context, and the server's stop hung for ever"""
+        import zmq
+        self._refuse(monkeypatch, set(range(47000, 47101)))
+        monkeypatch.setattr("pysdrlib.remote.worker.sys.platform", "linux")
+        s = Server("tcp://127.0.0.1:0", port_range=(47000, 47100), devices=[])
+        try:
+            with pytest.raises(zmq.ZMQError):
+                s.open_device("sim")
+            assert s.workers == {}
+        finally:
+            closing = threading.Thread(target=s.stop, daemon=True)
+            closing.start()
+            closing.join(10)
+            assert not closing.is_alive()
 
     def test_preopened_device_can_be_claimed(self):
         with Server("tcp://127.0.0.1:0", devices=["sim"]) as s:

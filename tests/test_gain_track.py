@@ -70,8 +70,10 @@ def test_a_floor_that_moves_and_stays_is_searched_again(monkeypatch):
         sdr.read(65536)
         assert asked == []
         sdr.configure(noise=-80)   # 20 dB more noise
-        sdr.read(65536)            # (seen: held)
-        sdr.read(65536)
+        for _ in range(50):        # (until it arrives, is held and searched: the sim queues ahead of the reads)
+            sdr.read(65536)
+            if asked:
+                break
         assert len(asked) == 1 and asked[0]["goal"] == "snr"
         sdr.stop_rx()
 

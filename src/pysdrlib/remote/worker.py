@@ -1,11 +1,13 @@
 """One device hosted by a server: who controls it, its control and TX sockets, and its streams starting and stopping.
 What it receives is published by its `publisher.Publisher`.
 """
+import errno
 import hmac
 import inspect
 import math
 import secrets
 import socket
+import sys
 import threading
 import time
 
@@ -48,8 +50,8 @@ class Sockets:
         for port in range(low, high + 1):   # the lowest free, so a firewall rule or a tunnel can be written ahead
             try:
                 sock.bind(f"{base}:{port}")
-            except zmq.ZMQError as e:
-                if e.errno != zmq.EADDRINUSE:
+            except zmq.ZMQError as e:   # (Windows refuses one in use by another process, or reserved, with EACCES)
+                if e.errno != zmq.EADDRINUSE and not (sys.platform == "win32" and e.errno == errno.EACCES):
                     raise
                 continue
             return f"tcp://{{host}}:{port}"
@@ -109,19 +111,29 @@ class DeviceWorker:
         self.hosted_at = time.monotonic()
         self.counters = dict.fromkeys(          # what passed through, since hosted (see `metrics`)
             ("tx_samples", "tx_blocks", "calls", "errors"), 0)
-        self.ctrl = net.socket(zmq.ROUTER)
-        self.publisher = Publisher(net.socket(zmq.XPUB), dev_id, device, self.lock, self.streaming, self._stop,
-                                   self._rate, self.log, protocol.resolve_wire(wire, device), shm, shm_samples)
-        self.ctrl.setsockopt(zmq.MAXMSGSIZE, settings.worker.MAX_REQUEST_BYTES)
-        self.tx = net.socket(zmq.PULL)
-        self.tx.setsockopt(zmq.RCVHWM, protocol.TX_RECV_BLOCKS)
-        self.tx.setsockopt(zmq.MAXMSGSIZE, settings.worker.MAX_TX_BLOCK_BYTES)
-        self.endpoints = {
-            "ctrl": net.bind(self.ctrl, f"{dev_id}.ctrl"),
-            "rx": net.bind(self.publisher.sock, f"{dev_id}.rx"),
-            "tx": net.bind(self.tx, f"{dev_id}.tx"),
-        }
-        self.capabilities = self._capabilities()
+        socks = []   # (closed if it isn't hosted: a socket left open holds the server's context, which can't end)
+        try:
+            self.ctrl = net.socket(zmq.ROUTER)
+            socks.append(self.ctrl)
+            xpub = net.socket(zmq.XPUB)
+            socks.append(xpub)
+            self.publisher = Publisher(xpub, dev_id, device, self.lock, self.streaming, self._stop,
+                                       self._rate, self.log, protocol.resolve_wire(wire, device), shm, shm_samples)
+            self.ctrl.setsockopt(zmq.MAXMSGSIZE, settings.worker.MAX_REQUEST_BYTES)
+            self.tx = net.socket(zmq.PULL)
+            socks.append(self.tx)
+            self.tx.setsockopt(zmq.RCVHWM, protocol.TX_RECV_BLOCKS)
+            self.tx.setsockopt(zmq.MAXMSGSIZE, settings.worker.MAX_TX_BLOCK_BYTES)
+            self.endpoints = {
+                "ctrl": net.bind(self.ctrl, f"{dev_id}.ctrl"),
+                "rx": net.bind(xpub, f"{dev_id}.rx"),
+                "tx": net.bind(self.tx, f"{dev_id}.tx"),
+            }
+            self.capabilities = self._capabilities()
+        except BaseException:
+            for sock in socks:
+                sock.close(0)
+            raise
         self._threads = [
             threading.Thread(target=self._control_loop, name=f"pysdrlib-{dev_id}-ctrl", daemon=True),
             threading.Thread(target=self.publisher.run, name=f"pysdrlib-{dev_id}-rx", daemon=True),
