@@ -237,8 +237,12 @@ def test_a_port_switched_while_receiving_is_an_event(sim):
     sim.start_rx()
     sim.read(1000)
     sim.set_rx_freq(150e6)
-    _, meta = sim.read(200_000, timeout=5, meta=True)
-    assert ("antenna", "B") in [(e.kind, e.value) for e in meta.events]
+    events = []
+    for _ in range(50):   # (until the read that reaches the retune: the sim queues ahead of the reads)
+        events = sim.read(65536, timeout=5, meta=True)[1].events
+        if events:
+            break
+    assert ("antenna", "B") in [(e.kind, e.value) for e in events]
 
 
 def test_antenna_info_names_each_port_chain_and_antenna(sim):

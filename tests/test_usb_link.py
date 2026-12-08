@@ -81,7 +81,7 @@ def test_a_fast_link_and_an_unknown_one_say_nothing(tmp_path, monkeypatch):
 
 
 def test_the_rx888_carries_its_adc_whatever_the_rate():
-    from pysdrlib.extio.rx888 import RX888
+    RX888 = pytest.importorskip("pysdrlib.extio", exc_type=ImportError).RX888   # (its extension built)
     rx = RX888.__new__(RX888)
     assert rx._usb_most(480, 1) == 0 and rx._usb_most(5000, 1) == RX888.CAPS.rates[0].hi
 

@@ -63,9 +63,13 @@ def unreachable(address) -> str:
     try:
         with socket.create_connection((host, int(port)), timeout=settings.control.PROBE):
             return f"something listens on {host}:{port}, but it didn't answer as a pysdrlib server (another program's port?)"
-    except ConnectionRefusedError:
+    except (ConnectionRefusedError, TimeoutError) as e:
+        local = host in ("localhost", "127.0.0.1", "::1")
+        if isinstance(e, TimeoutError) and not local:
+            return f"{host}:{port} can't be reached (no answer): a firewall, or the wrong address"
+        # (on this machine a timeout is a refusal too: Windows tries a refused connection again for ~2 s)
         why = f"nothing listens on {host}:{port}: is `pysdrlib server` running there?"
-        if host not in ("localhost", "127.0.0.1", "::1"):
+        if not local:
             why += " A server serves only its own machine unless started with --lan (or --bind tcp://0.0.0.0:PORT)"
         return why
     except socket.gaierror as e:

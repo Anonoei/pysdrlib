@@ -46,6 +46,16 @@ def test_nothing_listening_is_told_apart():
     assert control.unreachable("ipc:///tmp/x") == ""
 
 
+def test_no_answer_on_this_machine_is_nothing_listening(monkeypatch):
+    """Windows tries a refused connection again for ~2 s, longer than the probe: on loopback that is still a refusal"""
+    import socket
+    def times_out(*args, **kwargs):
+        raise TimeoutError("timed out")
+    monkeypatch.setattr(socket, "create_connection", times_out)
+    assert "nothing listens on 127.0.0.1:5" in control.unreachable("tcp://127.0.0.1:5")
+    assert "can't be reached" in control.unreachable("tcp://192.0.2.1:5")
+
+
 def test_a_silent_server_says_why():
     with pytest.raises(TimeoutError, match="nothing listens"):
         Client(f"127.0.0.1:{free_port()}", timeout=0.3)
@@ -129,7 +139,8 @@ def test_a_wrong_config_file_says_why(tmp_path, text, why):
         service.config_args(path)
 
 
-def test_the_unit_runs_this_python_with_the_options(tmp_path):
+def test_the_unit_runs_this_python_with_the_options(tmp_path, monkeypatch):
+    monkeypatch.setattr(service.sys, "executable", "/usr/bin/python3")   # (a unit is for Linux, wherever tested)
     options = service._server_options(["--lan", "--config", "rel.toml", "--install-service", "--user"])
     assert options == ["--lan", "--config", str((tmp_path.cwd() / "rel.toml").resolve())]
     text = service.unit(options, "radio", user_service=False)
@@ -152,7 +163,7 @@ def test_install_user_service(tmp_path, monkeypatch, capsys):
 def test_install_system_service_asks_sudo(monkeypatch, capsys):
     monkeypatch.setattr(sys, "platform", "linux")
     monkeypatch.setattr(service.shutil, "which", lambda name: f"/usr/bin/{name}")
-    monkeypatch.setattr(service.os, "geteuid", lambda: 1000)
+    monkeypatch.setattr(service.os, "geteuid", lambda: 1000, raising=False)   # (not on Windows)
     ran = []
     monkeypatch.setattr(service.subprocess, "run", lambda cmd, **k: ran.append(cmd) or SimpleNamespace(returncode=0))
     assert service.install(["--lan", "--install-service"]) == 0

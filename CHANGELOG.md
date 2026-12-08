@@ -191,6 +191,8 @@ PyPI.
 - A server given `--port-range` skips a port Windows refuses (`EACCES`: reserved, as Hyper-V reserves ranges, or held
   by another program) as it skips one in use; it stopped at it. And a radio whose sockets can't be bound no longer
   leaves the server unable to stop: their sockets are closed (one left open hung `Server.stop` for ever).
+- On Windows, a client of a server on its own machine that isn't running is told nothing listens there, not "a
+  firewall, or the wrong address": Windows tries a refused connection again for longer than the probe waits.
 - RTL-SDR: a gain, frequency or rate change while samples stream is retried once when USB stalls the control transfer
   (`LIBUSB_ERROR_PIPE`). An RTL-SDR Blog V4 in an LXC container stalled the first control transfer after about a
   second of streaming, every time, and a gain search failed with `rtlsdr_set_tuner_gain_mode failed (-9)`.

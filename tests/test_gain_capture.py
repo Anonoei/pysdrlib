@@ -193,7 +193,7 @@ def test_a_report_has_the_signals_snr():
 
 
 def test_splits_of_a_total_across_stages():
-    from pysdrlib.hackrf.hackrf import HackRF
+    HackRF = pytest.importorskip("pysdrlib.hackrf", exc_type=ImportError).HackRF   # (its extension built)
     splits = gains.splits_near(HackRF.CAPS.gains["rx"], 36, most=20)
     assert {"RF": 0, "IF": 16, "BB": 20} in splits and {"RF": 11, "IF": 24, "BB": 0} in splits
     assert all(abs(sum(s.values()) - 36) <= 1 for s in splits)
@@ -263,7 +263,7 @@ def test_the_split_search_bisects():
 
 
 def test_every_hackrf_total_is_tried_with_the_amp_on_and_off():
-    from pysdrlib.hackrf.hackrf import HackRF
+    HackRF = pytest.importorskip("pysdrlib.hackrf", exc_type=ImportError).HackRF   # (its extension built)
     stages = HackRF.CAPS.gains["rx"]
     for total in range(12, 100, 4):
         amp = {s["RF"] for s in gains.splits_near(stages, total, 12)}

@@ -75,7 +75,16 @@ def test_bench_recording_is_the_lesser_of_encoding_and_drive(tmp_path):
     assert list(tmp_path.iterdir()) == []   # (nothing left behind)
 
 
-@pytest.mark.skipif(shutil.which("bash") is None, reason="no bash")
+def _bash_runs():
+    """A bash that runs: Windows' own `bash` is WSL's, which says so and fails without a Linux installed"""
+    try:
+        return shutil.which("bash") is not None and subprocess.run(["bash", "-c", "true"], capture_output=True,
+                                                                  timeout=30).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+@pytest.mark.skipif(not _bash_runs(), reason="no bash that runs")
 def test_completion_is_valid_bash_and_knows_the_drivers():
     text = completion.script("bash")
     assert subprocess.run(["bash", "-n"], input=text, text=True).returncode == 0
@@ -141,7 +150,7 @@ def test_record_and_client_rx_take_init_and_arg_once():
 def test_udev_install_runs_itself_through_sudo(monkeypatch, capsys):
     from pysdrlib import udev
     monkeypatch.setattr(sys, "platform", "linux")
-    monkeypatch.setattr(udev.os, "geteuid", lambda: 1000)
+    monkeypatch.setattr(udev.os, "geteuid", lambda: 1000, raising=False)   # (not on Windows)
     monkeypatch.setattr(udev.shutil, "which", lambda name: "/usr/bin/sudo")
     ran = []
     monkeypatch.setattr(udev.subprocess, "run", lambda cmd, **k: ran.append(cmd) or SimpleNamespace(returncode=0))

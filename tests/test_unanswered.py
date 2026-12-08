@@ -1,4 +1,5 @@
 """Radios on the USB bus that no driver answered for (`devices.unanswered`), and how `list` and `ls` show them"""
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -137,6 +138,7 @@ def test_a_radio_a_program_holds_names_it(bus, monkeypatch):
     assert silent["reason"] == "open in pyspecan (pid 4242)"
 
 
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="a process's program is read from /proc")
 def test_the_program_of_a_process():
     import os
     from pysdrlib.base import usb
