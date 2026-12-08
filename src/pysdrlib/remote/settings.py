@@ -8,6 +8,8 @@ class client:
     FIND_GAIN_SECONDS = 30.0   # how much longer than `timeout` a server may take over `find_gain`
     STALL_TIMEOUT = 2.0        # seconds without samples before `read` asks the server why (RemoteDevice.stall_timeout)
     PROBE_TIMEOUT = 2.0        # seconds to wait for its answer before the server counts as gone
+    OPEN_TIMEOUT = 30.0        # seconds the server may take to open a radio (a USRP's first open loads its FPGA), when
+                               # the client's `timeout` is less
 
 class receive:
     STALE_LIMIT = 512          # blocks of the last stream that may still arrive after a new one is announced in a reply

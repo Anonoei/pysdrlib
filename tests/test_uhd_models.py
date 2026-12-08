@@ -113,7 +113,7 @@ class TestFind:
         assert asked == ["type=b200", "addr=192.168.10.2", "addr=192.168.10.3"]
         assert [(i.driver, i.serial) for i in found] == [("b210", "31B92DD"), ("x310", "3125A1F"), ("x410", "32C0FFE")]
         assert found[1].open_args == {"serial": "3125A1F", "addr": "192.168.10.2"}
-        assert found[1].label == "UHD X310 3125A1F" and found[1].extra["type"] == "x300"
+        assert found[1].label == "UHD X310" and found[1].extra["type"] == "x300"
 
     def test_one_address_may_be_a_string(self, asked):
         uhd_package.find("192.168.10.2")

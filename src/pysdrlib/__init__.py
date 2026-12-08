@@ -23,7 +23,7 @@ Guides (installing, receiving, controls, files, remote radios, drivers of your o
 | `pysdrlib.testing`, `pysdrlib.contributing`, `pysdrlib.scaffold` | Adding a driver for a new radio: the checks, the guide, the skeleton |
 """
 
-__version__ = "0.8.0"
+__version__ = "0.8.1.dev0"
 __author__ = "Anonoei <to+dev@an0.us>"
 
 import importlib
@@ -78,8 +78,8 @@ def require(version: str):
     def numbers(text):
         parts = [int(n) for n in re.match(r"\s*(\d+(?:\.\d+)*)", text)[1].split(".")]
         return parts + [0] * (3 - len(parts))
-    if not re.match(r"\s*\d+(\.\d+)*\s*$", str(version)):
-        raise ValueError(f"require() takes a version such as '0.8.0', not {version!r}")
+    if not re.match(r"\s*\d+(\.\d+)*(\.?(a|b|rc|dev|post)\d*)?\s*$", str(version)):   # (a pre-release counts as its release)
+        raise ValueError(f"require() takes a version such as '0.8' or '0.8.1', not {version!r}")
     if numbers(__version__) < numbers(version):
         raise ImportError(f"pysdrlib {version} or newer is needed, and this is {__version__}: pip install -U pysdrlib")
 

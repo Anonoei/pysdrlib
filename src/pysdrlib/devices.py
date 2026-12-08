@@ -417,10 +417,67 @@ def unanswered(found=None, held=(), root=None) -> list:
                 reason = f"its library isn't built (`pysdrlib build {family_of(name) or name}`)"
             elif u["node"] and os.path.exists(u["node"]) and not os.access(u["node"], os.R_OK | os.W_OK):
                 reason = f"this user may not open it (`pysdrlib udev` writes the rule)"
+            elif u["node"] and usb.holders(u["node"]):
+                reason = f"open in {', '.join(usb.program(p) for p in usb.holders(u['node']))}"
             else:
-                reason = "not answering: open in another program, or stuck (unplug it and plug it back in)"
+                reason = (f"not answering: open in another program, or stuck "
+                          f"(`pysdrlib reset {name}{'@' + u['serial'] if u['serial'] else ''}`, or unplug it)")
             out.append({"driver": name, "serial": u["serial"], "path": u["path"], "what": u["what"].split(",")[0], "reason": reason})
     return out
+
+def usb_units(driver: Optional[str] = None, root=None) -> list:
+    """The units on this machine's USB bus of `driver` (a driver or a family; None: every driver), as `base.usb.units`
+    gives them plus `driver`. [] where not Linux"""
+    from .base import usb
+    out, seen = [], set()
+    for name in ls():
+        if driver is not None and driver not in (name, family_of(name)):
+            continue
+        try:
+            cls = getattr(get(name), "Device", None)
+        except Exception:
+            continue
+        for u in usb.units(usb.ids_of(cls) if cls is not None else (), root):
+            if u["path"] not in seen:
+                seen.add(u["path"])
+                out.append({**u, "driver": name})
+    return out
+
+def reset_usb(target: str, force=False, root=None) -> dict:
+    """A USB reset of one radio (`base.usb.reset`): it comes back as if plugged in again, a few seconds later.
+    target: "driver", "driver@serial" or a USB port ("4-1", as `ls` shows it). Refused (err.Busy) where a process
+    has it open (this one, always; another, unless `force`: it loses the radio). -> the unit reset (a dict as
+    `usb_units` gives)"""
+    from .base import usb
+    target = str(target).strip()
+    if re.fullmatch(r"\d+-[\d.]+", target):
+        units = [u for u in usb_units(root=root) if u["path"] == target]
+    else:
+        driver, _, serial = target.partition("@")
+        units = usb_units(driver, root)   # (a family's name too: "uhd")
+        if serial:
+            units = [u for u in units if u["serial"] and u["serial"].lower() == serial.lower()]
+    if not units:
+        raise err.NoDevice(f"no radio {target!r} on this machine's USB bus")
+    if len(units) > 1:
+        raise err.NoDevice(f"several radios match {target!r}: " +
+                           ", ".join(f"{u['driver']}@{u['serial']} (USB {u['path']})" for u in units) + "; name one by serial or USB port")
+    unit = units[0]
+    if not unit["node"]:
+        raise err.NoDevice(f"{unit['what']} on USB {unit['path']} has no device file to reset")
+    held = usb.holders(unit["node"])
+    import os
+    if os.getpid() in held:
+        raise err.Busy(f"this program has {unit['driver']}@{unit['serial']} open: close it first")
+    if held and not force:
+        raise err.Busy(f"{unit['driver']}@{unit['serial']} is open in {', '.join(usb.program(p) for p in held)}: stop that "
+                       f"first, or force the reset (that program loses the radio)")
+    try:
+        usb.reset(unit["node"])
+    except PermissionError as exc:
+        raise err.Error(f"may not reset {unit['node']}: this user needs the radio's udev rule (`pysdrlib udev`)") from exc
+    _log.info("reset %s %s on USB %s", unit["driver"], unit["serial"] or "", unit["path"])
+    return unit
 
 def _connect(address: Optional[str] = None, device: Optional[str] = None, *, claim=False, reuse=False, **kwargs) -> Device:
     """`open` for a radio on a server: `device` a type it can open or the id of one it hosts (None: it picks), at

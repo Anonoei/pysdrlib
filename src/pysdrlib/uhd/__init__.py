@@ -174,7 +174,7 @@ def find(addresses=None):
             product = d.get("product") or d.get("type") or "USRP"
             serial = d.get("serial") or None
             open_args = {k: v for k, v in (("serial", serial), ("addr", d.get("addr"))) if v}
-            label = " ".join(x for x in (f"UHD {d.get('name') or product}".strip(), serial) if x)
+            label = f"UHD {d.get('name') or product}"   # (the serial has a field of its own)
             info = DeviceInfo(driver, label, serial, len(found), open_args, dict(d))
             if info not in found:
                 found.append(info)

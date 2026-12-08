@@ -191,7 +191,8 @@ class RemoteDevice(Device):
             info = hello(self._c2, self.address)
             lease, self.server_version = info["lease"], info["pysdrlib"]
             if self.id is None:
-                res = self._c2.request(protocol.Op.OPEN, type=self.type, args=list(args), kwargs=kwargs,
+                res = self._c2.request(protocol.Op.OPEN, wait=max(self._c2.timeout, settings.client.OPEN_TIMEOUT),
+                                       type=self.type, args=list(args), kwargs=kwargs,
                                        init_args=self._init[0], init_kwargs=self._init[1], wire=self._wire,
                                        program=self.program, **self._choice)
                 self.token = res["token"]

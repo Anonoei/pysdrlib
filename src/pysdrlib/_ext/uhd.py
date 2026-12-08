@@ -35,9 +35,10 @@ LIB = utils.VendorLibrary(
     help=("Install UHD from your package manager (e.g. `apt install libuhd-dev`), or install cmake, a C++17 "
           "compiler, Boost and the libusb-1.0 development files (e.g. `apt install cmake build-essential "
           "libboost-all-dev libusb-1.0-0-dev`) so pysdrlib can build its bundled copy."),
-    # libuhd prints its own "[INFO] [B200] ..." lines to the console: warnings and errors only, unless the user chose a
-    # level (the variable, or `pysdrlib server --uhd-log`)
-    env=(("UHD_LOG_CONSOLE_LEVEL", "warning"),),
+    # libuhd prints its own "[INFO] [B200] ..." lines to the console: errors only, unless the user chose a level (the
+    # variable, or `pysdrlib server --uhd-log`). Its warnings are about steps on the way (a rate the clock can't give
+    # before the clock moves, an odd decimation): the driver says what came of them, as warn.InvalidValue or a log line
+    env=(("UHD_LOG_CONSOLE_LEVEL", "error"),),
     # Smaller: libuhd exports 2000 C++ symbols the extension never uses, and hiding all but its C API (uhd_*) lets the
     # linker drop what only they reached, and LTO takes more. A fifth smaller, and a B210 streams the same (measured to
     # 32 MS/s)

@@ -188,7 +188,7 @@ class TestLs:
         bus.answers["type=b200"] = [B200]
         lines = self.run(capsys).out.splitlines()
         assert lines[0].split() == ["DRIVER", "SERIAL", "RADIO"]
-        assert lines[1].split() == ["b210", "31B92DD", "UHD", "B210", "31B92DD"]
+        assert lines[1].split() == ["b210", "31B92DD", "UHD", "B210"]
         assert not any(line.startswith("drivers:") for line in lines)   # (only radios that are here)
         assert bus.asked == ["type=b200"] and not bus.opened
 

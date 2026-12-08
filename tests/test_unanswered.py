@@ -67,3 +67,65 @@ def test_list_is_one_table_of_radios():
     assert rows[1] == ("-", "rtl_sdr", "V4000001", "RTL-SDR Blog V4", "free")
     assert rows[2] == ("-", "b210", "31B92DD", "Ettus USRP B2xx", "on USB 4-1, not answering")
     assert list_rows({"devices": [], "available": []})[1] == []   # (an older server: no "unanswered")
+
+
+@pytest.fixture
+def resets(bus, monkeypatch):
+    from pysdrlib.base import usb
+    done = []
+    monkeypatch.setattr(usb, "reset", done.append)
+    monkeypatch.setattr(usb, "holders", lambda node: [])
+    for name, serial, num in (("4-1", "31B92DD", 4), ("4-2", "2548102", 5)):
+        unit(bus, name, "2500", "0020", serial)
+        (bus / name / "busnum").write_text("4\n")
+        (bus / name / "devnum").write_text(f"{num}\n")
+    return done
+
+
+def test_reset_one_by_serial_or_port(bus, resets):
+    from pysdrlib import err
+    assert devices.reset_usb("b210@31b92dd", root=bus)["path"] == "4-1"
+    assert devices.reset_usb("4-2", root=bus)["serial"] == "2548102"
+    assert devices.reset_usb("uhd@2548102", root=bus)["driver"] == "b210"   # (by its family's name)
+    assert resets == ["/dev/bus/usb/004/004", "/dev/bus/usb/004/005", "/dev/bus/usb/004/005"]
+    with pytest.raises(err.NoDevice, match="several"):
+        devices.reset_usb("b210", root=bus)
+    with pytest.raises(err.NoDevice, match="no radio"):
+        devices.reset_usb("hackrf", root=bus)
+
+
+def test_reset_refuses_one_a_program_has_open(bus, resets, monkeypatch):
+    import os
+    from pysdrlib import err
+    from pysdrlib.base import usb
+    monkeypatch.setattr(usb, "holders", lambda node: [os.getpid()])
+    with pytest.raises(err.Busy, match="this program"):
+        devices.reset_usb("b210@31B92DD", force=True, root=bus)
+    monkeypatch.setattr(usb, "holders", lambda node: [1234])
+    with pytest.raises(err.Busy, match="pid 1234"):
+        devices.reset_usb("b210@31B92DD", root=bus)
+    devices.reset_usb("b210@31B92DD", force=True, root=bus)
+    assert resets == ["/dev/bus/usb/004/004"]
+
+
+def test_a_stuck_radio_names_the_reset(bus):
+    unit(bus, "4-1", "2500", "0020", "31B92DD")
+    (silent,) = devices.unanswered([], root=bus)
+    assert "pysdrlib reset b210@31B92DD" in silent["reason"]
+
+
+def test_a_radio_a_program_holds_names_it(bus, monkeypatch):
+    from pysdrlib.base import usb
+    unit(bus, "4-1", "2500", "0020", "31B92DD")
+    (bus / "4-1" / "busnum").write_text("4\n")
+    (bus / "4-1" / "devnum").write_text("4\n")
+    monkeypatch.setattr(usb, "holders", lambda node: [4242])
+    monkeypatch.setattr(usb, "program", lambda pid: f"pyspecan (pid {pid})")
+    (silent,) = devices.unanswered([], root=bus)
+    assert silent["reason"] == "open in pyspecan (pid 4242)"
+
+
+def test_the_program_of_a_process():
+    import os
+    from pysdrlib.base import usb
+    assert f"(pid {os.getpid()})" in usb.program(os.getpid()) and usb.program(0) == "pid 0"

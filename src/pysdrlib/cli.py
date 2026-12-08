@@ -1,6 +1,7 @@
 """The `pysdrlib` command (also `python -m pysdrlib`): sends each subcommand to the module that does it
 
-    pysdrlib ls                                          the radios attached here, and the drivers   (pysdrlib._cli.ls)
+    pysdrlib ls                                          the radios attached here                    (pysdrlib._cli.ls)
+    pysdrlib reset b210@SERIAL                           USB-reset a stuck radio                     (pysdrlib._cli.reset)
     pysdrlib build uhd                                   build a driver's vendor library             (pysdrlib._ext.build)
     pysdrlib server --bind tcp://0.0.0.0:5555            host the radios on this machine             (pysdrlib.remote.cli)
     pysdrlib relay tcp://host:5555 <driver>-0          share a far radio with programs here        (pysdrlib.remote.cli)
@@ -12,14 +13,14 @@
     pysdrlib udev                                        the udev rules USB radios need       (pysdrlib.udev)
     pysdrlib update                                      install the latest release                  (pysdrlib._update)
 
-`ls`, `build`, `play`, `record` and `update` need nothing beyond pysdrlib (`play --serve` does); the others need pyzmq (`pip install pysdrlib[remote]`).
+`ls`, `reset`, `build`, `play`, `record` and `update` need nothing beyond pysdrlib (`play --serve` does); the others need pyzmq (`pip install pysdrlib[remote]`).
 """
 import argparse
 import importlib
 import sys
 
 # command -> the module with its `add_arguments` and `run`. None of them needs pyzmq
-LOCAL = {"ls": "._cli.ls", "build": "._ext.build", "play": "._cli.play", "record": "._cli.record", "images": ".images", "udev": ".udev",
+LOCAL = {"ls": "._cli.ls", "reset": "._cli.reset", "build": "._ext.build", "play": "._cli.play", "record": "._cli.record", "images": ".images", "udev": ".udev",
          "update": "._update"}
 # These import neither numpy nor the device stack: their parser holds only their own command
 LIGHT = ("build", "images", "udev", "update")

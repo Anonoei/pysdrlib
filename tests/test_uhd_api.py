@@ -253,6 +253,16 @@ class TestSharedMasterClock:
             is_streaming=lambda: sdr.state["rx"], is_transmitting=lambda: sdr.state["tx"])
         return state
 
+    def test_an_odd_decimation_is_logged_once(self, sdr, radio, caplog):
+        sdr.set_setting("master_clock_rate", 40e6)
+        with caplog.at_level("INFO", logger=sdr.log.name):
+            sdr.set_rx_sample_rate(8e6)   # 40 / 8: 5
+            sdr.set_rx_sample_rate(8e6)
+            sdr.set_rx_sample_rate(10e6)  # 4: even
+        odd = [r for r in caplog.records if "(odd)" in r.getMessage()]
+        assert len(odd) == 1 and "decimates by 5" in odd[0].getMessage()
+        sdr.set_setting("master_clock_rate", 0)
+
     def test_the_rate_asked_for_comes_back_after_a_pinned_clock(self, sdr, radio):
         sdr.set_rx_sample_rate(4e6)
         sdr.set_setting("master_clock_rate", 61.44e6)   # 61.44 / 15: 4.096 MS/s

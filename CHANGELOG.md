@@ -7,16 +7,24 @@ PyPI.
 
 ### Changed
 
+- UHD's own console log shows errors only by default (`UHD_LOG_CONSOLE_LEVEL`, `server --uhd-log`). Its warnings were
+  about steps on the way; the driver warns of a rate it couldn't give, and logs an odd decimation (its filter rolls
+  off towards the band's edges) once.
+- A USRP's and a bladeRF's label no longer repeats its serial (`DeviceInfo.serial` has it). A frontends entry matched
+  on a label with the serial in it needs `serial` instead.
+- A client waits up to 30 s for a server to open a radio, whatever its `timeout` (a USRP's first open loads its FPGA).
+- Between releases the version is the next one's `.devN` (now `0.8.1.dev0`); `require()` accepts such a version.
 - `pysdrlib client ADDRESS list` is one table of the server's radios: each with its serial, its name (the frontends
   file's description), and "free" or who has it and where it is tuned. The list of drivers is gone from it and from
   `pysdrlib ls`: only radios that are there can be opened.
 
 ### Added
 
+- `pysdrlib reset TARGET` (Linux): a USB reset of a stuck radio, as if unplugged and plugged in again
+  (`devices.reset_usb`). It refuses one a program has open, unless `--force`. A stuck radio in `ls` names it.
 - `pysdrlib ls` and `client list` show a radio that is on the USB bus but that no driver answered for (Linux), and
-  why: its library isn't built, no udev rule, or it is open in another program or stuck (a B210 after a program
-  streaming from it died). `devices.unanswered()`; the server logs one when it appears.
-
+  why: its library isn't built, no udev rule, it is open in another program (named, where this user can see it), or
+  it is stuck (a B210 after a program streaming from it died). `devices.unanswered()`; the server logs one when it appears.
 - `find_gain(goal="snr")` (and `set_rx_gain("auto-snr")`, `--rx-gain auto-snr`, `sweep(gain="auto-snr")`): the least
   gain with the best SNR, under the one that clips. It measures the noise floor across gains and stops where the
   front end's noise takes over, then steps down while distortion grows faster than the gain. More gain past that

@@ -4,8 +4,9 @@
 
 `pysdrlib ls` (and `pysdrlib client ADDRESS list`, on a server) lists a radio that is on the USB bus but that no
 driver answered for (Linux), with the reason: its library isn't built, this user may not open it, or it didn't answer.
-A radio that didn't answer is open in another program, or stuck. A B210 sticks after a program that was streaming from
-it dies. Unplugging it and plugging it back in brings it back.
+A radio that didn't answer is open in another program (named, where this user can see the process), or stuck. A B210 sticks after a program that was streaming from
+it dies. `pysdrlib reset b210@SERIAL` (or the USB port `ls` shows, as `4-1`) resets it as if it were unplugged and
+plugged in again; it refuses a radio a program has open, unless `--force`.
 
 - `pysdrlib build` shows whether its library is there; `find()` skips drivers without one.
 - Works only as root: add the udev rule on its page ([RTL-SDR](../api/rtl_sdr.md), [HackRF](../api/hackrf.md),
@@ -58,7 +59,8 @@ sdr.on_drop = "ignore"                                              # or "warn",
 ## Common surprises
 
 - A spike mid-spectrum is the radio's LO: tune off it, set `sdr.dc_correction = True`, or give `sweep` an `offset`.
-- A USRP's first open is slow: through a server, raise `timeout` (`--timeout`).
+- A USRP's first open is slow (it loads its FPGA): a client waits up to 30 s for a server to open a radio
+  (`remote.settings.client.OPEN_TIMEOUT`), whatever its `timeout`.
 - A frontends file change needs a server restart. A server that refuses a key may be older than these docs.
 - A mirrored spectrum: a converter with its LO above the signal (`get_rx_inverted()`).
 - Two channels swapped: see [receive order](frontends.md#receive-order).

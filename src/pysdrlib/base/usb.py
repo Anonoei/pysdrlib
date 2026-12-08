@@ -72,3 +72,47 @@ def carries(speed):
     """Bytes a second the link carries in practice (`settings.usb.CARRIES`, at the fastest speed not over it)"""
     known = [s for s in settings.usb.CARRIES if s <= speed]
     return settings.usb.CARRIES[max(known)] if known else 0.0
+
+def holders(node) -> list:
+    """The process ids with `node` (a /dev/bus/usb file) open, of those this user may look into (/proc/PID/fd): a
+    program of another user holding it isn't seen"""
+    found = []
+    try:
+        target = Path(node).resolve()
+    except OSError:
+        return found
+    for proc in Path("/proc").iterdir() if Path("/proc").is_dir() else ():
+        if not proc.name.isdigit():
+            continue
+        try:
+            if any(Path(fd).resolve() == target for fd in (proc / "fd").iterdir()):
+                found.append(int(proc.name))
+        except OSError:
+            continue
+    return found
+
+def program(pid) -> str:
+    """What process `pid` runs, for a message: "pyspecan (pid 902009)" (its `-m` module or script name), or "pid N"."""
+    try:
+        args = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
+    except OSError:
+        return f"pid {pid}"
+    args = [a.decode(errors="replace") for a in args if a]
+    name = next((args[i + 1] for i, a in enumerate(args[:-1]) if a == "-m"), None)
+    if name is None and "-c" in args:
+        name = Path(args[0]).name
+    if name is None:
+        scripts = [a for a in args[1:] if not a.startswith("-")]
+        name = Path(scripts[0] if scripts and Path(args[0]).name.startswith("python") else args[0]).name if args else None
+    return f"{name} (pid {pid})" if name else f"pid {pid}"
+
+def reset(node):
+    """A USB port reset of the unit at `node` (USBDEVFS_RESET): it re-enumerates as if plugged in again, which brings
+    back one stuck (a B210 after a program streaming from it died). Whatever has it open loses it. Linux only"""
+    import fcntl
+    import os
+    fd = os.open(node, os.O_WRONLY)
+    try:
+        fcntl.ioctl(fd, ord("U") << 8 | 20, 0)
+    finally:
+        os.close(fd)

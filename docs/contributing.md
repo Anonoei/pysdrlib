@@ -24,7 +24,9 @@ python tools/builder.py -s -c -t     # install with the dev extras, compile the 
 The same helper, with the same flags, is in RPPS and pyspecan.
 
 Releases are published by CI from a GitHub release tagged `vX.Y.Z`, and the site by `deploy-docs.yml` on every push to
-`main`.
+`main`. Between releases the version is the next one's `.devN` (`0.8.1.dev0`), so a server or `discover` shows a build
+from dev for what it is: `tools/builder.py -v f -r` makes it the release (`0.8.1`), and after the release
+`-v p -r` (or `m`, `M`) opens the next (`0.8.2.dev0`). CI refuses to publish a version that doesn't match the tag.
 
 ## Build requirements
 

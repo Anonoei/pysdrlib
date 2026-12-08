@@ -64,7 +64,7 @@ def add_parsers(sub):
     s.add_argument("--advertise-name", metavar="NAME", help="the name to announce (default: this machine's host name)")
     s.add_argument("--scan-interval", type=units.parse_time, default=10.0, help="seconds between looks at which radios are attached, logging ones that appear or vanish, 0 = only at startup (default %(default)s)")
     s.add_argument("--uhd-log", metavar="LEVEL", help="how much of UHD's own console log to show: trace, debug, info, warning, error, fatal or off "
-                   "(default: warning, or UHD_LOG_CONSOLE_LEVEL if set)")
+                   "(default: error, or UHD_LOG_CONSOLE_LEVEL if set)")
     s.add_argument("--log-timestamps", action="store_true", help="prefix log lines with a time (default off: journald adds one)")
     s.add_argument("--stats-interval", type=units.parse_time, default=60.0, metavar="S",
                    help="seconds between log lines per streaming device: rate published, subscribers, drops; 0 = none (default %(default)s)")
