@@ -32,7 +32,7 @@ publishes in shared memory (`ShmStream`). A radio needs its vendor's library: `p
 ([Installing](https://anonoei.github.io/pysdrlib/guide/installing/)).
 
 `uhd` names whichever USRP is there (`open("uhd")`, or `open("uhd", addr=...)` for one on a network). `pysdrlib ls`
-lists the radios attached and the drivers.
+lists the radios attached.
 
 ## Quickstart
 

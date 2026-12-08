@@ -280,7 +280,7 @@ class Server:
     def scan(self):
         """Look for attached radios and log what appeared or vanished since the last scan (the first logs all of them).
         -> the list of `DeviceInfo`"""
-        return self.attached.scan(self.types())
+        return self.attached.scan(self.types(), held=[w.serial() for w in list(self.workers.values())])
 
     def unmatched_frontends(self):
         """The frontends entries (where each is said) that match no radio attached at the last scan or hosted now"""
@@ -501,6 +501,12 @@ class Server:
         return [{"driver": info.driver, "label": info.label, "serial": info.serial, "index": info.index, "hosted": hosted,
                  "description": self.frontends.description_for(info.driver, info.serial, info.label) or ""}
                 for info, hosted in self._hosts()]
+
+    def unanswered(self):
+        """The radios on this machine's USB bus that didn't answer at the last scan: dicts with driver, serial, path (its
+        USB port), what, reason (see `devices.unanswered`) and description (the frontends file's, or "")"""
+        return [{**u, "description": self.frontends.description_for(u["driver"], u["serial"], u["what"]) or ""}
+                for u in self.attached.unanswered()]
 
     def caps_of(self, name):
         """The `Capabilities` of a hosted device (by id) or of a type (see `pysdrlib.capabilities`). Opens nothing"""
@@ -726,7 +732,7 @@ class Server:
             return self.metrics(msg.get("device"))
         if op == protocol.Op.LIST:
             return {"types": self.types(), "devices": [w.status() for w in self.workers.values()],
-                    "available": self.available()}
+                    "available": self.available(), "unanswered": self.unanswered()}
         if op == protocol.Op.CAPS:
             return self.caps_of(msg.get("device")).json()
         if op == protocol.Op.CHOOSE:

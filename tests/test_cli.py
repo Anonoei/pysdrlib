@@ -44,7 +44,7 @@ def test_the_remote_commands_are_reached_through_it(tmp_path, capsys):
         server.open_device("sim")
         cli.main(["client", server.endpoint, "list"])
     out = capsys.readouterr().out
-    assert "drivers: sim" in out and "sim-0" in out
+    assert "sim-0" in out and "Simulated" in out and "drivers:" not in out
 
 
 def test_an_unknown_command_is_refused(capsys):
@@ -58,4 +58,4 @@ def test_the_remote_commands_can_still_be_run_on_their_own(tmp_path, capsys):
     from pysdrlib.remote import cli as remote_cli
     with Server(f"ipc://{tmp_path}/c2", devices=["sim"], lease=0) as server:
         remote_cli.main(["client", server.endpoint, "list"])
-    assert "drivers: sim" in capsys.readouterr().out
+    assert "no radios on this server" in capsys.readouterr().out

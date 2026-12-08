@@ -189,7 +189,7 @@ class TestLs:
         lines = self.run(capsys).out.splitlines()
         assert lines[0].split() == ["DRIVER", "SERIAL", "RADIO"]
         assert lines[1].split() == ["b210", "31B92DD", "UHD", "B210", "31B92DD"]
-        assert lines[-1].startswith("drivers: ") and "uhd (b210, x310, x410)" in lines[-1]
+        assert not any(line.startswith("drivers:") for line in lines)   # (only radios that are here)
         assert bus.asked == ["type=b200"] and not bus.opened
 
     def test_nothing_attached_and_libraries_missing(self, bus, capsys):
@@ -205,5 +205,4 @@ class TestLs:
             server.scan()
             cli.main(["client", server.endpoint, "list"])
         out = capsys.readouterr().out
-        assert "attached, not open:\n  DRIVER  SERIAL   RADIO\n  b210    31B92DD  UHD B210 31B92DD\n" in out
-        assert out.rstrip().endswith("drivers: uhd (b210, x310, x410)")
+        assert out.splitlines() == ["ID  DRIVER  SERIAL   RADIO     STATE", "-   b210    31B92DD  UHD B210  free"]

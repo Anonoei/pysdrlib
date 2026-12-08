@@ -31,7 +31,6 @@ from .. import settings as root_settings
 from . import frontends, protocol, settings
 from ..status import Status, short
 from .. import devices as devices_mod
-from .._cli.ls import drivers_line, radio_table
 from .._cli import record as file_record
 from .._cli.record import apply_settings
 from ..options import parse_setting, parse_value
@@ -330,31 +329,62 @@ def format_chain(chain):
     pol = f", {chain['polarization']}" if chain.get("polarization") else ""
     return f"antenna {where}: {format_antenna(chain.get('antenna'))}{lo}{pol}"
 
+def _radio_name(label, serial, description=""):
+    """What a radio is called in `list`: its description (the frontends file's), else its label without the serial
+    that has a column of its own"""
+    if description:
+        return description
+    if serial and label.endswith(f" {serial}"):
+        return label[:-len(serial) - 1]
+    return label
+
+def _megas(value, unit):
+    return f"{value / 1e6:,.6g} M{unit}" if value else None
+
+def list_rows(res) -> tuple:
+    """`list`'s table: (header, rows, details) from the server's LIST reply. One row a radio: those it has open first
+    (with who has it and where it is tuned), then the rest attached, then those on its USB bus that didn't answer"""
+    rows, details = [], []
+    hosted = {d["id"]: d for d in res["devices"]}
+    by_worker = {a["hosted"]: a for a in res.get("available", []) if a["hosted"]}
+    for d in res["devices"]:
+        unit = by_worker.get(d["id"], {})
+        serial = d.get("serial") or unit.get("serial")
+        name = _radio_name(unit.get("label") or d.get("name") or d["type"], serial, d.get("description") or unit.get("description", ""))
+        who = protocol.describe_client(d.get("program"), d.get("client"), "a client") if d["controlled"] else None
+        tuned = ", ".join(x for x in (_megas(d.get("freq"), "Hz"), _megas(d.get("rate"), "S/s"), d.get("wire")) if x)
+        flags = [k for k, v in d.get("state", {}).items() if v and k != "open"]
+        state = f"{'used by ' + who if who else 'open, free'}: {tuned}" + (f" ({', '.join(flags)})" if flags else "")
+        rows.append((d["id"], d["type"], serial or "-", name, state))
+        lines = [f"{key}: {d[key]}" for key in ("need", "want") if d.get(key)]
+        lines += [format_chain(chain) for chain in d.get("chains", [])]
+        details.append(lines)
+    for a in res.get("available", []):
+        if a["hosted"] in hosted:
+            continue
+        rows.append(("-", a["driver"], a["serial"] or "-", _radio_name(a["label"], a["serial"], a.get("description", "")), "free"))
+        details.append([])
+    for u in res.get("unanswered", []):
+        rows.append(("-", u["driver"], u["serial"] or "-", u.get("description") or u["what"], f"on USB {u['path']}, {u['reason']}"))
+        details.append([])
+    return ("ID", "DRIVER", "SERIAL", "RADIO", "STATE"), rows, details
+
 def print_list(c):
-    """Print what the server `c` (a `Client`) allows, hosts and has attached, as `client ADDRESS list` does"""
+    """Print the radios on the server `c` (a `Client`), as `client ADDRESS list` does"""
     res = c.listing()
-    devs = res["devices"]
-    for d in devs:
-        flags = [k for k, v in d["state"].items() if v and k != "open"]
-        who = f" by {protocol.describe_client(d.get('program'), d.get('client'), 'a client')}" if d.get("program") or d.get("client") else ""
-        print(f"{d['id']:<14} {d['name']:<20} freq={d['freq']:,.0f} rate={d['rate']:,.0f} "
-              f"{d['wire']:<9} {'controlled' + who if d['controlled'] else 'free'} {' '.join(flags)}")
-        if d.get("description"):
-            print(f"{'':<14} {d['description']}")
-        for key in ("need", "want"):
-            if d.get(key):
-                print(f"{'':<14} {key}: {d[key]}")
-        for chain in d.get("chains", []):
-            print(f"{'':<14} {format_chain(chain)}")
-    if not devs:
-        print("no devices hosted")
-    free = [a for a in res.get("available", []) if not a["hosted"]]
-    if free:
-        print("attached, not open:")
-        for line in radio_table(
-                (a["driver"], a["serial"], a["label"] + (f' "{a["description"]}"' if a.get("description") else "")) for a in free):
-            print(f"  {line}")
-    print(drivers_line(c.types()))
+    header, rows, details = list_rows(res)
+    if not rows:   # (a server of simulated radios, or one whose radios are unplugged: say what it would open)
+        types = res.get("types") or []
+        print("no radios on this server" + (f"; it opens {devices_mod.describe_drivers(types)}" if types else ""))
+        return
+    widths = [max(len(r[i]) for r in (header, *rows)) for i in range(4)]
+    line = lambda r: "  ".join(f"{v:<{w}}" for v, w in zip(r[:4], widths)) + f"  {r[4]}"
+    print(line(header))
+    indent = " " * (widths[0] + 2)
+    for row, more in zip(rows, details):
+        print(line(row))
+        for extra in more:
+            print(f"{indent}{extra}")
 
 def run_discover(args):
     """`pysdrlib discover`: the servers announcing themselves here, and with --list what each has"""

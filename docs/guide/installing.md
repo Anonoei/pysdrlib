@@ -59,7 +59,7 @@ Building needs `cmake`, a C++17 compiler, `pkg-config` and `libusb`, plus **fftw
 
 ## Per radio
 
-`pysdrlib ls` shows the radios found, and any driver not looked for because its library is missing. Each driver's page says what the radio needs beyond its library:
+`pysdrlib ls` shows the radios found, any radio on the USB bus that couldn't be used (and why), and any driver not looked for because its library is missing. Each driver's page says what the radio needs beyond its library:
 
 - [RTL-SDR](../api/rtl_sdr.md): a udev rule, and the kernel's DVB driver (the bundled build detaches it).
 - [RX-888](../api/extio.md): a udev rule; the driver uploads the firmware.

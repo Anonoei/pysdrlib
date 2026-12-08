@@ -18,7 +18,7 @@ pysdrlib server --bind tcp://0.0.0.0:5555
 ```
 From anywhere that can reach it:
 ```
-pysdrlib client tcp://host:5555 list
+pysdrlib client tcp://host:5555 list     # its radios: free, or who has them and where they are tuned
 pysdrlib client tcp://host:5555 rx hackrf --freq 100e6 --rate 10e6 -t 5 -o out.cfile
 ```
 

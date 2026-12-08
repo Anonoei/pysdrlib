@@ -79,8 +79,8 @@ A program can tell the server its name and let the server pick the radio, instea
 
 - `program` is shown by `pysdrlib client ADDRESS list` (and in the server log) next to the radio you control, with the
   `need`/`want` you gave, so someone who finds a radio busy can see who has it. A viewer's or claimant's `program` is logged.
-- `serial` and `label` pick a unit among the radios *attached* to the server (`list` shows them under "attached, not open"
-  with their serials). With them, or with `need`/`want`, the driver may be left out.
+- `serial` and `label` pick a unit among the radios *attached* to the server (`list` shows each with its serial, and
+  "free" or who has it). With them, or with `need`/`want`, the driver may be left out.
 - `need` and `want` are dicts of `freq` (Hz, or a `(low, high)` pair that must be tunable without a gap), `rate`,
   `bandwidth` (the analog filter, or the sample rate where there is none), `channels` and `tx`. A limit a driver does not
   declare is taken as met.

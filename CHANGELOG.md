@@ -5,7 +5,17 @@ PyPI.
 
 ## Unreleased
 
+### Changed
+
+- `pysdrlib client ADDRESS list` is one table of the server's radios: each with its serial, its name (the frontends
+  file's description), and "free" or who has it and where it is tuned. The list of drivers is gone from it and from
+  `pysdrlib ls`: only radios that are there can be opened.
+
 ### Added
+
+- `pysdrlib ls` and `client list` show a radio that is on the USB bus but that no driver answered for (Linux), and
+  why: its library isn't built, no udev rule, or it is open in another program or stuck (a B210 after a program
+  streaming from it died). `devices.unanswered()`; the server logs one when it appears.
 
 - `find_gain(goal="snr")` (and `set_rx_gain("auto-snr")`, `--rx-gain auto-snr`, `sweep(gain="auto-snr")`): the least
   gain with the best SNR, under the one that clips. It measures the noise floor across gains and stops where the

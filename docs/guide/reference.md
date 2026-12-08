@@ -7,7 +7,7 @@
 
 | Command | |
 | --- | --- |
-| `pysdrlib ls` | The radios attached to this machine, and the drivers |
+| `pysdrlib ls` | The radios attached to this machine, and those on its USB bus that couldn't be used |
 | `pysdrlib build [DRIVER...] [--all] [--force]` | Show or build [vendor libraries](installing.md#vendor-libraries) |
 | `pysdrlib update` | Install the latest release |
 | `pysdrlib play FILE` | Describe, play or serve a [recording](files.md#pysdrlib-play) |

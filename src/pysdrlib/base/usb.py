@@ -35,21 +35,29 @@ def _read(path):
     except OSError:
         return None
 
-def link_speed(ids, serial=None, root=None):
-    """The speed (Mbit/s) of the USB link of the unit with these IDs (and `serial`, where several are attached), or
-    None: not Linux, none attached, or several and no serial to tell them apart"""
+def units(ids, root=None) -> list:
+    """The units on the USB bus with these IDs (see `ids_of`): dicts with `path` (as "4-1"), `serial` (or None),
+    `speed` (Mbit/s, or None), `node` (its /dev/bus/usb file) and `what` (the ID's name). [] where not Linux"""
     root = ROOT if root is None else Path(root)
     if not ids or not root.is_dir():
-        return None
+        return []
     found = []
-    for dev in root.iterdir():
+    for dev in sorted(root.iterdir()):
         vendor, product = _read(dev / "idVendor"), _read(dev / "idProduct")
         if vendor is None or product is None:
             continue
-        if any(vendor.lower() == v.lower() and (p is None or re.fullmatch(p, product, re.I)) for _, v, p in ids):
-            speed = _read(dev / "speed")
-            if speed:
-                found.append((_read(dev / "serial"), float(speed)))
+        for what, v, p in ids:
+            if vendor.lower() == v.lower() and (p is None or re.fullmatch(p, product, re.I)):
+                speed, bus, num = _read(dev / "speed"), _read(dev / "busnum"), _read(dev / "devnum")
+                found.append({"path": dev.name, "serial": _read(dev / "serial"), "speed": float(speed) if speed else None,
+                              "node": f"/dev/bus/usb/{int(bus):03d}/{int(num):03d}" if bus and num else None, "what": what})
+                break
+    return found
+
+def link_speed(ids, serial=None, root=None):
+    """The speed (Mbit/s) of the USB link of the unit with these IDs (and `serial`, where several are attached), or
+    None: not Linux, none attached, or several and no serial to tell them apart"""
+    found = [(u["serial"], u["speed"]) for u in units(ids, root) if u["speed"]]
     if serial:
         mine = [s for sn, s in found if sn and sn.lower() == str(serial).lower()]
         if mine:

@@ -2,6 +2,11 @@
 
 ## A radio isn't found
 
+`pysdrlib ls` (and `pysdrlib client ADDRESS list`, on a server) lists a radio that is on the USB bus but that no
+driver answered for (Linux), with the reason: its library isn't built, this user may not open it, or it didn't answer.
+A radio that didn't answer is open in another program, or stuck. A B210 sticks after a program that was streaming from
+it dies. Unplugging it and plugging it back in brings it back.
+
 - `pysdrlib build` shows whether its library is there; `find()` skips drivers without one.
 - Works only as root: add the udev rule on its page ([RTL-SDR](../api/rtl_sdr.md), [HackRF](../api/hackrf.md),
   [USRP](../api/uhd.md), [RX-888](../api/extio.md), [bladeRF](../api/bladerf.md)).

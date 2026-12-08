@@ -384,6 +384,44 @@ def find(driver: Optional[str] = None, build=False, virtual=False, addresses=Non
             _log.debug("find: %s: %s", name, exc)
     return found
 
+def unanswered(found=None, held=(), root=None) -> list:
+    """The radios on this machine's USB bus that `find` didn't list (Linux, where it can tell), each a dict: `driver`,
+    `serial` (or None), `path` (its USB port, as "4-1") and `reason`: its driver's library isn't built, this user may
+    not open it (no udev rule), or it didn't answer (open in another program, or stuck: unplugging it, or a USB reset,
+    brings it back). found: what `find()` returned (None: asked now). held: serials of radios this process has open
+    (a server's), which a driver doesn't list either"""
+    import os
+    from .base import usb
+    if found is None:
+        found = find()
+    missing = set(unbuilt())
+    held = {str(s).lower() for s in held if s}
+    out, seen = [], set()
+    for name in ls():
+        try:
+            cls = getattr(get(name), "Device", None)
+            ids = usb.ids_of(cls) if cls is not None else ()
+        except Exception:   # (a driver that can't be loaded: its units aren't ours to explain)
+            continue
+        units = [u for u in usb.units(ids, root) if u["path"] not in seen]
+        if not units:
+            continue
+        seen.update(u["path"] for u in units)
+        mine = [i for i in found if i.driver == name or family_of(i.driver) == (family_of(name) or name)]
+        serials = {str(i.serial).lower() for i in mine if i.serial} | held
+        left = [u for u in units if not (u["serial"] and u["serial"].lower() in serials)]
+        unmatched = sum(1 for i in mine if not (i.serial and any(u["serial"] and u["serial"].lower() == str(i.serial).lower()
+                                                                for u in units)))
+        for u in left[unmatched:]:   # (a unit listed without a serial accounts for one of these)
+            if (family_of(name) or name) in missing:
+                reason = f"its library isn't built (`pysdrlib build {family_of(name) or name}`)"
+            elif u["node"] and os.path.exists(u["node"]) and not os.access(u["node"], os.R_OK | os.W_OK):
+                reason = f"this user may not open it (`pysdrlib udev` writes the rule)"
+            else:
+                reason = "not answering: open in another program, or stuck (unplug it and plug it back in)"
+            out.append({"driver": name, "serial": u["serial"], "path": u["path"], "what": u["what"].split(",")[0], "reason": reason})
+    return out
+
 def _connect(address: Optional[str] = None, device: Optional[str] = None, *, claim=False, reuse=False, **kwargs) -> Device:
     """`open` for a radio on a server: `device` a type it can open or the id of one it hosts (None: it picks), at
     `address` (None: the best server on the local network for the request)"""
