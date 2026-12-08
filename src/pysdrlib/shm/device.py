@@ -139,6 +139,7 @@ class ShmDevice(NativeDevice):
                 s = self.device.rx_stats()
                 if not s["pending"] + s["reading"] or time.monotonic() >= deadline:
                     self._rx_base += s["total"]
+                    self._read_at.clear()
                     self._queue_size = self._wanted_queue()
                     self.device.set_rx_buffer(self._queue_size, 1)
                     self._dropped_reported = 0
@@ -149,9 +150,10 @@ class ShmDevice(NativeDevice):
     def _rx_read_into(self, out, timeout, slot=0):
         self.device.wait_rx(len(out), float(timeout), slot)   # outside the lock: the thread isn't held up meanwhile
         with self._queue_lock:
-            n, first, *counters = self.device.read_rx_into(out, 0.0, slot)
+            n, first, stamps, *counters = self.device.read_rx_into(out, 0.0, slot)
+            self._read_at[slot] = self._position_of(counters)
             first += self._rx_base
-            if n:
+            if n and stamps:
                 self._take_stamp(slot)
         self._check_counters(*counters, have_samples=n > 0)   # outside it: `on_drop` may call anything (stop_rx)
         return n, first

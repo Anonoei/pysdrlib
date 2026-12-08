@@ -11,6 +11,7 @@ SRC = Path(pysdrlib.__file__).resolve().parent
 SKIP = {"vendor", "_libs", "cache"}   # not ours, or built
 
 FIXED = {   # What stays beside its code: hardware, standards, number formats, what both ends of a protocol hold
+    "base/gain.py": "CLIP_LEVEL MAX_CLIP",   # (the rule find_gain and clip_fraction define, public for programs to use)
     "base/stream.py": "_EPOCH_2000",
     "file/sink.py": "_EPOCH_PLAUSIBLE",
     "hackrf/hackrf.py": "BASEBAND_FILTERS",

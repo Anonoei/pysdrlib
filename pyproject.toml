@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pysdrlib"
-version = "0.8.0"
+version = "0.9.0"
 description = "wrapper for hardware SDRs"
 readme = "README.md"
 license = "GPL-3.0-or-later"
@@ -51,8 +51,8 @@ Source = "https://github.com/anonoei/pysdrlib"
 
 
 [tool.bumpver]
-current_version = "0.8.0"
-version_pattern = "MAJOR.MINOR.PATCH"
+current_version = "0.9.0"
+version_pattern = "MAJOR.MINOR.PATCH[.PYTAGNUM]"   # (between releases: the next one's .devN)
 commit_message = "bump version {old_version} -> {new_version}"
 tag_message = "{new_version}"
 tag_scope = "default"
@@ -67,7 +67,7 @@ push = false
     'current_version = "{version}"',
     'version = "{version}"'
 ]
-"src/pysdrlib/__init__.py" = ["{version}"]
+"src/pysdrlib/__init__.py" = ['__version__ = "{version}"']
 
 
 [tool.cibuildwheel]

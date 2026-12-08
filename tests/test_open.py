@@ -40,7 +40,7 @@ def test_remote_option():
         with options.open_device(args, args.device) as dev:
             assert dev.id == "sim-0" and dev.is_controller
     args = ap.parse_args(["--remote", "host", "other/sim"])
-    with pytest.raises(SystemExit, match="--remote"):
+    with pytest.raises(ValueError, match="--remote"):
         options.open_device(args, args.device)
 
 
@@ -70,7 +70,7 @@ def test_options_choose_as_open_does_simulated_radios_too(monkeypatch):
         assert sdr.caps.channels["rx"] == 2
     assert seen == [True]
     args = ap.parse_args(["--label", "sim a"])
-    with pytest.raises(SystemExit, match="label 'sim a'"):
+    with pytest.raises(err.NoDevice, match="label 'sim a'"):
         options.open_device(args, args.device)
 
 
@@ -80,5 +80,20 @@ def test_a_setting_without_a_value_is_refused():
     ap = argparse.ArgumentParser()
     options.add_device_args(ap)
     args = ap.parse_args(["sim", "--arg", "x"])
-    with pytest.raises(SystemExit, match="KEY=VALUE"):
+    with pytest.raises(ValueError, match="KEY=VALUE"):
         options.open_device(args, args.device)
+
+
+def test_quiet_holds_what_is_printed_to_stderr(capfd, caplog, monkeypatch):
+    import logging
+    import os
+    from pysdrlib import devices
+    def noisy(*args, **kwargs):
+        os.write(2, b"vendor library: probing usb\n")
+        return []
+    monkeypatch.setattr(devices, "_library_ready", lambda name, build: name == "sim")
+    monkeypatch.setattr(devices.get("sim"), "find", noisy)
+    with caplog.at_level(logging.DEBUG, logger="pysdrlib"):
+        assert pysdrlib.find(quiet=True) == [] and pysdrlib.discover(quiet=True, servers="") == []
+    assert "probing usb" not in capfd.readouterr().err
+    assert any("probing usb" in r.getMessage() for r in caplog.records)

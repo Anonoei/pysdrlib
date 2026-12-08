@@ -28,9 +28,11 @@ import dataclasses
 import inspect
 import time
 from types import MappingProxyType
-from typing import Any
+from collections.abc import Sequence
+from typing import Any, Literal, overload
 
 import numpy as np
+from numpy.typing import NDArray
 
 from .. import logger
 from .. import warn
@@ -41,6 +43,8 @@ from . import capture as _capture
 from . import gain as _gain
 from . import lifetime
 from . import station as _station
+from . import track as _track
+from . import usb as _usb
 from . import settings
 from .rxstate import RxState, joined, offset_of, realigned
 from .stream import RxContext, RxMeta, RxStream, ShortRead, StreamChanges, check_on_drop, gap_check
@@ -77,6 +81,8 @@ class Device:
     CAN_TRANSMIT = False
     DUPLEX = False
     SAMPLE_FORMAT = None # convert.SampleFormat of the raw stream the driver delivers (None: driver converts itself)
+    USB_IDS = None        # ((what, vendor, product pattern), ...) of a USB radio (None: its `_ext` module's `UDEV`)
+    USB_BYTES = None      # bytes a sample of one channel takes over USB (None: as SAMPLE_FORMAT has it); see `_usb_most`
     TUNE_AT_OPEN = False  # a hardware driver: `open` puts the reported rate and frequency on the radio
     RX_ORDERABLE = True   # whether several channels can be asked for in any order (`set_rx_order`)
     RETUNE_SETTLE = 0.0  # seconds after a retune the hardware may still be settling
@@ -144,6 +150,7 @@ class Device:
         self._rate_moved = None     # the receive rate a tuning hook recorded itself (`_record_tuning`)
         self.strict = False         # out-of-range values raise err.InvalidValue instead of being clamped
         self.dc_correction = False  # remove the DC offset (a slow running mean) from what `read` returns
+        self.spectrum_inversion = False   # put a mirrored spectrum right: conjugate what `read` returns of such a channel
         self._ppm = 0.0
         self._ppm_accuracy = None   # how well _ppm is known [ppm] (None: not known)
         self._level_cal = {}        # rx channel -> level calibration (see set_level_calibration)
@@ -151,6 +158,7 @@ class Device:
         self._gain_mode = {}        # (direction, channel) -> mode
         self._bandwidth = {}        # (direction, channel) -> Hz
         self._antenna = {}          # (direction, channel) -> name
+        self._antenna_chosen = set()   # (direction, channel) whose port the program chose: not picked by frequency
         self._tuning = {}           # (kind "freq"/"rate", direction, channel) -> value set (nominal)
         self._clock_source = None
         self._settings = {}         # (name, channel) -> value
@@ -163,6 +171,10 @@ class Device:
         self._rx_order = None   # the order the hardware is asked for several channels in (see set_rx_order)
         self._caps = None
         self._caps_open = False
+        self._usb_speed = None      # the USB link's Mbit/s, once known (`base.usb`)
+        self._trackers = {}         # channel -> `track.Tracker` (gain mode "track" or "track-snr")
+        self._tracking = False      # a tracker's search is under way (its reads aren't looked at)
+        self._usb_warned = set()    # (rate, channels) the link was said to be too slow for
         self._rx_channels = (0,)    # what the receive stream carries (slot k: the k-th of them)
         self._tx_channels = (0,)
         self._txstate = TxState()
@@ -264,12 +276,12 @@ class Device:
             self.set_tx_freq(freq)
         if can_tx and self.caps.shared.get("rate") != "device":
             self.set_tx_sample_rate(rate)
-        auto = isinstance(rx_gain, str) and rx_gain == "auto"   # measured once the radio is set up
+        auto = isinstance(rx_gain, str) and rx_gain in _capture.AUTO   # measured once the radio is set up
         self._initial_gain("rx", None if auto else rx_gain)
         if can_tx:
             self._initial_gain("tx", tx_gain)
         if auto:
-            self.find_gain()
+            self.find_gain(goal=_capture.AUTO[rx_gain])
 
     def _initial_gain(self, d, gain):
         """Set a direction's gain from initialize's argument"""
@@ -328,6 +340,9 @@ class Device:
             d = self._direction("rx", ch)
             self._rxstate.starts_at("freq", ch, self._tuning.get(("freq", d, ch), self._now_freq))
             self._rxstate.starts_at("rate", ch, self._tuning.get(("rate", d, ch), self._now_rate))
+        self._usb_check(self.get_rx_sample_rate(self._rx_channels[0]), len(self._rx_channels))
+        for tracker in self._trackers.values():   # (a new stream: searched again at its first read)
+            tracker.started = False
         self._start_rx()
         self._state["rx"] = True
     @property
@@ -422,7 +437,8 @@ class Device:
         return self._tune_freq(freq, "tx", channel, False)
     def get_rx_inverted(self, channel=0):
         """Whether the receive spectrum comes mirrored, from a converter whose LO is above the signal (see `caps.Chain`):
-        flip it (`samples[::-1]` of the spectrum, or conjugate the samples) to read it the right way round"""
+        flip it (`samples[::-1]` of the spectrum, or conjugate the samples) to read it the right way round, or
+        set `spectrum_inversion = True` and `read` conjugates them (and `get_rx_context` says so: `undone`)"""
         chain = self._chain("rx", channel)
         return bool(chain and chain.invert)
     def get_rx_context(self, channel=0):
@@ -431,10 +447,14 @@ class Device:
         serial = self.caps.info.get("serial")
         cal = self.get_level_calibration(channel)
         held = cal is not None and cal["holds"]
-        return RxContext(freq=self.get_rx_freq(channel), rate=self.get_rx_sample_rate(channel), chain=self._chain("rx", channel),
+        return self._inversion_put_right(RxContext(freq=self.get_rx_freq(channel), rate=self.get_rx_sample_rate(channel), chain=self._chain("rx", channel),
                          ppm=self.get_freq_correction(channel), ppm_accuracy=self.get_freq_correction_accuracy(channel), clock_source=self._clock_source, gains=self.get_rx_gains_db(channel),
                          level_offset=cal["offset_db"] if held else None, level_accuracy=cal["accuracy"] if held else None,
-                         port=self.get_rx_antenna(channel), hw=f"{type(self).NAME}" + (f" {serial}" if serial else ""))
+                         port=self.get_rx_antenna(channel), hw=f"{type(self).NAME}" + (f" {serial}" if serial else "")))
+
+    def _inversion_put_right(self, context):
+        """`context`, saying its samples were put right (`undone`) where `spectrum_inversion` conjugates what `read` returns"""
+        return dataclasses.replace(context, undone=True) if self.spectrum_inversion and context.inverted else context
 
     def set_level_calibration(self, offset_db, accuracy=None, span=None, channel=0):
         """What a level in these samples is at the antenna port: dBm = dBFS + `offset_db`, where dBFS has full scale at
@@ -604,6 +624,7 @@ class Device:
         else:   # the receiver's is as it was, unless the transmit hook moved it with it (and said so)
             self._now_rate = rx_before if self._rate_moved is None else self._rate_moved
         self._tuned("rate", rate, dirs, channel, flush, at)
+        self._usb_check(rate, len(self._rx_channels) if "rx" in dirs else 1)
         return rate
     def _tune_freq(self, freq, direction, channel, flush):
         """The work of `set_*_freq`; `direction` None: both (what a correction re-applies)"""
@@ -611,6 +632,9 @@ class Device:
         self._ensure_open(f"set_{direction or 'rx'}_freq")
         self._need_tx(direction)
         dirs = self._tuned_directions(direction, channel, "freq")
+        if freq is not None:
+            for d in dirs:
+                self._auto_port(d, channel, freq)
         chain = self._chain(direction or "rx", channel)    # hardware between the radio and the air (None: none)
         if freq is None:
             freq = self.caps.default_freq if chain is None else chain.to_rf(self.caps.default_freq)
@@ -634,13 +658,42 @@ class Device:
 
     def _chain_for_port(self, direction, port, channel=0):
         """The chain behind `port` on `channel`: of those on this channel (or any), the one of the port, else the one for any
-        port, else the first; one on the channel itself before one on any"""
+        port; one on the channel itself before one on any. A port with neither has nothing between it and the air (None).
+        With no port selected (the radio's default, not known), the one for any port, else the first"""
         chains = [c for c in self.caps.chains if c.direction == direction and c.channel in (None, channel)]
         if not chains:
             return None
         def rank(c):
             return (0 if port is not None and c.port == port else 1 if c.port is None else 2, c.channel is None)
-        return min(chains, key=rank)
+        best = min(chains, key=rank)
+        if port is not None and best.port not in (None, port):
+            return None   # another port's chain: not this one's
+        return best
+
+    def _auto_port(self, d, channel, freq):
+        """Select the antenna port of `d` on `channel` best at `freq` Hz over the air (and the band the rate spans around
+        it), by the chains that say what is on each port (`caps.chains`: an antenna's `optimal`/`usable` ranges, a
+        converter's reach). Not where the program chose the port itself, the radio has one port, or no chain names a port
+        (nothing to tell them apart). Ties keep the port selected, else the first listed"""
+        if (d, channel) in self._antenna_chosen:
+            return
+        ports = list(self.caps.antennas.get(d) or ())
+        if len(ports) < 2 or not any(c.direction == d and c.port is not None and c.channel in (None, channel)
+                                     for c in self.caps.chains):
+            return
+        rate = self._tuning.get(("rate", d, channel), self._now_rate)
+        current = self._antenna.get((d, channel))
+        def score(item):
+            i, port = item
+            return (*_caps.chain_fit(self.caps, self._chain_for_port(d, port, channel), freq, rate), port != current, i)
+        best = min(enumerate(ports), key=score)[1]
+        if best == current:
+            return
+        self._set_antenna(d, best, channel=channel)
+        self._antenna[(d, channel)] = best
+        self.log.debug("%s antenna port %s on channel %s: the best at %.6g Hz", d, best, channel, freq)
+        if d == "rx":
+            self._note("antenna", best, channel, False)
 
     def _need_tx(self, direction):
         if direction == "tx" and not self.caps.channels.get("tx"):
@@ -687,13 +740,14 @@ class Device:
           outside 0-1 raises `err.InvalidValue` rather than being clamped: it is nearly always meant as decibels
         - `units.dB(30)`: decibels, which mean different things on different radios
         - "auto": the highest gain that doesn't clip what is there now (`find_gain`; not for one stage)
+        - "auto-snr": the least gain that gives the best SNR, below that (`find_gain(goal="snr")`)
         - None: the defaults
         flush: while receiving, discard what was received before the change and its settling time (see `set_rx_freq`).
         Returns the gain in effect, as it was asked for: a `units.dB` for a `units.dB`, else the fraction"""
-        if isinstance(gain, str) and gain == "auto":
+        if isinstance(gain, str) and gain in _capture.AUTO:
             if stage is not None:
-                raise err.InvalidValue('set_rx_gain: "auto" sets the total gain, not one stage\'s')
-            return self.find_gain(channel=channel)
+                raise err.InvalidValue(f'set_rx_gain: "{gain}" sets the total gain, not one stage\'s')
+            return self.find_gain(channel=channel, goal=_capture.AUTO[gain])
         return self._set_gain(gain, "rx", stage, channel, flush)
     def set_tx_gain(self, gain=None, stage=None, channel=0):
         """The transmit gain: a fraction of the device's range, `units.dB(30)` or None (see `set_rx_gain`; there is no
@@ -814,8 +868,10 @@ class Device:
         """The transmitter's gain modes (["manual"])"""
         return list(self.caps.gain_modes[self._direction("tx", channel)])
     def set_rx_gain_mode(self, mode, channel=0):
-        """"auto": the receiver sets its own gain (AGC), "manual": the gain last set. Raises `err.NotSupported` for a mode
-        the device lacks"""
+        """"auto": the receiver sets its own gain (AGC), "manual": the gain last set. "track" and "track-snr" (every
+        receiver with gain stages): `find_gain` (goal "clip" or "snr") searched again between reads when receiving
+        starts, the channel is retuned, a read clips, or the noise floor moves and stays moved (`pysdrlib.base.track`).
+        Raises `err.NotSupported` for a mode the device lacks"""
         return self._set_gain_mode_of("rx", mode, channel)
     def set_tx_gain_mode(self, mode, channel=0):
         """The transmitter's gain mode (see `set_rx_gain_mode`)"""
@@ -832,9 +888,48 @@ class Device:
         self._ensure_open(f"set_{d}_gain_mode")
         if mode not in self.caps.gain_modes[d]:
             raise err.NotSupported(f"{type(self).NAME} has no {d.upper()} gain mode {mode!r} (it has {self.caps.gain_modes[d]})")
-        self._set_gain_mode(d, mode, channel=channel)
+        now = self._gain_mode.get((d, channel), "manual")
+        radio_now = "manual" if now in _track.MODES else now     # (tracking leaves the radio itself in manual)
+        radio = "manual" if d == "rx" and mode in _track.MODES else mode   # (the tracker's gain: the radio's AGC off)
+        if radio != radio_now:   # only a change reaches the radio: one with no modes of its own is always in manual
+            self._set_gain_mode(d, radio, channel=channel)
+        if d == "rx" and mode in _track.MODES:
+            self._trackers[channel] = _track.Tracker(_track.MODES[mode])
+        elif d == "rx":
+            self._trackers.pop(channel, None)
         self._gain_mode[(d, channel)] = mode
         return mode
+
+    def _track_read(self, channels, samples, metas):
+        """After a read: the tracked channels' gains searched again where it showed a reason to (`base.track`)"""
+        if self._tracking:
+            return
+        now = time.monotonic()
+        due = {}
+        for i, ch in enumerate(channels):
+            tracker = self._trackers.get(ch)
+            if tracker is not None:
+                retuned = any(e.kind in ("freq", "rate") for e in metas[i].events)
+                why = tracker.observe(now, samples[i], retuned)
+                if why:
+                    due[ch] = why
+        if not due:
+            return
+        self._tracking = True
+        try:
+            for goal in sorted({self._trackers[ch].goal for ch in due}):
+                chs = [ch for ch in due if self._trackers[ch].goal == goal]
+                before = {ch: self.get_rx_gain_db(channel=ch) for ch in chs}
+                try:
+                    self.find_gain(channel=chs if len(chs) > 1 else chs[0], goal=goal, near=before)
+                except Exception as exc:   # (a search that failed is tried again after the hold, not every read)
+                    self.log.warning("gain tracking: the search on channel %s failed: %s", chs, exc)
+                for ch in chs:
+                    self.log.info("gain tracking: channel %s %s: %g -> %g dB", ch, due[ch], before[ch],
+                                  self.get_rx_gain_db(channel=ch))
+                    self._trackers[ch].searched(time.monotonic())
+        finally:
+            self._tracking = False
 
     # ------------------------------------------------------------------ filter, antenna, clock
     def set_rx_bandwidth(self, bandwidth=None, channel=0):
@@ -902,10 +997,14 @@ class Device:
         return out
 
     def set_rx_antenna(self, name, channel=0):
-        """Select a receive antenna port by name (see `rx_antennas`). Raises `err.NotSupported` for a name the device lacks"""
+        """Select a receive antenna port by name (see `rx_antennas`), and keep it whatever the frequency. "auto" (or None):
+        let the frequency pick again, as it does until a port is chosen: each `set_rx_freq` selects the port whose
+        antenna (`caps.chains`) is best there, reported as an "antenna" `Event` while receiving. Raises
+        `err.NotSupported` for a name the device lacks"""
         return self._set_antenna_of("rx", name, channel)
     def set_tx_antenna(self, name, channel=0):
-        """Select a transmit antenna port by name (see `tx_antennas`)"""
+        """Select a transmit antenna port by name (see `tx_antennas`); "auto" (or None): picked by frequency, as
+        `set_rx_antenna` says"""
         return self._set_antenna_of("tx", name, channel)
     def get_rx_antenna(self, channel=0):
         """The receive antenna port last selected (None: never set)"""
@@ -917,11 +1016,21 @@ class Device:
     def _set_antenna_of(self, d, name, channel):
         self._direction(d, channel)
         self._ensure_open(f"set_{d}_antenna")
+        if name is None or name == "auto":
+            self._antenna_chosen.discard((d, channel))
+            tuned = self._tuning.get(("freq", d, channel))
+            if tuned is not None:
+                before = self._chain(d, channel)
+                self._auto_port(d, channel, tuned)
+                if self._chain(d, channel) is not before:
+                    self._tune_freq(tuned, d, channel, False)
+            return self._antenna.get((d, channel))
         if name not in self.caps.antennas[d]:
             raise err.NotSupported(f"{type(self).NAME} has no {d.upper()} antenna {name!r} (it has {self.caps.antennas[d]})")
         before = self._chain(d, channel)
         self._set_antenna(d, name, channel=channel)
         self._antenna[(d, channel)] = name
+        self._antenna_chosen.add((d, channel))
         after = self._chain(d, channel)
         tuned = self._tuning.get(("freq", d, channel))
         if after is not before and tuned is not None:    # another chain moves frequencies differently: tune the same one over the air through it
@@ -961,7 +1070,10 @@ class Device:
         spec = self.caps.settings.get(name)
         if spec is None:
             raise err.NotSupported(f"{type(self).NAME} has no setting {name!r} (it has {list(self.caps.settings)})")
-        value = spec.kind(value)
+        try:
+            value = spec.coerce(value)
+        except ValueError as e:
+            raise err.InvalidValue(f"{name}: {e}") from None
         if spec.choices is not None and value not in spec.choices:
             raise err.InvalidValue(f"{name} must be one of {spec.choices}, not {value!r}")
         method = getattr(self, spec.method)
@@ -990,6 +1102,7 @@ class Device:
                 c.settings["bias_t"] = _caps.Setting(bool, "Power on the antenna port (bias tee)", "set_bias_t", default=False)
             if is_open:
                 c = self._capabilities(c) or c
+                self._usb_info(c)
             if self._chains is not None:
                 c.chains = list(self._chains)
             if self._ports is not None:
@@ -998,11 +1111,50 @@ class Device:
                 c.description = self._description
             if self._info:
                 c.station = dict(self._info)
+            _track.add_modes(c)
             if self._tx_disabled:
                 c.channels = {**c.channels, "tx": 0}
                 c.chains = [ch for ch in c.chains if ch.direction != "tx"]
             self._caps, self._caps_open = c, is_open
         return self._caps
+    # --- the USB link (`base.usb`) --- #
+    def _usb_most(self, speed, channels):
+        """The highest rate (S/s) a USB link of `speed` (Mbit/s) carries with `channels` channels streaming (None: not
+        known, nothing is checked; 0: none). From the bytes a sample takes on the wire (`USB_BYTES`, or SAMPLE_FORMAT's
+        I and Q); a driver whose wire differs from what it delivers overrides it (the RX-888 carries its ADC's samples,
+        whatever the rate)"""
+        size = type(self).USB_BYTES
+        fmt = type(self).SAMPLE_FORMAT
+        if size is None and fmt is not None:
+            size = 2 * fmt.storage / 8
+        return None if not size else _usb.carries(speed) / (size * channels)
+
+    def _usb_info(self, c):
+        """A USB radio's link in `caps.info`: "usb_speed" ("high": 480 Mbit/s, as bladeRF's library names them) and
+        "usb_max_rate", the most it carries of one channel (S/s; `base.usb`)"""
+        ids = _usb.ids_of(type(self))
+        self._usb_speed = _usb.link_speed(ids, c.info.get("serial")) if ids else None
+        if self._usb_speed is None:
+            return
+        c.info.setdefault("usb_speed", _usb.name(self._usb_speed))
+        most = self._usb_most(self._usb_speed, 1)
+        if most is not None:
+            c.info["usb_max_rate"] = f"{most:.4g}"
+
+    def _usb_check(self, rate, channels):
+        """Warn (once for each rate and number of channels) where the USB link can't carry `rate`"""
+        self.caps   # (the link is looked at with the caps)
+        speed = self._usb_speed
+        most = self._usb_most(speed, channels) if speed else None
+        if most is None or rate <= most or (rate, channels) in self._usb_warned:
+            return
+        self._usb_warned.add((rate, channels))
+        each = f" with {channels} channels" if channels > 1 else ""
+        carries = f"carries about {most / 1e6:.3g} MS/s{each}" if most else f"can't carry its stream{each} at any rate"
+        warn.SlowLink(f"{type(self).NAME} is on a USB {_usb.name(speed)} link ({speed:g} Mbit/s), which {carries}, and "
+                      f"{rate / 1e6:.4g} MS/s is set: expect dropped samples. A faster port, not shared through a hub, "
+                      f"carries more (caps.info['usb_max_rate'])")
+
     def set_description(self, text):
         """What this unit is to its owner ("BlackSDR B210"), as `caps.description` then says; None or "": nothing. For a
         radio on this machine (a server's is in its frontends file, `pysdrlib.remote.frontends`)"""
@@ -1208,6 +1360,23 @@ class Device:
         return self.caps.json()
 
     # ------------------------------------------------------------------ reading
+    # (the overloads: what `read` returns, by `meta` and whether `channel` names one channel or several)
+    @overload
+    def read(self, count: int, timeout: float | None = None, meta: Literal[False] = False, channel: int | None = None,
+             on_drop: Any = None, latest: bool = False, port: str | None = None) -> NDArray[np.complex64]: ...
+    @overload
+    def read(self, count: int, timeout: float | None = None, *, meta: Literal[True], channel: int | None = None,
+             on_drop: Any = None, latest: bool = False, port: str | None = None) -> tuple[NDArray[np.complex64], RxMeta]: ...
+    @overload
+    def read(self, count: int, timeout: float | None = None, meta: Literal[False] = False, *, channel: Sequence[int],
+             on_drop: Any = None, latest: bool = False, port: Sequence[str] | None = None) -> NDArray[np.complex64]: ...
+    @overload
+    def read(self, count: int, timeout: float | None = None, *, meta: Literal[True], channel: Sequence[int],
+             on_drop: Any = None, latest: bool = False,
+             port: Sequence[str] | None = None) -> tuple[NDArray[np.complex64], list[RxMeta]]: ...
+    @overload
+    def read(self, count: int, timeout: float | None = None, meta: bool = False, channel: Any = None, on_drop: Any = None,
+             latest: bool = False, port: Any = None) -> Any: ...
     def read(self, count, timeout=None, meta=False, channel=None, on_drop=None, latest=False, port=None):
         """Exactly `count` samples (complex64), waiting for them. Raises err.Timeout after `timeout` seconds
         (None: wait as long as the device delivers; a stalled device raises err.StreamStalled).
@@ -1233,10 +1402,14 @@ class Device:
         if not np.isscalar(channel):
             out, metas = self._read_aligned(int(count), timeout, True, tuple(channel))
             gap_check(on_drop, out, metas)
+            if self._trackers:
+                self._track_read(tuple(channel), out, metas)
             return (out, metas) if meta else out
         out = np.empty(int(count), dtype=np.complex64)
         m = self._read_into(out, timeout, channel)
         gap_check(on_drop, out, m)
+        if self._trackers:
+            self._track_read((channel,), out[None], [m])
         return (out, m) if meta else out
 
     def _port_channels(self, port, channel):
@@ -1292,6 +1465,15 @@ class Device:
                 raise err.Timeout(f"{type(self).NAME}: channels {list(channels)} didn't line up in {timeout}s")
         metas = [m for _, m in rows]
         return (out, metas) if meta else out
+    @overload
+    def read_into(self, out: NDArray[np.complex64], timeout: float | None = None, meta: Literal[False] = False,
+                  channel: int = 0, on_drop: Any = None) -> int: ...
+    @overload
+    def read_into(self, out: NDArray[np.complex64], timeout: float | None = None, *, meta: Literal[True],
+                  channel: int = 0, on_drop: Any = None) -> tuple[int, RxMeta]: ...
+    @overload
+    def read_into(self, out: NDArray[np.complex64], timeout: float | None = None, meta: bool = False, channel: int = 0,
+                  on_drop: Any = None) -> Any: ...
     def read_into(self, out, timeout=None, meta=False, channel=0, on_drop=None):
         """`read` into a complex64 array you own (filled completely). Returns its length, or (length, RxMeta)"""
         check_on_drop(on_drop)
@@ -1334,8 +1516,14 @@ class Device:
         try:
             if np.isscalar(channel):
                 x = np.empty(count, dtype=np.complex64)
-                return x, self._read_into(x, timeout, channel, until=until)
-            return self._read_aligned(count, timeout, True, tuple(channel), until=until)
+                m = self._read_into(x, timeout, channel, until=until)
+                if self._trackers:
+                    self._track_read((channel,), x[None], [m])
+                return x, m
+            x, metas = self._read_aligned(count, timeout, True, tuple(channel), until=until)
+            if self._trackers:
+                self._track_read(tuple(channel), x, metas)
+            return x, metas
         except ShortRead as short:
             if not ended[1] or not np.isscalar(channel) or short.meta is None:
                 return None
@@ -1356,14 +1544,15 @@ class Device:
         meta: yield (frequency, samples, RxMeta). on_drop: "raise" (as `read`'s), or "retry": capture a step again
         when samples were lost inside it, up to `retries` times, then raise err.Dropped. Starts receiving if it wasn't,
         and stops it again when the sweep ends (or the loop breaks).
-        gain: what `set_rx_gain` takes, set before the sweep; "auto": `find_gain` at each step. With `meta`, each step's
+        gain: what `set_rx_gain` takes, set before the sweep; "auto" (or "auto-snr"): `find_gain` at each step. With `meta`, each step's
         `RxMeta.gain_db` is the total gain it was received at"""
         return _capture.sweep(self, start, stop, step, count, timeout, meta, channel, repeat, offset, skip, on_drop,
                               retries, gain)
-    def find_gain(self, channel=0, count=65536, max_clip=1e-4, clip_level=0.98, headroom_db=0.0, confirm=None,
-                  timeout=None, skip=0, capture=None):
-        """The highest receive gain at which the signal doesn't clip, found by bisecting the gains the device can set
-        (clipping only grows with gain), and set. Returns it as a fraction of the gain range:
+    def find_gain(self, channel=0, count=65536, max_clip=_gain.MAX_CLIP, clip_level=_gain.CLIP_LEVEL, headroom_db=0.0, confirm=None,
+                  timeout=None, skip=0, capture=None, goal="clip", report=False, knee_margin_db=6.0, near=None):
+        """The highest receive gain at which the signal doesn't clip (or with goal="snr", the least below it with the
+        best SNR), found by bisecting the gains the device can set (clipping only grows with gain), and set. Returns it
+        as a fraction of the gain range:
 
             sdr.find_gain()                        # -> 0.62: channel 0's gain, now in effect
             sdr.find_gain(channel=[0, 1])          # -> {0: 0.62, 1: 0.71}: each channel's, from aligned reads
@@ -1377,8 +1566,42 @@ class Device:
         The gain mode is set to "manual" (an AGC would undo it). Starts receiving if it wasn't, and stops it again; when
         already receiving, the channels must be among `rx_channels`. The result holds while the signal stays as it was.
         capture: also return this many samples received at the gain returned, as (gain, samples): if they clip, the gain
-        is stepped down and they are read again. For several channels, samples are (channels, count)"""
-        return _capture.find_gain(self, channel, count, max_clip, clip_level, headroom_db, confirm, timeout, skip, capture)
+        is stepped down and they are read again. For several channels, samples are (channels, count).
+        near: a gain (dB; for several channels, one for all or {channel: dB}) to start the search from, as the last one
+        found on a nearby frequency (`sweep(gain="auto")` passes it): from there it widens (1, 2, 4... settings) until
+        the gain that clips is bracketed, then bisects. Two or three reads where the result hasn't moved, instead of
+        the ~log2(settings) of starting from the most gain.
+
+        goal="snr": the gain that doesn't clip is a ceiling, not the aim. Past a point more gain buys no SNR: the noise
+        that sets it comes from before the gain (the antenna, the front end) and grows with the signal, while what more
+        gain does still grow is distortion (third-order products rise 3 dB for each dB), compression the clip test can't
+        see, and LO leakage. So the noise floor is measured at gains up to the ceiling, the knee where the front end's
+        noise takes over found (`gain.noise_knee`: `knee_margin_db` past it, 6 dB, is within 1 dB of the best SNR),
+        and the least gain past it chosen; then, while anything grows faster than the gain from a few dB below
+        (`gain.nonlinear_bins`), or the strong signals grow slower than it (`gain.compression`: a front end compressing,
+        which saturates short of full scale and so never clips), it steps down, at most 12 dB (in two pairs of reads,
+        so a burst is not taken for either). Where the ladder of gains already shows the strong signals compressing,
+        the search starts from that step of it instead. A band one signal fills (its floor is the signal): a floor that
+        stops rising at the top is compression, left out of the fit and a cap on the gain; a knee below the least gain
+        measured shows nothing about the least gains (where a radio's noise figure worsens), so the gain is at least
+        12 dB over the least.
+        The floor is the median bin of the quietest part of each read (`gain.quiet_floor`: bursts don't raise it),
+        leaving DC out; a signal that is always there over more than half the band reads as the floor. Where there are
+        strong signals, their own SNR is the check on the knee: if it still grows past it (a busy band, or a radio whose
+        floor the model misreads), the gain goes up to where it stops (`gain.plateau`: fitted, as one read's SNR moves
+        a dB or two). Spurs of the radio's own (clocks, the ADC: they don't grow with the gain) are left out of that,
+        and listed in `report`'s `spurs_hz`. On a radio with several
+        stages, the splits of the gain chosen are compared, and the one with the least noise for the gain kept, if
+        it beats the radio's own split by over 0.5 dB (`capture.best_split`: gain nearer the antenna lowers the
+        noise figure, where the antenna's noise doesn't dominate); the split set is `report`'s `stages_db`. A later
+        `set_rx_gain` puts the radio's own split back. DC offset and LO leakage don't go with gain: `report`'s `dc_db` says how
+        strong they are, and `dc_correction` (or the radio's own, or tuning off the signal: `sweep(offset=)`)
+        removes them (at over 10 dB, it says so in the log). It takes about a dozen reads of `count` more than
+        goal="clip" (the clip search's reads serve as the floor's where they fall near the gains it wants).
+        report: return a `gain.GainReport` (for several channels, one for each) instead of the fraction: the gain, the
+        ceiling, and with goal="snr" the knee, the floors measured, the SNR given up, distortion and DC"""
+        return _capture.find_gain(self, channel, count, max_clip, clip_level, headroom_db, confirm, timeout, skip, capture,
+                                  goal, report, knee_margin_db, near)
 
     def read_available(self, channel=0, count=None):
         """What is queued for a channel now (up to `count`), without waiting: (samples, index of the first). Stops at a
@@ -1470,7 +1693,8 @@ class Device:
                 n, idx = self._rx_read_into(out[got:], tick if left is None else max(0.0, min(tick, left)), slot)
                 if n == 0:
                     self._rx_idle()
-            except err.Lost as exc:   # the end of the stream: what this read had goes with the error
+            except err.Lost as exc:   # the end of the stream: what this read had goes with the error, as read returns it
+                self._finish(out[:got], channel)
                 exc.samples = out[:got].copy()
                 exc.meta = self._meta(first, got, channel, gaps, discarded) if got else None
                 raise
@@ -1479,8 +1703,7 @@ class Device:
                     got += n
                     first = int(idx) if first is None else first
                     self._rxstate.handed_out(channel, int(idx) + n)
-                if self.dc_correction and got:
-                    self._rxstate.remove_dc(out[:got], channel, self._now_rate)
+                self._finish(out[:got], channel)
                 raise ShortRead(out[:got].copy(),
                                 self._meta(first, got, channel, gaps, discarded) if got else None)
             if n == 0:
@@ -1494,13 +1717,25 @@ class Device:
             if first is None:
                 first = idx
             got += n
-        if self.dc_correction and count:
-            self._rxstate.remove_dc(out, channel, self._now_rate)
+        self._finish(out, channel)
         return self._meta(first if first is not None else self._rxstate.expected(channel), count, channel, gaps, discarded)
+
+    def _finish(self, out, channel):
+        """What `read` does to the samples it returns: `dc_correction`, `spectrum_inversion`"""
+        if not len(out):
+            return
+        if self.dc_correction:
+            self._rxstate.remove_dc(out, channel, self._now_rate)
+        if self.spectrum_inversion and self.get_rx_inverted(channel):
+            np.conjugate(out, out=out)
 
     def _meta(self, first, count, channel, gaps, discarded):
         return self._rxstate.meta(first, count, channel, gaps, discarded, rate=self._now_rate, freq=self._now_freq,
-                                  position=lambda: self._rx_position(slot=self._slot(channel)))
+                                  position=lambda: self._read_position(self._slot(channel)))
+
+    def _read_position(self, slot):
+        """`_rx_position` for the RxMeta of a block just read (a driver whose read gave it already keeps it)"""
+        return self._rx_position(slot=slot)
 
     def _rx_mark(self):
         """Where the receive stream is before a setting is sent to the hardware (None: not receiving). The change is

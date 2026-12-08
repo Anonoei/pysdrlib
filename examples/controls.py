@@ -62,6 +62,16 @@ print(sdr.get_rx_context().level_offset)         # -42.0 while the gain and freq
 print(sdr.find_gain())                   # the highest gain that doesn't clip, found and set (a fraction, 0-1)
 # --8<-- [end:find-gain]
 
+# --8<-- [start:find-gain-snr]
+# (the sim given a receiver's flaws: noise before the gain, the ADC's after it, distortion and DC)
+sdr.configure(tones=[(100e3, -50), (130e3, -50)], noise=-70, adc_noise=-40, gain_ref=30, oip3=10, dc=0.01)
+sdr.dc_correction = False                # (on above: the report is to see the radio's own DC)
+report = sdr.find_gain(goal="snr", report=True)   # the least gain with the best SNR, below the one that clips
+print(f"{report.gain_db:g} dB (clips above {report.clip_db:g}); SNR {report.snr_loss_db:.1f} dB from its best; "
+      f"DC {report.dc_db:.0f} dB over the floor; distortion at {report.nonlinear_hz} Hz")
+sdr.dc_correction = report.dc_db > 10    # DC doesn't go with gain: take it out
+# --8<-- [end:find-gain-snr]
+
 # --8<-- [start:strict]
 sdr.strict = True                        # out-of-range values raise instead of being clamped
 try:

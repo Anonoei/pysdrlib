@@ -11,7 +11,7 @@ Sweeps set_rx_gain from 0 to 1 and, at each step, measures:
     spurs    spectrum bins standing 15 dB above the floor away from the signal, beyond those at the lowest gain:
              "unexpected frequencies that pop up when you increase the gain" (distortion)
 and how much each step of gain moved the signal and the floor (1 dB/dB: linear; less: compression). A useful setting
-is where SNR stops improving, before spurs or clipping appear.
+is where SNR stops improving, before spurs or clipping appear. Then what `find_gain(goal="snr")` chooses, to compare.
 """
 import argparse
 
@@ -73,6 +73,14 @@ def main():
         if clean:
             best = max(clean, key=lambda r: r[1])
             print(f"\nbest SNR without clipping or new spurs: relative gain {best[0]:.2f} ({best[1]:.1f} dB)")
+        r = sdr.find_gain(goal="snr", report=True)
+        print(f"find_gain(goal='snr'): relative gain {r.gain:.2f} ({r.gain_db:g} dB; no clipping to {r.clip_db:g} dB), "
+              f"knee {r.knee_db:.1f} dB, SNR given up "
+              + ("unknown (more gain is all SNR)" if r.snr_loss_db is None else f"{r.snr_loss_db:.1f} dB")
+              + f", DC {r.dc_db:.1f} dB over the floor"
+              + (f", distortion at {', '.join(f'{f / 1e3:+.0f}' for f in r.nonlinear_hz[:6])} kHz" if r.nonlinear_hz else "")
+              + (f", compressing {r.compression_db:.1f} dB" if r.compression_db is not None else "")
+              + (f", the radio's own spurs at {', '.join(f'{f / 1e3:+.0f}' for f in r.spurs_hz[:6])} kHz" if r.spurs_hz else ""))
     finally:
         if sdr.state.get("rx"):
             sdr.stop_rx()

@@ -2,19 +2,27 @@
 
 class control:
     TIMEOUT = 5.0              # seconds a request waits for its reply, unless the caller says
+    PROBE = 1.0                # seconds a TCP connection may take, to tell why a server didn't answer (`unreachable`)
 
 class client:
     QUEUE_SECONDS = 0.5        # [s] of samples waiting past which a read that needs no more takes nothing in
     FIND_GAIN_SECONDS = 30.0   # how much longer than `timeout` a server may take over `find_gain`
     STALL_TIMEOUT = 2.0        # seconds without samples before `read` asks the server why (RemoteDevice.stall_timeout)
     PROBE_TIMEOUT = 2.0        # seconds to wait for its answer before the server counts as gone
+    RECONNECT_SECONDS = 60.0   # how long `RemoteDevice(reconnect=True)` tries to reach the server again before err.Lost
+    RECONNECT_FIRST = 0.5      # seconds before its second try, doubling ...
+    RECONNECT_MAX_DELAY = 5.0  # ... up to this
+    OPEN_TIMEOUT = 30.0        # seconds the server may take to open a radio (a USRP's first open loads its FPGA), when
+                               # the client's `timeout` is less
 
 class receive:
     STALE_LIMIT = 512          # blocks of the last stream that may still arrive after a new one is announced in a reply
 
 class server:
     LEASE = 15.0            # seconds: how long a silent controller keeps control, and an unused device of a client stays open
+    RECLAIM_GRACE = 120.0   # seconds after its lease ran out that a controller coming back has control again (if unclaimed)
     MAX_DEVICES = 32        # devices one server hosts at once (each has three sockets and three threads)
+    DEVICE_PORTS_AFTER = 10   # `pysdrlib server`'s device ports start this far above its C2 port (5556-5564: relays')
     POLL_MS = 100           # how long a thread waits on its socket at a time, between checks for `stop`
     IDLE_SLEEP = 0.002      # a pause after an error, so a failing device is not retried in a tight loop
     # The C2 thread answers everyone, so it never waits long on one device (a wedged radio can block a call for a minute):

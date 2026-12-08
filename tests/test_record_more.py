@@ -38,7 +38,7 @@ def test_the_command_records_channels(tmp_path, capsys):
     from pysdrlib.cli import main
     with pytest.raises(SystemExit) as done:
         main(["record", "sim", "--init", "channels=2", "-c", "0,1", "--freq", "100e6", "--rate", "1e6",
-              "--rx-gain", "auto", "-n", "4096", "-o", str(tmp_path / "c.sigmf")])
+              "--gain", "auto", "-n", "4096", "-o", str(tmp_path / "c.sigmf")])
     assert not done.value.code
     assert all(sigmf.read(tmp_path / f"c-ch{ch}.sigmf").freq == 100e6 for ch in (0, 1))
     assert "auto gain channel 1" in capsys.readouterr().out

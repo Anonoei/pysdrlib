@@ -1,0 +1,68 @@
+"""`set_rx_gain_mode("track")` and `("track-snr")`: `Device.find_gain` kept up to date as the signal changes.
+
+A tracked channel's gain is searched again (`find_gain(goal=...)`, from the gain it has: `near=`) when:
+
+- receiving starts, or the channel is retuned (its frequency or rate changed): at once;
+- a read clips (more than `settings.track.MAX_CLIP` of its samples): at once, at most every `settings.track.CLIP_HOLD`
+  seconds;
+- the noise floor (`gain.quiet_floor` of the end of each read) has moved `settings.track.DRIFT_DB` from where it was
+  after the last search, and stayed there `settings.track.HOLD` seconds (a band that got busier or quieter), at most
+  every `settings.track.MIN_INTERVAL` seconds.
+
+The search runs between reads, never inside one: after the `read` that saw the change, before the next. Its own reads
+take samples from the stream, so the next read starts later (its `RxMeta.index` jumps), and the gain change is in its
+`RxMeta.events` as any other. The hold keeps the gain from hunting on a signal that comes and goes. A remote device
+tracks on the client: the server is set to "manual" and searches when asked (`find_gain` there).
+
+The radio's own AGC is off while tracking. `set_rx_gain` doesn't stop it (the next search may move the gain again):
+`set_rx_gain_mode("manual")` does."""
+import math
+
+from . import gain as _gain
+from . import settings
+
+MODES = {"track": "clip", "track-snr": "snr"}   # gain mode -> find_gain's goal
+
+def add_modes(caps):
+    """The tracking modes in `caps.gain_modes["rx"]`, for a receiver with gain stages"""
+    if caps.gains.get("rx"):
+        modes = caps.gain_modes.setdefault("rx", ["manual"])
+        caps.gain_modes["rx"] = list(modes) + [m for m in MODES if m not in modes]
+    return caps
+
+class Tracker:
+    """One channel's: what its last search found, and what has changed since"""
+    def __init__(self, goal):
+        self.goal = goal
+        self.started = False    # it has searched since tracking began
+        self.floor = None       # the floor seen after it (dB per bin)
+        self.since = None       # when the floor first stood away from that (monotonic seconds)
+        self.last = -math.inf   # when it searched
+
+    def observe(self, now, samples, retuned):
+        """Why to search again after a read of `samples` (1-D, this channel's) whose `RxMeta.events` had a retune (a
+        new frequency or rate) or not, or None"""
+        if not self.started:
+            return "started"
+        if retuned:
+            return "retuned"
+        tail = samples[-settings.track.LOOK:]
+        if _gain.clip_fraction(tail) > settings.track.MAX_CLIP and now - self.last >= settings.track.CLIP_HOLD:
+            return "clipping"
+        if len(tail) < settings.track.LEAST:   # (too few for a floor: a read of a few hundred samples)
+            return None
+        floor = _gain.quiet_floor(tail)
+        if self.floor is None:
+            self.floor = floor
+            return None
+        if abs(floor - self.floor) <= settings.track.DRIFT_DB:
+            self.since = None
+            return None
+        if self.since is None:
+            self.since = now
+        if now - self.since >= settings.track.HOLD and now - self.last >= settings.track.MIN_INTERVAL:
+            return f"the floor moved {floor - self.floor:+.0f} dB"
+        return None
+
+    def searched(self, now):
+        self.started, self.floor, self.since, self.last = True, None, None, now

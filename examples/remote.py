@@ -1,5 +1,5 @@
 """A radio hosted by a server and used through it: the same API as a local one. The server runs in this process on
-127.0.0.1 here; normally it is `pysdrlib server --bind tcp://0.0.0.0:5555` on the machine with the radios.
+127.0.0.1 here; normally it is `pysdrlib server --lan` on the machine with the radios.
 Needs pip install pysdrlib[remote]. Runs on the simulated radio."""
 import pysdrlib
 from pysdrlib.remote import Client, Server

@@ -66,7 +66,7 @@ from ..base import convert
 
 COMPLEX64_LE = np.dtype("<c8")
 
-VERSION = 6   # server and client must agree (checked at `hello`)
+VERSION = 7   # server and client must agree (checked at `hello`)
 
 
 class Op:
@@ -99,6 +99,20 @@ FLAG_BIG_ENDIAN = 2
 FLAG_SHM = 4
 FLAG_EVENT = 8
 SHM_PREFIX = b"shm:"
+PROFILE_PREFIX = b"wire:"   # + format name + ":" + device id: a device's blocks in a format of the subscriber's choosing
+
+def profile_topic(device_id: str, name: str) -> bytes:
+    """The topic of a device's blocks in wire format `name` (a `WIRE_FORMATS` name), for a client that receives in its own
+    format rather than the device's (`RemoteDevice.set_rx_wire`). No topic of a device's is a prefix of another's"""
+    return PROFILE_PREFIX + name.encode() + b":" + device_id.encode()
+
+def profile_of(topic: bytes, device_id: str):
+    """The wire format name of a profile topic of `device_id` (None: it isn't one, or names no format)"""
+    end = b":" + device_id.encode()
+    if not (topic.startswith(PROFILE_PREFIX) and topic.endswith(end)):
+        return None
+    name = topic[len(PROFILE_PREFIX):-len(end)].decode("ascii", "replace")
+    return name if name in WIRE_FORMATS else None
 
 # Names accepted wherever a wire format is chosen: `convert.sample_format`'s, and "ci12"/"ci12p" (12-bit I and Q in 16-bit
 # words, or packed in 3 bytes). "native" is resolved per device (see `resolve_wire`).
@@ -158,15 +172,24 @@ def mismatch(version, package, peer_version, peer_package, peer):
             f"pysdrlib {package} (protocol {version}): update the {older} (pip install -U pysdrlib)")
 
 def default_program() -> str:
-    """The name a client reports when its caller gave none: the script or command that is running (`python -m x`: x; a
-    shell with no script: "python")"""
+    """The name a client reports when its caller gave none: the script or command that is running, with its subcommand
+    where it is a command (`rpps rx ...`, `python -m rpps rx ...`: "rpps rx"; `scan.py ...`: "scan"; a shell with no
+    script: "python")"""
     import os
+    import re
     import sys
-    name = os.path.splitext(os.path.basename(sys.argv[0] if sys.argv else ""))[0]
-    if name and name not in ("-c", "-m", "-"):
-        return name
+    argv = sys.argv or [""]
+    first = argv[0] or ""
+    name = os.path.splitext(os.path.basename(first))[0]
     spec = getattr(sys.modules.get("__main__"), "__spec__", None)
-    return getattr(spec, "name", None) or "python"
+    if name in ("", "-c", "-m", "-"):
+        return getattr(spec, "name", None) or "python"
+    command = not first.endswith(".py")   # (a console script; a script file's arguments are its own)
+    if name == "__main__":   # python -m package
+        name = getattr(spec, "name", "").removesuffix(".__main__") or os.path.basename(os.path.dirname(first)) or "python"
+        command = True
+    sub = argv[1] if command and len(argv) > 1 else ""
+    return f"{name} {sub}" if re.fullmatch(r"[a-z][a-z0-9_-]*", sub) else name
 
 
 def peer_of(frame):
@@ -324,28 +347,39 @@ def unpack_event(payload) -> dict:
     """The `change` an event message carries"""
     return unpack(bytes(payload))
 
-def unpack_block(header: bytes, payload):
-    """-> (seq, timestamp, complex64 samples, channel, index of the first sample or None)"""
+_FORMATS = {}   # (kind, bits, storage, flags) of a block header -> its SampleFormat (a stream's blocks share one)
+
+def unpack_raw(header: bytes, payload):
+    """-> (seq, timestamp, raw payload as bytes, its SampleFormat, samples, channel, index of the first sample or
+    None): a block as it came, to decode later (`SampleFormat.decode_into`)"""
     if len(header) != HEADER.size:
         raise err.ProtocolError("bad block header")
     version, kind, bits, storage, flags, channel, seq, timestamp, n, index = HEADER.unpack(header)
     if version != VERSION:
         raise err.ProtocolError(f"a block of protocol {version}; this pysdrlib speaks {VERSION}: run the same "
                                 "pysdrlib version on the server and the client")
-    if kind >= len(KINDS):
-        raise err.ProtocolError(f"unsupported block (format kind {kind})")
-    try:
-        fmt = convert.SampleFormat(KINDS[kind], bits, storage, bool(flags & FLAG_PACKED),
-                                   ">" if flags & FLAG_BIG_ENDIAN else "<")
-    except ValueError as e:
-        raise err.ProtocolError(f"unsupported block format: {e}") from None
-    if memoryview(payload).nbytes != n * fmt.bytes_per_sample:
+    key = (kind, bits, storage, flags & (FLAG_PACKED | FLAG_BIG_ENDIAN))
+    fmt = _FORMATS.get(key)
+    if fmt is None:
+        if kind >= len(KINDS):
+            raise err.ProtocolError(f"unsupported block (format kind {kind})")
+        try:
+            fmt = convert.SampleFormat(KINDS[kind], bits, storage, bool(flags & FLAG_PACKED),
+                                       ">" if flags & FLAG_BIG_ENDIAN else "<")
+        except ValueError as e:
+            raise err.ProtocolError(f"unsupported block format: {e}") from None
+        _FORMATS[key] = fmt
+    raw = memoryview(payload).cast("B")
+    if raw.nbytes != n * fmt.bytes_per_sample:
         raise err.ProtocolError("block length mismatch")
-    if fmt == convert.FLOAT32:
-        samples = np.frombuffer(payload, dtype=COMPLEX64_LE).astype(np.complex64, copy=False)
-    else:
-        samples = fmt.to_complex64(payload)
-    return seq, timestamp, samples, channel, None if index == NO_INDEX else index
+    return seq, timestamp, raw, fmt, n, channel, None if index == NO_INDEX else index
+
+def unpack_block(header: bytes, payload):
+    """-> (seq, timestamp, complex64 samples, channel, index of the first sample or None)"""
+    seq, timestamp, raw, fmt, n, channel, index = unpack_raw(header, payload)
+    samples = np.empty(n, dtype=np.complex64)
+    fmt.decode_into(raw, samples)
+    return seq, timestamp, samples, channel, index
 
 # Methods that only read but aren't named get_ or split_ (some are drivers' own)
 _READS = frozenset({"settings", "clock_sources", "rx_antennas", "tx_antennas", "rx_antenna_info", "tx_antenna_info",

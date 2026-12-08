@@ -173,6 +173,78 @@ def test_another_antenna_port_changes_the_chain_and_retunes(sim):
     assert sim.seen[-1] == 1e9 and sim.get_rx_freq() == 2e9     # the same frequency over the air, through the other chain
 
 
+UHF = Chain(port="A", optimal=[Range(400e6, 500e6)], name="uhf")
+VHF = Chain(port="B", optimal=[Range(100e6, 200e6)], name="vhf")
+
+
+def test_the_port_best_at_the_frequency_is_selected(sim):
+    sim.caps.chains = [UHF, VHF]
+    sim.set_rx_freq(150e6)
+    assert sim.get_rx_antenna() == "B"
+    sim.set_rx_freq(433e6)
+    assert sim.get_rx_antenna() == "A"
+    sim.set_rx_freq(250e6)   # neither is best there: the one nearest its best ...
+    assert sim.get_rx_antenna() == "B"
+    sim.set_rx_freq(445e6)
+    sim.set_rx_freq(445e6)   # ... and a tie, or no change, keeps the port selected
+    assert sim.get_rx_antenna() == "A"
+
+
+def test_a_port_chosen_stays_until_auto(sim):
+    sim.caps.chains = [UHF, VHF]
+    sim.set_rx_antenna("B")
+    sim.set_rx_freq(433e6)
+    assert sim.get_rx_antenna() == "B"
+    assert sim.set_rx_antenna("auto") == "A"
+    sim.set_rx_freq(150e6)
+    assert sim.get_rx_antenna() == "B"
+
+
+def test_a_port_reachable_only_through_its_converter(sim):
+    """The radio tunes 0-6 GHz (the simulator's): 10.5 GHz only through B's LNB, whose chain is B's alone"""
+    sim.caps.chains = [Chain(port="B", lo=9.75e9, name="lnb")]
+    sim.set_rx_freq(10.5e9)
+    assert sim.get_rx_antenna() == "B" and sim.seen[-1] == 0.75e9
+    sim.set_rx_freq(433e6)   # through B's LNB it can't be had: A, with nothing between, can
+    assert sim.get_rx_antenna() == "A" and sim.seen[-1] == 433e6 and sim._chain("rx") is None
+
+
+def test_no_port_is_picked_without_chains_that_tell_them_apart(sim):
+    sim.caps.chains = [Chain(optimal=[Range(400e6, 500e6)])]   # one for any port
+    sim.set_rx_freq(150e6)
+    assert sim.get_rx_antenna() is None
+
+
+def test_a_chain_of_one_channel_picks_that_channels_port():
+    from pysdrlib.sim import Device
+    d = Device(realtime=False, channels=2)
+    d.open()
+    try:
+        d.caps.antennas = {"rx": ["A", "B"], "tx": []}
+        d._set_antenna = lambda *a, **k: None
+        d.caps.chains = [Chain(port="B", channel=1, optimal=[Range(400e6, 500e6)]),
+                         Chain(port="A", channel=1, optimal=[Range(100e6, 200e6)])]
+        d.set_rx_freq(433e6, channel=0)
+        d.set_rx_freq(433e6, channel=1)
+        assert (d.get_rx_antenna(0), d.get_rx_antenna(1)) == (None, "B")
+    finally:
+        d.close()
+
+
+def test_a_port_switched_while_receiving_is_an_event(sim):
+    sim.caps.chains = [UHF, VHF]
+    sim.initialize(freq=433e6, rate=1e6)
+    sim.start_rx()
+    sim.read(1000)
+    sim.set_rx_freq(150e6)
+    events = []
+    for _ in range(50):   # (until the read that reaches the retune: the sim queues ahead of the reads)
+        events = sim.read(65536, timeout=5, meta=True)[1].events
+        if events:
+            break
+    assert ("antenna", "B") in [(e.kind, e.value) for e in events]
+
+
 def test_antenna_info_names_each_port_chain_and_antenna(sim):
     sim.caps.chains = [Chain(port="A", lo=12e9, invert=True, antenna="ANT500", name="mirror"), Chain(lo=0.0, name="direct")]
     info = sim.rx_antenna_info()

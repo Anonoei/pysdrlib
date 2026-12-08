@@ -118,13 +118,26 @@ class Attached:
     def __init__(self, log):
         self.log = log
         self._found = None              # {key: DeviceInfo} at the last scan
+        self._unanswered = []           # `devices.unanswered` at the last scan
         self._lock = threading.Lock()   # one look at the USB bus at a time
 
-    def scan(self, types) -> list:
-        """Look for radios of `types` and log what appeared or vanished since the last scan (the first logs all of them).
+    def scan(self, types, held=()) -> list:
+        """Look for radios of `types` and log what appeared or vanished since the last scan (the first logs all of them),
+        and the radios on the USB bus that didn't answer (held: the serials of those open here, which don't).
         -> the list of `DeviceInfo`"""
         with self._lock:
-            found = [i for i in devices.find() if i.driver in types]
+            everything = devices.find()
+            found = [i for i in everything if i.driver in types]
+            try:
+                silent = [u for u in devices.unanswered(everything, held) if u["driver"] in types]
+            except Exception as exc:   # (never in the way of the scan itself)
+                self.log.debug("looking for radios that didn't answer: %s", exc)
+                silent = []
+        before = {(u["path"], u["reason"]) for u in self._unanswered}
+        for u in silent:
+            if (u["path"], u["reason"]) not in before:
+                self.log.warning("%s %s on USB %s: %s", u["what"], u["serial"] or "", u["path"], u["reason"])
+        self._unanswered = silent
         now = {key(i): i for i in found}
         if self._found is None:
             if not found:
@@ -144,3 +157,7 @@ class Attached:
     def radios(self) -> list:
         """The `DeviceInfo`s of the last scan"""
         return list((self._found or {}).values())
+
+    def unanswered(self) -> list:
+        """The radios on the USB bus that didn't answer at the last scan (see `devices.unanswered`)"""
+        return list(self._unanswered)

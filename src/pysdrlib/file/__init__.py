@@ -7,12 +7,13 @@ The walkthrough, with code, is the *Sample files* guide.
 | --- | --- |
 | `File(path, fmt)` | Reads samples from a file, forward or back, in blocks |
 | `FileSink(path, fmt)` | Writes samples to a file |
+| `PreRoll(seconds)` | Holds the last seconds of a stream, to write when something happens (`pysdrlib.file.preroll`) |
 | `pysdrlib.open("file", path=..., tx_path=...)` | Plays a recording back as a receiving device, and/or records what it transmits (`Replay`) |
 
 Any of them can be a [SigMF](https://sigmf.org) recording: `name.sigmf-data` with `name.sigmf-meta` beside it.
 
 Format names follow SigMF: the number is the bits of one value (I or Q), so a GNU Radio `.cfile` (two float32) is
-`cf32`, an RTL-SDR `.cu8` is `cui8`, and `ci16` is two int16. Before pysdrlib 0.5 the number was the bits of the whole
+`cf32`, an RTL-SDR `.cu8` is `cu8`, and `ci16` is two int16. Before pysdrlib 0.5 the number was the bits of the whole
 sample (`cf64` was two float32): check old code.
 
 `File` has `get_samples()`, so code that processes a device's samples can be pointed at a recording (for the whole
@@ -47,8 +48,10 @@ file is ignored.
 
 ## SigMF
 
-- A path ending in `.sigmf` (or `.sigmf-data`/`.sigmf-meta`) makes `FileSink` write SigMF; `sigmf=True` does it for any
-  name. The `.sigmf-meta` file is written when the sink opens, and brought up to date by `flush()` and `close()`.
+- `FileSink` writes the metadata unless `sigmf=False`: a path ending in `.sigmf` (or `.sigmf-data`/`.sigmf-meta`), or
+  with no extension, is a SigMF recording; one with another extension keeps the samples there ("cap.cu8"), with
+  "cap.cu8.sigmf-meta" naming it (`sigmf.layout`), which `File` reads too. The `.sigmf-meta` file is written when the
+  sink opens, and brought up to date by `flush()` and `close()`.
 - `write(x, meta=m)` with the `RxMeta` of `sdr.read(..., meta=True)` records the stream as the device saw it: the
   sample rate and frequency (when not given), a capture at every retune, and an annotation wherever samples were lost or
   skipped by a flush.
@@ -102,6 +105,7 @@ from typing import TYPE_CHECKING
 from . import sigmf
 from .file import File
 from .sink import FileSink
+from .preroll import PreRoll
 
 if TYPE_CHECKING:
     from .replay import Replay

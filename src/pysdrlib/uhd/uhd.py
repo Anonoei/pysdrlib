@@ -422,13 +422,32 @@ class B210(USRP):
                 self.device.set_rx_rate(float(rate), ch)
             actual = self.device.get_rx_rate(0)
             self._rate_changed(actual)
+        self._note_decimation(actual, "rx")
         return actual
     def _set_tx_sample_rate(self, rate, channel=0):
         self._fit_rate_clock(rate, "tx")
         with self._asking("tx", rate):
             for ch in self._channels("tx"):
                 self.device.set_tx_rate(float(rate), ch)
-        return self.device.get_tx_rate(0)
+        actual = self.device.get_tx_rate(0)
+        self._note_decimation(actual, "tx")
+        return actual
+
+    def _note_decimation(self, rate, direction):
+        """Log (once for each clock and rate) an odd decimation: its filter (CIC) rolls off towards the band's edges.
+        What UHD's own "[CORES] The requested decimation is odd" said, which its console log, at "error" by default
+        here, no longer shows"""
+        mcr = self.device.get_master_clock_rate()
+        ratio = mcr / rate if rate and mcr else 0.0
+        if ratio <= 1 or abs(ratio - round(ratio)) > 1e-6 or round(ratio) % 2 == 0:
+            return
+        noted = self.__dict__.setdefault("_odd_noted", set())
+        key = (direction, round(mcr), round(rate))
+        if key not in noted:
+            noted.add(key)
+            self.log.info("%s rate %s S/s from a %s Hz master clock decimates by %d (odd): expect the band's edges "
+                          "to roll off (master_clock_rate= sets a clock that divides it evenly)", direction.upper(),
+                          f"{rate:,.0f}", f"{mcr:,.0f}", round(ratio))
 
     # Every channel of the direction: they share the synthesizer, but each has its own DSP tuning, and two channels
     # tuned apart by a fraction of a hertz drift in phase (not coherent)
@@ -520,6 +539,7 @@ class _XSeries(USRP):
 
     EXPERIMENTAL: written from UHD's documentation and tested on a fake driver, not on hardware. Rates are rounded by UHD
     to what the master clock gives; read back what was set. The FPGA image on the radio must match the libuhd."""
+    USB_IDS = ()   # (on a network: Ettus's USB vendor ID is the B210's)
     CAN_TRANSMIT = True
     _warned = False
 

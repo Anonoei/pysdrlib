@@ -105,6 +105,15 @@ PYBIND11_MODULE(_samples, m) {
             d.set_format(make_format(kind, bits, storage, packed, false));
         }, "The layout of the raw samples `dispatch_rx` is given (default int8), before the first set_rx_buffer");
 
+    // Which build of the conversion's loops runs here (convert/loops.inl), and what the CPU has
+    m.def("simd", [] { return std::string(converter().avx2 ? "avx2" : "generic"); },
+          "The build of the conversion's loops this process runs: \"avx2\" or \"generic\" (PYSDRLIB_SIMD caps it)");
+    m.def("cpu", [] {
+        py::dict d;
+        d["avx2"] = hw::cpu().avx2;
+        return d;
+    }, "What the CPU has that the conversion can use: {\"avx2\": bool}");
+
     // raw bytes in `kind/bits/storage/packed/big_endian` layout -> complex64 in [-1, 1]. `valid` is how many
     // bytes of `raw` count (default all); a trailing partial sample is ignored.
     m.def("decode", [](py::buffer raw, const std::string& kind, int bits, int storage, bool packed, bool big_endian,
@@ -123,6 +132,22 @@ PYBIND11_MODULE(_samples, m) {
     }, py::arg("raw"), py::arg("kind"), py::arg("bits"), py::arg("storage"), py::arg("packed") = false,
        py::arg("big_endian") = false, py::arg("valid") = py::none());
 
+    // `decode` into a complex64 array of the caller's: as many samples as both hold; returns how many
+    m.def("decode_into", [](py::buffer raw, py::array_t<cfloat, py::array::c_style> out, const std::string& kind, int bits,
+                            int storage, bool packed, bool big_endian) {
+        const SampleFormat f = make_format(kind, bits, storage, packed, big_endian);
+        py::buffer_info info = raw.request();
+        auto [ptr, nbytes] = contiguous_bytes(info);
+        py::buffer_info dst = out.request(true);
+        const size_t count = std::min<size_t>(nbytes / f.bytes_per_sample(), static_cast<size_t>(dst.size));
+        if (count) {
+            py::gil_scoped_release release;
+            decode_samples(f, ptr, count, static_cast<cfloat*>(dst.ptr));
+        }
+        return count;
+    }, py::arg("raw"), py::arg("out"), py::arg("kind"), py::arg("bits"), py::arg("storage"), py::arg("packed") = false,
+       py::arg("big_endian") = false);
+
     // complex64 -> raw bytes (uint8) in that layout, rounded to the nearest value and clamped to its range
     m.def("encode", [](py::array_t<cfloat, py::array::c_style | py::array::forcecast> iq, const std::string& kind, int bits,
                        int storage, bool packed, bool big_endian) {
@@ -136,6 +161,16 @@ PYBIND11_MODULE(_samples, m) {
         return out;
     }, py::arg("iq"), py::arg("kind"), py::arg("bits"), py::arg("storage"), py::arg("packed") = false,
        py::arg("big_endian") = false);
+
+    m.def("outside", [](py::array_t<cfloat, py::array::c_style | py::array::forcecast> iq, const std::string& kind, int bits,
+                        int storage) {
+        const SampleFormat f = make_format(kind, bits, storage, false, false);
+        const size_t count = static_cast<size_t>(iq.size());
+        py::gil_scoped_release release;
+        return outside_samples(f, iq.data(), count);
+    }, py::arg("iq"), py::arg("kind"), py::arg("bits"), py::arg("storage"),
+       "How many components (I or Q) of `iq` `encode` would saturate to this format's range: outside it before "
+       "rounding, or NaN. Integer formats of 8 or 16 bits, not packed (ValueError for another).");
 
     py::class_<Ring>(m, "Ring", "Thread-safe ring of complex64 samples that drops the oldest when full.")
         .def(py::init<>())

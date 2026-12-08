@@ -155,7 +155,7 @@ class FakeDevice:
         ring.wait(len(out), timeout)
         x, first = ring.read_indexed(len(out))
         out[:len(x)] = x
-        return (len(x), first, *self.rx_counters(slot))
+        return (len(x), first, 0, *self.rx_counters(slot))   # (0: no hardware stamps waiting)
 
     def take_rx_stamps(self, slot=0):
         return []   # no hardware clock (stamps are tested on the real ring, test_native_contract.py)

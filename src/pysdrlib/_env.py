@@ -35,3 +35,7 @@ def ours(name: str) -> bool:
     """`name` still holds what pysdrlib (this process or a parent) put there"""
     mine = os.environ.get(MARK + name)
     return mine is not None and mine == os.environ.get(name)
+
+def set_variables(prefix: str = "PYSDRLIB_") -> dict:
+    """{name: value} of every variable set whose name starts with `prefix` (not the marks `set_ours` leaves)"""
+    return {k: v for k, v in sorted(os.environ.items()) if k.startswith(prefix) and not k.startswith(MARK)}

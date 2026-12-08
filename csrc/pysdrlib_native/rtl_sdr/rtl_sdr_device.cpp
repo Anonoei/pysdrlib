@@ -13,6 +13,17 @@ void rtlsdr_check(int result, const char* what) {
     throw HardwareError(RTLSDR_ERROR_FAILED, std::string(what) + " failed (" + std::to_string(result) + ")");
 }
 
+// While samples stream, the first control transfer after a pause can stall (LIBUSB_ERROR_PIPE, -9) on some hosts and
+// the next one on the same pipe goes through (an RTL-SDR Blog V4 in an LXC container, 2026-12-08: librtlsdr alone did
+// it, every time, after ~1 s of streaming). The setters below are all safe to repeat, so a stall is retried once
+namespace {
+constexpr int USB_PIPE_STALL = -9;
+template <class F> int retry_stall(F call) {
+    int result = call();
+    return result == USB_PIPE_STALL ? call() : result;
+}
+}
+
 uint32_t rtlsdr_device_count() { return rtlsdr_get_device_count(); }
 
 std::tuple<std::string, std::string, std::string, std::string> rtlsdr_device_info(uint32_t index) {
@@ -107,12 +118,13 @@ void RTLSDRDevice::set_freq(uint64_t freq_hz) {
     rtlsdr_dev_t* dev = require();
     if (freq_hz > std::numeric_limits<uint32_t>::max())
         throw HardwareError(RTLSDR_ERROR_INVALID_PARAM, "frequency is out of range for RTL-SDR");
-    rtlsdr_check(rtlsdr_set_center_freq(dev, static_cast<uint32_t>(freq_hz)), "rtlsdr_set_center_freq");
+    rtlsdr_check(retry_stall([&] { return rtlsdr_set_center_freq(dev, static_cast<uint32_t>(freq_hz)); }),
+                 "rtlsdr_set_center_freq");
 }
 
 double RTLSDRDevice::set_sample_rate(double rate_hz) {
     rtlsdr_dev_t* dev = require();
-    int result = rtlsdr_set_sample_rate(dev, static_cast<uint32_t>(std::llround(rate_hz)));
+    int result = retry_stall([&] { return rtlsdr_set_sample_rate(dev, static_cast<uint32_t>(std::llround(rate_hz))); });
     if (result == -EINVAL)
         throw HardwareError(RTLSDR_ERROR_INVALID_PARAM,
                             "RTL-SDR sample rate must be 225,001-300,000 or 900,001-3,200,000 Hz");
@@ -121,7 +133,8 @@ double RTLSDRDevice::set_sample_rate(double rate_hz) {
 }
 
 void RTLSDRDevice::set_freq_correction(int ppm) {
-    int result = rtlsdr_set_freq_correction(require(), ppm);
+    rtlsdr_dev_t* dev = require();
+    int result = retry_stall([&] { return rtlsdr_set_freq_correction(dev, ppm); });
     if (result == -2) return;   // already set to this
     rtlsdr_check(result, "rtlsdr_set_freq_correction");
 }
@@ -145,17 +158,20 @@ double RTLSDRDevice::set_rx_rf_gain(double gain_db) {
     double nearest = *std::min_element(steps.begin(), steps.end(), [&](double a, double b) {
         return std::fabs(a - gain_db) < std::fabs(b - gain_db);
     });
-    rtlsdr_check(rtlsdr_set_tuner_gain_mode(dev, 1), "rtlsdr_set_tuner_gain_mode");
-    rtlsdr_check(rtlsdr_set_tuner_gain(dev, static_cast<int>(std::lround(nearest * 10))), "rtlsdr_set_tuner_gain");
+    rtlsdr_check(retry_stall([&] { return rtlsdr_set_tuner_gain_mode(dev, 1); }), "rtlsdr_set_tuner_gain_mode");
+    int tenths = static_cast<int>(std::lround(nearest * 10));
+    rtlsdr_check(retry_stall([&] { return rtlsdr_set_tuner_gain(dev, tenths); }), "rtlsdr_set_tuner_gain");
     return nearest;
 }
 
 void RTLSDRDevice::set_agc(bool enable) {
-    rtlsdr_check(rtlsdr_set_tuner_gain_mode(require(), enable ? 0 : 1), "rtlsdr_set_tuner_gain_mode");
+    rtlsdr_dev_t* dev = require();
+    rtlsdr_check(retry_stall([&] { return rtlsdr_set_tuner_gain_mode(dev, enable ? 0 : 1); }), "rtlsdr_set_tuner_gain_mode");
 }
 
 void RTLSDRDevice::set_bias_t(bool enable) {
-    rtlsdr_check(rtlsdr_set_bias_tee(require(), enable ? 1 : 0), "rtlsdr_set_bias_tee");
+    rtlsdr_dev_t* dev = require();
+    rtlsdr_check(retry_stall([&] { return rtlsdr_set_bias_tee(dev, enable ? 1 : 0); }), "rtlsdr_set_bias_tee");
 }
 
 std::string RTLSDRDevice::tuner() const {

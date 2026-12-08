@@ -78,6 +78,6 @@ def find():
     found = []
     for i, d in enumerate(lib.bladerf.find()):
         serial = d.get("serial") or None
-        label = " ".join(x for x in (d.get("product") or "bladeRF", serial) if x)
+        label = d.get("product") or "bladeRF"   # (the serial has a field of its own)
         found.append(DeviceInfo("bladerf", label, serial, i, {"serial": serial} if serial else {}, dict(d)))
     return found

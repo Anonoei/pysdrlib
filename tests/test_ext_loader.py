@@ -212,7 +212,7 @@ class TestStaleCache:
         cached_copy(lib, pkg, stamp=False)
         monkeypatch.delenv("PYSDRLIB_BUILD", raising=False)
         monkeypatch.setattr(lib, "build", lambda: pytest.fail("importing must not build"))
-        with pytest.warns(UserWarning, match=rf"pysdrlib build {lib.driver} --force"):
+        with pytest.warns(UserWarning, match=r"pysdrlib build --all"):
             assert lib.load().startswith("stale")
         assert loaded == [str(pkg / lib.files[0])]
 

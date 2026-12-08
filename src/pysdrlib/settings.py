@@ -8,3 +8,9 @@ class choose:
 
 class recording:
     CHUNK_SAMPLES = 65536   # samples `record` (and `pysdrlib client tx`) takes at a time
+
+class reset:
+    SETTLE = 4.0   # seconds a radio takes to come back after a USB reset (`pysdrlib reset`)
+
+class bench:
+    REPEAT = 5   # times `pysdrlib bench` measures each thing (the best is kept)

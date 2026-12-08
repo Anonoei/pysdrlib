@@ -131,9 +131,9 @@ class Layout:
             nib = t2o(vals, 4, np.uint8) if self.ones else vals.view(np.uint8) & 0x0F
             f.write(((nib[0::2] << 4) | nib[1::2]).tobytes())
         elif self.ones:   # in range, so the signed type of the width holds it: t2o's fast path
-            f.write(t2o(arr.astype(f"<i{self.bits // 8}"), self.bits, self.dtype).tobytes())
-        else:
-            f.write(arr.astype(self.dtype, copy=False).tobytes())
+            f.write(np.ascontiguousarray(t2o(arr.astype(f"<i{self.bits // 8}"), self.bits, self.dtype)))
+        else:   # (a file takes the array's memory as it is: no copy into bytes)
+            f.write(np.ascontiguousarray(arr.astype(self.dtype, copy=False)))
 
     def _check(self, arr):
         """RangeError for a value the format can't hold (integers: NaN/infinity too), rather than let numpy wrap it"""

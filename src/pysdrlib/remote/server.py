@@ -9,7 +9,8 @@ threads, so a slow call on one device never blocks another. See `protocol` for t
 
 Ownership: a device has at most one controller (the holder of its token) and any number of viewers.
 Viewers may subscribe to RX and call `get_*` methods. A controller that stops talking to the server
-for `lease` seconds loses control (RX/TX are stopped, the device stays open and can be claimed).
+for `lease` seconds loses control: TX stops, RX goes on for viewers, and the device stays open and can be claimed. The
+controller has it back if it returns within `settings.server.RECLAIM_GRACE` (a network outage) and nobody claimed it.
 
 Samples reach clients two ways. A client on another machine subscribes to the device's id and gets blocks of samples over
 the socket. One on this machine can take them from shared memory instead (see `shm`), which costs the server one copy
@@ -280,7 +281,7 @@ class Server:
     def scan(self):
         """Look for attached radios and log what appeared or vanished since the last scan (the first logs all of them).
         -> the list of `DeviceInfo`"""
-        return self.attached.scan(self.types())
+        return self.attached.scan(self.types(), held=[w.serial() for w in list(self.workers.values())])
 
     def unmatched_frontends(self):
         """The frontends entries (where each is said) that match no radio attached at the last scan or hosted now"""
@@ -314,9 +315,12 @@ class Server:
         unused = []
         for w in list(self.workers.values()):
             if self.lease > 0 and w.token is not None and now - w.last_seen > self.lease:
-                self.log.warning("%s: controller lease expired after %.0f s of silence (%s)", w.id, now - w.last_seen,
-                                 protocol.describe_client(w.program, w.controller_peer))
-                w.release(wait=False)
+                self.log.warning("%s: controller lease expired after %.0f s of silence (%s): transmitting stops, "
+                                 "receiving goes on for %.0f s for it to come back", w.id, now - w.last_seen,
+                                 protocol.describe_client(w.program, w.controller_peer), settings.server.RECLAIM_GRACE)
+                w.expire()
+            elif w.expired_unheard(now):
+                self.log.info("%s: its controller didn't come back and nobody listens: receiving stopped", w.id)
             if w.in_use():
                 w.last_used = now
             elif w.transient and now - w.last_used > grace:
@@ -501,6 +505,12 @@ class Server:
         return [{"driver": info.driver, "label": info.label, "serial": info.serial, "index": info.index, "hosted": hosted,
                  "description": self.frontends.description_for(info.driver, info.serial, info.label) or ""}
                 for info, hosted in self._hosts()]
+
+    def unanswered(self):
+        """The radios on this machine's USB bus that didn't answer at the last scan: dicts with driver, serial, path (its
+        USB port), what, reason (see `devices.unanswered`) and description (the frontends file's, or "")"""
+        return [{**u, "description": self.frontends.description_for(u["driver"], u["serial"], u["what"]) or ""}
+                for u in self.attached.unanswered()]
 
     def caps_of(self, name):
         """The `Capabilities` of a hosted device (by id) or of a type (see `pysdrlib.capabilities`). Opens nothing"""
@@ -726,7 +736,7 @@ class Server:
             return self.metrics(msg.get("device"))
         if op == protocol.Op.LIST:
             return {"types": self.types(), "devices": [w.status() for w in self.workers.values()],
-                    "available": self.available()}
+                    "available": self.available(), "unanswered": self.unanswered()}
         if op == protocol.Op.CAPS:
             return self.caps_of(msg.get("device")).json()
         if op == protocol.Op.CHOOSE:

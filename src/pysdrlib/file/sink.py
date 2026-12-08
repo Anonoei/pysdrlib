@@ -1,6 +1,7 @@
 """Write samples to a file in any of the Formats"""
 
 import math
+import time
 from pathlib import Path
 
 import numpy as np
@@ -42,7 +43,7 @@ def _own_field(key):
 
 class FileSink:
     """Counterpart of File: `FileSink(path, fmt)`, then `write(samples)`. `fmt` left out: the one the extension names
-    (".cs16" -> ci16t...; see `Formats.from_extension`), else cf32.
+    (".cs16" -> ci16...; see `Formats.from_extension`), else cf32.
 
     Truncates an existing file unless `append=True` (the format of an existing file is not checked). So opening a sink
     again after `close` starts the file over: `count`, `clipped`, the captures and the annotations start over with it.
@@ -52,14 +53,19 @@ class FileSink:
     instead of raising ValueError, and logs one warning
     ("N samples clipped") when the sink closes. `clipped` holds the running count. Usable as a context manager.
 
-    A SigMF recording is written for a path ending in ".sigmf" (or ".sigmf-data"/".sigmf-meta"), or with `sigmf=True`:
-    the samples in `<name>.sigmf-data`, and `<name>.sigmf-meta` with the format, `rate`, `freq`, `hw` (a description
+    The metadata is written beside the samples unless `sigmf=False` (`pysdrlib.file.sigmf.layout`): a path ending in
+    ".sigmf" (or ".sigmf-data"/".sigmf-meta"), or with no extension, is a SigMF recording, the samples in
+    `<name>.sigmf-data`; one with another extension keeps the samples there ("cap.cu8"), with "cap.cu8.sigmf-meta"
+    naming it. Appending, or a format SigMF has no datatype for (4-bit, float16), writes the samples alone unless
+    `sigmf=True` (which then raises). `path` is the samples' file, `meta_path` the metadata's (None: none).
+    The metadata has the format, `rate`, `freq`, `hw` (a description
     of the radio) and `context` (how it received: `Device.get_rx_context()`, kept as `pysdrlib:rx`; its rate, frequency
     and radio fill in those not given). The meta file is written on open and kept up to date by `flush` and `close`. `write(samples, meta=m)`
     with a device's `RxMeta` fills in the rate and frequency, starts a new capture at each retune, and annotates where
-    samples were lost; `retune(freq)` starts a capture by hand. Closing one that was given no rate logs a warning.
+    samples were lost, and dates the recording (`core:datetime`) by its first sample: the radio's clock where it holds a
+    date, else when this machine received it (without one, when the sink opened); `retune(freq)` starts a capture by hand. Closing one that was given no rate logs a warning.
 
-    `digital_gain=k` (SigMF only) multiplies the samples by `k` before they are stored, so a weak signal uses more of an integer
+    `digital_gain=k` (with metadata only) multiplies the samples by `k` before they are stored, so a weak signal uses more of an integer
     format's range. It is saved as `pysdrlib:gain`, and `File` divides it out again. Samples that `k`
     takes past full scale are out of range (see `clip`).
 
@@ -72,13 +78,15 @@ class FileSink:
                  context=None, digital_gain: float | None = None, extra: dict | None = None,
                  description: str | None = None):
         self.log = logger.new("device.FileSink")
-        self.sigmf = _sigmf.is_sigmf(path) if sigmf is None else bool(sigmf)
-        self.path = _sigmf.paths(path)[0] if self.sigmf else Path(path)
-        self.fmt: Formats = Formats.get(fmt) if fmt is not None else (Formats.from_extension(self.path) or Formats.cf32)
+        self.fmt: Formats = Formats.get(fmt) if fmt is not None else (Formats.from_extension(path) or Formats.cf32)
+        if sigmf is None:   # SigMF, unless it can't be (appending, a format SigMF has no name for) and wasn't asked for
+            sigmf = _sigmf.is_sigmf(path) or (not append and self.fmt.sigmf is not None)
+        self.sigmf = bool(sigmf)
         if self.sigmf and self.fmt.sigmf is None:
-            raise ValueError(f"SigMF has no datatype for {self.fmt.name}")
+            raise ValueError(f"SigMF has no datatype for {self.fmt.name}: give sigmf=False for the samples alone")
         if self.sigmf and append:
-            raise ValueError("appending to a SigMF recording is not supported")
+            raise ValueError("appending to a SigMF recording is not supported: give sigmf=False")
+        self.path, self.meta_path, self._dataset = _sigmf.layout(path, self.sigmf)
         if digital_gain is not None:
             if not (math.isfinite(digital_gain) and digital_gain > 0):
                 raise ValueError(f"digital_gain is a factor above 0, not {digital_gain!r}")
@@ -98,6 +106,7 @@ class FileSink:
         self.append = append
         self.clip = clip
         self.scale = scale   # samples come with full scale at +-1, like a device's (see Formats.unscale)
+        self._native = self.fmt.native if scale else None   # (see `write`)
         self.context = None   # how the radio received (RxContext), for SigMF
         self.rate = rate
         self._rate_from_meta = False  # `rate` came from an RxMeta, so it is this recording's alone
@@ -222,6 +231,8 @@ class FileSink:
         """What a device's RxMeta says about the block about to be written"""
         if self.count == 0 and meta.hw_time is not None and meta.hw_time > _EPOCH_PLAUSIBLE:
             self._datetime = _sigmf.iso(meta.hw_time)   # the radio's clock holds a date (GPS, set_time_now): it's exact
+        elif self.count == 0 and meta.time is not None:   # when this machine received the first sample (not when opened)
+            self._datetime = _sigmf.iso(time.time() - (time.monotonic() - meta.time))
         if self.rate is None:
             self.rate, self._rate_from_meta = meta.rate, True
         elif meta.rate != self.rate and self.sigmf and not self._rate_warned:
@@ -285,6 +296,11 @@ class FileSink:
                 arr = (arr - middle) * kind(self.digital_gain) + middle
             else:
                 arr = arr * kind(self.digital_gain)
+        native = self._native
+        if native is not None and arr.dtype == np.complex64 and not native.outside(arr):
+            # a device's samples, all in range (as nearly always): encoded in C++ in one pass, as the radio's own are
+            self.f.write(native.from_complex64(arr))
+            return self._wrote(len(arr), 0, meta)
         if self.scale:
             arr = self.fmt.unscale(arr)
         nclipped = 0
@@ -294,11 +310,14 @@ class FileSink:
             self.fmt.write(self.f, arr)
         except RangeError as e:
             raise RangeError(f"{e} (FileSink(clip=True) saturates instead)") from e
-        # only after the write succeeded, so a failed write leaves the counters alone
+        self._wrote(len(arr), nclipped, meta)
+
+    def _wrote(self, count, nclipped, meta):
+        """Count what was written (only after the write succeeded, so a failed one leaves the counters alone)"""
         if meta is not None:
             self._note(meta)
             self._events(meta, self.count)
-        self.count += len(arr)
+        self.count += count
         self.clipped += nclipped
 
     def _clip(self, arr):
@@ -338,4 +357,6 @@ class FileSink:
         if self.description is not None:
             extra["core:description"] = self.description
         annotations = sorted(self.annotations, key=lambda a: a["core:sample_start"])   # (as SigMF wants them)
-        _sigmf.write(self.path, self.fmt, self.rate, captures, self._datetime, annotations, extra, self.context, self.digital_gain)
+        _sigmf.write(self.path, self.fmt, self.rate, captures, self._datetime, annotations, extra, self.context, self.digital_gain,
+                     meta_path=self.meta_path, dataset=self._dataset)
+

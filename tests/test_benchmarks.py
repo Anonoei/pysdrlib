@@ -1,7 +1,7 @@
 """Performance guard rails for pysdrlib's own overhead.
 
 Deselected by default; run with:   pytest -m benchmark
-(or `python tools/bench/run.py --check` to compare against this machine's recorded baseline).
+(or `python tools/bench_overhead.py --check` to compare against this machine's recorded baseline).
 
 These assert properties that hold on any machine: overhead ratios against bare numpy, and real-time
 headroom relative to the HackRF's 20 MS/s maximum. Limits are several times looser than what is
@@ -13,8 +13,9 @@ from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools" / "bench"))
-import suite  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+import _bench  # noqa: E402
+import bench_overhead as suite  # noqa: E402
 
 pytestmark = pytest.mark.benchmark
 
@@ -59,8 +60,8 @@ def test_overhead_vs_floor(results, name, limit):
     ("convert.float32", 10),
     ("formats.read.i8o", 20),      # was 2.6x before the one's-complement fast path
     ("formats.read.i16o", 20),
-    ("formats.read.ci4t", 5),
-    ("formats.read.ci8t", 10),
+    ("formats.read.ci4", 5),
+    ("formats.read.ci8", 10),
 ])
 def test_realtime_headroom(results, name, limit):
     assert results[name]["realtime_x"] > limit, suite.format_row(name, results[name])
@@ -106,13 +107,13 @@ def test_hackrf_stream_keeps_up(results, rate):
 
 # --- optional: compare against this machine's recorded baseline ---------------- #
 @pytest.mark.skipif(os.environ.get("PYSDRLIB_BENCH_CHECK") != "1",
-                    reason="set PYSDRLIB_BENCH_CHECK=1 to compare with .benchmarks/baseline.json")
+                    reason="set PYSDRLIB_BENCH_CHECK=1 to compare with .benchmarks/overhead/baseline.json")
 def test_no_regression_vs_baseline(results):
     import json
-    path = Path(__file__).resolve().parents[1] / ".benchmarks" / "baseline.json"
+    path = _bench.DIR / "overhead" / "baseline.json"
     if not path.exists():
-        pytest.skip("no baseline; run tools/bench/run.py --update-baseline")
+        pytest.skip("no baseline; run tools/bench_overhead.py --update-baseline")
     base = json.loads(path.read_text())
-    cur = {"meta": {}, "results": results}
-    bad = [r for r in suite.compare(base, cur, 0.35) if r[1] == "regression"]
-    assert not bad, "\n".join(f"{n}: {b:.4g} -> {c:.4g} ({ch:+.0%})" for n, _, b, c, ch in bad)
+    cur = {"results": suite.record(results).results}
+    bad = [r for r in _bench.compare(base, cur, 0.35) if r[1] == "regression"]
+    assert not bad, "\n".join(f"{n}: {b} -> {c}" for n, _, b, c, _ in bad)

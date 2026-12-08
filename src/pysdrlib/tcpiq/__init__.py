@@ -65,3 +65,5 @@ from ..base.convert import NAMES as FORMATS   # the sample_format names open() t
 Device = TcpIq
 
 find = TcpIq.find   # a stream can't be enumerated: open it with pysdrlib.open("tcpiq", host=..., port=...)
+
+__all__ = ["Device", "FORMATS", "TcpIq", "find"]

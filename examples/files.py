@@ -12,7 +12,8 @@ os.chdir(tempfile.mkdtemp())
 samples = (np.exp(2j * np.pi * 0.05 * np.arange(100_000)) * 0.5).astype(np.complex64)
 
 # --8<-- [start:raw]
-with FileSink("out.cs16", "ci16", clip=True) as out:      # ci16: two int16 per sample; clip: saturate, don't raise
+with FileSink("out.cs16", "ci16", clip=True, sigmf=False) as out:   # ci16: two int16 a sample; clip: saturate, don't
+                                                                    # raise; sigmf=False: no out.cs16.sigmf-meta beside it
     out.write(samples)
 print(out.count, out.clipped)
 

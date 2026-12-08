@@ -2,6 +2,12 @@
 
 ## A radio isn't found
 
+`pysdrlib ls` (and `pysdrlib client ADDRESS list`, on a server) lists a radio that is on the USB bus but that no
+driver answered for (Linux), with the reason: its library isn't built, this user may not open it, or it didn't answer.
+A radio that didn't answer is open in another program (named, where this user can see the process), or stuck. A B210 sticks after a program that was streaming from
+it dies. `pysdrlib reset b210@SERIAL` (or the USB port `ls` shows, as `4-1`) resets it as if it were unplugged and
+plugged in again; it refuses a radio a program has open, unless `--force`.
+
 - `pysdrlib build` shows whether its library is there; `find()` skips drivers without one.
 - Works only as root: add the udev rule on its page ([RTL-SDR](../api/rtl_sdr.md), [HackRF](../api/hackrf.md),
   [USRP](../api/uhd.md), [RX-888](../api/extio.md), [bladeRF](../api/bladerf.md)).
@@ -17,6 +23,10 @@
 | --- | --- | --- |
 | `dropped` | Not read in time | Larger blocks, `read_into`, process on another thread |
 | `missing` | The radio didn't deliver at its rate | A lower rate, another port or cable, USB 3 |
+
+A USB radio's link is in `sdr.caps.info` (Linux): `usb_speed` ("high" is USB 2.0's 480 Mbit/s, "super" USB 3's) and
+`usb_max_rate`, the most samples a second it carries of one channel. Setting a rate over that warns (`warn.SlowLink`):
+a USB 3 radio in a USB 2 port, or behind a USB 2 hub, runs at USB 2's speed.
 
 On a client, `dropped_blocks` is the network: try a narrower wire format (`--wire`, see [`pysdrlib.remote`](../api/remote.md)).
 
@@ -49,10 +59,11 @@ sdr.on_drop = "ignore"                                              # or "warn",
 ## Common surprises
 
 - A spike mid-spectrum is the radio's LO: tune off it, set `sdr.dc_correction = True`, or give `sweep` an `offset`.
-- A USRP's first open is slow: through a server, raise `timeout` (`--timeout`).
+- A USRP's first open is slow (it loads its FPGA): a client waits up to 30 s for a server to open a radio
+  (`remote.settings.client.OPEN_TIMEOUT`), whatever its `timeout`.
 - A frontends file change needs a server restart. A server that refuses a key may be older than these docs.
 - A mirrored spectrum: a converter with its LO above the signal (`get_rx_inverted()`).
 - Two channels swapped: see [receive order](frontends.md#receive-order).
 
-Report bugs on [GitHub](https://github.com/Anonoei/pysdrlib/issues) with the radio, `pip show pysdrlib`, the OS, a short
+Report bugs on [GitHub](https://github.com/Anonoei/pysdrlib/issues) with the radio, `pysdrlib info` (its output), the OS, a short
 script and the debug log.

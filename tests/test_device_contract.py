@@ -192,6 +192,28 @@ class TestCaps:
         assert set(sdr.get_tx_gains_db()) == set(spec.caps.gains["tx"])
 
 
+class TestFindGain:
+    def test_snr_goal_searches_the_drivers_own_gains(self, sdr, spec, monkeypatch):
+        """find_gain(goal="snr") over each driver's gain stages, its reads standing in for a radio whose front-end
+        noise grows with the gain over a fixed ADC floor"""
+        stages = sdr.rx_gain_stages()
+        if not stages:
+            pytest.skip("no receive gain")
+        top = sum(s.max for s in stages.values())
+        rng = np.random.default_rng(0)
+
+        def read(count, timeout=None, meta=False, channel=0, **kwargs):
+            front = 10 ** ((sdr.get_rx_gain_db() - top - 20) / 20)   # -20 dBFS at the most gain
+            sigma = np.sqrt((front ** 2 + 1e-6) / 2)
+            return (sigma * (rng.standard_normal(count) + 1j * rng.standard_normal(count))).astype(np.complex64)
+
+        monkeypatch.setattr(sdr, "read", read)
+        sdr.set_rx_sample_rate(spec.rate)
+        r = sdr.find_gain(goal="snr", report=True, count=4096)
+        assert r.gain == sdr.get_rx_gain() and r.gain_db <= r.clip_db and len(r.floor_db) >= 2
+        assert sdr.set_rx_gain("auto-snr") == sdr.get_rx_gain()
+
+
 class TestRx:
     def test_start_queues_in_the_driver_before_streaming(self, sdr):
         """Samples are converted and queued by the extension's own thread""" 

@@ -7,12 +7,16 @@
 
 ## Specs
 - Frequency (24 MHz - 1.766 GHz): the R820T/R820T2/R828D tuner on nearly every current dongle. The older E4000 and FC00xx tuners cover other ranges
-- Sample rate (225,001 - 300,000 Hz and 900,001 - 3.2 MHz): rates between the two ranges snap to the nearest edge. Over about 2.56 MHz a dongle on USB 2.0 usually drops samples
+- Sample rate (225,001 - 300,000 Hz and 900,001 - 3.2 MHz): rates between the two ranges snap to the nearest edge. Over about 2.56 MHz a dongle usually drops samples: the
+  RTL2832U's limit, not the port's (it is a USB 2.0 device, and a USB 3 port is no faster for it)
 - Samples (complex uint8, offset binary, converted to complex64)
 - Gain (dB): one tuner gain, `set_rx_rf_gain` (same as `set_rx_gain`), 0 - 49.6 in uneven steps; the driver snaps to the nearest.
   `set_agc(True)` (or `set_rx_gain_mode("auto")`) lets the tuner choose instead, until a gain is set
 - Bias-T (RTL-SDR Blog V3 and V4 only), frequency correction in ppm (`set_freq_correction`)
 - `open(serial_number=None, index=0)` picks a dongle when several are attached
+- On some hosts USB stalls the first control transfer after a pause while samples stream (`LIBUSB_ERROR_PIPE`, -9;
+  an RTL-SDR Blog V4 in an LXC container, after about a second, every time). The driver retries a gain, frequency,
+  rate, correction or bias-T change once, so only librtlsdr's own log (`rtlsdr_demod_write_reg failed with -9`) shows it
 
 ## Setup
 Build the library if the system has none: `pysdrlib build rtl_sdr` (needs `cmake`, a C compiler and the libusb-1.0
@@ -25,6 +29,21 @@ SUBSYSTEM=="usb", ATTRS{idVendor}=="0bda", ATTRS{idProduct}=="2838|2832", MODE="
 ```
 
 Run `sudo udevadm control --reload-rules` to reload udev rules
+
+In an unprivileged container (a Proxmox LXC with the host's `/dev/bus/usb` bind-mounted), both go on the host. There
+the device node belongs to `nobody` and `uaccess` grants nothing, so the host's rule is the one above with
+`MODE="0666"` in place of `MODE="0660", TAG+="uaccess"` (these IDs opened to everyone), and the host keeps its DVB-T
+drivers off the dongle:
+```text title="/etc/modprobe.d/blacklist-rtl-sdr.conf (on the host)"
+blacklist dvb_usb_rtl28xxu
+blacklist rtl2832
+blacklist rtl2832_sdr
+blacklist rtl2830
+```
+Apply the rule with `udevadm control --reload` and `udevadm trigger --action=change --subsystem-match=usb
+--attr-match=idVendor=0bda` on the host (or replug). With it, the bundled build detaches a DVB driver the host has
+already bound, from inside the container; the blacklist stops the host binding it again at the next boot or replug.
+Without the rule, `find()` lists the dongle with no serial, and opening it fails.
 """
 from .._ext import rtl_sdr as ext, utils
 

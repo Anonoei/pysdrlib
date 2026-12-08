@@ -24,7 +24,9 @@ python tools/builder.py -s -c -t     # install with the dev extras, compile the 
 The same helper, with the same flags, is in RPPS and pyspecan.
 
 Releases are published by CI from a GitHub release tagged `vX.Y.Z`, and the site by `deploy-docs.yml` on every push to
-`main`.
+`main`. Between releases the version is the next one's `.devN` (`0.8.1.dev0`), so a server or `discover` shows a build
+from dev for what it is: `tools/builder.py -v f -r` makes it the release (`0.8.1`), and after the release
+`-v p -r` (or `m`, `M`) opens the next (`0.8.2.dev0`). CI refuses to publish a version that doesn't match the tag.
 
 ## Build requirements
 
@@ -139,31 +141,34 @@ result with `pysdrlib build <driver> --force` and the tests.
 
 ## Benchmarks
 
-`tools/bench/run.py` measures the overhead pysdrlib adds on the sample path (driver callback → conversion → buffer →
-`get_samples()`), the cost of the generic `Device` calls, and format and file IO. Everything except the `hardware`
-group runs on the simulated radio.
+The benchmarks are `tools/bench_*.py`, each one a question, as in RPPS and pyspecan. They all run on the simulated
+radio, but for `bench_overhead.py --hardware`:
+
+| Benchmark | Measures |
+| --- | --- |
+| `bench_overhead.py` | The sample path's overhead against bare numpy: driver callback, conversion, ring, `get_samples`, the generic `Device` calls, format IO (`--quick`, `--hardware [DEVICE]`, `--group`, `--name`, `--list`) |
+| `bench_kernels.py` | The C++ conversions, each format both ways, with a hash of each output per vector level (`hashes-<level>.json`): a change to the C++ must keep every bit |
+| `bench_read.py` | One `read`/`read_into` by block size, `meta` off and on: the Python around the native call |
+| `bench_files.py` | `FileSink.write` (what `pysdrlib record` does) and `File.read`, per format |
+| `bench_remote.py` | What a client receives from a server, over the socket and shared memory: unpaced, and at 20 MS/s |
+| `bench_open.py` | `import pysdrlib`, the command, `find()` and opening a radio, cold and warm |
+| `bench_vs_numpy.py` | The C++ against the numpy oracles in `tests/reference/` |
+
+Timings differ between machines, so each benchmark keeps its results in `.benchmarks/<bench>/` (gitignored), through
+`tools/_bench.py` (shared with RPPS and pyspecan):
 
 ```sh
-python tools/bench/run.py                    # full table (~40 s); --quick is ~7 s
-python tools/bench/run.py --hardware         # also stream from every supported SDR that is plugged in
-python tools/bench/run.py --hardware rtl_sdr # ONLY the hardware benchmarks, for the named device(s)
-python tools/bench/run.py --list
-```
-
-Each timing is best-of-N seconds per call. Where a bare-numpy equivalent exists it is measured as a floor, so the table
-shows `x1.05` (5% over a plain copy) rather than just a number. `MS/s` columns are compared with 20 MS/s (the HackRF's
-maximum), so `35x` means 35x real-time headroom.
-
-Timings differ between machines, so the regression baseline is local (`.benchmarks/`, gitignored):
-
-```sh
-python tools/bench/run.py --update-baseline  # record this commit as the baseline
+python tools/bench_read.py --update-baseline   # this run is the baseline
 # ...change code...
-python tools/bench/run.py --quick --check    # exit 1 if anything is >25% slower
+python tools/bench_read.py --check             # exit 1 if anything moved the wrong way by more than 25%
+python tools/bench_read.py --save              # keep this run in .benchmarks/read/runs/
+python tools/bench_read.py --compare FILE      # against a run kept
 ```
 
-`--check` re-measures anything that looks slower before failing (to rule out noise), and warns if the baseline came
-from a different CPU. `--threshold 0.4` loosens it; `--save` keeps each run in `.benchmarks/runs/`.
+A result counts as worse when it moves the wrong way past its tolerance: `--threshold` (25%) for times and rates, or
+the result's own absolute tolerance (dropped samples, delivered fractions). A baseline from another CPU, other native
+extensions or other options is compared with a warning. `pysdrlib bench` is the user's version: how fast this machine
+converts each format and how fast `record` can write it, saving nothing.
 
 ## Documentation
 

@@ -1,4 +1,6 @@
 """A TCP stream of raw I/Q samples (receive only), as the client or the server: see `pysdrlib.tcpiq`"""
+import threading
+
 from ..base import convert
 from ..base.caps import Capabilities, Range
 from ..base.native import NativeDevice
@@ -12,7 +14,10 @@ class TcpIq(NativeDevice):
 
     The socket is read on a thread of the extension's own, without the GIL, as fast as the network delivers: a sender is
     never held up by Python. Samples not read within `BUFFER_SECONDS` are dropped (oldest first) and reported like any
-    native device's (`on_drop`, `warn.Dropped`)."""
+    native device's (`on_drop`, `warn.Dropped`).
+
+    What happens to the connection is logged (`pysdrlib.device.TCP IQ`), whether anything reads or not: a sender that
+    connects, drops or takes over, a server that closes the stream, an rtl_tcp header, the rate samples arrive at."""
     NAME = "TCP IQ"
     CLIENT_OPEN_ARGS = ()
     CAPS = Capabilities(
@@ -28,6 +33,7 @@ class TcpIq(NativeDevice):
     SAMPLE_FORMAT = convert.FLOAT32   # the default; `open(sample_format=...)` gives an instance its own
     RATE_TOLERANCE = 0.1   # warn when samples arrive this far (relatively) from the declared rate ...
     RATE_WINDOWS = 3       # ... in this many measurements in a row (about a second each)
+    WATCH = 0.5            # seconds between looks at the connection, to log what happens to it
 
     device: lib.tcpiq.device   # the extension's device (None until `open`)
 
@@ -54,6 +60,51 @@ class TcpIq(NativeDevice):
             return lib.tcpiq.connect(host, int(port), float(timeout), *layout)
         except lib.err.TcpIqError as exc:
             raise err.NoDevice(str(exc)) from exc
+
+    def open(self, *args, **kwargs):
+        super().open(*args, **kwargs)
+        if self.device is not None and getattr(self, "_watcher", None) is None:
+            self._watching = threading.Event()
+            self._watcher = threading.Thread(target=self._watch, args=(self.device, self._watching), name="tcpiq-watch",
+                                             daemon=True)
+            self._watcher.start()
+
+    def _close(self):
+        watcher, self._watcher = getattr(self, "_watcher", None), None
+        if watcher is not None:
+            self._watching.set()
+            watcher.join(2 * self.WATCH)
+        super()._close()
+
+    def _watch(self, d, stop):
+        """Log what happens to the connection (on a thread of its own, until `stop`)"""
+        log, listening = self.log, d.listening
+        peer, conns, replaced, rtl, rated = None, d.connections, d.replaced, False, False
+        while not stop.wait(self.WATCH):
+            try:
+                now, n, r = d.peer or None, d.connections, d.replaced
+                if r > replaced and now:
+                    log.info("sender %s took over from %s", now, peer or "the previous one")
+                elif now != peer or n != conns:
+                    if peer and not now:
+                        log.warning("sender %s dropped%s", peer, ", waiting for one to connect" if listening else "")
+                    if now:
+                        log.info("sender %s %s", now, "connected" if listening else "is the server")
+                if now != peer or n != conns:   # a new sender: said afresh
+                    rtl, rated = False, False
+                peer, conns, replaced = now, n, r
+                if not listening and d.eof:
+                    log.warning("the server %s closed the stream", peer or "")
+                    return
+                if now and not rtl and d.rtl_header:
+                    rtl = True
+                    log.info("rtl_tcp server, tuner %s", d.rtl_tuner_name or f"type {d.rtl_tuner}")
+                if now and not rated and d.rx_rate:
+                    rated = True
+                    log.info("samples arriving at %s/s", f"{d.rx_rate:,.0f}")
+            except Exception as e:   # (never let watching take anything down)
+                log.debug("watching the connection: %s", e)
+                return
 
     @property
     def eof(self):

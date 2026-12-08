@@ -282,3 +282,19 @@ def test_list_says_where_the_controller_is(server):
             assert c.metrics()["devices"][sdr.id]["client"] == "127.0.0.1"
     with Client(server.endpoint) as c:
         assert not c.list() or c.list()[0]["client"] is None
+
+
+@pytest.mark.parametrize("argv, expected", [
+    (["/usr/bin/rpps", "rx", "--device", "sim"], "rpps rx"),
+    (["/usr/bin/pyspecan", "-d", "sim"], "pyspecan"),
+    (["/home/me/scan.py", "hackrf"], "scan"),
+    (["/src/rpps/__main__.py", "rx"], "rpps rx"),
+])
+def test_the_program_a_client_reports(monkeypatch, argv, expected):
+    import sys
+    from pysdrlib.remote import protocol
+    monkeypatch.setattr(sys, "argv", argv)
+    main = type(sys)("__main__")
+    main.__spec__ = type("Spec", (), {"name": "rpps.__main__"})() if argv[0].endswith("__main__.py") else None
+    monkeypatch.setitem(sys.modules, "__main__", main)
+    assert protocol.default_program() == expected

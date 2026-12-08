@@ -113,7 +113,7 @@ class TestFind:
         assert asked == ["type=b200", "addr=192.168.10.2", "addr=192.168.10.3"]
         assert [(i.driver, i.serial) for i in found] == [("b210", "31B92DD"), ("x310", "3125A1F"), ("x410", "32C0FFE")]
         assert found[1].open_args == {"serial": "3125A1F", "addr": "192.168.10.2"}
-        assert found[1].label == "UHD X310 3125A1F" and found[1].extra["type"] == "x300"
+        assert found[1].label == "UHD X310" and found[1].extra["type"] == "x300"
 
     def test_one_address_may_be_a_string(self, asked):
         uhd_package.find("192.168.10.2")
@@ -179,7 +179,7 @@ class TestSeries:
         stage = caps.stage("rx", "RF")
         assert (stage.min, stage.max, stage.step) == (0.0, 60.0, 1.0)
         assert caps.stage("tx", "RF").max == 31.5
-        assert caps.gain_modes == {"rx": ["manual"], "tx": ["manual"]}
+        assert caps.gain_modes == {"rx": ["manual", "track", "track-snr"], "tx": ["manual"]}
         assert caps.shared["freq"] == "channel" and caps.shared["rate"] == "direction"
         assert caps.antennas["rx"] == ["TX/RX", "RX2"] and caps.info["mboard_serial"] == "3125A1F"
         assert caps.channels == {"rx": 2, "tx": 2}

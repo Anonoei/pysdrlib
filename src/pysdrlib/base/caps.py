@@ -278,6 +278,18 @@ class Setting:
     default: Any = None
     per_channel: bool = False
 
+    def coerce(self, value):
+        """`value` as this setting's kind: a bool also from text, "on"/"off" (true/false, yes/no, 1/0). ValueError for
+        text that is neither"""
+        if self.kind is bool and isinstance(value, str):
+            low = value.strip().lower()
+            if low in ("1", "on", "true", "yes"):
+                return True
+            if low in ("0", "off", "false", "no"):
+                return False
+            raise ValueError(f"expected on or off, not {value!r}")
+        return self.kind(value)
+
 @dataclass
 class Capabilities:
     """See the module docstring. Lists are empty when the device has no such control"""
@@ -389,3 +401,62 @@ def for_class(cls) -> Capabilities:
     caps.retune_settle = getattr(cls, "RETUNE_SETTLE", 0.0)
     caps.retune_samples = getattr(cls, "RETUNE_SAMPLES", 0)
     return caps
+
+
+# --- what a chain reaches, and how well: for choosing radios (`pysdrlib.choose`) and a radio's ports (`Device`) --- #
+IDENTITY = Chain()   # nothing between the radio and the air
+
+
+def span(value) -> tuple:
+    """A frequency, or a (low, high) pair of them, as (low, high)"""
+    return (value, value) if not isinstance(value, (list, tuple)) else (value[0], value[1])
+
+
+def merged(ranges) -> list:
+    """`ranges` as sorted (lo, hi) with those that touch or overlap joined (a span can cross where one ends and the next begins)"""
+    out = []
+    for lo, hi in sorted((r.lo, r.hi) for r in ranges):
+        if out and lo <= out[-1][1]:
+            out[-1][1] = max(out[-1][1], hi)
+        else:
+            out.append([lo, hi])
+    return [tuple(r) for r in out]
+
+
+def covers(ranges, lo, hi) -> bool:
+    """Whether `ranges` hold all of lo..hi"""
+    return any(a <= lo and hi <= b for a, b in merged(ranges))
+
+
+def reach(caps, chain) -> list:
+    """The over-the-air ranges the radio (`caps`) tunes through `chain`"""
+    return chain.rf_ranges(caps.freq) if caps.freq else chain.usable_ranges()
+
+
+def fits(caps, chain, value) -> bool:
+    """Whether the radio tunes `value` (Hz over the air, or a (low, high) span) through `chain`: yes when neither the radio
+    nor the chain says what it reaches"""
+    lo, hi = span(value)
+    return not (caps.freq or chain.usable_ranges()) or covers(reach(caps, chain), lo, hi)
+
+
+def off_optimal(chain, value) -> float:
+    """How far from its best `chain` is at `value`: 0 when its antenna is best there (or says nothing), else the share of the
+    frequency it is off by, capped at 1"""
+    best = chain.optimal_ranges()
+    if not best:
+        return 0.0
+    lo, hi = span(value)
+    if covers(best, lo, hi):
+        return 0.0
+    gap = min(max(a - hi, lo - b, 0.0) for a, b in merged(best))
+    return max(1e-9, min(1.0, gap / max(abs(hi), 1.0)))
+
+
+def chain_fit(caps, chain, freq, rate=None) -> tuple:
+    """How well `chain` (None: nothing between the radio and the air) serves `freq` Hz over the air, `rate` wide (None: the
+    frequency alone): (whether the radio can't tune it through the chain, how far its antenna is from its best across
+    that band, 0 to 1). Lower is better: what `Device` picks an antenna port by"""
+    chain = chain or IDENTITY
+    band = (freq - rate / 2, freq + rate / 2) if rate else freq
+    return (not fits(caps, chain, freq), off_optimal(chain, band))

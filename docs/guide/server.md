@@ -1,66 +1,80 @@
 # Running a server
 
 ```
-pysdrlib server --bind tcp://0.0.0.0:5555
+pysdrlib server --lan
 ```
 
+`--lan` serves the network: it binds every interface (`tcp://0.0.0.0:5555`) and announces the server on the local
+network (mDNS), so `pysdrlib discover` and `pysdrlib.open("*/")` find it. Without it a server serves only its own
+machine (`tcp://127.0.0.1:5555`).
+
 !!! warning
-    There is no authentication or encryption: bind only to a network you trust.
+    There is no authentication or encryption: serve only a network you trust.
 
 ## Options
 
 | Option | |
 | --- | --- |
+| `--lan` | Serve the network: bind every interface, and announce the server |
 | `--bind ENDPOINT` | Default `tcp://127.0.0.1:5555` (this machine only) |
-| `--port-range LOW-HIGH` | Ports of the per-device sockets: open these and the bind port in a firewall |
+| `--port-range LOW-HIGH` | Ports of the device sockets, three a device, each the lowest free one. Default: from 10 above the bind port (5565-5660 for 5555 and 32 devices; 5556-5564 are left for a relay); `any`: whatever is free |
 | `--devices a,b` | Drivers clients may open (`uhd`: `b210`, `x310` and `x410`) |
 | `--frontends FILE` | [Ports, antennas and converters](frontends.md) |
-| `--advertise` | Announce on the [local network](remote.md#finding-servers) |
+| `--advertise` | Announce on the [local network](remote.md#finding-servers) (`--lan` does) |
 | `--open TYPE:KEY=VALUE,...` | Open a device (or a [recording](files.md)) at startup |
 | `--allow-arg TYPE:KEY,...` | Extra `open()` arguments clients may pass |
 | `--lease S` | Seconds a silent controller keeps control, and an unused radio of a client stays open (default 15) |
+| `--config FILE` | Options from a TOML file (below) |
+| `--install-service [--user]` | Install this server, with these options, as a systemd service (below) |
 | `-v` | Debug log |
 
 `pysdrlib server --help` lists the rest.
 
+A firewall lets in the bind port and the device ports: 5555 and 5565-5660 by default. Through SSH, forward the bind
+port and as many device ports as the devices hosted need (three each, from 5565):
+
+```
+ssh -N -L 5555:localhost:5555 -L 5565:localhost:5565 -L 5566:localhost:5566 -L 5567:localhost:5567 radiohost
+pysdrlib client list                 # the server through the tunnel, as if here
+```
+
+## A config file
+
+```toml
+# /etc/pysdrlib/server.toml
+lan = true
+devices = ["hackrf", "uhd"]
+frontends = "/etc/pysdrlib/frontends.toml"
+lease = 30
+open = ["file:path=/srv/capture.sigmf,loop=true"]
+```
+
+`pysdrlib server --config /etc/pysdrlib/server.toml` reads it. Its keys are the options without their dashes. A list
+gives a repeatable option once for each item, and `devices` joined with commas. `shm = false` is `--no-shm`. Options on
+the command line win over the file's.
+
 ## As a systemd service
 
 ```
-python -m venv /opt/pysdrlib
-/opt/pysdrlib/bin/pip install "pysdrlib[remote]"
-/opt/pysdrlib/bin/pysdrlib build hackrf          # each radio you have
-```
-
-`/etc/systemd/system/pysdrlib.service`, with your address:
-
-```ini
-[Unit]
-Description=pysdrlib SDR server
-After=network-online.target
-Wants=network-online.target
-
-[Service]
-ExecStart=/opt/pysdrlib/bin/pysdrlib server --bind tcp://192.168.1.10:5555 --port-range 6000-6100
-Restart=on-failure
-RestartSec=5
-
-[Install]
-WantedBy=multi-user.target
-```
-
-```
-systemctl daemon-reload && systemctl enable --now pysdrlib
+python -m venv ~/pysdrlib && ~/pysdrlib/bin/pip install "pysdrlib[remote]"
+~/pysdrlib/bin/pysdrlib build hackrf          # each radio you have
+~/pysdrlib/bin/pysdrlib udev --install        # so the service's user may open them
+~/pysdrlib/bin/pysdrlib server --lan --install-service
+sudo systemctl daemon-reload && sudo systemctl enable --now pysdrlib
 journalctl -u pysdrlib -f
 ```
 
-This runs as root. With `User=`, that user needs [USB access](installing.md#per-radio). Options and the frontends file
-are read at startup: restart after changing them (this disconnects clients).
+`--install-service` writes `/etc/systemd/system/pysdrlib.service` through sudo. The unit runs this Python's
+`pysdrlib server` with the options given (a `--config` file by its full path, read at each start) as the user who
+installed it, and restarts it on failure. `--user` installs a user service instead (`systemctl --user`;
+`loginctl enable-linger` keeps it running without a login). Options and the frontends file are read at startup:
+restart after changing them (this disconnects clients, and a client opened with `reconnect=True` reconnects).
 
 ## Monitoring
 
 ```
-pysdrlib client tcp://192.168.1.10:5555 list      # the address bound
-pysdrlib client tcp://192.168.1.10:5555 stats
+pysdrlib client 192.168.1.10 list      # (on the server itself: pysdrlib client list)
+pysdrlib client 192.168.1.10 stats
 ```
 
 | Lost samples counted in | Problem |

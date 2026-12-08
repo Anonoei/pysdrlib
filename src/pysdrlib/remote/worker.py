@@ -1,11 +1,13 @@
 """One device hosted by a server: who controls it, its control and TX sockets, and its streams starting and stopping.
 What it receives is published by its `publisher.Publisher`.
 """
+import errno
 import hmac
 import inspect
 import math
 import secrets
 import socket
+import sys
 import threading
 import time
 
@@ -42,11 +44,19 @@ class Sockets:
             sock.bind(f"ipc://{self.host}.{name}")
             return f"ipc://{self.host}.{name}"
         base = f"tcp://{self.host}"
-        if self.port_range:
-            port = sock.bind_to_random_port(base, min_port=self.port_range[0], max_port=self.port_range[1])
-        else:
-            port = sock.bind_to_random_port(base)
-        return f"tcp://{{host}}:{port}"
+        if not self.port_range:
+            return f"tcp://{{host}}:{sock.bind_to_random_port(base)}"
+        low, high = self.port_range
+        for port in range(low, high + 1):   # the lowest free, so a firewall rule or a tunnel can be written ahead
+            try:
+                sock.bind(f"{base}:{port}")
+            except zmq.ZMQError as e:   # (Windows refuses one in use by another process, or reserved, with EACCES)
+                if e.errno != zmq.EADDRINUSE and not (sys.platform == "win32" and e.errno == errno.EACCES):
+                    raise
+                continue
+            return f"tcp://{{host}}:{port}"
+        raise zmq.ZMQError(zmq.EADDRINUSE, f"no free port in {low}-{high} for a device socket: widen --port-range, or "
+                                           f"host fewer devices (--max-devices)")
 
 def remote_methods(device) -> list:
     """The names a client may call on a hosted device: the generic ones, and what its driver declares (its stage gain
@@ -92,6 +102,7 @@ class DeviceWorker:
         self._peer = None                       # where the request the control thread is answering came from
         self.last_seen = time.monotonic()
         self.last_used = self.last_seen         # when it last had a controller or a subscriber
+        self._expired = None                    # the controller whose lease ran out, while it may come back (`expire`)
         self.streaming = threading.Event()
         self._stop = threading.Event()
         self._reply_stream = None               # the change the request being answered made (control thread only) ...
@@ -100,19 +111,29 @@ class DeviceWorker:
         self.hosted_at = time.monotonic()
         self.counters = dict.fromkeys(          # what passed through, since hosted (see `metrics`)
             ("tx_samples", "tx_blocks", "calls", "errors"), 0)
-        self.ctrl = net.socket(zmq.ROUTER)
-        self.publisher = Publisher(net.socket(zmq.XPUB), dev_id, device, self.lock, self.streaming, self._stop,
-                                   self._rate, self.log, protocol.resolve_wire(wire, device), shm, shm_samples)
-        self.ctrl.setsockopt(zmq.MAXMSGSIZE, settings.worker.MAX_REQUEST_BYTES)
-        self.tx = net.socket(zmq.PULL)
-        self.tx.setsockopt(zmq.RCVHWM, protocol.TX_RECV_BLOCKS)
-        self.tx.setsockopt(zmq.MAXMSGSIZE, settings.worker.MAX_TX_BLOCK_BYTES)
-        self.endpoints = {
-            "ctrl": net.bind(self.ctrl, f"{dev_id}.ctrl"),
-            "rx": net.bind(self.publisher.sock, f"{dev_id}.rx"),
-            "tx": net.bind(self.tx, f"{dev_id}.tx"),
-        }
-        self.capabilities = self._capabilities()
+        socks = []   # (closed if it isn't hosted: a socket left open holds the server's context, which can't end)
+        try:
+            self.ctrl = net.socket(zmq.ROUTER)
+            socks.append(self.ctrl)
+            xpub = net.socket(zmq.XPUB)
+            socks.append(xpub)
+            self.publisher = Publisher(xpub, dev_id, device, self.lock, self.streaming, self._stop,
+                                       self._rate, self.log, protocol.resolve_wire(wire, device), shm, shm_samples)
+            self.ctrl.setsockopt(zmq.MAXMSGSIZE, settings.worker.MAX_REQUEST_BYTES)
+            self.tx = net.socket(zmq.PULL)
+            socks.append(self.tx)
+            self.tx.setsockopt(zmq.RCVHWM, protocol.TX_RECV_BLOCKS)
+            self.tx.setsockopt(zmq.MAXMSGSIZE, settings.worker.MAX_TX_BLOCK_BYTES)
+            self.endpoints = {
+                "ctrl": net.bind(self.ctrl, f"{dev_id}.ctrl"),
+                "rx": net.bind(xpub, f"{dev_id}.rx"),
+                "tx": net.bind(self.tx, f"{dev_id}.tx"),
+            }
+            self.capabilities = self._capabilities()
+        except BaseException:
+            for sock in socks:
+                sock.close(0)
+            raise
         self._threads = [
             threading.Thread(target=self._control_loop, name=f"pysdrlib-{dev_id}-ctrl", daemon=True),
             threading.Thread(target=self.publisher.run, name=f"pysdrlib-{dev_id}-rx", daemon=True),
@@ -150,6 +171,7 @@ class DeviceWorker:
                 raise err.Busy(f"{self.id} already has a controller" + (f" ({self.program})" if self.program else ""))
             self.program, self.need, self.want = program, need or None, want or None
             self.controller_peer = None     # where its controller last spoke from (the server notes it)
+            self._expired = None            # (a new controller: the one gone silent can no longer come back)
             self.token = secrets.token_hex(16)
             self.last_seen = time.monotonic()
             return self.token
@@ -163,8 +185,51 @@ class DeviceWorker:
         return self.transient and not self.in_use()
 
     def is_controller(self, token) -> bool:
-        """Whether `token` is the current controller's"""
-        return self.token is not None and isinstance(token, str) and hmac.compare_digest(self.token, token)
+        """Whether `token` is the current controller's. The controller whose lease ran out (`expire`) is again, if it
+        comes back within `settings.server.RECLAIM_GRACE` and nobody has claimed the radio meanwhile"""
+        if self.token is not None:
+            return isinstance(token, str) and hmac.compare_digest(self.token, token)
+        return self._reclaim(token)
+
+    def _reclaim(self, token) -> bool:
+        with self._owner_lock:
+            gone = self._expired
+            if (self.token is not None or gone is None or not isinstance(token, str)
+                    or not hmac.compare_digest(gone["token"], token)):
+                return False
+            if time.monotonic() - gone["since"] > settings.server.RECLAIM_GRACE:
+                self._expired = None
+                return False
+            self.token, self.program, self.need, self.want = gone["token"], gone["program"], gone["need"], gone["want"]
+            self._expired = None
+            self.last_seen = time.monotonic()
+        self.log.info("%s: %s is back, and in control again", self.id, protocol.describe_client(self.program, self.controller_peer))
+        return True
+
+    def expire(self):
+        """The controller has been silent for its lease: it loses control, and transmitting stops (nobody is left to say
+        what to send). Receiving goes on for whoever listens; the controller has it back if it returns within
+        `settings.server.RECLAIM_GRACE` (`is_controller`), and `expired_unheard` stops it after that"""
+        with self._owner_lock:
+            if self.token is None:
+                return
+            self._expired = {"token": self.token, "program": self.program, "need": self.need, "want": self.want,
+                             "since": time.monotonic()}
+        self._forget_controller()
+        threading.Thread(target=self._stop_streams, args=(True, ("tx",)), name=f"pysdrlib-{self.id}-expire", daemon=True).start()
+
+    def expired_unheard(self, now) -> bool:
+        """The controller that went silent didn't come back within the grace, and nobody listens either: stop receiving.
+        -> whether it did"""
+        with self._owner_lock:
+            gone = self._expired
+            if gone is None or now - gone["since"] <= settings.server.RECLAIM_GRACE:
+                return False
+            self._expired = None
+        if self.token is None and not self.publisher.listened():
+            threading.Thread(target=self._stop_streams, args=(True,), name=f"pysdrlib-{self.id}-expired", daemon=True).start()
+            return True
+        return False
 
     def touch(self):
         """Note that the controller is still there (renews its lease)"""
@@ -174,6 +239,8 @@ class DeviceWorker:
         """Drop the controller; stop streaming since nobody is left to manage it.
         wait=False: stop it in the background, so a radio slow to stop holds up nobody (the C2 thread answers everyone).
         A controller that claims the radio before that happens keeps its stream."""
+        with self._owner_lock:
+            self._expired = None
         self._forget_controller()
         if wait:
             self._stop_streams()
@@ -185,13 +252,14 @@ class DeviceWorker:
             self.token = None
             self.program = self.need = self.want = None
 
-    def _stop_streams(self, unless_claimed=False):
+    def _stop_streams(self, unless_claimed=False, which=("rx", "tx")):
         with self.lock:
             if unless_claimed and self.token is not None:
                 return
-            self.streaming.clear()
+            if "rx" in which:
+                self.streaming.clear()
             for flag, stop in (("rx", self.device.stop_rx), ("tx", self.device.stop_tx)):
-                if self.device.state.get(flag):
+                if flag in which and self.device.state.get(flag):
                     try:
                         stop()
                     except Exception:
@@ -387,6 +455,9 @@ class DeviceWorker:
             starts = method == "start_rx" and not self._receiving()
             try:
                 result = getattr(self.device, method)(*args, **kwargs)
+                if method == "find_gain" and kwargs.get("report"):   # (its reports, as JSON)
+                    result = ({ch: r.to_dict() for ch, r in result.items()} if isinstance(result, dict)
+                              else result.to_dict())
                 if method in ("start_rx", "stop_rx", "start_tx", "stop_tx"):
                     self.log.info("%s: %s by %s", self.id, method, protocol.describe_client(self.program, self._peer))
                 if starts:

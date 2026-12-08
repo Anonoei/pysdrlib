@@ -1,3 +1,5 @@
+import contextlib
+import contextvars
 import ctypes
 import ctypes.util
 import hashlib
@@ -19,7 +21,21 @@ PATH_MOD = Path(__file__).parent.parent
 PATH_LIB = PATH_MOD / "_ext" / "cache"
 PATH_BUNDLED = PATH_MOD / "_libs"   # the libraries a wheel carries (tools/bundle.py builds them)
 
-class _StaleLibrary(UserWarning):
+_NO_BUILD = contextvars.ContextVar("pysdrlib_no_build", default=False)
+
+
+@contextlib.contextmanager
+def no_build():
+    """While inside: no vendor library is built, PYSDRLIB_BUILD=auto or not (what only reports, as `pysdrlib info`
+    and the radios that didn't answer, never starts a build of minutes)"""
+    token = _NO_BUILD.set(True)
+    try:
+        yield
+    finally:
+        _NO_BUILD.reset(token)
+
+
+class StaleLibrary(UserWarning):
     """A cached vendor library was built from older sources than the installed pysdrlib's"""
 
 def rmdir(path: Path):
@@ -317,12 +333,15 @@ class VendorLibrary:
                                f"set PYSDRLIB_CACHE to a directory you can write. {self.help}")
 
         jobs = build_jobs()
-        print(f"{self.name}: compiling with {jobs} job(s) (CMAKE_BUILD_PARALLEL_LEVEL sets it)", flush=True)
+        # (all of it on stderr: a program's stdout, `pysdrlib info --json` say, is its output, not the build's)
+        print(f"{self.name}: compiling with {jobs} job(s) (CMAKE_BUILD_PARALLEL_LEVEL sets it)", file=sys.stderr, flush=True)
         # (on Windows the compiler's helpers can still hold the folder when it is done with: that is no failure)
         with tempfile.TemporaryDirectory(prefix=f"pysdrlib-{self.name}-", ignore_cleanup_errors=True) as tmp:
             try:
-                subprocess.check_call(["cmake", "-S", str(self.source), "-B", tmp, "-DCMAKE_BUILD_TYPE=Release", *cmake_args])
-                subprocess.check_call(["cmake", "--build", tmp, "--config", "Release", "--parallel", str(jobs)])
+                sys.stderr.flush()
+                subprocess.check_call(["cmake", "-S", str(self.source), "-B", tmp, "-DCMAKE_BUILD_TYPE=Release", *cmake_args],
+                                      stdout=2)
+                subprocess.check_call(["cmake", "--build", tmp, "--config", "Release", "--parallel", str(jobs)], stdout=2)
             except (subprocess.CalledProcessError, OSError) as exc:
                 raise RuntimeError(f"Building {self.name} failed ({exc}). {self.help}") from exc
             built = [p for glob in (*(self.build_globs or self.files), *also) for p in Path(tmp).rglob(glob)]
@@ -355,7 +374,7 @@ class VendorLibrary:
         of `candidates` that loads. Builds the vendored sources only if none does, and only when `build` is true (None:
         when PYSDRLIB_BUILD is "auto"); otherwise a missing library is a RuntimeError saying how to build it."""
         if build is None:
-            build = _env.flag("PYSDRLIB_BUILD")
+            build = _env.flag("PYSDRLIB_BUILD") and not _NO_BUILD.get()
         for name, value in self.env:
             _env.set_default(name, value)
         broken = []   # copies that are there but don't load (a host library they need was upgraded, say)
@@ -369,8 +388,8 @@ class VendorLibrary:
                 continue
             if kind == "stale":
                 driver = self.driver or self.name
-                warnings.warn(f"{found} was built from older sources than this pysdrlib's: run "
-                              f"`pysdrlib build {driver} --force` (or set PYSDRLIB_BUILD=auto) to rebuild it", _StaleLibrary,
+                warnings.warn(f"{self.name}{'' if driver == self.name else f' ({driver})'} was built from older sources than this pysdrlib's: run "
+                              f"`pysdrlib build --all` (or set PYSDRLIB_BUILD=auto) to rebuild it", StaleLibrary,
                               skip_file_prefixes=(f"{PATH_MOD.absolute()}{os.sep}",))
             return f"system library {found}" if kind == "system" else f"{kind} {found}"
         if not build:
@@ -415,6 +434,51 @@ NATIVE = Path("csrc/pysdrlib_native")   # relative to the repository root, as se
 # FP traps, which nothing uses and which stop the encoder's clamps from being vectorised.
 FP_FLAGS = [] if sys.platform == "win32" else ["-ffp-contract=off", "-fno-trapping-math"]
 
+# The conversion's loops (include/convert/loops.inl), built once for any CPU and once with AVX2, into every extension
+CONVERT = NATIVE / "convert"
+CONVERT_DEPENDS = ("include/convert/loops.inl", "include/convert/table.hpp", "include/hardware_format.hpp")
+
+
+def build_ext_command():
+    """setup.py's build_ext: the conversion's loops compiled once (convert_avx2.cpp alone with the AVX2 flag, on x86-64)
+    before the extensions, which all link them (a file per build: several extensions compiling the same object at
+    once, in parallel, would race)"""
+    from setuptools.command.build_ext import build_ext
+    try:
+        from setuptools.modified import newer_group
+    except ImportError:   # (setuptools < 69)
+        from distutils.dep_util import newer_group
+
+    class BuildExt(build_ext):
+        def build_extensions(self):
+            objects = self._convert_objects(newer_group)
+            for ext in self.extensions:
+                ext.extra_objects = [*ext.extra_objects, *objects]
+                ext.depends = [*ext.depends, *objects]
+            super().build_extensions()
+
+        def _convert_objects(self, newer):
+            msvc = self.compiler.compiler_type == "msvc"
+            x86 = self.plat_name.lower().endswith(("x86_64", "amd64"))   # (a universal macOS build has an ARM half)
+            common = ["/std:c++17", "/O2", "/EHsc"] if msvc else ["-std=c++17", "-O3", "-fvisibility=hidden", *FP_FLAGS]
+            objects = []
+            for name in ("convert_base.cpp", "convert_avx2.cpp"):
+                src = (CONVERT / name).as_posix()
+                # The generic build for x86-64 proper (-march=x86-64): a compiler that targets more by default (a distro's
+                # x86-64-v3) would build AVX2 into it, and it has to run on any CPU (MSVC targets plain x86-64 already)
+                wide = x86 and "avx2" in name
+                flags = common + ((["/arch:AVX2"] if msvc else ["-mavx2"]) if wide else
+                                  ["-march=x86-64", "-mtune=generic"] if x86 and not msvc else [])
+                obj = self.compiler.object_filenames([src], output_dir=self.build_temp)[0]
+                if self.force or newer([src, *_posix(*(NATIVE / d for d in CONVERT_DEPENDS))], obj):
+                    self.compiler.compile([src], output_dir=self.build_temp, include_dirs=_posix(NATIVE / "include"),
+                                          extra_postargs=flags)
+                objects.append(obj)
+            return objects
+
+    return BuildExt
+
+
 def _posix(*paths) -> list:
     """Paths as setuptools takes them: strings, with forward slashes"""
     return [Path(p).as_posix() for p in paths]
@@ -450,7 +514,8 @@ def pybind_extension(device: str, header_dir, header, extra_sources=(), include_
         include_dirs=_posix(*headers, *include_dirs, shared, src),
         depends=_posix(src / f"{device}_device.hpp", *(d / header for d in headers), shared / "rtl_tuners.hpp",
                        *(shared / f"hardware_{part}.hpp"
-                         for part in ("wrapper", "threaded", "pybind", "format", "convert", "rx", "ring", "tx"))),
+                         for part in ("wrapper", "threaded", "pybind", "format", "convert", "rx", "ring", "tx")),
+                       *(shared / "convert" / f for f in ("cpu.hpp", "table.hpp"))),
         libraries=list(libraries),
         # windows.h defines min and max as macros, which std::min and std::max then trip over
         define_macros=[("NOMINMAX", None)] if windows else [],
@@ -458,7 +523,7 @@ def pybind_extension(device: str, header_dir, header, extra_sources=(), include_
         # there rather than fail the whole build (importing the device then explains it). Elsewhere errors are fatal.
         extra_link_args=[str(link)] if link else
                         ["-undefined", "dynamic_lookup"] if vendor and sys.platform == "darwin" else [],
-        extra_compile_args=FP_FLAGS,
+        extra_compile_args=list(FP_FLAGS),   # (its own: Pybind11Extension adds to it)
         cxx_std=17,
         optional=vendor and windows and link is None,
     )
@@ -476,8 +541,9 @@ def samples_extension():
         sources=_posix(src / "samples_pybind.cpp"),
         include_dirs=_posix(shared),
         depends=_posix(*(shared / f"hardware_{part}.hpp"
-                         for part in ("format", "convert", "ring", "shm", "wrapper", "pybind", "rx", "tx"))),
-        extra_compile_args=FP_FLAGS,
+                         for part in ("format", "convert", "ring", "shm", "wrapper", "pybind", "rx", "tx")),
+                       *(shared / "convert" / f for f in ("cpu.hpp", "table.hpp"))),
+        extra_compile_args=list(FP_FLAGS),   # (its own: Pybind11Extension adds to it)
         cxx_std=17,
     )
 

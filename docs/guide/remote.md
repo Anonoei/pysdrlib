@@ -14,13 +14,18 @@ matching, shared memory, relays, wire formats, monitoring counters, security) is
 
 On the machine with the radios:
 ```
-pysdrlib server --bind tcp://0.0.0.0:5555
+pysdrlib server --lan                    # serve the network ([Running a server](server.md): as a service, a config file)
 ```
 From anywhere that can reach it:
 ```
-pysdrlib client tcp://host:5555 list
-pysdrlib client tcp://host:5555 rx hackrf --freq 100e6 --rate 10e6 -t 5 -o out.cfile
+pysdrlib client host list                # its radios: free, or who has them and where they are tuned
+pysdrlib client host rx hackrf --freq 100e6 --rate 10e6 -t 5 -o out.cfile
+pysdrlib client list                     # a server on this machine (or the one in PYSDRLIB_SERVERS)
 ```
+
+A server is named as `host`, `host:port` or `tcp://host:port`, on the command line and in Python alike. One that doesn't
+answer is told apart: nothing listens there (is it running? started with `--lan`?), the host can't be reached (a
+firewall, the wrong address), or the port is another program's.
 
 From Python (here with the server in the same process, on the simulated radio):
 
@@ -45,8 +50,15 @@ Every controller and viewer has to give the server its name: `pysdrlib.open(...,
 the command line. Without one the library uses the script's name, and a request that arrives with none is refused. The
 server's log and `list` show the name, and the log adds the client's address.
 
-A controller the server stops hearing from (longer than `--lease`) loses control: it logs that, `is_controller` turns
-False and `write` raises `err.NotController`. `sdr.claim()` takes control again if nobody else has.
+A controller the server stops hearing from (longer than `--lease`) loses control: transmitting stops, and receiving goes
+on for whoever listens. If it is heard from again within two minutes (a network outage) and nobody has claimed the
+radio, it has control back without asking. Past that, `is_controller` turns False and `write` raises
+`err.NotController`; `sdr.claim()` takes control again if nobody else has.
+
+`pysdrlib.open("host/hackrf", reconnect=True)` (or `RemoteDevice(..., reconnect=True)`) also outlives the server: when a
+read finds the server gone (restarted, or unreachable for longer than the stall check), it opens the same radio again,
+makes the settings it had made again, and starts receiving if it was. The read goes on, the new stream starting with
+an Event `"reconnect"` (its value: the seconds it took). It keeps trying for a minute before raising `err.Lost`.
 
 A radio a client opened is closed when that client's session ends. The client closes it itself when its program exits,
 fails, or gets Ctrl+C, SIGTERM or SIGHUP. If it is killed outright or its machine vanishes, the server closes the radio
@@ -80,7 +92,7 @@ amplifier, the antenna), so clients ask for over-the-air frequencies: see [Anten
 ## Finding servers
 
 ```
-pysdrlib server --bind tcp://0.0.0.0:5555 --advertise              # announce over mDNS (--advertise-name NAME)
+pysdrlib server --lan                                              # announce over mDNS (--advertise-name NAME)
 pysdrlib discover --list                                            # every server announcing itself, and what each has
 ```
 ```python
@@ -92,7 +104,7 @@ sdr = pysdrlib.open("*/", need={"freq": 433e6, "rate": 2e6})           # */: the
 sdr = pysdrlib.open("*/hackrf")                                      # a server with a HackRF attached
 ```
 
-`PYSDRLIB_SERVERS` lists the servers `pysdrlib.discover()` asks by default.
+`PYSDRLIB_SERVERS` lists the servers `pysdrlib.discover()` and `pysdrlib ls --servers` ask by default. `PYSDRLIB_RADIO=radiohost/` points every program that opens "a radio" (`pysdrlib.open()`, or a command given none) at a server's.
 
 ## Sharing a radio between programs on one machine
 
@@ -122,9 +134,9 @@ sdr = pysdrlib.open("tcp://127.0.0.1:5556/hackrf-0", claim=True)    # the relay 
 ## Command line
 
 ```
-pysdrlib server [--bind ENDPOINT] [--port-range LOW-HIGH] [--devices a,b] [--open TYPE[:KEY=VALUE,...]]... [--allow-arg TYPE:KEY,KEY]... [--max-devices N] [--frontends FILE] [--wire FMT] [--lease S] [--no-shm] [--advertise [--advertise-name NAME]] [--stats-interval S] [-v]
+pysdrlib server [--lan] [--bind ENDPOINT] [--port-range LOW-HIGH|any] [--config FILE] [--install-service [--user]] [--devices a,b] [--open TYPE[:KEY=VALUE,...]]... [--allow-arg TYPE:KEY,KEY]... [--max-devices N] [--frontends FILE] [--wire FMT] [--lease S] [--no-shm] [--advertise [--advertise-name NAME]] [--stats-interval S] [-v]
 pysdrlib relay ADDRESS (DEVICE | --open TYPE) [--bind ENDPOINT] [--control auto|yes|no] [--name ID] [--timeout S] [--lease S] [--no-shm] [--advertise [--advertise-name NAME]] [-v]
-pysdrlib client ADDRESS [--timeout S] COMMAND
+pysdrlib client [ADDRESS] [--timeout S] COMMAND
 pysdrlib discover [--timeout S] [--list] [--all-versions]
 ```
 
@@ -133,7 +145,7 @@ pysdrlib discover [--timeout S] [--list] [--all-versions]
 | `list` | The devices the server hosts, the radios attached to it and not open, and the drivers it allows |
 | `stats [DEVICE] [--json]` | What each hosted device has published, to how many subscribers, and what was lost |
 | `info DEVICE` | A hosted device's capabilities, as JSON |
-| `rx TYPE -o FILE [-f FORMAT] [--sigmf] [--description TEXT] [-n SAMPLES] [-t TIME] [--size SIZE]` | Open a device (`--arg KEY=VALUE` for its `open()`), configure it (`--freq`, `--rate`, `--rx-gain` (a fraction, decibels like `30dB`, or `auto` with `--headroom DB`), `--set KEY=VALUE`, `-c 0,1` for a file per channel) and record |
+| `rx TYPE -o FILE [-f FORMAT] [--no-sigmf] [--description TEXT] [-n SAMPLES] [-t TIME] [--size SIZE]` | Open a device (`--arg KEY=VALUE` for its `open()`), configure it (`--freq`, `--rate`, `--gain` (a fraction, decibels like `30dB`, or `auto` with `--headroom DB`), `--set KEY=VALUE`, `--antenna NAME[,NAME]`, `-c 0,1` for a file per channel) and record |
 | `watch DEVICE -o FILE [--description TEXT] [-n] [-t] [--size]` | Record from an already hosted device without controlling it |
 | `set DEVICE KEY=VALUE...` | Change settings on a hosted device (takes control briefly) |
 | `tx TYPE -i FILE` | Open a device, configure it (`--freq`, `--rate`, `--tx-gain` (a fraction, or decibels like `30dB`), `--set`) and transmit; `--loop` repeats |

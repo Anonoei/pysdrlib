@@ -1,6 +1,7 @@
 """SigMF recordings: FileSink writes them, File reads them"""
 import datetime
 import json
+import math
 import os
 
 import numpy as np
@@ -23,18 +24,18 @@ class TestFormats:
     def test_datatypes(self):
         assert Formats.cf32.sigmf == "cf32_le"
         assert Formats.ci8.sigmf == "ci8"
-        assert Formats.cui8.sigmf == "cu8"
+        assert Formats.cu8.sigmf == "cu8"
         assert Formats.i16.sigmf == "ri16_le"
         assert Formats.ci4.sigmf is None and Formats.cf16.sigmf is None and Formats.i8o.sigmf is None
 
     def test_get_takes_sigmf_names(self):
         assert Formats.get("cf32_le") is Formats.cf32
-        assert Formats.get("cu8") is Formats.cui8
-        assert Formats.get("ci16_le") is Formats.ci16t
+        assert Formats.get("cu8") is Formats.cu8
+        assert Formats.get("ci16_le") is Formats.ci16
         assert Formats.get(Formats.cf64) is Formats.cf64
-        assert Formats.get("ci16_be") is Formats.ci16t_be and Formats.ci16t_be.sigmf == "ci16_be"
-        assert Formats.get("rf32_be") is Formats.f32_be and Formats.get("cu16_be") is Formats.cui16_be
-        assert Formats.get("cu32") is Formats.cui32 and Formats.get("cu32_be") is Formats.cui32_be
+        assert Formats.get("ci16_be") is Formats.ci16_be and Formats.ci16_be.sigmf == "ci16_be"
+        assert Formats.get("rf32_be") is Formats.f32_be and Formats.get("cu16_be") is Formats.cu16_be
+        assert Formats.get("cu32") is Formats.cu32 and Formats.get("cu32_be") is Formats.cu32_be
         with pytest.raises(KeyError, match="unknown format"):
             Formats.get("ci8_be")
 
@@ -130,7 +131,7 @@ class TestRead:
             out.write(x)
         for name in ("rec", "rec.sigmf", "rec.sigmf-meta", "rec.sigmf-data"):
             with File(tmp_path / name, scale=False) as f:
-                assert f.fmt is Formats.ci8t and f.rate == 1e6 and f.freq == 433.92e6
+                assert f.fmt is Formats.ci8 and f.rate == 1e6 and f.freq == 433.92e6
                 assert np.array_equal(f.read(500), x)
 
     def test_written_by_another_program(self, tmp_path):
@@ -143,7 +144,7 @@ class TestRead:
             "annotations": [{"core:sample_start": 3, "core:label": "burst"}],
         }))
         f = File(tmp_path / "rtl.sigmf", scale=True)
-        assert f.fmt is Formats.cui8 and f.max_samp == 20
+        assert f.fmt is Formats.cu8 and f.max_samp == 20
         assert f.meta.captures == [(0, 1e6), (10, 2e6)]
         assert f.meta.freq_at(9) == 1e6 and f.meta.freq_at(10) == 2e6
         assert f.meta.annotations[0]["core:label"] == "burst" and f.meta.raw["global"]["x:other"] == 1
@@ -179,7 +180,7 @@ def test_big_endian_recordings(tmp_path):
     raw = np.fromfile(tmp_path / "be.sigmf-data", ">i2")
     assert np.array_equal(raw[0::2], x.real) and np.array_equal(raw[1::2], x.imag)
     with File(tmp_path / "be", scale=False) as f:
-        assert f.fmt is Formats.ci16t_be and np.array_equal(f.read(300), x)
+        assert f.fmt is Formats.ci16_be and np.array_equal(f.read(300), x)
 
 
 class TestRxContext:
@@ -460,9 +461,12 @@ class TestGain:
         with pytest.raises(ValueError, match="gain"):
             FileSink(tmp_path / "g.sigmf", "ci8", digital_gain=gain, scale=False)
 
-    def test_a_raw_file_cannot_keep_it(self, tmp_path):
-        with pytest.raises(ValueError, match="SigMF"):
-            FileSink(tmp_path / "g.cs8", "ci8", digital_gain=2, scale=False)
+    def test_a_raw_file_keeps_it_beside_it_or_cannot_keep_it(self, tmp_path):
+        with FileSink(tmp_path / "g.cs8", "ci8", digital_gain=2, rate=1e6) as out:
+            out.write(np.full(4, 0.25, np.complex64))
+        assert File(tmp_path / "g.cs8").meta.gain == 2 and np.allclose(File(tmp_path / "g.cs8").read(4), 0.25)
+        with pytest.raises(ValueError, match="metadata"):
+            FileSink(tmp_path / "g.cs8", "ci8", digital_gain=2, sigmf=False)
 
 
 class TestNoRate:
@@ -474,7 +478,7 @@ class TestNoRate:
     def test_a_rate_from_the_samples_does_not(self, tmp_path, caplog):
         with FileSink(tmp_path / "r.sigmf", "cf32", scale=False) as out:
             out.write(tone(10), meta=RxMeta(index=0, count=10, freq=1e8, rate=1e6))
-        with FileSink(tmp_path / "raw.cfile", "cf32", scale=False) as raw:
+        with FileSink(tmp_path / "raw.cfile", "cf32", scale=False, sigmf=False) as raw:
             raw.write(tone(10))
         assert "no sample rate" not in caplog.text
 
@@ -541,14 +545,63 @@ class TestOwnMetadata:
             out.write(tone(10))
         assert sigmf.read(tmp_path / "n.sigmf").description is None
 
-    def test_description_is_sigmf_only(self, tmp_path):
+    def test_description_is_metadata(self, tmp_path):
         with pytest.raises(ValueError, match="SigMF"):
-            FileSink(tmp_path / "r.cf32", description="x", scale=False)
+            FileSink(tmp_path / "r.cf32", description="x", scale=False, sigmf=False)
 
 
 def test_digital_gain_keeps_the_middle_of_an_unsigned_format(tmp_path):
     with FileSink(tmp_path / "u.sigmf", "cu8", rate=1e6, digital_gain=2, scale=False) as out:
         out.write(np.array([128 + 127j, 130 + 128j], np.complex64))
     with File(tmp_path / "u.sigmf", scale=True) as f:
-        stored = Formats.cui8.scale(np.array([128 + 127j, 130 + 128j], np.complex64))
+        stored = Formats.cu8.scale(np.array([128 + 127j, 130 + 128j], np.complex64))
         np.testing.assert_allclose(f.read(2), stored, atol=1 / 128)
+
+
+def test_a_context_says_what_a_frequency_and_a_level_are_worth():
+    from pysdrlib import RxContext
+    from pysdrlib.base.caps import Chain
+    bare = RxContext(freq=100e6, ppm_accuracy=0.5, level_offset=-10.0, level_accuracy=1.0)
+    assert bare.freq_accuracy(100e6) == pytest.approx(50.0)
+    assert bare.level_dbm(-30) == (-40.0, "antenna port", 1.0)
+    lnb = Chain(lo=9.75e9, lo_accuracy=30e3, gain_db=50.0)
+    sat = RxContext(freq=10.7e9, ppm_accuracy=0.5, chain=lnb, level_offset=-10.0)
+    assert sat.freq_accuracy(10.7e9) == pytest.approx(math.hypot(0.95e9 * 0.5e-6, 30e3))
+    assert sat.level_dbm(-30) == (-90.0, "antenna", None)
+    unknown_gain = RxContext(freq=10.7e9, chain=Chain(lo=9.75e9), level_offset=-10.0)
+    assert unknown_gain.level_dbm(-30) == (-40.0, "connector", None) and unknown_gain.freq_accuracy(10.7e9) is None
+    assert RxContext().level_dbm(-30) is None
+
+
+class TestMetadataByDefault:
+    def test_where_each_name_puts_the_samples_and_the_metadata(self, tmp_path):
+        from pysdrlib.file.sigmf import layout
+        assert layout(tmp_path / "cap") == (tmp_path / "cap.sigmf-data", tmp_path / "cap.sigmf-meta", None)
+        assert layout(tmp_path / "cap.sigmf")[:2] == (tmp_path / "cap.sigmf-data", tmp_path / "cap.sigmf-meta")
+        assert layout(tmp_path / "cap.cu8") == (tmp_path / "cap.cu8", tmp_path / "cap.cu8.sigmf-meta", "cap.cu8")
+        assert layout(tmp_path / "cap.cu8", sigmf=False) == (tmp_path / "cap.cu8", None, None)
+
+    def test_a_raw_file_has_its_metadata_beside_it(self, tmp_path):
+        with FileSink(tmp_path / "cap.cu8", rate=2e6, freq=433.92e6) as out:
+            out.write(np.full(100, 0.5, np.complex64))
+        assert out.sigmf and (tmp_path / "cap.cu8").stat().st_size == 200   # (the samples alone: what rtl_sdr writes)
+        doc = meta_of(tmp_path / "cap.cu8")
+        assert doc["global"]["core:dataset"] == "cap.cu8" and doc["global"]["core:datatype"] == "cu8"
+        for name in ("cap.cu8", "cap.cu8.sigmf-meta", "cap.cu8.sigmf"):
+            f = File(tmp_path / name)
+            assert f.path == tmp_path / "cap.cu8" and f.rate == 2e6 and f.freq == 433.92e6 and f.fmt is Formats.cu8
+
+    def test_two_raw_files_of_a_name_keep_their_own(self, tmp_path):
+        for name, fmt, rate in (("cap.sigmf", "ci8", 1e6), ("cap.cu8", "cu8", 2e6), ("cap.cs16", "ci16", 3e6)):
+            with FileSink(tmp_path / name, rate=rate, **({"fmt": fmt} if name.endswith("sigmf") else {})) as out:
+                out.write(np.zeros(10, np.complex64))
+        assert [File(tmp_path / n).rate for n in ("cap.sigmf", "cap.cu8", "cap.cs16")] == [1e6, 2e6, 3e6]
+
+    def test_what_has_no_metadata(self, tmp_path):
+        with FileSink(tmp_path / "x.cf32", sigmf=False) as raw:
+            raw.write(np.zeros(4, np.complex64))
+        assert raw.meta_path is None and File(tmp_path / "x.cf32").meta is None
+        assert not FileSink(tmp_path / "x.ci4").sigmf      # (SigMF has no 4-bit datatype)
+        assert not FileSink(tmp_path / "x.cf32", append=True).sigmf
+        with pytest.raises(ValueError, match="sigmf=False"):
+            FileSink(tmp_path / "x.ci4", sigmf=True)

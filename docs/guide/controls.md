@@ -27,7 +27,8 @@ There are three ways to set gain, and they're meant for different code:
   of radio uses the fraction. A value outside 0-1 raises rather than being clamped: it is nearly always decibels
   given to the wrong call.
 - **`set_rx_gain(units.dB(30))`** (`from pysdrlib import units`) sets a total in dB, which the device splits across
-  its stages, and **`set_rx_gain("auto")`** the highest gain that doesn't clip. `initialize`, `record` and
+  its stages, **`set_rx_gain("auto")`** the highest gain that doesn't clip, and **`"auto-snr"`** the least gain
+  below that with the best SNR (below). `initialize`, `record` and
   `set_tx_gain` take the same values (no "auto" to transmit). `set_rx_gain` returns what is in effect in the same terms:
   a `units.dB` for a `units.dB` (`float()` gives the number), else a fraction.
 - **`set_rx_gain_db(db, "...")`** sets one stage, by the device's own names (`rx_gain_stages()`). Each
@@ -40,13 +41,82 @@ bursty signal, `count` has to span a burst:
 --8<-- "examples/controls.py:find-gain"
 ```
 
+### Gain for SNR
+
+The most gain that doesn't clip is rarely the best gain. Each dB of gain improves SNR only while noise from after the
+gain (the ADC's, the baseband's) is what limits it. Past the *knee*, where the antenna's and front end's noise takes
+over, that noise grows with the signal and SNR stays where it is. Meanwhile more gain keeps growing:
+
+- third-order intermodulation, 3 dB for every dB: the spurs that appear as the gain goes up
+- compression in the front end, which happens before the ADC clips and which the clip test can't see
+- LO leakage that comes back in through the front end
+
+`find_gain(goal="snr")` (or `set_rx_gain("auto-snr")`, `--gain auto-snr`) measures the noise floor at several
+gains below the one that clips, fits the knee, and takes the least gain 6 dB past it (`knee_margin_db`), which is
+within about 1 dB of the best SNR. Then it steps down, by at most 12 dB, while anything in the spectrum grows faster
+than the gain (distortion) or the strong signals grow more slowly than it (compression: a front end that compresses
+saturates short of full scale, so it never clips). `report=True` says what it found:
+
+```python
+--8<-- "examples/controls.py:find-gain-snr"
+```
+
+Where strong signals are present, their own SNR checks the knee. In a band full of signals (FM broadcast), the
+floor the knee is fitted to is partly signal, so the knee comes too early: if the strongest signals' SNR still grows
+past it, the gain goes up to where it stops growing (fitted over the gains measured, as one read's SNR moves a dB or
+two). On a radio with several gain stages (the HackRF's RF amplifier,
+LNA and VGA), the splits of the chosen gain between them are compared, and the one with the least noise for that
+gain is kept, if it beats the radio's own split by more than 0.5 dB. Gain nearer the antenna lowers the noise figure,
+but where the antenna's own noise dominates (a busy band) it buys nothing, and there the radio's own, more linear,
+split stays. `report.stages_db` is the split set; a later `set_rx_gain` puts the radio's own split back.
+
+Gain doesn't remove DC offset or LO leakage. The search leaves the bins at DC out, and `report.dc_db` says how strong
+they are. Remove them with `dc_correction`, the radio's own correction (UHD's `dc_offset_auto`), or by tuning beside
+the signal and shifting it back (`sweep(offset=)`). Fixed spurs of the radio's own (clocks) don't grow with gain, so
+the distortion test passes over them. The floor is the median bin of the quietest part of each read, so bursts
+don't raise it, and the distortion test compares two pairs of reads, so a burst isn't taken for distortion. A signal
+that is always there and fills more than half the band reads as the floor. The search allows for that: a floor that
+stops rising at the top of the gains is compression and caps the gain, and where the floor rises with the gain from
+the least gain up (a knee below every gain measured), it takes at least 12 dB over the least, as a radio's noise
+figure worsens at its least gains and a floor that is a signal doesn't show it. Spurs of the radio's own (they don't
+grow with the gain) are listed in `report.spurs_hz`.
+
+Measured against the SNR of a real signal, locked and measured with RPPS (the PSS of an LTE cell, 2026-12-08): on a
+B210 the SNR goal set 22-30 dB where the clip goal set 55-65, for the same SNR within 0.6 dB; on an RTL-SDR 3-14 dB
+against 21-28, within 0.6 dB.
+
+`sweep(gain="auto")` (or `"auto-snr"`) starts each step's search from the gain the last one found (`find_gain(near=)`):
+two or three reads where the gain hasn't moved, instead of a bisection from the most gain.
+
+### Keeping the gain right while receiving
+
+`set_rx_gain_mode("track")` (or `"track-snr"`, for `goal="snr"`) keeps `find_gain` up to date while you read. Every
+receiver with gain stages has both modes. The gain is searched again between two reads:
+
+- at once when receiving starts and when the channel is retuned;
+- at once when a read clips (at most every half second);
+- when the noise floor moves 6 dB from where it was after the last search and stays there for 2 s (at most every 5 s).
+
+The search reads samples of its own, so the next read starts later (its `RxMeta.index` jumps) and carries the gain
+change in its events. The radio's own AGC is off while tracking, and `set_rx_gain_mode("manual")` stops it. Over a
+server, the client tracks: the server's radio is set to "manual". The thresholds are in `settings.track`.
+
+```python
+sdr.set_rx_gain_mode("track-snr")
+sdr.start_rx()
+for block in sdr.stream(65536):   # searched after the first block, then when needed
+    ...
+```
+
 ## Antennas
 
 ```python
 --8<-- "examples/controls.py:antennas"
 ```
 
-`set_rx_antenna(name)` selects one. For named connectors, LNBs and converters, see [Antennas and converters](frontends.md).
+`set_rx_antenna(name)` selects one and keeps it; `set_rx_antenna("auto")` goes back to the default, where each `set_rx_freq`
+selects the port whose antenna is best at the frequency, as the chains describe them. For that, and for named
+connectors, LNBs and converters, see [Antennas and converters](frontends.md#which-port-a-channel-receives-on).
 
 ## Clock, calibration and bias tee
 
@@ -80,6 +150,20 @@ Bias tee (DC power on the antenna port; check your equipment takes it):
 Each control that differs between receiving and transmitting has a call for each direction: `set_rx_freq` /
 `set_tx_freq`, `set_rx_gain` / `set_tx_gain`, `set_rx_bandwidth` / `set_tx_bandwidth`, `set_rx_antenna` /
 `set_tx_antenna`... Each takes `channel=0`. `sdr.rx_antennas()` and `sdr.clock_sources()` list what a device has.
+
+A program with a controls panel builds it from `pysdrlib.controls`: `controls(sdr)` lists every receive control the
+radio has (gain, its stages, gain mode, filter, reference error, clock, its own settings, DC correction), each with its
+kind, range and value now, and `apply(sdr, key, text)` sets one from what was typed ("30dB", "1.5M", "on"):
+
+```python
+for c in pysdrlib.controls.controls(sdr):
+    print(c.key, c.label, c.kind, pysdrlib.controls.show(c.value), c.unit)
+pysdrlib.controls.apply(sdr, "set:bias_t", "on")
+```
+
+A radio behind a converter whose LO is above the signal (`invert` in a [frontends](frontends.md) chain) delivers a
+mirrored spectrum: `sdr.get_rx_inverted()` says so, and `sdr.spectrum_inversion = True` has `read` put it right (the
+receive context, and so a recording, says it was).
 
 ## Channels
 

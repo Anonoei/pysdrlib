@@ -60,8 +60,10 @@ A hosted device has at most **one controller** and any number of **viewers**.
   Nothing can catch SIGKILL or a power cut: the server then
   frees the radio by the rules above, as it does for a `RemoteDevice` dropped without `close()`.
 - A controller must keep talking to the server (the client sends heartbeats itself). One that is silent for `--lease`
-  seconds (default 15) loses control: receiving and transmitting stop. While it is still connected, or someone else is,
-  the device stays open and can be claimed again.
+  seconds (default 15) loses control: transmitting stops, receiving goes on for whoever listens. If it comes back
+  within two minutes (`settings.server.RECLAIM_GRACE`: a network outage) and nobody has claimed the radio, it is the
+  controller again without asking: its next heartbeat or call takes control back. After that, with nobody listening,
+  receiving stops. While it is still connected, or someone else is, the device stays open and can be claimed again.
   Time the server spends on a request that holds it up (a radio slow to open) counts against nobody.
 - A client that finds it has lost control (a heartbeat or a call is refused) says so in its log and is a viewer from then
   on: `is_controller` is False, `write` raises `err.NotController`, `claim()` takes control again if it is free
@@ -79,8 +81,8 @@ A program can tell the server its name and let the server pick the radio, instea
 
 - `program` is shown by `pysdrlib client ADDRESS list` (and in the server log) next to the radio you control, with the
   `need`/`want` you gave, so someone who finds a radio busy can see who has it. A viewer's or claimant's `program` is logged.
-- `serial` and `label` pick a unit among the radios *attached* to the server (`list` shows them under "attached, not open"
-  with their serials). With them, or with `need`/`want`, the driver may be left out.
+- `serial` and `label` pick a unit among the radios *attached* to the server (`list` shows each with its serial, and
+  "free" or who has it). With them, or with `need`/`want`, the driver may be left out.
 - `need` and `want` are dicts of `freq` (Hz, or a `(low, high)` pair that must be tunable without a gap), `rate`,
   `bandwidth` (the analog filter, or the sample rate where there is none), `channels` and `tx`. A limit a driver does not
   declare is taken as met.
@@ -113,6 +115,11 @@ several times smaller than `complex64`. The client always hands you `complex64`.
 `native` (default), `cf32` (complex64), `ci16`, `ci12` (12-bit in 16-bit words), `ci12p` (12-bit packed), `ci8`, `cu8`
 
 A narrower format than the device's own loses precision; one wider only costs bandwidth.
+
+That format is the device's, the controller's to choose (`set_wire`). Any client, a viewer too, may receive in a format
+of its own instead: `RemoteDevice(..., rx_wire="ci8")` or `set_rx_wire("ci8")` (None: back to the device's). The
+server encodes each format in use once, however many subscribe to it: a viewer on a slow link takes `ci8` while one beside
+the radio takes `cf32`. (Shared memory carries complex64: there it changes nothing.)
 
 ## Sharing a radio between programs on one machine
 
@@ -214,7 +221,7 @@ What a stranger who reaches the sockets can do is still bounded:
 - A client passes a driver only what that driver's class allows (`Device.CLIENT_INIT_ARGS`, `CLIENT_OPEN_ARGS`): for
   pysdrlib's own, a serial or index (where its `open` takes one), a UHD radio's `addr` and a simulated radio's signal. A driver from elsewhere takes
   nothing from a client unless its class says so, or the operator does. The
-  arguments that name a host (`tcpiq`'s `host`, `listen`), a file (`file`'s `path` and `tx_path`, `shm`'s `directory`) or
+  arguments that name a host (`tcpiq`'s `host`, `listen`, `udpiq`'s `host`, `port`), a file (`file`'s `path` and `tx_path`, `shm`'s `directory`) or
   a device string (UHD's `args`) are the operator's. `--open TYPE:KEY=VALUE` opens such a device at startup; `--allow-arg
   TYPE:KEY,KEY` (`Server(client_args=...)`) lets clients choose those keys, and then a client can make the server read,
   write and connect as it says: allow them only to clients you would give a shell.

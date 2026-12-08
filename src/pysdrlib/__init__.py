@@ -14,7 +14,7 @@ Guides (installing, receiving, controls, files, remote radios, drivers of your o
 | `pysdrlib.base.formats` | `pysdrlib.Formats`: sample formats on disk and on the wire |
 | `pysdrlib.<driver>`, one subpackage per supported radio | The hardware drivers (`pysdrlib.devices.ls()` lists them) |
 | `pysdrlib.sim` | A simulated radio that needs no hardware |
-| `pysdrlib.file` | `pysdrlib.File` and `pysdrlib.FileSink`: read and write sample files; a recording played back as a radio |
+| `pysdrlib.file` | `pysdrlib.File`, `pysdrlib.FileSink` and `pysdrlib.PreRoll`: read and write sample files, hold the last seconds of a stream; a recording played back as a radio |
 | `pysdrlib.remote` | Use a radio on another machine over ZeroMQ (`pip install pysdrlib[remote]`) |
 | `pysdrlib.recording` | `pysdrlib.record`: a radio to a file |
 | `pysdrlib.units`, `pysdrlib.status` | Quantities as people write them; a progress line |
@@ -23,7 +23,7 @@ Guides (installing, receiving, controls, files, remote radios, drivers of your o
 | `pysdrlib.testing`, `pysdrlib.contributing`, `pysdrlib.scaffold` | Adding a driver for a new radio: the checks, the guide, the skeleton |
 """
 
-__version__ = "0.8.0"
+__version__ = "0.9.0"
 __author__ = "Anonoei <to+dev@an0.us>"
 
 import importlib
@@ -34,7 +34,7 @@ from typing import TYPE_CHECKING
 _EXPORTS = {name: module for module, names in (
     (".base.formats", ("Formats",)),
     (".base.device", ("Device",)),
-    (".file", ("File", "FileSink")),
+    (".file", ("File", "FileSink", "PreRoll")),
     (".devices", ("device", "find", "open", "capabilities", "register", "DeviceInfo")),
     (".targets", ("discover", "Radio")),
     (".base.caps", ("Capabilities", "Range", "Setting", "Chain")),
@@ -48,7 +48,7 @@ if TYPE_CHECKING:
     from . import err, warn, devices, options, units, status, images
     from .base.formats import Formats
     from .base.device import Device
-    from .file import File, FileSink
+    from .file import File, FileSink, PreRoll
     from .devices import device, find, open, capabilities, register, DeviceInfo
     from .targets import discover, Radio
     from .base.caps import Capabilities, Range, Setting, Chain
@@ -78,8 +78,8 @@ def require(version: str):
     def numbers(text):
         parts = [int(n) for n in re.match(r"\s*(\d+(?:\.\d+)*)", text)[1].split(".")]
         return parts + [0] * (3 - len(parts))
-    if not re.match(r"\s*\d+(\.\d+)*\s*$", str(version)):
-        raise ValueError(f"require() takes a version such as '0.8.0', not {version!r}")
+    if not re.match(r"\s*\d+(\.\d+)*(\.?(a|b|rc|dev|post)\d*)?\s*$", str(version)):   # (a pre-release counts as its release)
+        raise ValueError(f"require() takes a version such as '0.8' or '0.8.1', not {version!r}")
     if numbers(__version__) < numbers(version):
         raise ImportError(f"pysdrlib {version} or newer is needed, and this is {__version__}: pip install -U pysdrlib")
 
@@ -88,7 +88,7 @@ def __dir__():
 
 __all__ = [
     "err", "warn", "devices", "options",
-    "Device", "Formats", "File", "FileSink", "units", "status", "images", "record", "Recording", "clip_fraction",
+    "Device", "Formats", "File", "FileSink", "PreRoll", "units", "status", "images", "record", "Recording", "clip_fraction",
     "device", "find", "open", "capabilities", "register", "DeviceInfo", "discover", "Radio",
     "Capabilities", "Range", "Setting", "Chain", "SampleFormat", "sample_format", "require", "RxMeta", "RxContext", "Event",
 ]

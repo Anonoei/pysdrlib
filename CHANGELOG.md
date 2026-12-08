@@ -3,6 +3,202 @@
 What changed in each release, newest first. Each release is tagged `vX.Y.Z` on GitHub, and the same version is on
 PyPI.
 
+## 0.9.0 (2026-12-08)
+
+### Upgrading a deployment
+
+- Upgrade servers, relays and clients together: the remote protocol is 7, and doesn't talk to 0.8.
+- A server's device sockets now bind fixed ports, the lowest free from 10 above the bind port (5565-5660 for 5555):
+  open those in a firewall, or give `--port-range any` for any free port as before.
+- Service files and scripts: `pysdrlib record`/`client rx` `--rx-gain` is `--gain`, `pysdrlib play --fmt` is
+  `-f/--format`, and format names lose their `t` (`ci16t` is `ci16`, `cui8` is `cu8`).
+- A frontends entry matched on a USRP's or bladeRF's label with its serial in it needs `serial` instead. A port that
+  had no chain of its own took another's: give each port in use its own (a radio now picks its port by frequency from
+  them, see Added).
+- Recordings get a metadata file beside them by default (`--no-sigmf`, `sigmf=False` for the samples alone).
+
+### Breaking
+
+- The remote protocol is version 7: a server and its clients must both be this release (the version check says so).
+- `Formats` names are the common ones, as SigMF and file extensions have them: `ci16`, `ci8`, `cu8`, `i16`, `u8`...
+  (were `ci16t`, `ci8t`, `cui8`, `i16t`, `ui8`). The old names are gone from `Formats` and `sample_format`, so a
+  stream's format and a file's are named alike; a file named by an old one (`.ci16t`, `.cui8`) still reads.
+- A recording always has its metadata: `FileSink` (and so `record`, `PreRoll`, a replay's transmit file) writes SigMF
+  unless `sigmf=False` (`pysdrlib record --no-sigmf`). A name with no extension (`cap`) is a SigMF recording, as
+  `cap.sigmf` is; one with another extension (`cap.cu8`) keeps the samples there, as other programs expect them, with
+  `cap.cu8.sigmf-meta` beside it naming them (`core:dataset`), which `File` reads back. A format SigMF has no name for,
+  and appending, write the samples alone. `pysdrlib record --sigmf` is the default now.
+- `pysdrlib record --rx-gain` is now `--gain` (and `pysdrlib client rx`'s), as programs on pysdrlib name it.
+- `pysdrlib play --fmt` is now `-f/--format`, as in `pysdrlib record`.
+- A USRP's and a bladeRF's label no longer repeats its serial (`DeviceInfo.serial` has it). A frontends entry matched
+  on a label with the serial in it needs `serial` instead.
+- A port with no chain of its own (nor one for any port) has nothing between it and the air: it no longer takes
+  another port's chain (an LNB's LO, a converter's) when it is selected.
+- `targets.parse_tcpiq` is now `targets.parse_stream`, which returns the driver too (`("tcpiq", {...})`), and
+  `targets.is_stream` says whether a string is a stream URL (`tcpiq://`, `udpiq://`).
+- `options.open_device` raises instead of exiting: `ValueError` for options that don't go together, and what
+  `pysdrlib.open` raises, so a program with a window can use it. `pysdrlib record` still exits saying why.
+- A bool device setting given as text takes on/off, true/false, yes/no or 1/0 (`"off"` was True); other text is
+  `err.InvalidValue`.
+- `pysdrlib client ADDRESS list` is one table of the server's radios: each with its serial, its name (the frontends
+  file's description), and "free" or who has it and where it is tuned. The list of drivers is gone from it and from
+  `pysdrlib ls`: only radios that are there can be opened.
+
+### Changed
+
+- A command given no radio (`options`) opens `$PYSDRLIB_RADIO`, else the first radio attached, rather than refusing;
+  `pysdrlib.open()` takes `$PYSDRLIB_RADIO` too.
+- `"radiohost/"` (a server, no radio named) opens what the server picks, rather than asking for a radio; a server with
+  nothing attached that can open only one type (`pysdrlib server --devices sim`) opens that.
+- `pysdrlib._info` and `pysdrlib._bench` are public: `pysdrlib.info` (`info()`, `todo()`, `text()`, `cpu()`) and
+  `pysdrlib.bench` (`formats(names=)`, `storage`, `recording`), for a program's own report.
+- A SigMF recording written from `RxMeta`s is dated by when its first sample was received, not when the file opened
+  (where the radio's clock holds no date).
+- A controller whose lease runs out no longer stops receiving: transmitting stops, the stream goes on for whoever
+  listens, and the controller has the radio back without asking if it is heard from within two minutes
+  (`settings.server.RECLAIM_GRACE`) and nobody claimed it. After that, with nobody listening, receiving stops.
+- `pysdrlib server` binds the device sockets to fixed ports: the lowest free from 10 above the bind port (5565-5660
+  for 5555; 5556-5564 stay free for a relay),
+  so a firewall rule or an SSH tunnel can be written ahead. `--port-range any` takes any free port, as before.
+- A server, client or relay takes a server as `host`, `host:port` or an endpoint everywhere (`Client`, `RemoteDevice`,
+  `pysdrlib client`/`relay`), and `pysdrlib client` with no server asks this machine's (or the one in
+  `PYSDRLIB_SERVERS`). A server that doesn't answer is told apart: nothing listening, unreachable, or not a pysdrlib
+  server.
+- A client warns once when heartbeats fail, and says when the server answers again.
+- A stale vendor library's warning names one fix, `pysdrlib build --all`, and no longer its cache path.
+- `pysdrlib` with no command prints its help and succeeds; `pysdrlib --version` says the version.
+- `pysdrlib udev --install` run as a user runs itself again through sudo (with this Python, so a virtual environment's
+  install works), rather than failing to write the rules.
+- Opening a USB radio that isn't there (`NoDevice`) says why where it can tell: the unit on USB that didn't answer and
+  the reason (no udev rule, open in another program, stuck), a library not built, or `pysdrlib ls`.
+- `pysdrlib record` says what it writes before it starts (format, bytes a second, when it stops), and notes a format
+  SigMF has no name for (the samples alone, no metadata). `pysdrlib ls` with no radio says what to try.
+- UHD's own console log shows errors only by default (`UHD_LOG_CONSOLE_LEVEL`, `server --uhd-log`). Its warnings were
+  about steps on the way; the driver warns of a rate it couldn't give, and logs an odd decimation (its filter rolls
+  off towards the band's edges) once.
+- A client waits up to 30 s for a server to open a radio, whatever its `timeout` (a USRP's first open loads its FPGA).
+- Between releases the version is the next one's `.devN`; `require()` accepts such a version.
+- Faster, by measurement on one machine (`tools/bench_*.py`):
+  - `FileSink` writes ci8, cu8 and ci16 3-6 times as fast (763, 827, 566 MS/s), converting in C++; `File` reads
+    integer formats in C++ too.
+  - A small `read` (256 samples) takes about 7 us, not 24: a driver's thread converts a transfer into the queue with
+    the queue's lock released, so a read no longer waits for it.
+  - Sample conversion is built for any CPU and with AVX2, and runs the widest the CPU has on every platform: Windows
+    and macOS wheels converted with plain loops before (2-3.5 times slower encoding on Windows). Packed 12-bit decodes
+    with AVX2 too. `PYSDRLIB_SIMD=generic` runs the other build, which gives the same bits; `pysdrlib info` says which
+    runs.
+  - A remote client over the socket receives about 2.5 times as fast (about 500 MS/s, unpaced on one machine): blocks
+    are decoded straight into the reader's buffer.
+  - A cold `pysdrlib.open("sim")` takes about 100 ms, not 210: installed drivers' entry points are read only for a name
+    pysdrlib doesn't ship.
+- The benchmarks are `tools/bench_*.py` (overhead, kernels, read, files, remote, open), each with `--check` against a
+  baseline in `.benchmarks/`; `tools/bench/` is gone.
+
+### Added
+
+- The `udpiq` driver: raw I/Q in UDP datagrams, received like a radio (`pysdrlib.open("udpiq://:5004")`, a
+  multicast group as `udpiq://239.1.2.3:5004`), in any stream format (`sample_format=`). A sample split across datagrams
+  is put back together. Python only, nothing to build; `pysdrlib record udpiq://:5004` records one.
+- A radio picks its antenna port by frequency: where its chains (a frontends file, `set_chains`) say what is on each
+  port, each `set_rx_freq`/`set_tx_freq` selects, on that channel, the port whose antenna is best there (one the radio
+  can tune it through, then the antenna's `optimal` range nearest the band the rate spans). A switch while receiving is
+  an "antenna" `Event`. A port selected by name stays selected until `set_rx_antenna("auto")`. `controls` has an
+  `antenna` control (`auto` or a port) on a radio with several.
+- `--antenna NAME[,NAME]` (`options.add_tuning_args`, `pysdrlib record`, `pysdrlib client rx`): the receive antenna
+  port, kept whatever the frequency, one for every channel or one per channel in order (`auto`: by frequency, the
+  default); `options.antennas_for` reads it.
+- `options.request(args, name)` reads the radio options into a `Request` without opening it (`.open(need=, want=)`
+  later); `add_device_args` takes several flags (`("-d", "--device")`) and a dict of values; `add_tuning_args` and
+  `tune` are `--freq`, `--rate`, `--gain`, `--headroom` and `--set` for any command, and `check_tuning`,
+  `apply_settings` go with them.
+- `pysdrlib.controls`: a radio's receive controls built from its caps (gain, stages, gain mode, filter, reference
+  error, clock, its own settings, DC correction), listed with their values and applied by key from text.
+- `PreRoll(seconds)`: the last seconds of a stream held in memory with their `RxMeta`, written to a `FileSink` when
+  something happens (`start(path, mark="trigger")`), or saved as they are (`write`).
+- `Device.spectrum_inversion = True`: `read` conjugates the samples of a channel whose spectrum arrives mirrored
+  (`get_rx_inverted`), and `get_rx_context` says they were put right (`undone`).
+- `RxContext.freq_accuracy(freq)` (what a frequency read off the samples is worth, in Hz) and `level_dbm(dbfs)` (dBm,
+  and whether at the antenna, its port or the radio's connector).
+- `pysdrlib.open("*/", servers=[...])` chooses among the servers given rather than those announcing themselves.
+- `targets.servers` takes a list, gives each server once, and says when an entry names a radio rather than a server.
+- `Radio.describe()`: one line for a list or a picker; `pysdrlib ls --servers [SERVER ...]` lists what servers have,
+  with the target of each.
+- `find(quiet=True)` and `discover(quiet=True)` log what the vendor libraries print while looking (debug) instead of
+  writing it to stderr; `devices.stderr_to_log()` does it around anything else.
+- The tcpiq driver logs what happens to its connection: a sender connecting, dropping or taking over, the server
+  closing the stream, an rtl_tcp header, the rate samples arrive at.
+- `base.gain.CLIP_LEVEL` and `MAX_CLIP`: the clipping rule `find_gain` and `clip_fraction` use, for a program that
+  judges samples alike.
+- A client reports `python -m package command` and a command's subcommand as its program ("rpps rx"), not "__main__".
+
+- `Device.read` and `read_into` are typed by `meta` and `channel` (overloads): a type checker knows `read(n, meta=True)`
+  gives `(ndarray of complex64, RxMeta)`, and `read(n, channel=(0, 1), meta=True)` a list of `RxMeta`.
+  `pysdrlib.tcpiq` declares `__all__` (`FORMATS` is public).
+- A remote client may receive in a wire format of its own, a viewer too: `RemoteDevice(rx_wire="ci8")`,
+  `set_rx_wire()`. The server encodes each format in use once; `metrics()` counts the subscribers of each (`profiles`).
+- `pysdrlib server --lan`: serve the network (bind every interface) and announce the server on it.
+- `pysdrlib server --config FILE`: the options from a TOML file; and `--install-service [--user]`: a systemd unit that
+  runs the server with the options given (`pysdrlib.remote.service`).
+- `RemoteDevice(reconnect=True)` (`pysdrlib.open("host/hackrf", reconnect=True)`): a server lost is reconnected to,
+  the settings made are made again and receiving starts again; the read goes on, with an Event "reconnect".
+- `pysdrlib info` (`--json`): the version and install, extensions, each driver's library, udev rules, images, radios
+  and those on USB that didn't answer, optional packages and `PYSDRLIB_*` variables, ending with what to do and the
+  command for each. `pysdrlib build` runs it after building.
+- `pysdrlib bench`: each sample format into and out of complex64, the drive's speed, and the fastest rate `record` keeps
+  up with in each format there.
+- `pysdrlib completion bash|zsh`: a completion script for the commands, their options and the drivers.
+- `pysdrlib reset TARGET` (Linux): a USB reset of a stuck radio, as if unplugged and plugged in again
+  (`devices.reset_usb`). It refuses one a program has open, unless `--force`. A stuck radio in `ls` names it.
+- `pysdrlib ls` and `client list` show a radio that is on the USB bus but that no driver answered for (Linux), and
+  why: its library isn't built, no udev rule, it is open in another program (named, where this user can see it), or
+  it is stuck (a B210 after a program streaming from it died). `devices.unanswered()`; the server logs one when it appears.
+- `find_gain(goal="snr")` (and `set_rx_gain("auto-snr")`, `--rx-gain auto-snr`, `sweep(gain="auto-snr")`): the least
+  gain with the best SNR, under the one that clips. It measures the noise floor across gains and stops where the
+  front end's noise takes over, then steps down while distortion grows faster than the gain. More gain past that
+  point buys no SNR, only intermodulation spurs, compression and LO leakage. `find_gain(report=True)` returns a
+  `GainReport`: the knee, the floors it measured, the SNR given up, any distortion, and how far DC stands over the floor.
+  Where strong signals are present, their own SNR checks the knee (a busy band raises the floor it is fitted to). On
+  a radio with several stages (HackRF), the split of the gain with the least noise is chosen. It steps down out of
+  compression too (a compressing front end never clips), and reports the radio's own spurs (`spurs_hz`) and the
+  compression it measured (`compression_db`). Tried on a B210, a HackRF and an RTL-SDR: on the HackRF it set 18-20
+  dB less gain than goal="clip" for the same SNR, and on an LTE cell's PSS, measured with RPPS, the B210 and the
+  RTL-SDR kept their SNR within 0.6 dB with 25-35 dB (B210) and 7-18 dB (RTL-SDR) less gain.
+- `find_gain(near=)`: start the search from a gain, widening until the one that clips is bracketed. `sweep(gain="auto")`
+  passes the last step's gain, so a step whose gain hasn't moved takes two or three reads.
+- A USB radio's link, on Linux: `caps.info["usb_speed"]` (the speed the port and the radio agreed on: "high" for USB
+  2.0, "super" for USB 3) and `caps.info["usb_max_rate"]` (the most it carries of one channel), and a warning
+  (`warn.SlowLink`) when a sample rate is set that the link can't carry: a B210 in a USB 2 port above about 10 MS/s,
+  an RX-888 in one at any rate.
+- `set_rx_gain_mode("track")` and `("track-snr")`: `find_gain` searched again between reads when receiving starts, the
+  channel is retuned, a read clips, or the noise floor moves and stays moved. A slow AGC for every receiver with gain
+  stages, run on the client over a server.
+- The sim has a receiver's flaws for such tests: `adc_noise`, `dc`, `lo_leak`, `oip3`, `p1db` (a front end
+  compressing) and `spurs`.
+
+### Fixed
+
+- The sample conversion's generic build is built for plain x86-64 (`-march=x86-64`): a compiler that targets more by
+  default (a distribution's x86-64-v3) built AVX2 into it, so it would not run on a CPU without AVX2, and
+  `PYSDRLIB_SIMD=generic` ran AVX2.
+- What only reports builds nothing, `PYSDRLIB_BUILD=auto` or not: `pysdrlib info`, and the radios that didn't answer
+  (`unanswered`, `why_none`). A radio whose driver's library isn't built is still explained, by its package's USB IDs.
+  A vendor library's build writes on stderr, never stdout (it went into `pysdrlib info --json`).
+- A radio with no gain modes of its own (sim, RX-888...) takes back the mode it reports: `set_rx_gain_mode("manual")`
+  raised `NotSupported`, so a program that saved its controls and set them again failed. Only a change of the radio's
+  own mode reaches its driver.
+- `err.Lost.samples` are corrected as `read`'s own are (`dc_correction`, `spectrum_inversion`): they were handed over
+  as the radio gave them.
+- A server given `--port-range` skips a port Windows refuses (`EACCES`: reserved, as Hyper-V reserves ranges, or held
+  by another program) as it skips one in use; it stopped at it. And a radio whose sockets can't be bound no longer
+  leaves the server unable to stop: their sockets are closed (one left open hung `Server.stop` for ever).
+- On Windows, a client of a server on its own machine that isn't running is told nothing listens there, not "a
+  firewall, or the wrong address": Windows tries a refused connection again for longer than the probe waits.
+- RTL-SDR: a gain, frequency or rate change while samples stream is retried once when USB stalls the control transfer
+  (`LIBUSB_ERROR_PIPE`). An RTL-SDR Blog V4 in an LXC container stalled the first control transfer after about a
+  second of streaming, every time, and a gain search failed with `rtlsdr_set_tuner_gain_mode failed (-9)`.
+- `Formats.from_extension` (and so `File`, `FileSink` and `pysdrlib record`) recognises a format's own name as an
+  extension: `.ci8t`, `.ci16t`, `.cui8`, `.f32`...
+
 ## 0.8.0 (2026-12-05)
 
 ### Upgrading a deployment
@@ -158,6 +354,9 @@ Environment:
 
 ### Fixed
 
+- RTL-SDR: a gain, frequency or rate change while samples stream is retried once when USB stalls the control transfer
+  (`LIBUSB_ERROR_PIPE`). An RTL-SDR Blog V4 in an LXC container stalled the first control transfer after about a
+  second of streaming, every time, and a gain search failed with `rtlsdr_set_tuner_gain_mode failed (-9)`.
 - A server's open argument allow lists name only what each driver's `open` takes (an `index=` it didn't take was a
   `TypeError`).
 - A server's viewer may call the methods that only read, such as `sensors()` and `rx_antenna_info()`.
@@ -245,6 +444,9 @@ Environment:
 
 ### Fixed
 
+- RTL-SDR: a gain, frequency or rate change while samples stream is retried once when USB stalls the control transfer
+  (`LIBUSB_ERROR_PIPE`). An RTL-SDR Blog V4 in an LXC container stalled the first control transfer after about a
+  second of streaming, every time, and a gain search failed with `rtlsdr_set_tuner_gain_mode failed (-9)`.
 - A USRP already open in this process is refused (`err.Busy`). UHD handed it out again, so two owners, such as two
   clients of one server, changed each other's stream without knowing.
 - `pysdrlib record`, `client rx` and `client watch` write the format the output's extension names (`.cs16`, `.cu8`...)
@@ -299,6 +501,9 @@ Environment:
 
 ### Fixed
 
+- RTL-SDR: a gain, frequency or rate change while samples stream is retried once when USB stalls the control transfer
+  (`LIBUSB_ERROR_PIPE`). An RTL-SDR Blog V4 in an LXC container stalled the first control transfer after about a
+  second of streaming, every time, and a gain search failed with `rtlsdr_set_tuner_gain_mode failed (-9)`.
 - A server no longer keeps a radio busy after the client that opened it has gone (a later client got "Resource busy"),
   and a client asking for a radio nobody is using gets it.
 - The RX-888 library builds on 64-bit ARM Linux.
@@ -326,6 +531,9 @@ Environment:
 
 ### Fixed
 
+- RTL-SDR: a gain, frequency or rate change while samples stream is retried once when USB stalls the control transfer
+  (`LIBUSB_ERROR_PIPE`). An RTL-SDR Blog V4 in an LXC container stalled the first control transfer after about a
+  second of streaming, every time, and a gain search failed with `rtlsdr_set_tuner_gain_mode failed (-9)`.
 - `set_bias_t` on a radio without a bias tee, and a driver's setter for a gain stage the unit lacks, raise
   `err.NotSupported`, not a bare `NotImplementedError`.
 - A device closed and opened again is switched back to the antennas and stream channels it had selected, which it went
@@ -343,6 +551,9 @@ Environment:
 
 ### Fixed
 
+- RTL-SDR: a gain, frequency or rate change while samples stream is retried once when USB stalls the control transfer
+  (`LIBUSB_ERROR_PIPE`). An RTL-SDR Blog V4 in an LXC container stalled the first control transfer after about a
+  second of streaming, every time, and a gain search failed with `rtlsdr_set_tuner_gain_mode failed (-9)`.
 - Where USB hotplug events don't reach a program (an unprivileged container), a long-running one such as a server now
   follows radios that reconnect: a HackRF that was replugged or reset is listed with its serial and opens again (while
   another HackRF is open, not until it is closed), and the first open of an RX-888 after power-on, which loads its
@@ -352,6 +563,9 @@ Environment:
 
 ### Fixed
 
+- RTL-SDR: a gain, frequency or rate change while samples stream is retried once when USB stalls the control transfer
+  (`LIBUSB_ERROR_PIPE`). An RTL-SDR Blog V4 in an LXC container stalled the first control transfer after about a
+  second of streaming, every time, and a gain search failed with `rtlsdr_set_tuner_gain_mode failed (-9)`.
 - A remote client's `read(latest=True)` looked for the newest samples only among those it had already taken in, so it
   could return old ones, and `wait_available(0)` didn't count what had just arrived. A viewer whose controller started
   receiving after it attached got the oldest samples queued on its first such read.

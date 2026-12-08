@@ -1,4 +1,12 @@
-"""Benchmarks for the overhead pysdrlib adds on top of raw numpy / the driver.
+"""The overhead pysdrlib adds on the sample path (driver callback, conversion, ring, `get_samples`), against raw numpy
+
+    python tools/bench_overhead.py                     # every benchmark (~40 s; --quick ~7 s, noisier)
+    python tools/bench_overhead.py --hardware          # also stream from every supported SDR that is plugged in
+    python tools/bench_overhead.py --hardware rtl_sdr  # ONLY the hardware benchmarks, for the named devices
+    python tools/bench_overhead.py --group convert --name buffer.update
+    python tools/bench_overhead.py --update-baseline   # .benchmarks/overhead/baseline.json (tools/_bench.py)
+    python tools/bench_overhead.py --quick --check     # exit 1 on a regression
+
 
 Time benchmarks report best-of-N seconds per call (min is the most stable statistic on a busy
 machine), and, where a bare-numpy equivalent exists, a "floor" so you get an overhead ratio.
@@ -7,8 +15,10 @@ Gauge benchmarks report a value from a longer scenario (e.g. dropped samples in 
 Everything except the `hardware` group uses the simulated device (pysdrlib.sim), no hardware.
 The `hardware` group streams from whichever supported devices are plugged in (see HARDWARE).
 """
+import argparse
 import gc
 import io
+import sys
 import platform
 import statistics
 import subprocess
@@ -365,19 +375,19 @@ def _(quick):
 
 
 # ------------------------------------------------------------------ benchmarks: file / format IO
-_FORMATS_READ = ["i8t", "i16t", "f32", "i4t", "i8o", "i16o", "ci4t", "ci8t", "cf32"]
-_FORMATS_WRITE = ["i8t", "ci8t", "cf32", "i4t"]
+_FORMATS_READ = ["i8", "i16", "f32", "i4", "i8o", "i16o", "ci4", "ci8", "cf32"]
+_FORMATS_WRITE = ["i8", "ci8", "cf32", "i4"]
 M = 1 << 20
 
 
 def _values(fmt):
     rng = np.random.default_rng(2)
     if fmt.is_complex:
-        lim = {"ci4t": 7, "ci8t": 127}.get(fmt.name, 1.0)
+        lim = {"ci4": 7, "ci8": 127}.get(fmt.name, 1.0)
         return lim * (rng.uniform(-1, 1, M) + 1j * rng.uniform(-1, 1, M))
     if fmt.name.startswith("f"):
         return rng.standard_normal(M)
-    lim = {"i4t": 7, "i4o": 7}.get(fmt.name, 100)
+    lim = {"i4": 7, "i4o": 7}.get(fmt.name, 100)
     return rng.integers(-lim, lim, M)
 
 
@@ -417,11 +427,11 @@ def _(quick):
     from pysdrlib.base import Formats
     from pysdrlib.file import File
     tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".bin")
-    Formats.i16t.write(tmp, np.arange(M) % 30000)
+    Formats.i16.write(tmp, np.arange(M) % 30000)
     tmp.close()
     f = File(scale=False)   # (against a floor that reads the stored values)
     f.set_path(tmp.name)
-    f.set_fmt("i16t")
+    f.set_fmt("i16")
     f.open()
     raw = open(tmp.name, "rb")
     def fn():
@@ -430,7 +440,7 @@ def _(quick):
         return f.read(8192)
     def floor():
         raw.seek(0)
-        return Formats.i16t.read(raw, 8192)
+        return Formats.i16.read(raw, 8192)
     return Case(fn, floor, items=8192)
 
 
@@ -502,3 +512,52 @@ for _name, _hw in HARDWARE.items():
     for _rate in _hw.rates:
         bench(f"{_name}.stream_{_rate / 1e6:g}MS", "hardware", kind="gauges", hardware=True, device=_name)(
             _make_hw(_name, _hw, _rate))
+
+
+# ------------------------------------------------------------------ results, command line
+def record(results):
+    """A `_bench.Record` of `run`'s results: each time in µs, each gauge in its unit. (The overheads against numpy are
+    ratios of times of a microsecond or less, too noisy to compare runs by: tests/test_benchmarks.py bounds them)"""
+    import _bench
+    rec = _bench.Record("overhead")
+    for name, e in results.items():
+        if e["kind"] == "time":
+            rec.add(name, e["best"] * 1e6, "us", "lower", tol=None)
+        else:
+            rec.add(name, e["value"], e["unit"], "lower" if e["lower_is_better"] else "higher",
+                    tol=e["abs_tol"] or None)
+    return rec
+
+
+def main(argv=None):
+    import _bench
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--quick", action="store_true", help="fewer repeats, skip the slow benchmarks")
+    ap.add_argument("--hardware", nargs="*", metavar="DEVICE",
+                    help=f"include hardware benchmarks for every supported device that is plugged in; "
+                         f"name devices ({', '.join(HARDWARE)}) to run only their hardware benchmarks")
+    ap.add_argument("--group", action="append", help="only this group (repeatable)")
+    ap.add_argument("--name", action="append", help="only this benchmark (repeatable)")
+    ap.add_argument("--list", action="store_true", help="list benchmarks and exit")
+    _bench.add_args(ap)
+    args = ap.parse_args(argv)
+    if args.list:
+        for spec in REGISTRY.values():
+            print(f"{spec.group:<9}{spec.name}{f'  (needs {spec.device})' if spec.hardware else ''}{'  (slow)' if spec.slow else ''}")
+        return 0
+    only_hardware = bool(args.hardware)   # devices named: nothing but their hardware benchmarks
+    unknown = [d for d in args.hardware or () if d not in HARDWARE]
+    if unknown:
+        ap.error(f"unknown device {', '.join(unknown)}; choose from {', '.join(HARDWARE)}")
+    hardware = args.hardware if only_hardware else args.hardware is not None   # names, True (detect) or False
+    if hardware is True and not attached():
+        print("no supported SDR is plugged in; running the software benchmarks only")
+    print("pysdrlib overhead" + (" (quick)" if args.quick else ""))
+    cur = run(names=set(args.name) if args.name else None, groups=set(args.group) if args.group else None,
+              quick=args.quick, hardware=hardware, only_hardware=only_hardware, log=print)
+    return _bench.finish(args, record(cur["results"]))
+
+
+if __name__ == "__main__":
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    sys.exit(main())

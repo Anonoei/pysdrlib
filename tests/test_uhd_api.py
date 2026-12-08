@@ -80,7 +80,7 @@ class TestGain:
         assert calls(sdr, "set_tx_gain")[-1] == (float(config.stage("tx", "PGA").default), 0)
 
     def test_agc_is_a_receive_gain_mode(self, sdr):
-        assert sdr.rx_gain_modes() == ["manual", "auto"] and sdr.tx_gain_modes() == ["manual"]
+        assert sdr.rx_gain_modes() == ["manual", "auto", "track", "track-snr"] and sdr.tx_gain_modes() == ["manual"]
         sdr.set_rx_gain_mode("auto")
         sdr.set_rx_gain_mode("manual")
         assert calls(sdr, "set_rx_agc") == [(True, 0), (False, 0)]
@@ -252,6 +252,16 @@ class TestSharedMasterClock:
             set_tx_rate=lambda r, c=0: state.update(tx=actual(r)), get_tx_rate=lambda c=0: state["tx"],
             is_streaming=lambda: sdr.state["rx"], is_transmitting=lambda: sdr.state["tx"])
         return state
+
+    def test_an_odd_decimation_is_logged_once(self, sdr, radio, caplog):
+        sdr.set_setting("master_clock_rate", 40e6)
+        with caplog.at_level("INFO", logger=sdr.log.name):
+            sdr.set_rx_sample_rate(8e6)   # 40 / 8: 5
+            sdr.set_rx_sample_rate(8e6)
+            sdr.set_rx_sample_rate(10e6)  # 4: even
+        odd = [r for r in caplog.records if "(odd)" in r.getMessage()]
+        assert len(odd) == 1 and "decimates by 5" in odd[0].getMessage()
+        sdr.set_setting("master_clock_rate", 0)
 
     def test_the_rate_asked_for_comes_back_after_a_pinned_clock(self, sdr, radio):
         sdr.set_rx_sample_rate(4e6)

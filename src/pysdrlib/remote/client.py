@@ -28,11 +28,13 @@ from .. import logger
 from ..base import caps as _caps
 from ..base import convert
 from ..base import capture as _capture
+from ..base import gain as _gain
+from ..base import track as _track
 from ..base import lifetime
 from ..base.device import Device
 from ..base.stream import RxContext, StreamChanges
 from ..base.watchdog import StreamStats
-from .. import choose
+from .. import choose, targets
 from . import protocol
 from . import receive
 from . import settings
@@ -65,9 +67,9 @@ class RemoteDevice(Device):
     NAME = "pysdrlib Remote Device"
 
     def __init__(self, address: str, device=None, *, id=None, timeout=None, init_args=(), init_kwargs=None, wire=None, tx_wire="native",
-                 transport="auto", program=None, serial=None, label=None, need=None, want=None, pick=None):
+                 rx_wire=None, transport="auto", program=None, serial=None, label=None, need=None, want=None, pick=None, reconnect=False):
         """
-        address: server C2 endpoint, e.g. tcp://host:5555
+        address: the server, as "host", "host:port" or its C2 endpoint ("tcp://host:5555")
         device: device type to open on the server (this client becomes its controller)
         id: id of an already hosted device to attach to (as a viewer) instead
         program: the name of the program you are running (default: the script's name): the server requires one, shows it in `list` and its log, so others can tell who
@@ -84,9 +86,17 @@ class RemoteDevice(Device):
         tx_wire: wire format the TX stream is sent in: "native" (the device's own layout, lossless: the device
               quantises to it anyway, and it is several times smaller than complex64), "cf32", "ci8", ...
               See `set_tx_wire`.
+        rx_wire: the format this client receives blocks over the socket in, whatever the device's (None: the device's
+              wire format, `set_wire`). A viewer may choose one too: the server encodes each format in use once. See
+              `set_rx_wire`.
         transport: how samples reach this client. "auto": from shared memory when the server is on this machine and
               offers it (any number of clients then read one copy, each at its own pace), else over the socket; "zmq":
               always over the socket; "shm": shared memory, or `err.NotSupported`.
+        reconnect: when the server is lost (restarted, or unreachable past a read's stall check), open the same target
+              again, put back the settings this client made (`initialize`, `set_*`, the wire format), and start
+              receiving again if it was: a read goes on with the new stream, whose first block has an Event "reconnect"
+              (its value: the seconds it took). Tried for `settings.client.RECONNECT_SECONDS`, then `err.Lost` as
+              without it. A viewer (`id`) attaches again, and claims control again if it had it.
         """
         choosing = any(v is not None for v in (serial, label, need, want, pick))
         if id is not None and (device is not None or choosing):
@@ -100,7 +110,7 @@ class RemoteDevice(Device):
         self.log = logger.new(f"device.{type(self).__name__}")
         self.device = None
 
-        self.address = address
+        self.address = address = targets.endpoint(address)
         self.timeout = settings.control.TIMEOUT if timeout is None else timeout
         self.type = device
         self.id = id
@@ -109,11 +119,15 @@ class RemoteDevice(Device):
         self._added = False         # this client put the device on the server: `close` removes it
         self.capabilities = None
         self.server_version = None  # the server's pysdrlib (its hello)
+        self._old_find_gain = False  # its find_gain takes no near= (older than it)
         self._init = (list(init_args), dict(init_kwargs or {}))
         self._wire = wire
         protocol.wire_format(tx_wire) if tx_wire != "native" else None    # validate now
         self.tx_wire = tx_wire      # format of the TX stream we send ("native": the device's own layout)
         self.wire = None            # format of the RX stream, e.g. "ci8" (see `refresh`)
+        if rx_wire is not None:
+            protocol.wire_format(rx_wire)   # validate now
+        self._rx_wire = rx_wire     # the format this client's blocks come in (None: the device's, `wire`)
         if transport not in ("auto", "zmq", "shm"):
             raise ValueError(f"transport is 'auto', 'zmq' or 'shm', not {transport!r}")
         self.transport = transport
@@ -140,6 +154,10 @@ class RemoteDevice(Device):
         self._beat_stop = threading.Event()
         self._init_generic()   # (frequency and rate: unknown until the server says)
         self._remote_caps = None
+        self.reconnect = bool(reconnect)
+        self._replay = {}           # (method, channel, stage): (args, kwargs) of the settings made, to make again (`reconnect`)
+        self._open_args = ((), {})  # what `open` was given (`reconnect` opens the same way)
+        self._claimed = False       # control was taken with `claim` (an attached device's: `reconnect` claims it again)
 
     def __str__(self):
         return f"{type(self).__name__}({self.id}@{self.address}): {self.state}"
@@ -176,6 +194,7 @@ class RemoteDevice(Device):
         if self.state["open"]:
             self.log.warning("Device is already open!")
             return
+        self._open_args = (args, kwargs)
         self.type, self.id = self._target
         self.capabilities = None
         self._added = False
@@ -188,7 +207,8 @@ class RemoteDevice(Device):
             info = hello(self._c2, self.address)
             lease, self.server_version = info["lease"], info["pysdrlib"]
             if self.id is None:
-                res = self._c2.request(protocol.Op.OPEN, type=self.type, args=list(args), kwargs=kwargs,
+                res = self._c2.request(protocol.Op.OPEN, wait=max(self._c2.timeout, settings.client.OPEN_TIMEOUT),
+                                       type=self.type, args=list(args), kwargs=kwargs,
                                        init_args=self._init[0], init_kwargs=self._init[1], wire=self._wire,
                                        program=self.program, **self._choice)
                 self.token = res["token"]
@@ -245,7 +265,7 @@ class RemoteDevice(Device):
             raise err.NotSupported(f"the server at {self.address} offers no shared memory to this machine")
         ring = self.transport != "zmq" and bool(caps.get("shm")) and local
         self._use(receive.RingReceiver if ring else receive.SocketReceiver)
-        self._sub.setsockopt(zmq.SUBSCRIBE, self._receiver.topic(self.id))
+        self._sub.setsockopt(zmq.SUBSCRIBE, self._receiver.topic(self.id, self._rx_wire))
 
     def _use(self, kind):
         """Receive with a `receive` class from here on"""
@@ -261,9 +281,9 @@ class RemoteDevice(Device):
         if self.transport == "shm":
             raise err.NotSupported(f"shared memory: {why}")
         self.log.info("using the socket for samples (%s)", why)
-        self._sub.setsockopt(zmq.UNSUBSCRIBE, self._receiver.topic(self.id))
+        self._sub.setsockopt(zmq.UNSUBSCRIBE, self._receiver.topic(self.id, self._rx_wire))
         self._use(receive.SocketReceiver)
-        self._sub.setsockopt(zmq.SUBSCRIBE, self._receiver.topic(self.id))
+        self._sub.setsockopt(zmq.SUBSCRIBE, self._receiver.topic(self.id, self._rx_wire))
 
     def close(self):
         """Disconnect. A device this client put on the server (by opening a type) is closed there, if this client still
@@ -324,6 +344,7 @@ class RemoteDevice(Device):
         # Weakly: a device dropped without `close` must stop saying it is there, so the server frees the radio
         def beat(ref=weakref.ref(self), period=lease / 3, address=self.address, timeout=self.timeout, log=self.log):
             ch = Channel(address, timeout)
+            failing = None   # (time.monotonic() the heartbeats began to fail: said once, and again when they get through)
             try:
                 while not stop.wait(period):
                     dev = ref()
@@ -338,7 +359,15 @@ class RemoteDevice(Device):
                         dev._lost_control(token, e)
                         break
                     except Exception as e:
-                        log.warning("heartbeat failed: %s", e)
+                        if failing is None:
+                            failing = time.monotonic()
+                            log.warning("%s: the server doesn't answer heartbeats (%s); still trying", dev.id, e)
+                        else:
+                            log.debug("heartbeat failed: %s", e)
+                    else:
+                        if failing is not None:
+                            log.info("%s: the server answers again, after %.0f s", dev.id, time.monotonic() - failing)
+                            failing = None
                     dev = None      # not held while waiting
             finally:
                 ch.close()
@@ -379,6 +408,7 @@ class RemoteDevice(Device):
             return
         res = self._c2.request(protocol.Op.CLAIM, device=self.id, program=self.program)
         self.token = res["token"]
+        self._claimed = True
         self._connect_tx()
         self._start_heartbeat(res["lease"])
 
@@ -388,6 +418,7 @@ class RemoteDevice(Device):
         if not self.token:
             return
         token, self.token = self.token, None
+        self._claimed = False
         self._beat_stop.set()
         try:
             self._c2.request(protocol.Op.RELEASE, device=self.id, token=token)
@@ -406,27 +437,63 @@ class RemoteDevice(Device):
 
     # "auto" is `find_gain`, called as such: a server is given longer to answer it
     def set_rx_gain(self, gain=None, stage=None, channel=0, flush=False):
-        if isinstance(gain, str) and gain == "auto" and stage is None:
-            return self.find_gain(channel=channel)
+        if isinstance(gain, str) and gain in _capture.AUTO and stage is None:
+            return self.find_gain(channel=channel, goal=_capture.AUTO[gain])
         return self._call("set_rx_gain", gain, stage=stage, channel=channel, flush=flush)
 
     def initialize(self, freq=None, rate=None, rx_gain=None, tx_gain=None):
-        auto = isinstance(rx_gain, str) and rx_gain == "auto"
+        auto = isinstance(rx_gain, str) and rx_gain in _capture.AUTO
         self._call("initialize", freq=freq, rate=rate, rx_gain=None if auto else rx_gain, tx_gain=tx_gain)
         if auto:
-            self.find_gain()
+            self.find_gain(goal=_capture.AUTO[rx_gain])
 
-    def find_gain(self, channel=0, count=65536, max_clip=1e-4, clip_level=0.98, headroom_db=0.0, confirm=None,
-                  timeout=None, skip=0, capture=None):
+    # "track" is the client's: its reads are what the tracker looks at, and the server is "manual" and searches when asked
+    def set_rx_gain_mode(self, mode, channel=0):
+        if mode in _track.MODES:
+            if mode not in self.caps.gain_modes.get("rx", ()):
+                raise err.NotSupported(f"{self.id} has no RX gain mode {mode!r}")
+            if self._call("get_rx_gain_mode", channel=channel) != "manual":
+                self._call("set_rx_gain_mode", "manual", channel=channel)
+            self._trackers[channel] = _track.Tracker(_track.MODES[mode])
+            self._gain_mode[("rx", channel)] = mode
+            return mode
+        self._trackers.pop(channel, None)
+        self._gain_mode.pop(("rx", channel), None)
+        return self._call("set_rx_gain_mode", mode, channel=channel)
+
+    def get_rx_gain_mode(self, channel=0):
+        mode = self._gain_mode.get(("rx", channel))
+        return mode if mode in _track.MODES else self._call("get_rx_gain_mode", channel=channel)
+
+    set_rx_gain_mode.__doc__, get_rx_gain_mode.__doc__ = Device.set_rx_gain_mode.__doc__, Device.get_rx_gain_mode.__doc__
+
+    def find_gain(self, channel=0, count=65536, max_clip=_gain.MAX_CLIP, clip_level=_gain.CLIP_LEVEL, headroom_db=0.0, confirm=None,
+                  timeout=None, skip=0, capture=None, goal="clip", report=False, knee_margin_db=6.0, near=None):
         """The gain is found on the server; a `capture` is read here, over the stream"""
         args = dict(channel=channel, count=count, max_clip=max_clip, clip_level=clip_level, headroom_db=headroom_db,
                     confirm=confirm, timeout=timeout, skip=skip)
-        found = self._call("find_gain", **args)
+        if goal != "clip" or report:   # (a server older than goal= takes the call as it always did)
+            args.update(goal=goal, report=bool(report), knee_margin_db=knee_margin_db)
+        if near is not None and not self._old_find_gain:
+            args["near"] = dict(near) if isinstance(near, dict) else near
+        try:
+            found = self._call("find_gain", **args)
+        except (err.Error, TypeError) as e:   # a server older than near=: only a hint, so the search starts from the top
+            if "near" not in args or "near" not in str(e):
+                raise
+            self._old_find_gain = True
+            del args["near"]
+            found = self._call("find_gain", **args)
         multi = not np.isscalar(channel)
         if multi:   # (the wire's JSON makes the channels' numbers strings)
             found = {int(ch): gain for ch, gain in found.items()}
+        if report:
+            reports = {ch: _gain.GainReport.from_dict(r) for ch, r in (found.items() if multi else [(channel, found)])}
+            found = {ch: r.gain for ch, r in reports.items()} if multi else reports[channel].gain
+        for ch, gain in (found.items() if multi else [(channel, found)]):   # (what it set, to set again on a reconnect)
+            self._remember("set_rx_gain", (gain,), {"channel": ch})
         if capture is None:
-            return found
+            return found if not report else (reports if multi else reports[channel])
         found = dict(found) if multi else {channel: found}
         started = not self.state["rx"]
         if started:
@@ -438,6 +505,10 @@ class RemoteDevice(Device):
         finally:
             if started and self.state["rx"]:
                 self.stop_rx()
+        if report:
+            for ch, r in reports.items():
+                r.gain, r.gain_db = found[ch], self.get_rx_gain_db(channel=ch)
+            found = reports
         return (found if multi else found[channel]), x
 
     set_rx_gain.__doc__, initialize.__doc__ = Device.set_rx_gain.__doc__, Device.initialize.__doc__
@@ -457,8 +528,8 @@ class RemoteDevice(Device):
             self.__dict__.pop("_kept_ports", None)
         token = self.token
         extra = {}
-        if method == "find_gain":   # many reads: seconds at a low sample rate
-            extra["wait"] = self.timeout + settings.client.FIND_GAIN_SECONDS
+        if method == "find_gain":   # many reads: seconds at a low sample rate (goal="snr": three times as many)
+            extra["wait"] = self.timeout + settings.client.FIND_GAIN_SECONDS * (3 if kwargs.get("goal") == "snr" else 1)
         try:
             reply = self._control().exchange(protocol.Op.CALL, method=method, args=list(args), kwargs=kwargs, token=token, **extra)
         except err.NotController:
@@ -471,7 +542,57 @@ class RemoteDevice(Device):
                 self._apply_change(reply["stream"])
         if reply.get("now"):      # (after: the change labels what came before it with the values until now)
             self._heard_now(reply["now"])
+        self._remember(method, args, kwargs)
         return reply.get("result")
+
+    def _remember(self, method, args, kwargs):
+        """Keep a setting made, to make it again after a reconnect (the last of each method, channel and stage)"""
+        if not self.reconnect or not (method.startswith("set_") or method == "initialize") or protocol.is_readonly(method):
+            return
+        key = (method, kwargs.get("channel", 0), kwargs.get("stage"))
+        self._replay.pop(key, None)   # (to the end: made after what came before it)
+        self._replay[key] = (list(args), dict(kwargs))
+
+    def _reconnect(self, why):
+        """The server is lost (`why`): open the same target again and put back what this client had set and started
+        (`reconnect`). Raises err.Lost when it can't within `settings.client.RECONNECT_SECONDS`"""
+        since = time.monotonic()
+        receiving, channels, wire = self.state["rx"], tuple(self._rx_channels), self.wire
+        control = self._target[1] is None or self._claimed or self.token is not None
+        self.log.warning("%s: %s; reconnecting", self.id, why)
+        self._teardown()
+        self._state.update(open=False, rx=False, tx=False)
+        delay = settings.client.RECONNECT_FIRST
+        while True:
+            try:
+                self.open(*self._open_args[0], **self._open_args[1])
+                break
+            except (TimeoutError, OSError, zmq.ZMQError, err.NoDevice, err.Busy, err.ProtocolError) as e:
+                if time.monotonic() + delay - since > settings.client.RECONNECT_SECONDS:
+                    raise err.Lost(f"{why}; reconnecting failed for {time.monotonic() - since:.0f} s: {e}") from None
+                self.log.debug("reconnecting: %s", e)
+                time.sleep(delay)
+                delay = min(2 * delay, settings.client.RECONNECT_MAX_DELAY)
+        if control and not self.is_controller:
+            try:
+                self.claim()
+            except err.Busy as e:
+                self.log.warning("%s: reconnected as a viewer: %s", self.id, e)
+        if self.is_controller:
+            if wire and wire != self.wire:
+                self.set_wire(wire)
+            for (method, _, _), (args, kwargs) in list(self._replay.items()):
+                try:
+                    self._call(method, *args, **kwargs)
+                except err.Error as e:
+                    self.log.warning("%s: %s could not be made again after reconnecting: %s", self.id, method, e)
+            if receiving:
+                self.start_rx(channels=channels if len(channels) > 1 else None)
+        took = time.monotonic() - since
+        with self._rx_lock:
+            for ch in self._rx_channels:
+                self._rxstate.record(0, "reconnect", took, ch)
+        self.log.info("%s: reconnected to %s after %.1f s", self.id, self.address, took)
 
     def _heard_now(self, now):
         """Keep how the server says the device is (`state`, channel 0's frequency and rate, the channels streaming)"""
@@ -502,6 +623,28 @@ class RemoteDevice(Device):
         self._ensure_open("set_wire")
         self.wire = self._control().request(protocol.Op.SET_WIRE, format=fmt, token=self.token)
         return self.wire
+
+    def set_rx_wire(self, fmt=None):
+        """The format this client receives blocks over the socket in, for this client alone (a viewer may choose one):
+        "cf32", "ci16", "ci8"... (see `protocol.WIRE_FORMATS`), or None: the device's wire format (`set_wire`, the
+        controller's to choose). A narrow one saves bandwidth on a slow link; the server encodes each format in use
+        once. Samples arriving from shared memory are complex64 already: it changes nothing there. Returns it"""
+        if fmt is not None:
+            protocol.wire_format(fmt)
+        with self._rx_lock:
+            subscribed = self._sub is not None and self._receiver is not None and self._receiver.kind == "zmq"
+            if subscribed and fmt != self._rx_wire:
+                # The old one given up first: the server takes them in order, so no block comes in both formats (blocks
+                # published in between are lost, and show as a gap)
+                self._sub.setsockopt(zmq.UNSUBSCRIBE, self._receiver.topic(self.id, self._rx_wire))
+                self._sub.setsockopt(zmq.SUBSCRIBE, self._receiver.topic(self.id, fmt))
+            self._rx_wire = fmt
+        return fmt
+
+    @property
+    def rx_wire(self):
+        """The format this client's blocks come in: `set_rx_wire`'s, or the device's (`wire`)"""
+        return self._rx_wire or self.wire
 
     def set_tx_wire(self, fmt="native"):
         """Choose the wire format of the TX stream this client sends (it is the controller's alone, so this is local):
@@ -542,7 +685,7 @@ class RemoteDevice(Device):
 
     def get_rx_context(self, channel=0):
         """How the hosted radio receives on this channel (`RxContext`; see `Device.get_rx_context`)"""
-        return RxContext.from_json(self._call("get_rx_context", channel))
+        return self._inversion_put_right(RxContext.from_json(self._call("get_rx_context", channel)))
     def get_chains(self):
         """The hosted radio's chains, from the server's frontends file (`caps.chains`)"""
         return list(self.caps.chains)
@@ -589,7 +732,7 @@ class RemoteDevice(Device):
     def caps(self):
         """The hosted device's capabilities (fetched once per connection)"""
         if self.__dict__.get("_remote_caps") is None:
-            self._remote_caps = _caps.from_json(self._call("get_caps"))
+            self._remote_caps = _track.add_modes(_caps.from_json(self._call("get_caps")))
         return self._remote_caps
 
     # --- samples --- #
@@ -703,7 +846,16 @@ class RemoteDevice(Device):
     def _rx_idle(self):
         """Nothing has arrived for `stall_timeout` seconds: ask the server (at most once per `stall_timeout`) whether
         it is there and how its device is. err.Lost when it doesn't answer, no longer hosts the device or the device
-        is gone or failing; err.StreamStalled when the device stopped delivering"""
+        is gone or failing (with `reconnect`: reconnects, and the read goes on); err.StreamStalled when the device
+        stopped delivering"""
+        try:
+            self._probe_idle()
+        except err.Lost as e:
+            if not self.reconnect or self._closing:
+                raise
+            self._reconnect(str(e))
+
+    def _probe_idle(self):
         if self.stall_timeout is None:
             return
         now = time.monotonic()

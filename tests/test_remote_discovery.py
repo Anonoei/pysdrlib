@@ -79,7 +79,7 @@ class TestAdvertise:
         out = capsys.readouterr().out
         assert advertised.endpoint in out
         assert advertised.advertised_name in out
-        assert "drivers: sim" in out
+        assert "no radios on this server" in out
 
 
 class TestNotAdvertisable:

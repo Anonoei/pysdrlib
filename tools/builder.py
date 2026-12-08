@@ -7,7 +7,8 @@
     python tools/builder.py -t            run the tests
     python tools/builder.py -d            build the docs into site/ (API pages and llms files first)
     python tools/builder.py -b            build the sdist and wheel into dist/
-    python tools/builder.py -v p          dry run of a patch version bump (add -r to do it)
+    python tools/builder.py -v p          dry run of opening the next patch version, 0.8.0 -> 0.8.1.dev0 (add -r to do it)
+    python tools/builder.py -v f          dry run of releasing it, 0.8.1.dev0 -> 0.8.1 (add -r to do it)
     python tools/builder.py -u            upload dist/ to TestPyPI (add -r for PyPI)
 
 Releases are tagged vMAJOR.MINOR.PATCH from a GitHub release, which runs python-publish.yml.
@@ -65,7 +66,11 @@ def cmd_docs(args) -> None:
 
 
 def cmd_version(args) -> None:
-    cmd = ["bumpver", "update", "--allow-dirty", {"M": "--major", "m": "--minor", "p": "--patch"}[args.version]]
+    # Between releases the version is the next one's .devN (what a server or `discover` shows of a build from dev):
+    # M/m/p open it after a release (0.8.0 -> 0.8.1.dev0), f makes it the release (0.8.1.dev0 -> 0.8.1)
+    bump = {"M": ["--major", "--tag", "dev"], "m": ["--minor", "--tag", "dev"], "p": ["--patch", "--tag", "dev"],
+            "f": ["--tag", "final"]}[args.version]
+    cmd = ["bumpver", "update", "--allow-dirty", *bump]
     if not args.run:
         cmd += ["--dry", "-n"]
     run(*cmd)
@@ -86,7 +91,8 @@ def main() -> None:
     actions = parser.add_argument_group("Actions", "actions to perform, in the order listed here")
     actions.add_argument("-s", "--setup", action="store_true", help="install the package and the dev extras")
     actions.add_argument("-n", "--new-device", metavar="NAME", help="generate the skeleton of a new driver")
-    actions.add_argument("-v", "--version", choices=["M", "m", "p"], help="bump the major, minor or patch version (dry run without -r)")
+    actions.add_argument("-v", "--version", choices=["M", "m", "p", "f"],
+                         help="open the next major, minor or patch version as .dev0, or f: make the .dev version the release (dry run without -r)")
     actions.add_argument("-c", "--compile", action="store_true", help="build the C++ extensions in place")
     actions.add_argument("-b", "--build", action="store_true", help="build the sdist and wheel")
     actions.add_argument("-l", "--local", action="store_true", help="install the package locally (editable)")

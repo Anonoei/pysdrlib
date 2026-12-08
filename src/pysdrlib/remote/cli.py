@@ -1,17 +1,18 @@
 """Command line for the remote server, relay and client
 
-    pysdrlib server --bind tcp://0.0.0.0:5555 --port-range 6000-6100 --devices <driver1>,<driver2>
-    pysdrlib client tcp://host:5555 list
-    pysdrlib client tcp://host:5555 info <driver>-0
-    pysdrlib client tcp://host:5555 rx <driver> --freq 100e6 --rate 10e6 -o out.cfile -t 5
-    pysdrlib client tcp://host:5555 rx --serial <serial> --program myapp -o out.cfile -t 5
-    pysdrlib client tcp://host:5555 rx --need freq=433e6 --need rate=2e6 --freq 433.92e6 --rate 10e6 -o out.cfile -t 5
-    pysdrlib client tcp://host:5555 rx <driver> --freq 433.92e6 --rate 2e6 --rx-gain auto --headroom 6 -o out.sigmf -t 10
-    pysdrlib client tcp://host:5555 watch <driver>-0 -o out.cfile -t 5
-    pysdrlib client tcp://host:5555 rx <driver> --freq 433.92e6 --rate 2e6 -f ci8 -o capture.sigmf -t 10
-    pysdrlib client tcp://host:5555 tx <driver> -i out.cfile --freq 915e6 --rate 2e6 --tx-gain 0 --tx-wire ci8
-    pysdrlib client tcp://host:5555 set <driver>-0 rx_freq=101e6 rx_lna_gain=16
-    pysdrlib relay tcp://host:5555 <driver>-0 --bind tcp://127.0.0.1:5556      # programs here share one connection to it
+    pysdrlib server --lan --devices <driver1>,<driver2>       # serve the network (tcp://0.0.0.0:5555, devices 5565 on)
+    pysdrlib client list                                     # this machine's server (or the one in PYSDRLIB_SERVERS)
+    pysdrlib client host list
+    pysdrlib client host info <driver>-0
+    pysdrlib client host rx <driver> --freq 100e6 --rate 10e6 -o out.cfile -t 5
+    pysdrlib client host rx --serial <serial> --program myapp -o out.cfile -t 5
+    pysdrlib client host rx --need freq=433e6 --need rate=2e6 --freq 433.92e6 --rate 10e6 -o out.cfile -t 5
+    pysdrlib client host rx <driver> --freq 433.92e6 --rate 2e6 --gain auto --headroom 6 -o out.sigmf -t 10
+    pysdrlib client host watch <driver>-0 -o out.cfile -t 5
+    pysdrlib client host rx <driver> --freq 433.92e6 --rate 2e6 -f ci8 -o capture.sigmf -t 10
+    pysdrlib client host tx <driver> -i out.cfile --freq 915e6 --rate 2e6 --tx-gain 0 --tx-wire ci8
+    pysdrlib client host set <driver>-0 rx_freq=101e6 rx_lna_gain=16
+    pysdrlib relay host <driver>-0 --bind tcp://127.0.0.1:5556      # programs here share one connection to it
 
 `pysdrlib record` (`pysdrlib record --help`) records from a radio attached here, with the same options.
 
@@ -31,23 +32,45 @@ from .. import settings as root_settings
 from . import frontends, protocol, settings
 from ..status import Status, short
 from .. import devices as devices_mod
-from .._cli.ls import drivers_line, radio_table
 from .._cli import record as file_record
 from .._cli.record import apply_settings
 from ..options import parse_setting, parse_value
 
 
 def _port_range(text):
+    if text == "any":
+        return "any"
     low, _, high = text.partition("-")
-    if not high or int(low) > int(high):
-        raise argparse.ArgumentTypeError("expected LOW-HIGH, e.g. 6000-6100")
+    if not high or not low.isdigit() or not high.isdigit() or int(low) > int(high):
+        raise argparse.ArgumentTypeError("expected LOW-HIGH, e.g. 6000-6100, or any")
     return int(low), int(high)
+
+def server_endpoints(args) -> tuple:
+    """(the C2 endpoint, the device ports (low, high) or None for any) of `pysdrlib server`'s options: --lan binds every
+    interface; the device ports default to a range from `settings.server.DEVICE_PORTS_AFTER` above the C2 port, three a
+    device (those between are a relay's: `pysdrlib relay` binds 5556)"""
+    bind = args.bind or f"tcp://{'0.0.0.0' if args.lan else '127.0.0.1'}:{root_settings.targets.PORT}"
+    if args.lan and args.bind and not bind.startswith(("tcp://0.0.0.0", "tcp://[::]", "tcp://*")):
+        raise SystemExit(f"error: --lan serves every interface, and --bind {args.bind} only one: give one of them")
+    if args.port_range == "any":
+        return bind, None
+    if args.port_range:
+        return bind, args.port_range
+    scheme, _, rest = bind.partition("://")
+    port = rest.rpartition(":")[2]
+    if scheme != "tcp" or not port.isdigit():
+        return bind, None
+    first = int(port) + settings.server.DEVICE_PORTS_AFTER
+    return bind, (first, first + 3 * args.max_devices - 1)
 
 def add_parsers(sub):
     """Add the `server`, `relay` and `client` commands to the subparsers of the `pysdrlib` command"""
     s = sub.add_parser("server", help="host the SDRs connected to this machine")
-    s.add_argument("--bind", default=f"tcp://127.0.0.1:{root_settings.targets.PORT}", help="C2 endpoint (default %(default)s; use tcp://0.0.0.0:5555 to serve the network)")
-    s.add_argument("--port-range", type=_port_range, help="LOW-HIGH ports for per-device sockets (default: any free port)")
+    s.add_argument("--lan", action="store_true", help="serve the network: bind every interface (tcp://0.0.0.0:5555) and announce "
+                   "this server (mDNS, as --advertise)")
+    s.add_argument("--bind", help="C2 endpoint (default tcp://127.0.0.1:5555: this machine only; --lan for the network)")
+    s.add_argument("--port-range", type=_port_range, help="LOW-HIGH ports for the device sockets, three a device, each taking the "
+                   "lowest free (default: from 10 above the C2 port, 5565-5660 for 5555 and 32 devices), or `any` free port")
     s.add_argument("--devices", help="comma separated drivers clients may open (a family such as uhd: all of its drivers; default: all)")
     s.add_argument("--open", action="append", default=[], metavar="TYPE[:KEY=VALUE,...]",
                    help="open a device at startup, uncontrolled until a client claims it; KEY=VALUE pairs go to its open() "
@@ -65,14 +88,19 @@ def add_parsers(sub):
     s.add_argument("--advertise-name", metavar="NAME", help="the name to announce (default: this machine's host name)")
     s.add_argument("--scan-interval", type=units.parse_time, default=10.0, help="seconds between looks at which radios are attached, logging ones that appear or vanish, 0 = only at startup (default %(default)s)")
     s.add_argument("--uhd-log", metavar="LEVEL", help="how much of UHD's own console log to show: trace, debug, info, warning, error, fatal or off "
-                   "(default: warning, or UHD_LOG_CONSOLE_LEVEL if set)")
+                   "(default: error, or UHD_LOG_CONSOLE_LEVEL if set)")
     s.add_argument("--log-timestamps", action="store_true", help="prefix log lines with a time (default off: journald adds one)")
     s.add_argument("--stats-interval", type=units.parse_time, default=60.0, metavar="S",
                    help="seconds between log lines per streaming device: rate published, subscribers, drops; 0 = none (default %(default)s)")
     s.add_argument("-v", "--verbose", action="store_true", help="also log debug detail")
+    s.add_argument("--config", metavar="FILE", help="read options from a TOML file (keys: the options without dashes); "
+                   "options given here win (see pysdrlib.remote.service)")
+    s.add_argument("--install-service", action="store_true", help="write a systemd unit that runs this server with these "
+                   "options, and say how to start it (as root, through sudo; --user: a user service)")
+    s.add_argument("--user", action="store_true", help="with --install-service: a user service (systemctl --user)")
 
     y = sub.add_parser("relay", help="host a device of another server here, so programs on this machine share one connection to it")
-    y.add_argument("address", help="the far server's C2 endpoint, e.g. tcp://host:5555")
+    y.add_argument("address", help="the far server: host, host:port or tcp://host:port")
     y.add_argument("device", nargs="?", help="id of a device it hosts, e.g. hackrf-0 (or use --open)")
     y.add_argument("--open", metavar="TYPE", help="open a new device of this type on the far server instead (the relay controls it)")
     y.add_argument("--control", choices=("auto", "yes", "no"), default="auto",
@@ -99,7 +127,8 @@ def add_parsers(sub):
     check.add_argument("file", metavar="FILE")
 
     c = sub.add_parser("client", help="talk to a pysdrlib server")
-    c.add_argument("address", help="server C2 endpoint, e.g. tcp://host:5555")
+    c.add_argument("address", help="the server: host, host:port or tcp://host:port (left out: the one server in "
+                   "PYSDRLIB_SERVERS, else this machine's)")
     c.add_argument("--timeout", type=units.parse_time, default=5.0)
     cmd = c.add_subparsers(dest="cmd", required=True)
 
@@ -142,16 +171,16 @@ def add_parsers(sub):
     t.add_argument("--arg", action="append", default=[], metavar="KEY=VALUE", help="argument to the device's open() (repeatable)")
 
 def _tx_gain(text):
-    """As `--rx-gain` takes it, without "auto" """
+    """As `--gain` takes it, without "auto" or "auto-snr" """
     gain = units.parse_gain(text)
-    if gain == "auto":
+    if gain in ("auto", "auto-snr"):
         raise units.UnitError("there is no auto gain to transmit: a fraction (0 to 1) or decibels such as 30dB")
     return gain
 
 def build_parser():
-    """A parser of just the remote commands, for `main` here"""
+    """A parser of just the remote commands, for `main` here (its arguments through `prepare`)"""
     p = argparse.ArgumentParser(prog="pysdrlib", description="pysdrlib remote server, relay and client")
-    add_parsers(p.add_subparsers(dest="mode", required=True))
+    add_parsers(p.add_subparsers(dest="command", required=True))
     return p
 
 def _choose_args(p):
@@ -229,10 +258,16 @@ def _transmit(dev, args):
     print(f"transmitted {total:,} samples from {args.input}")
 
 def run_server(args):
-    """`pysdrlib server`: host devices until Ctrl+C or SIGTERM. Logs to stderr (the journal, under systemd)"""
+    """`pysdrlib server`: host devices until Ctrl+C or SIGTERM. Logs to stderr (the journal, under systemd).
+    --install-service writes the unit instead (`service.install`, given `args.argv`: the options as typed)"""
     import logging
     import os
     from .. import logger
+    if args.install_service:
+        from . import service
+        raise SystemExit(service.install(args.argv))
+    if args.user:
+        raise SystemExit("error: --user goes with --install-service")
     if args.uhd_log:   # UHD reads this when its library loads (the first scan), so set it before then
         os.environ["UHD_LOG_CONSOLE_LEVEL"] = args.uhd_log
     logger.configure(logging.DEBUG if args.verbose else logging.INFO, timestamps=args.log_timestamps)
@@ -244,6 +279,7 @@ def run_server(args):
 def _serve(args, log):
     import signal
     from .server import Server
+    from .. import err
     from .discovery import NotAdvertisable
     devices = args.devices.split(",") if args.devices else None
     allowed = {}
@@ -252,18 +288,26 @@ def _serve(args, log):
         if not dtype.strip() or not keys.strip():
             raise SystemExit(f"--allow-arg: expected TYPE:KEY[,KEY...], got {spec!r}")
         allowed.setdefault(dtype.strip(), []).extend(k.strip() for k in keys.split(",") if k.strip())
+    bind, ports = server_endpoints(args)
+    def make(advertise):
+        return Server(bind, port_range=ports, devices=devices, lease=args.lease, wire=args.wire, shm=args.shm,
+                      scan_interval=args.scan_interval, frontends=args.frontends, advertise=advertise,
+                      name=args.advertise_name, stats_interval=args.stats_interval, max_devices=args.max_devices,
+                      client_args=allowed)
     try:
-        server = Server(args.bind, port_range=args.port_range, devices=devices, lease=args.lease, wire=args.wire, shm=args.shm,
-                        scan_interval=args.scan_interval, frontends=args.frontends, advertise=args.advertise,
-                        name=args.advertise_name, stats_interval=args.stats_interval, max_devices=args.max_devices,
-                        client_args=allowed)
-    except NotAdvertisable as e:
-        raise SystemExit(f"--advertise: {e}")
+        try:
+            server = make(args.advertise or args.lan)
+        except (NotAdvertisable, err.NotSupported) as e:   # (NotSupported: no zeroconf)
+            if args.advertise:
+                raise SystemExit(f"--advertise: {e}")
+            log.warning("not announcing this server on the network (%s): clients give its address", e)   # (--lan alone)
+            server = make(False)
     except ValueError as e:     # a frontends file that cannot be read or is wrong
         raise SystemExit(f"--frontends: {e}")
     signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))   # systemd stop: shut down cleanly
-    log.info("pysdrlib server on %s (drivers: %s; lease %gs; shm %s)", server.endpoint, devices_mod.describe_drivers(server.types()),
-             args.lease, "on" if args.shm else "off")
+    log.info("pysdrlib server on %s, device ports %s (drivers: %s; lease %gs; shm %s)", server.endpoint,
+             f"{ports[0]}-{ports[1]}" if ports else "any", devices_mod.describe_drivers(server.types()), args.lease,
+             "on" if args.shm else "off")
     try:
         server.scan()
     except Exception:
@@ -330,31 +374,62 @@ def format_chain(chain):
     pol = f", {chain['polarization']}" if chain.get("polarization") else ""
     return f"antenna {where}: {format_antenna(chain.get('antenna'))}{lo}{pol}"
 
+def _radio_name(label, serial, description=""):
+    """What a radio is called in `list`: its description (the frontends file's), else its label without the serial
+    that has a column of its own"""
+    if description:
+        return description
+    if serial and label.endswith(f" {serial}"):
+        return label[:-len(serial) - 1]
+    return label
+
+def _megas(value, unit):
+    return f"{value / 1e6:,.6g} M{unit}" if value else None
+
+def list_rows(res) -> tuple:
+    """`list`'s table: (header, rows, details) from the server's LIST reply. One row a radio: those it has open first
+    (with who has it and where it is tuned), then the rest attached, then those on its USB bus that didn't answer"""
+    rows, details = [], []
+    hosted = {d["id"]: d for d in res["devices"]}
+    by_worker = {a["hosted"]: a for a in res.get("available", []) if a["hosted"]}
+    for d in res["devices"]:
+        unit = by_worker.get(d["id"], {})
+        serial = d.get("serial") or unit.get("serial")
+        name = _radio_name(unit.get("label") or d.get("name") or d["type"], serial, d.get("description") or unit.get("description", ""))
+        who = protocol.describe_client(d.get("program"), d.get("client"), "a client") if d["controlled"] else None
+        tuned = ", ".join(x for x in (_megas(d.get("freq"), "Hz"), _megas(d.get("rate"), "S/s"), d.get("wire")) if x)
+        flags = [k for k, v in d.get("state", {}).items() if v and k != "open"]
+        state = f"{'used by ' + who if who else 'open, free'}: {tuned}" + (f" ({', '.join(flags)})" if flags else "")
+        rows.append((d["id"], d["type"], serial or "-", name, state))
+        lines = [f"{key}: {d[key]}" for key in ("need", "want") if d.get(key)]
+        lines += [format_chain(chain) for chain in d.get("chains", [])]
+        details.append(lines)
+    for a in res.get("available", []):
+        if a["hosted"] in hosted:
+            continue
+        rows.append(("-", a["driver"], a["serial"] or "-", _radio_name(a["label"], a["serial"], a.get("description", "")), "free"))
+        details.append([])
+    for u in res.get("unanswered", []):
+        rows.append(("-", u["driver"], u["serial"] or "-", u.get("description") or u["what"], f"on USB {u['path']}, {u['reason']}"))
+        details.append([])
+    return ("ID", "DRIVER", "SERIAL", "RADIO", "STATE"), rows, details
+
 def print_list(c):
-    """Print what the server `c` (a `Client`) allows, hosts and has attached, as `client ADDRESS list` does"""
+    """Print the radios on the server `c` (a `Client`), as `client ADDRESS list` does"""
     res = c.listing()
-    devs = res["devices"]
-    for d in devs:
-        flags = [k for k, v in d["state"].items() if v and k != "open"]
-        who = f" by {protocol.describe_client(d.get('program'), d.get('client'), 'a client')}" if d.get("program") or d.get("client") else ""
-        print(f"{d['id']:<14} {d['name']:<20} freq={d['freq']:,.0f} rate={d['rate']:,.0f} "
-              f"{d['wire']:<9} {'controlled' + who if d['controlled'] else 'free'} {' '.join(flags)}")
-        if d.get("description"):
-            print(f"{'':<14} {d['description']}")
-        for key in ("need", "want"):
-            if d.get(key):
-                print(f"{'':<14} {key}: {d[key]}")
-        for chain in d.get("chains", []):
-            print(f"{'':<14} {format_chain(chain)}")
-    if not devs:
-        print("no devices hosted")
-    free = [a for a in res.get("available", []) if not a["hosted"]]
-    if free:
-        print("attached, not open:")
-        for line in radio_table(
-                (a["driver"], a["serial"], a["label"] + (f' "{a["description"]}"' if a.get("description") else "")) for a in free):
-            print(f"  {line}")
-    print(drivers_line(c.types()))
+    header, rows, details = list_rows(res)
+    if not rows:   # (a server of simulated radios, or one whose radios are unplugged: say what it would open)
+        types = res.get("types") or []
+        print("no radios on this server" + (f"; it opens {devices_mod.describe_drivers(types)}" if types else ""))
+        return
+    widths = [max(len(r[i]) for r in (header, *rows)) for i in range(4)]
+    line = lambda r: "  ".join(f"{v:<{w}}" for v, w in zip(r[:4], widths)) + f"  {r[4]}"
+    print(line(header))
+    indent = " " * (widths[0] + 2)
+    for row, more in zip(rows, details):
+        print(line(row))
+        for extra in more:
+            print(f"{indent}{extra}")
 
 def run_discover(args):
     """`pysdrlib discover`: the servers announcing themselves here, and with --list what each has"""
@@ -421,6 +496,32 @@ def run_frontends(args):
         print(f"{where:<{width}}  {', '.join(matched.get(where, [])) or 'no radio attached here'}")
     print(f"{args.file}: {len(read.sources)} entr{'y' if len(read.sources) == 1 else 'ies'}: ok")
 
+CLIENT_COMMANDS = ("list", "stats", "info", "rx", "watch", "set", "tx")
+
+def prepare(argv: list) -> list:
+    """`argv` as parsed: a server's --config file's options put in (`service.expand`), and the server put in where
+    `pysdrlib client` is given a command and none before it (`pysdrlib client list`: `default_server`'s)"""
+    argv = list(argv)
+    if argv and argv[0] == "server":
+        from . import service
+        return service.expand(argv)
+    if not argv or argv[0] != "client":
+        return argv
+    i = 1
+    while i < len(argv) and argv[i].startswith("-"):   # (its own options: --timeout S)
+        i += 1 if argv[i] in ("-h", "--help") or "=" in argv[i] else 2
+    if i < len(argv) and argv[i] in CLIENT_COMMANDS:
+        argv.insert(i, default_server())
+    return argv
+
+def default_server() -> str:
+    """The server `pysdrlib client` talks to when given none: the one in PYSDRLIB_SERVERS, else this machine's"""
+    from .. import targets
+    listed = targets.servers()
+    if len(listed) > 1:
+        raise SystemExit(f"error: PYSDRLIB_SERVERS lists {len(listed)} servers: name one ({', '.join(map(targets.short, listed))})")
+    return listed[0] if listed else targets.endpoint("localhost")
+
 def run_client(args):
     """`pysdrlib client`: list, info, stats, rx, watch, set and tx"""
     from .client import RemoteDevice
@@ -474,9 +575,10 @@ def run(args):
         import zmq  # noqa: F401
     except ImportError:
         raise SystemExit("pysdrlib's remote support needs pyzmq: pip install pysdrlib[remote]")
+    import zmq
     try:
-        {"server": run_server, "relay": run_relay, "client": run_client, "discover": run_discover, "frontends": run_frontends}[args.mode](args)
-    except (TimeoutError, OSError) as e:
+        {"server": run_server, "relay": run_relay, "client": run_client, "discover": run_discover, "frontends": run_frontends}[args.command](args)
+    except (TimeoutError, OSError, zmq.ZMQError) as e:
         raise SystemExit(f"error: {e}")
     except Exception as e:
         from .. import err
@@ -486,7 +588,10 @@ def run(args):
 
 def main(argv=None):
     """The remote commands on their own (`pysdrlib.cli.main` is the whole `pysdrlib` command)"""
-    run(build_parser().parse_args(argv))
+    argv = sys.argv[1:] if argv is None else list(argv)
+    args = build_parser().parse_args(prepare(argv))
+    args.argv = argv[1:]   # (as typed: what `server --install-service` puts in the unit)
+    run(args)
 
 if __name__ == "__main__":
     sys.exit(main())

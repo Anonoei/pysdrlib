@@ -26,8 +26,8 @@ def _same_file(a, b):
 
 def check_not_the_recording(f, tx_path, name="tx_path", doing="transmitting"):
     """ValueError if writing to `tx_path` would overwrite the recording `File` `f` plays (or its metadata)"""
-    reads = [f.path] + ([_sigmf.paths(f.path)[1]] if f.meta is not None else [])
-    writes = _sigmf.paths(tx_path) if _sigmf.is_sigmf(tx_path) else (Path(tx_path),)
+    reads = [f.path] + ([f.meta_path] if f.meta is not None else [])
+    writes = [w for w in _sigmf.layout(tx_path)[:2] if w is not None] + [Path(tx_path)]   # (with metadata or without)
     if any(_same_file(r, w) for r in reads for w in writes):
         raise ValueError(f"{name}={str(tx_path)!r} is the recording being played ({f.path}): {doing} would erase it")
 
@@ -90,7 +90,7 @@ class Replay(NativeDevice):
         """path: the recording; fmt: its `Formats` name (from the metadata for SigMF); rate, freq: its sample rate and
         centre frequency (needed, unless the SigMF metadata has them: given, they override it); loop: start again at
         the end; realtime: deliver (and transmit) at the sample rate (False: as fast as it is read or written).
-        tx_path, tx_format: the file what is transmitted is written to (SigMF for a .sigmf name), in this format"""
+        tx_path, tx_format: the file what is transmitted is written to, in this format, with its metadata (as `FileSink` writes it)"""
         if path is None and tx_path is None:
             raise ValueError("open('file', path=...): the recording to play (and/or tx_path=...: a file to transmit to)")
         f = None

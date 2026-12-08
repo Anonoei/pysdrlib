@@ -18,7 +18,8 @@
 // If the consumer falls behind by more than the capacity, the OLDEST pending samples are dropped, so a
 // read is always the most recent data; `dropped` counts them.
 //
-// A read copies with the lock released, so a slow copy never holds up the producer. While a copy is in flight the
+// A write converts into its slots with the lock released, so a read never waits for a conversion, and a read copies
+// with it released, so a slow copy never holds up the producer. While a copy is in flight the
 // producer can't overwrite the samples being copied: a write that would (the ring is full) drops the NEWEST samples
 // that don't fit instead, as a gap (their indices are skipped, like skip()'s), and counts them in `dropped`.
 //
@@ -58,6 +59,7 @@ struct RingStats {
     double busy = 0;           // seconds spent in them (including converting, for the receive path)
     bool seen = false;         // any write since reset_stats()
     double age = 0;            // seconds since the last write (when `seen`)
+    uint64_t stamps = 0;       // stamp()s not yet taken (take_stamps)
 };
 
 class Ring {
@@ -69,7 +71,8 @@ public:
         // Plain floats, not `new cfloat[n]`: std::complex's constructor would zero all of it (a 40 MB memset).
         // std::complex<float> is layout-compatible with float[2], so the ring views it as complex.
         std::unique_ptr<float[]> storage(capacity ? new float[2 * capacity] : nullptr);
-        std::lock_guard<std::mutex> reading(read_m_);   // not while a read is copying out of the old storage
+        std::lock_guard<std::mutex> writing(write_m_);   // not while a write is filling the old storage
+        std::lock_guard<std::mutex> reading(read_m_);    // nor a read copying out of it
         std::lock_guard<std::mutex> lock(m_);
         buf_ = std::move(storage);
         cap_ = capacity;
@@ -91,14 +94,62 @@ public:
 
     // Producer: append `n` samples. `fill(dst, first, count)` must write samples [first, first + count) of
     // the n to `dst`; it may be called twice (the ring wraps) and not at all for samples that are dropped
-    // unseen. Runs under the ring's lock.
+    // unseen. It runs with the ring's lock released (producers take turns): the slots are made room for and claimed
+    // first, so no read can be copying them, and they become pending, all at once, when it is done.
     template <typename Fill>
     void push(size_t n, Fill&& fill) {
+        std::lock_guard<std::mutex> writing(write_m_);
+        const auto start = clock::now();
+        size_t lost = 0, at = 0, put = 0, from = 0;   // dropped newest; where the fill goes, how many, from which of the n
         {
             std::lock_guard<std::mutex> lock(m_);
-            push_locked(n, fill);
+            if (copying_ && written_ + n > copy_from_ + cap_) {   // the slots they'd take are being copied by a read
+                lost = static_cast<size_t>(written_ + n - (copy_from_ + cap_));
+                n -= lost;
+            }
+            if (cap_ == 0) {
+                dropped_ += n;
+            } else if (n >= cap_) {   // this write alone fills the ring (no read is copying: it would have been cut)
+                dropped_ += pending_ + (n - cap_);
+                pending_ = 0;
+                head_ = 0;
+                at = 0, put = cap_, from = n - cap_;
+            } else {
+                if (pending_ + n > cap_) {   // the oldest make room (a read can't claim them meanwhile)
+                    dropped_ += pending_ + n - cap_;
+                    pending_ = cap_ - n;
+                }
+                at = head_, put = n;
+            }
         }
-        cv_.notify_all();
+        if (put) {
+            const size_t first = std::min(put, cap_ - at);
+            fill(samples() + at, from, first);
+            if (put > first) fill(samples(), from + first, put - first);   // wrapped
+        }
+        bool waited;
+        {
+            std::lock_guard<std::mutex> lock(m_);
+            if (put) {
+                head_ = (at + put) % cap_;
+                pending_ += put;   // (a discard() meanwhile left it 0: these follow it)
+            }
+            written_ += n;   // (all of them: those of a write over the capacity that never took a slot too)
+            if (lost) {
+                marks_.emplace_back(written_, lost);
+                dropped_ += lost;
+            }
+            n += lost;
+            samples_ += n;
+            total_ += n;
+            max_chunk_ = std::max<uint64_t>(max_chunk_, n);
+            ++calls_;
+            seen_ = true;
+            last_ = clock::now();
+            busy_ += std::chrono::duration<double>(last_ - start).count();
+            waited = waiters_ != 0;
+        }
+        if (waited) cv_.notify_all();
     }
 
     void write(const cfloat* samples, size_t n) {
@@ -111,6 +162,7 @@ public:
     // no room
     void skip(size_t n) {
         if (n == 0) return;
+        std::lock_guard<std::mutex> writing(write_m_);   // (between writes: the indices are in order)
         std::lock_guard<std::mutex> lock(m_);
         marks_.emplace_back(written_, n);
         total_ += n;
@@ -121,6 +173,7 @@ public:
     // Stamps queue (the last MAX_STAMPS) until the consumer takes them; it extrapolates from each at the sample rate
     static constexpr size_t MAX_STAMPS = 1024;
     void stamp(double t) {
+        std::lock_guard<std::mutex> writing(write_m_);
         std::lock_guard<std::mutex> lock(m_);
         if (stamps_.size() >= MAX_STAMPS) stamps_.pop_front();
         stamps_.emplace_back(total_, t);
@@ -139,61 +192,16 @@ public:
     size_t wait(size_t n, double timeout) {
         std::unique_lock<std::mutex> lock(m_);
         auto ready = [&] { return pending_ >= std::min(n, cap_); };   // a ring never holds more than its capacity
-        if (unlimited(timeout)) {
-            cv_.wait(lock, ready);
-        } else if (timeout > 0) {
-            cv_.wait_for(lock, std::chrono::duration<double>(timeout), ready);
+        if (!ready() && timeout != 0) {
+            ++waiters_;   // (a write notifies only when someone waits)
+            if (unlimited(timeout)) {
+                cv_.wait(lock, ready);
+            } else if (timeout > 0) {
+                cv_.wait_for(lock, std::chrono::duration<double>(timeout), ready);
+            }
+            --waiters_;
         }
         return pending_;
-    }
-
-private:
-    template <typename Fill>
-    void push_locked(size_t n, Fill& fill) {
-        const auto start = clock::now();
-        size_t lost = 0;   // dropped newest: the slots they'd take are being copied by a read
-        if (copying_ && written_ + n > copy_from_ + cap_) {
-            lost = static_cast<size_t>(written_ + n - (copy_from_ + cap_));
-            n -= lost;
-        }
-        if (cap_ == 0) {
-            dropped_ += n;
-        } else if (copying_) {   // fits in front of the copy: nothing pending is overwritten either (it is all after it)
-            const size_t first = std::min(n, cap_ - head_);
-            if (first) fill(samples() + head_, 0, first);
-            if (n > first) fill(samples(), first, n - first);
-            head_ = (head_ + n) % cap_;
-            pending_ += n;
-        } else if (n >= cap_) {   // this write alone fills the ring
-            dropped_ += pending_ + (n - cap_);
-            fill(samples(), n - cap_, cap_);
-            head_ = 0;
-            pending_ = cap_;
-        } else {
-            const size_t first = std::min(n, cap_ - head_);
-            fill(samples() + head_, 0, first);
-            if (n > first) fill(samples(), first, n - first);   // wrapped
-            head_ = (head_ + n) % cap_;
-            size_t pending = pending_ + n;
-            if (pending > cap_) {
-                dropped_ += pending - cap_;
-                pending = cap_;
-            }
-            pending_ = pending;
-        }
-        written_ += n;
-        if (lost) {
-            marks_.emplace_back(written_, lost);
-            dropped_ += lost;
-            n += lost;
-        }
-        samples_ += n;
-        total_ += n;
-        max_chunk_ = std::max<uint64_t>(max_chunk_, n);
-        ++calls_;
-        seen_ = true;
-        last_ = clock::now();
-        busy_ += std::chrono::duration<double>(last_ - start).count();
     }
 
 public:
@@ -272,6 +280,7 @@ public:
         s.busy = busy_;
         s.seen = seen_;
         s.age = seen_ ? std::chrono::duration<double>(clock::now() - last_).count() : 0.0;
+        s.stamps = stamps_.size();
         return s;
     }
 
@@ -280,6 +289,8 @@ private:
 
     mutable std::mutex m_;
     std::mutex read_m_;                          // one read at a time (taken before m_); reset() waits for it
+    std::mutex write_m_;                         // one write (or skip, stamp) at a time (taken before read_m_ and m_)
+    size_t waiters_ = 0;                         // reads in wait()
     bool copying_ = false;                       // a read is copying samples from write position copy_from_ on
     uint64_t copy_from_ = 0;
     std::condition_variable cv_;

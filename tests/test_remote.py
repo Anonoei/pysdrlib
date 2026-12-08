@@ -1,5 +1,6 @@
 """Tests for the remote client/server (needs pyzmq). Everything runs against the sim device."""
 import sys
+import threading
 import time
 
 import numpy as np
@@ -294,6 +295,44 @@ class TestServer:
             ports = [int(ep.rpartition(":")[2]) for ep in worker.endpoints.values()]
             assert all(47000 <= p <= 47100 for p in ports)
 
+    @staticmethod
+    def _refuse(monkeypatch, refused):
+        """Binding a port in `refused` raises EACCES, as Windows does for one reserved (Hyper-V's ranges...)"""
+        import errno
+        import zmq
+        real = zmq.Socket.bind
+        def bind(sock, addr):
+            port = addr.rpartition(":")[2]
+            if port.isdigit() and int(port) in refused:
+                raise zmq.ZMQError(errno.EACCES)
+            return real(sock, addr)
+        monkeypatch.setattr(zmq.Socket, "bind", bind)
+
+    def test_a_port_windows_refuses_is_skipped(self, monkeypatch):
+        from pysdrlib.remote import worker
+        self._refuse(monkeypatch, {47000, 47001})
+        monkeypatch.setattr(worker.sys, "platform", "win32")
+        with Server("tcp://127.0.0.1:0", port_range=(47000, 47100), devices=["sim"]) as s:
+            worker_, _ = s.open_device("sim")
+            ports = [int(ep.rpartition(":")[2]) for ep in worker_.endpoints.values()]
+            assert all(47002 <= p <= 47100 for p in ports)
+
+    def test_a_device_that_cant_be_bound_leaves_the_server_closable(self, monkeypatch):
+        """Its sockets are closed: one left open held the context, and the server's stop hung for ever"""
+        import zmq
+        self._refuse(monkeypatch, set(range(47000, 47101)))
+        monkeypatch.setattr("pysdrlib.remote.worker.sys.platform", "linux")
+        s = Server("tcp://127.0.0.1:0", port_range=(47000, 47100), devices=[])
+        try:
+            with pytest.raises(zmq.ZMQError):
+                s.open_device("sim")
+            assert s.workers == {}
+        finally:
+            closing = threading.Thread(target=s.stop, daemon=True)
+            closing.start()
+            closing.join(10)
+            assert not closing.is_alive()
+
     def test_preopened_device_can_be_claimed(self):
         with Server("tcp://127.0.0.1:0", devices=["sim"]) as s:
             worker, token = s.open_device("sim")
@@ -337,7 +376,7 @@ class TestServer:
                 assert len(samples) > 0, "the stream did not resume after the stall"
 
 
-def test_lease_expiry_releases_controller():
+def test_lease_expiry_takes_control_and_keeps_receiving():
     with Server("tcp://127.0.0.1:0", devices=["sim"], lease=0.5) as s:
         d = RemoteDevice(s.endpoint, "sim")
         d.open()
@@ -348,7 +387,25 @@ def test_lease_expiry_releases_controller():
         time.sleep(1.5)
         with Client(s.endpoint) as c:
             (info,) = c.list()
-        assert not info["controlled"] and not info["state"]["rx"] and info["state"]["open"]
+        assert not info["controlled"] and info["state"]["rx"] and info["state"]["open"]   # (receiving goes on)
+        d.set_rx_freq(1e6)          # back within the grace: in control again, as if never gone
+        with Client(s.endpoint) as c:
+            (info,) = c.list()
+        assert info["controlled"] and info["freq"] == 1e6
+        d.close()
+
+
+def test_lease_expiry_past_the_grace_is_final(monkeypatch):
+    from pysdrlib.remote import settings as remote_settings
+    monkeypatch.setattr(remote_settings.server, "RECLAIM_GRACE", 0.2)
+    with Server("tcp://127.0.0.1:0", devices=["sim"], lease=0.5) as s:
+        d = RemoteDevice(s.endpoint, "sim")
+        d.open()
+        d.initialize(rate=1e6)
+        d.start_rx()
+        d._beat_stop.set()
+        d._beat.join()
+        time.sleep(1.5)
         with pytest.raises(err.NotController):
             d.set_rx_freq(1e6)
 
@@ -399,8 +456,13 @@ class TestSlowDevice:
         info = self.answers_quickly(server, d.id)
         assert not info.get("busy") and not info["state"]["rx"] and stops
 
-    def test_lease_expiry_does_not_stall_the_server(self, slow):
+    def test_lease_expiry_does_not_stall_the_server(self, slow, monkeypatch):
+        from pysdrlib.remote import settings as remote_settings
+        monkeypatch.setattr(remote_settings.server, "RECLAIM_GRACE", 0.0)   # (it isn't coming back)
         server, d, stops = slow(lease=0.4)
+        worker = server.workers[d.id]
+        monkeypatch.setattr(worker.publisher, "listened", lambda: False)   # (and nobody listens)
+        worker.transient = False    # (hosted by the server: it stays open, and only its stream stops)
         d._beat_stop.set()          # the controller "dies" while streaming
         d._beat.join()
         time.sleep(0.8)             # the lease runs out: the stream is stopped, slowly, off the C2 thread
@@ -464,7 +526,7 @@ class TestCli:
              "-o", str(out)])
         assert "wrote 100,000 samples" in capsys.readouterr().out
         f = pysdrlib.File(out, scale=True)
-        assert f.fmt is pysdrlib.Formats.ci8t and f.max_samp == 100_000
+        assert f.fmt is pysdrlib.Formats.ci8 and f.max_samp == 100_000
         assert f.rate == 1e6 and f.freq == 433e6 and f.meta.raw["global"]["core:hw"].startswith("sim")
         with f:
             x = f.read(4096)
@@ -472,13 +534,15 @@ class TestCli:
 
         raw = tmp_path / "cap.cu8"
         cli(["client", server.endpoint, "rx", "sim", "--rate", "1e6", "-t", "0.2", "-f", "cu8", "--sigmf", "-o", str(raw)])
-        assert pysdrlib.File(tmp_path / "cap.cu8.sigmf-data").fmt is pysdrlib.Formats.cui8
+        kept = pysdrlib.File(raw)   # (the samples where named, the metadata beside them)
+        assert kept.fmt is pysdrlib.Formats.cu8 and kept.rate == 1e6 and kept.meta_path == tmp_path / "cap.cu8.sigmf-meta"
+        assert pysdrlib.File(out).fmt is pysdrlib.Formats.ci8   # (cap.sigmf's own metadata is untouched)
         with pytest.raises(SystemExit, match="unknown format"):
             cli(["client", server.endpoint, "rx", "sim", "-n", "10", "-f", "cx99", "-o", str(raw)])
 
     def test_rx_with_auto_gain(self, server, tmp_path, capsys):
         out = tmp_path / "auto.sigmf"
-        cli(["client", server.endpoint, "--timeout", "2", "rx", "sim", "--rate", "1e6", "--rx-gain", "auto",
+        cli(["client", server.endpoint, "--timeout", "2", "rx", "sim", "--rate", "1e6", "--gain", "auto",
              "--headroom", "6", "-n", "20000", "-o", str(out)])
         assert "auto gain:" in capsys.readouterr().out
         f = pysdrlib.File(out)
@@ -1013,18 +1077,17 @@ def test_a_hosted_radio_says_how_it_receives(tmp_path):
 
 
 def test_a_method_the_server_does_not_offer_is_not_supported(monkeypatch, tmp_path):
-    """NotSupported naming it, and a SigMF recording (the only kind that keeps a context) says so; a raw one doesn't
-    need it"""
+    """NotSupported naming it; a recording goes without the context"""
     monkeypatch.setattr(protocol, "REMOTE_METHODS", protocol.REMOTE_METHODS - {"get_rx_context"})
     with Server("tcp://127.0.0.1:0", devices=["sim"], lease=0) as s:
         with RemoteDevice(s.endpoint, "sim") as d:
             with pytest.raises(err.NotSupported, match="no remote method get_rx_context"):
                 d.get_rx_context()
         rx = ["client", s.endpoint, "rx", "sim", "--freq", "100e6", "--rate", "1e6", "-n", "4096", "-o"]
-        with pytest.raises(SystemExit, match="get_rx_context"):
-            cli(rx + [str(tmp_path / "old.sigmf")])
+        cli(rx + [str(tmp_path / "old.sigmf")])
         cli(rx + [str(tmp_path / "old.cfile")])
     assert (tmp_path / "old.cfile").stat().st_size == 4096 * 8
+    assert pysdrlib.File(tmp_path / "old.sigmf").meta.context is None and pysdrlib.File(tmp_path / "old.sigmf").rate == 1e6
 
 
 def test_how_well_the_reference_is_known_crosses_the_wire():

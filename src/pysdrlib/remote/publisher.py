@@ -46,6 +46,8 @@ class Publisher:
         self._subs = {}                         # topic -> subscribers, from the RX socket's subscription messages
         self._topic = dev_id.encode()
         self._shm_topic = protocol.SHM_PREFIX + self._topic
+        self._dev_id = dev_id
+        self._profiles = {}                     # topic -> SampleFormat: the formats clients asked for (set_rx_wire)
         self._counters = dict.fromkeys(("rx_samples", "rx_blocks", "rx_bytes", "shm_notices"), 0)
         self.sock = sock                        # a PUB that also says who subscribed to what
         # VERBOSE, not VERBOSER: the socket then reports every subscribe, and an unsubscribe only when the last subscriber of
@@ -68,8 +70,9 @@ class Publisher:
         c = dict(self._counters)
         return {"samples": c["rx_samples"], "blocks": c["rx_blocks"], "bytes": c["rx_bytes"],
                 "shm_notices": c["shm_notices"], "wire": protocol.wire_name(self.wire),
-                "socket_subscribers": self.subscribers(self._topic),
-                "shm_subscribers": self.subscribers(self._shm_topic)}
+                "socket_subscribers": self.subscribers(self._topic) + sum(self.subscribers(t) for t in self._profiles),
+                "shm_subscribers": self.subscribers(self._shm_topic),
+                "profiles": {protocol.wire_name(f): self.subscribers(t) for t, f in self._profiles.items() if self.subscribers(t)}}
 
     # --- the pump thread --- #
     def run(self):
@@ -132,9 +135,15 @@ class Publisher:
             msg = self.sock.recv()
             # Only a subscribe (1) or unsubscribe (0) to one of this device's own two topics means anything: the rest is
             # whatever a stranger sent. An unsubscribe comes only when the last subscriber of a topic has gone.
-            if len(msg) > 1 and msg[0] in (0, 1) and bytes(msg[1:]) in (self._topic, self._shm_topic):
-                topic = bytes(msg[1:])
-                self._subs[topic] = self._subs.get(topic, 0) + 1 if msg[0] == 1 else 0
+            if len(msg) < 2 or msg[0] not in (0, 1):
+                continue
+            topic = bytes(msg[1:])
+            if topic not in (self._topic, self._shm_topic):   # a profile (a client's own format), or nothing of ours
+                name = protocol.profile_of(topic, self._dev_id)
+                if name is None:
+                    continue
+                self._profiles.setdefault(topic, protocol.wire_format(name))
+            self._subs[topic] = self._subs.get(topic, 0) + 1 if msg[0] == 1 else 0
 
     # --- the stream and its changes (call with `lock` held) --- #
     def new_stream(self):
@@ -168,10 +177,10 @@ class Publisher:
 
     # --- publishing (pump thread) --- #
     def _publish_changes(self, changes):
-        """Changes to both topics (pump thread only: it alone sends on the RX socket)"""
+        """Changes to every topic subscribed: they precede the samples in each (pump thread only: it alone sends on the RX socket)"""
         for change in changes:
             header, payload = protocol.pack_event(time.time(), change)
-            for topic in (self._topic, self._shm_topic):
+            for topic in (self._topic, self._shm_topic, *self._profiles):
                 if self._subs.get(topic):
                     self.sock.send_multipart([topic, header, payload])
 
@@ -188,14 +197,22 @@ class Publisher:
             self._notice_seq += 1
             self._counters["shm_notices"] += 1
             self.sock.send_multipart([self._shm_topic, header, payload])
-        if self._subs.get(self._topic):
-            for i in range(0, len(samples), protocol.MAX_BLOCK_SAMPLES):
-                header, payload = protocol.pack_block(
-                    self._seq, now, samples[i:i + protocol.MAX_BLOCK_SAMPLES], self.wire, channel=ch, index=index + i)
-                self._seq += 1
+        # Blocks over the socket: in the device's wire format, and in each format a client asked for (each encoded once,
+        # a topic for each). A block has one sequence number in all of them
+        topics = [(t, self.wire) for t in (self._topic,) if self._subs.get(t)]
+        topics += [(t, f) for t, f in self._profiles.items() if self._subs.get(t)]
+        if not topics:
+            return
+        for i in range(0, len(samples), protocol.MAX_BLOCK_SAMPLES):
+            block, packed = samples[i:i + protocol.MAX_BLOCK_SAMPLES], {}
+            for topic, fmt in topics:
+                if fmt not in packed:
+                    packed[fmt] = protocol.pack_block(self._seq, now, block, fmt, channel=ch, index=index + i)
+                header, payload = packed[fmt]
                 self._counters["rx_blocks"] += 1
                 self._counters["rx_bytes"] += len(header) + payload.nbytes
-                self.sock.send_multipart([self._topic, header, payload], copy=False)
+                self.sock.send_multipart([topic, header, payload], copy=False)
+            self._seq += 1
 
     def _ring(self, ch, gen):
         """The shared-memory ring of a channel of stream `gen`, made when first needed (None: it can't be made)"""
