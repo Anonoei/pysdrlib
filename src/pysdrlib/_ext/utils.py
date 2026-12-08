@@ -1,3 +1,5 @@
+import contextlib
+import contextvars
 import ctypes
 import ctypes.util
 import hashlib
@@ -18,6 +20,20 @@ from . import settings
 PATH_MOD = Path(__file__).parent.parent
 PATH_LIB = PATH_MOD / "_ext" / "cache"
 PATH_BUNDLED = PATH_MOD / "_libs"   # the libraries a wheel carries (tools/bundle.py builds them)
+
+_NO_BUILD = contextvars.ContextVar("pysdrlib_no_build", default=False)
+
+
+@contextlib.contextmanager
+def no_build():
+    """While inside: no vendor library is built, PYSDRLIB_BUILD=auto or not (what only reports, as `pysdrlib info`
+    and the radios that didn't answer, never starts a build of minutes)"""
+    token = _NO_BUILD.set(True)
+    try:
+        yield
+    finally:
+        _NO_BUILD.reset(token)
+
 
 class StaleLibrary(UserWarning):
     """A cached vendor library was built from older sources than the installed pysdrlib's"""
@@ -317,12 +333,15 @@ class VendorLibrary:
                                f"set PYSDRLIB_CACHE to a directory you can write. {self.help}")
 
         jobs = build_jobs()
-        print(f"{self.name}: compiling with {jobs} job(s) (CMAKE_BUILD_PARALLEL_LEVEL sets it)", flush=True)
+        # (all of it on stderr: a program's stdout, `pysdrlib info --json` say, is its output, not the build's)
+        print(f"{self.name}: compiling with {jobs} job(s) (CMAKE_BUILD_PARALLEL_LEVEL sets it)", file=sys.stderr, flush=True)
         # (on Windows the compiler's helpers can still hold the folder when it is done with: that is no failure)
         with tempfile.TemporaryDirectory(prefix=f"pysdrlib-{self.name}-", ignore_cleanup_errors=True) as tmp:
             try:
-                subprocess.check_call(["cmake", "-S", str(self.source), "-B", tmp, "-DCMAKE_BUILD_TYPE=Release", *cmake_args])
-                subprocess.check_call(["cmake", "--build", tmp, "--config", "Release", "--parallel", str(jobs)])
+                sys.stderr.flush()
+                subprocess.check_call(["cmake", "-S", str(self.source), "-B", tmp, "-DCMAKE_BUILD_TYPE=Release", *cmake_args],
+                                      stdout=2)
+                subprocess.check_call(["cmake", "--build", tmp, "--config", "Release", "--parallel", str(jobs)], stdout=2)
             except (subprocess.CalledProcessError, OSError) as exc:
                 raise RuntimeError(f"Building {self.name} failed ({exc}). {self.help}") from exc
             built = [p for glob in (*(self.build_globs or self.files), *also) for p in Path(tmp).rglob(glob)]
@@ -355,7 +374,7 @@ class VendorLibrary:
         of `candidates` that loads. Builds the vendored sources only if none does, and only when `build` is true (None:
         when PYSDRLIB_BUILD is "auto"); otherwise a missing library is a RuntimeError saying how to build it."""
         if build is None:
-            build = _env.flag("PYSDRLIB_BUILD")
+            build = _env.flag("PYSDRLIB_BUILD") and not _NO_BUILD.get()
         for name, value in self.env:
             _env.set_default(name, value)
         broken = []   # copies that are there but don't load (a host library they need was upgraded, say)
@@ -445,7 +464,11 @@ def build_ext_command():
             objects = []
             for name in ("convert_base.cpp", "convert_avx2.cpp"):
                 src = (CONVERT / name).as_posix()
-                flags = common + ((["/arch:AVX2"] if msvc else ["-mavx2"]) if x86 and "avx2" in name else [])
+                # The generic build for x86-64 proper (-march=x86-64): a compiler that targets more by default (a distro's
+                # x86-64-v3) would build AVX2 into it, and it has to run on any CPU (MSVC targets plain x86-64 already)
+                wide = x86 and "avx2" in name
+                flags = common + ((["/arch:AVX2"] if msvc else ["-mavx2"]) if wide else
+                                  ["-march=x86-64", "-mtune=generic"] if x86 and not msvc else [])
                 obj = self.compiler.object_filenames([src], output_dir=self.build_temp)[0]
                 if self.force or newer([src, *_posix(*(NATIVE / d for d in CONVERT_DEPENDS))], obj):
                     self.compiler.compile([src], output_dir=self.build_temp, include_dirs=_posix(NATIVE / "include"),

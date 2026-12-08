@@ -23,8 +23,13 @@ def ids_of(cls):
     parts = cls.__module__.split(".")
     if len(parts) < 2 or parts[0] != "pysdrlib":
         return ()
+    return package_ids(parts[1])
+
+def package_ids(package: str):
+    """The USB IDs pysdrlib's driver package `package` declares in its `_ext` module (`UDEV`), read without loading the
+    driver (whose library may not be built): ((what, vendor, product pattern or None), ...); () for none"""
     try:
-        ext = importlib.import_module(f"pysdrlib._ext.{parts[1]}")
+        ext = importlib.import_module(f"pysdrlib._ext.{package}")
     except ImportError:
         return ()
     return tuple(getattr(ext, "UDEV", ()))

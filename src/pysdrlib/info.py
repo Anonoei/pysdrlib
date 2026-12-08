@@ -102,8 +102,8 @@ def radios():
     "warnings": what finding them warned, but for stale libraries (`libraries` has those)}. Opens no radio, probes no
     network"""
     from . import devices
-    from ._ext.utils import StaleLibrary
-    with warnings.catch_warnings(record=True) as warned:
+    from ._ext.utils import StaleLibrary, no_build
+    with warnings.catch_warnings(record=True) as warned, no_build():   # (a report builds nothing, PYSDRLIB_BUILD=auto or not)
         warnings.simplefilter("default")
         found = devices.find()
         silent = devices.unanswered(found)

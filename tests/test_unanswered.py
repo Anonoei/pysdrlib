@@ -1,7 +1,10 @@
 """Radios on the USB bus that no driver answered for (`devices.unanswered`), and how `list` and `ls` show them"""
+from types import SimpleNamespace
+
 import pytest
 
 from pysdrlib import devices
+from pysdrlib.base import usb
 from pysdrlib.devices import DeviceInfo
 from pysdrlib.remote.cli import list_rows
 
@@ -16,9 +19,18 @@ def unit(root, name, vendor, product, serial=None):
         (d / "serial").write_text(serial + "\n")
 
 
+def loaded(name):
+    """A driver as if its library were built: a class with its package's USB IDs (none for a radio on a network)"""
+    ids = () if name in ("x310", "x410") else usb.package_ids(devices.family_of(name) or name)
+    return SimpleNamespace(Device=type(name, (), {"USB_IDS": ids}))
+
+
 @pytest.fixture
 def bus(tmp_path, monkeypatch):
+    """A USB bus of our own, with every driver's library built, whatever this machine has built (and with
+    PYSDRLIB_BUILD=auto, loading a driver would build it)"""
     monkeypatch.setattr(devices, "unbuilt", lambda: [])
+    monkeypatch.setattr(devices, "get", loaded)
     return tmp_path
 
 
@@ -129,3 +141,27 @@ def test_the_program_of_a_process():
     import os
     from pysdrlib.base import usb
     assert f"(pid {os.getpid()})" in usb.program(os.getpid()) and usb.program(0) == "pid 0"
+
+
+def test_a_driver_whose_library_isnt_built_still_has_its_units_explained(tmp_path, monkeypatch):
+    """Its class can't be loaded, so its package's USB IDs are read without it, under the family's name, once"""
+    def unloadable(name):
+        raise ImportError(f"{name}: not built")
+    monkeypatch.setattr(devices, "get", unloadable)
+    monkeypatch.setattr(devices, "unbuilt", lambda: ["uhd"])
+    unit(tmp_path, "4-1", "2500", "0020", "31B92DD")
+    silent = devices.unanswered([], root=tmp_path)
+    assert [(u["driver"], u["serial"]) for u in silent] == [("uhd", "31B92DD")]
+    assert "isn't built" in silent[0]["reason"] and "pysdrlib build uhd" in silent[0]["reason"]
+
+
+def test_a_report_builds_nothing(monkeypatch):
+    """`pysdrlib info` with PYSDRLIB_BUILD=auto: no library is built to find radios"""
+    from pysdrlib import info
+    from pysdrlib._ext import utils
+    monkeypatch.setenv("PYSDRLIB_BUILD", "auto")
+    def build(self, *a, **k):
+        raise AssertionError(f"{self.name} was built")
+    monkeypatch.setattr(utils.VendorLibrary, "build", build)
+    monkeypatch.setattr(utils.VendorLibrary, "available", lambda self: False)   # (none is there: each would be built)
+    info.radios()

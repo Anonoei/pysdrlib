@@ -424,17 +424,23 @@ def unanswered(found=None, held=(), root=None) -> list:
     (a server's), which a driver doesn't list either"""
     import os
     from .base import usb
+    from ._ext.utils import no_build
     if found is None:
         found = find()
     missing = set(unbuilt())
     held = {str(s).lower() for s in held if s}
-    out, seen = [], set()
+    out, seen, seen_names = [], set(), set()
     for name in ls():
         try:
-            cls = getattr(get(name), "Device", None)
+            with no_build():   # (a report: it never builds a vendor library to load a driver)
+                cls = getattr(get(name), "Device", None)
             ids = usb.ids_of(cls) if cls is not None else ()
-        except Exception:   # (a driver that can't be loaded: its units aren't ours to explain)
-            continue
+        except Exception:   # a driver that can't be loaded (its library not built): its package's USB IDs, under its own
+            name = family_of(name) or name   # name or its family's (a family's members share its library and IDs)
+            if name in seen_names:
+                continue
+            ids = usb.package_ids(name)
+        seen_names.add(name)
         units = [u for u in usb.units(ids, root) if u["path"] not in seen]
         if not units:
             continue
@@ -460,10 +466,12 @@ def unanswered(found=None, held=(), root=None) -> list:
 def _on_usb(driver: str) -> bool:
     """`driver`'s radios are on USB (a stream, a file or a network radio is not "attached")"""
     from .base import usb
+    from ._ext.utils import no_build
     try:
-        return bool(usb.ids_of(getattr(get(driver), "Device", None)))
+        with no_build():
+            return bool(usb.ids_of(getattr(get(driver), "Device", None)))
     except Exception:
-        return False
+        return bool(usb.package_ids(family_of(driver) or driver))
 
 def why_none(driver: Optional[str] = None) -> str:
     """What to say when no `driver` radio (None: any) could be opened: the radios of it on USB that didn't answer and

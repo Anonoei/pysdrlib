@@ -177,6 +177,12 @@ PyPI.
 
 ### Fixed
 
+- The sample conversion's generic build is built for plain x86-64 (`-march=x86-64`): a compiler that targets more by
+  default (a distribution's x86-64-v3) built AVX2 into it, so it would not run on a CPU without AVX2, and
+  `PYSDRLIB_SIMD=generic` ran AVX2.
+- What only reports builds nothing, `PYSDRLIB_BUILD=auto` or not: `pysdrlib info`, and the radios that didn't answer
+  (`unanswered`, `why_none`). A radio whose driver's library isn't built is still explained, by its package's USB IDs.
+  A vendor library's build writes on stderr, never stdout (it went into `pysdrlib info --json`).
 - A radio with no gain modes of its own (sim, RX-888...) takes back the mode it reports: `set_rx_gain_mode("manual")`
   raised `NotSupported`, so a program that saved its controls and set them again failed. Only a change of the radio's
   own mode reaches its driver.

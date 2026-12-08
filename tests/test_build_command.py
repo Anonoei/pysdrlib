@@ -141,14 +141,15 @@ class TestJobs:
         (tmp_path / "CMakeLists.txt").write_text("")
         commands = []
         monkeypatch.setattr(utils.shutil, "which", lambda name: "cmake")
-        monkeypatch.setattr(utils.subprocess, "check_call", lambda cmd: commands.append(cmd))
+        monkeypatch.setattr(utils.subprocess, "check_call", lambda cmd, **kw: commands.append((cmd, kw)))
         monkeypatch.setenv("PYSDRLIB_CACHE", str(tmp_path / "cache"))
         monkeypatch.setattr(utils, "PATH_LIB", tmp_path / "cache")
         lib = utils.VendorLibrary("nothing", tmp_path, ("libnothing.so",), "help")
         with pytest.raises(RuntimeError, match="produced no library"):   # nothing was really built
             lib.build()
-        compile_ = next(c for c in commands if "--build" in c)
+        compile_ = next(c for c, _ in commands if "--build" in c)
         assert compile_[compile_.index("--parallel") + 1] == "2"
+        assert all(kw.get("stdout") == 2 for _, kw in commands)   # the build's output on stderr: stdout is the program's
 
     def test_a_containers_limit_counts(self, monkeypatch, tmp_path):
         (tmp_path / "meminfo").write_text("MemTotal: 99 kB\nMemAvailable: 8388608 kB\n")

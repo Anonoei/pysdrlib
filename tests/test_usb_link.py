@@ -87,5 +87,6 @@ def test_the_rx888_carries_its_adc_whatever_the_rate():
 
 
 def test_network_usrps_have_no_usb_ids():
+    pytest.importorskip("pysdrlib.uhd", exc_type=ImportError)   # (its library built, or none to load)
     from pysdrlib.uhd.uhd import B210, X310
     assert usb.ids_of(X310) == () and usb.ids_of(B210)
