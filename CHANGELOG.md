@@ -56,6 +56,9 @@ PyPI.
 
 ### Added
 
+- `Device.read` and `read_into` are typed by `meta` and `channel` (overloads): a type checker knows `read(n, meta=True)`
+  gives `(ndarray of complex64, RxMeta)`, and `read(n, channel=(0, 1), meta=True)` a list of `RxMeta`.
+  `pysdrlib.tcpiq` declares `__all__` (`FORMATS` is public).
 - A remote client may receive in a wire format of its own, a viewer too: `RemoteDevice(rx_wire="ci8")`,
   `set_rx_wire()`. The server encodes each format in use once; `metrics()` counts the subscribers of each (`profiles`).
 - `pysdrlib server --lan`: serve the network (bind every interface) and announce the server on it.

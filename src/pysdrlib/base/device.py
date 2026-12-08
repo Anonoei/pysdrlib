@@ -28,9 +28,11 @@ import dataclasses
 import inspect
 import time
 from types import MappingProxyType
-from typing import Any
+from collections.abc import Sequence
+from typing import Any, Literal, overload
 
 import numpy as np
+from numpy.typing import NDArray
 
 from .. import logger
 from .. import warn
@@ -1301,6 +1303,23 @@ class Device:
         return self.caps.json()
 
     # ------------------------------------------------------------------ reading
+    # (the overloads: what `read` returns, by `meta` and whether `channel` names one channel or several)
+    @overload
+    def read(self, count: int, timeout: float | None = None, meta: Literal[False] = False, channel: int | None = None,
+             on_drop: Any = None, latest: bool = False, port: str | None = None) -> NDArray[np.complex64]: ...
+    @overload
+    def read(self, count: int, timeout: float | None = None, *, meta: Literal[True], channel: int | None = None,
+             on_drop: Any = None, latest: bool = False, port: str | None = None) -> tuple[NDArray[np.complex64], RxMeta]: ...
+    @overload
+    def read(self, count: int, timeout: float | None = None, meta: Literal[False] = False, *, channel: Sequence[int],
+             on_drop: Any = None, latest: bool = False, port: Sequence[str] | None = None) -> NDArray[np.complex64]: ...
+    @overload
+    def read(self, count: int, timeout: float | None = None, *, meta: Literal[True], channel: Sequence[int],
+             on_drop: Any = None, latest: bool = False,
+             port: Sequence[str] | None = None) -> tuple[NDArray[np.complex64], list[RxMeta]]: ...
+    @overload
+    def read(self, count: int, timeout: float | None = None, meta: bool = False, channel: Any = None, on_drop: Any = None,
+             latest: bool = False, port: Any = None) -> Any: ...
     def read(self, count, timeout=None, meta=False, channel=None, on_drop=None, latest=False, port=None):
         """Exactly `count` samples (complex64), waiting for them. Raises err.Timeout after `timeout` seconds
         (None: wait as long as the device delivers; a stalled device raises err.StreamStalled).
@@ -1389,6 +1408,15 @@ class Device:
                 raise err.Timeout(f"{type(self).NAME}: channels {list(channels)} didn't line up in {timeout}s")
         metas = [m for _, m in rows]
         return (out, metas) if meta else out
+    @overload
+    def read_into(self, out: NDArray[np.complex64], timeout: float | None = None, meta: Literal[False] = False,
+                  channel: int = 0, on_drop: Any = None) -> int: ...
+    @overload
+    def read_into(self, out: NDArray[np.complex64], timeout: float | None = None, *, meta: Literal[True],
+                  channel: int = 0, on_drop: Any = None) -> tuple[int, RxMeta]: ...
+    @overload
+    def read_into(self, out: NDArray[np.complex64], timeout: float | None = None, meta: bool = False, channel: int = 0,
+                  on_drop: Any = None) -> Any: ...
     def read_into(self, out, timeout=None, meta=False, channel=0, on_drop=None):
         """`read` into a complex64 array you own (filled completely). Returns its length, or (length, RxMeta)"""
         check_on_drop(on_drop)
