@@ -1,0 +1,66 @@
+"""Which USB link a radio is on, and how many samples a second it carries: `Device.caps.info["usb_speed"]` and
+`["usb_max_rate"]`, and the warning `set_rx_sample_rate` gives past it.
+
+The speed is the one the port and the radio agreed on (a USB 3 radio in a USB 2 port, or behind a USB 2 hub, runs
+at USB 2's), read on Linux from `/sys/bus/usb/devices` by the driver's USB IDs (the ones `pysdrlib udev` writes rules
+for) and the unit's serial number. Elsewhere, or where it can't tell which unit is the one open, it is not known and
+nothing is said. What a link carries is what bulk transfers carry in practice (`settings.usb.CARRIES`), not its
+signalling rate: USB 2.0 high speed (480 Mbit/s) about 40 MB/s, so 20 MS/s of 8-bit I/Q or 10 MS/s of 16-bit."""
+import importlib
+import re
+from pathlib import Path
+
+from . import settings
+
+ROOT = Path("/sys/bus/usb/devices")
+NAMES = {1.5: "low", 12: "full", 480: "high", 5000: "super", 10000: "super+", 20000: "super+"}
+
+def ids_of(cls):
+    """The USB IDs of a driver class (`USB_IDS`, or its package's `_ext` module's `UDEV`): ((what, vendor, product
+    pattern or None), ...); () for a driver that has none"""
+    if cls.USB_IDS is not None:
+        return tuple(cls.USB_IDS)
+    parts = cls.__module__.split(".")
+    if len(parts) < 2 or parts[0] != "pysdrlib":
+        return ()
+    try:
+        ext = importlib.import_module(f"pysdrlib._ext.{parts[1]}")
+    except ImportError:
+        return ()
+    return tuple(getattr(ext, "UDEV", ()))
+
+def _read(path):
+    try:
+        return path.read_text().strip()
+    except OSError:
+        return None
+
+def link_speed(ids, serial=None, root=None):
+    """The speed (Mbit/s) of the USB link of the unit with these IDs (and `serial`, where several are attached), or
+    None: not Linux, none attached, or several and no serial to tell them apart"""
+    root = ROOT if root is None else Path(root)
+    if not ids or not root.is_dir():
+        return None
+    found = []
+    for dev in root.iterdir():
+        vendor, product = _read(dev / "idVendor"), _read(dev / "idProduct")
+        if vendor is None or product is None:
+            continue
+        if any(vendor.lower() == v.lower() and (p is None or re.fullmatch(p, product, re.I)) for _, v, p in ids):
+            speed = _read(dev / "speed")
+            if speed:
+                found.append((_read(dev / "serial"), float(speed)))
+    if serial:
+        mine = [s for sn, s in found if sn and sn.lower() == str(serial).lower()]
+        if mine:
+            return mine[0]
+    return found[0][1] if len(found) == 1 else None
+
+def name(speed):
+    """"high" for 480 Mbit/s... (`caps.info["usb_speed"]`, as bladeRF's library names them)"""
+    return NAMES.get(speed, f"{speed:g} Mbit/s")
+
+def carries(speed):
+    """Bytes a second the link carries in practice (`settings.usb.CARRIES`, at the fastest speed not over it)"""
+    known = [s for s in settings.usb.CARRIES if s <= speed]
+    return settings.usb.CARRIES[max(known)] if known else 0.0

@@ -1,5 +1,5 @@
 from ..base.native import NativeDevice
-from ..base import convert
+from ..base import convert, usb
 from ..base.caps import Capabilities, GainStage, Range, Setting
 from .. import err
 
@@ -23,6 +23,12 @@ class RX888(NativeDevice):
     DUPLEX = False
     SAMPLE_FORMAT = convert.FLOAT32 # the driver's DDC delivers interleaved float32 I/Q
     RETUNE_SETTLE = 0.01   # the DDC's NCO moves at once; the VHF tuner's PLL and the DDC's filters take a few ms
+    ADC_RATE = 64e6        # the ADC's samples (real, 16-bit) are what crosses USB: the DDC is on the host
+
+    def _usb_most(self, speed, channels):
+        """Its ADC's 128 MB/s cross USB whatever the rate: the most rate (32 MS/s) on a link that carries them, none
+        on one that doesn't (USB 2)"""
+        return self.CAPS.rates[0].hi if usb.carries(speed) >= 2 * self.ADC_RATE else 0.0
     SETTINGS = {
         "dither": Setting(bool, "ADC dither (spreads spurs at the cost of a little noise)", "set_dither", default=False),
         "random": Setting(bool, "ADC output randomizer (cuts digital interference)", "set_random", default=False),

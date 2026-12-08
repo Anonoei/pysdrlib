@@ -88,6 +88,26 @@ against 21-28, within 0.6 dB.
 `sweep(gain="auto")` (or `"auto-snr"`) starts each step's search from the gain the last one found (`find_gain(near=)`):
 two or three reads where the gain hasn't moved, instead of a bisection from the most gain.
 
+### Keeping the gain right while receiving
+
+`set_rx_gain_mode("track")` (or `"track-snr"`, for `goal="snr"`) keeps `find_gain` up to date while you read. Every
+receiver with gain stages has both modes. The gain is searched again between two reads:
+
+- at once when receiving starts and when the channel is retuned;
+- at once when a read clips (at most every half second);
+- when the noise floor moves 6 dB from where it was after the last search and stays there for 2 s (at most every 5 s).
+
+The search reads samples of its own, so the next read starts later (its `RxMeta.index` jumps) and carries the gain
+change in its events. The radio's own AGC is off while tracking, and `set_rx_gain_mode("manual")` stops it. Over a
+server, the client tracks: the server's radio is set to "manual". The thresholds are in `settings.track`.
+
+```python
+sdr.set_rx_gain_mode("track-snr")
+sdr.start_rx()
+for block in sdr.stream(65536):   # searched after the first block, then when needed
+    ...
+```
+
 ## Antennas
 
 ```python

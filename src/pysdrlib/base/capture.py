@@ -8,6 +8,7 @@ from .. import err
 from .. import units
 from . import gain as gains
 from . import settings
+from . import track
 
 def sweep(dev, start, stop, step, count, timeout, meta, channel, repeat, offset, skip, on_drop, retries, gain):
     """`Device.sweep`"""
@@ -81,7 +82,7 @@ def find_gain(dev, channel, count, max_clip, clip_level, headroom_db, confirm, t
         raise err.InvalidValue(f"find_gain: channels {list(channels)} aren't all receiving (rx_channels "
                                f"{list(dev.rx_channels)}): stop_rx() first, or start_rx(channels=...) with them")
     for ch in channels:
-        if dev.get_rx_gain_mode(ch) != "manual":
+        if dev.get_rx_gain_mode(ch) not in ("manual", *track.MODES):   # (tracking: its own search)
             dev.set_rx_gain_mode("manual", ch)
     joint = multi and dev.caps.shared.get("gain", "channel") != "channel"
     target = channels if multi else channel

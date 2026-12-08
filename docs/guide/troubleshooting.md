@@ -18,6 +18,10 @@
 | `dropped` | Not read in time | Larger blocks, `read_into`, process on another thread |
 | `missing` | The radio didn't deliver at its rate | A lower rate, another port or cable, USB 3 |
 
+A USB radio's link is in `sdr.caps.info` (Linux): `usb_speed` ("high" is USB 2.0's 480 Mbit/s, "super" USB 3's) and
+`usb_max_rate`, the most samples a second it carries of one channel. Setting a rate over that warns (`warn.SlowLink`):
+a USB 3 radio in a USB 2 port, or behind a USB 2 hub, runs at USB 2's speed.
+
 On a client, `dropped_blocks` is the network: try a narrower wire format (`--wire`, see [`pysdrlib.remote`](../api/remote.md)).
 
 ## Errors (`pysdrlib.err`)

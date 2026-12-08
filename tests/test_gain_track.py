@@ -1,0 +1,132 @@
+"""set_rx_gain_mode("track") / ("track-snr"): find_gain kept up to date between reads (pysdrlib.base.track)"""
+import numpy as np
+import pytest
+
+import pysdrlib
+from pysdrlib import clip_fraction, units
+from pysdrlib.base import settings, track
+
+SIM = {"tones": [(100e3, -30)], "noise": -100, "gain_ref": 30, "realtime": False, "sample_format": "cf32"}
+
+
+def test_every_receiver_with_gain_can_track():
+    with pysdrlib.open("sim", **SIM) as sdr:
+        assert {"track", "track-snr"} <= set(sdr.rx_gain_modes())
+        assert sdr.set_rx_gain_mode("track") == "track" and sdr.get_rx_gain_mode() == "track"
+
+
+def test_it_searches_when_receiving_starts_and_when_a_read_clips(monkeypatch):
+    monkeypatch.setattr(settings.track, "CLIP_HOLD", 0.0)   # (reads here come faster than real time)
+    with pysdrlib.open("sim", **SIM) as sdr:
+        sdr.initialize(freq=100e6, rate=1e6, rx_gain=units.dB(0))
+        sdr.set_rx_gain_mode("track")
+        sdr.start_rx()
+        sdr.read(65536)   # (started: searched after it)
+        found = sdr.get_rx_gain_db()
+        assert found > 20 and sdr.get_rx_gain_mode() == "track"
+        assert clip_fraction(sdr.read(65536)) <= 1e-4
+        sdr.configure(tones=[(100e3, -10)])   # 20 dB stronger: it clips
+        for _ in range(50):   # (until the stronger tone arrives: the sim queues ahead of the reads)
+            if clip_fraction(sdr.read(65536)) > 1e-4:
+                break
+        else:
+            pytest.fail("the stronger tone never arrived")
+        x = sdr.read(65536)
+        assert sdr.get_rx_gain_db() <= found - 15 and clip_fraction(x) <= 1e-4
+        sdr.stop_rx()
+
+
+def test_a_retune_is_searched_again(monkeypatch):
+    with pysdrlib.open("sim", **SIM) as sdr:
+        sdr.initialize(freq=100e6, rate=1e6)
+        sdr.set_rx_gain_mode("track")
+        sdr.start_rx()
+        sdr.read(65536)
+        asked = []
+        find = sdr.find_gain
+        monkeypatch.setattr(sdr, "find_gain", lambda **k: (asked.append(k), find(**k))[1])
+        sdr.read(65536)
+        assert asked == []   # (nothing changed)
+        sdr.set_rx_freq(101e6)
+        for _ in range(50):   # (until the read that reaches the retune)
+            if sdr.read(65536, meta=True)[1].events:
+                break
+        assert len(asked) == 1 and asked[0]["near"] == {0: pytest.approx(sdr.get_rx_gain_db(), abs=30)}
+        sdr.stop_rx()
+
+
+def test_a_floor_that_moves_and_stays_is_searched_again(monkeypatch):
+    monkeypatch.setattr(settings.track, "HOLD", 0.0)
+    monkeypatch.setattr(settings.track, "MIN_INTERVAL", 0.0)
+    with pysdrlib.open("sim", **SIM) as sdr:
+        sdr.initialize(freq=100e6, rate=1e6)
+        sdr.set_rx_gain_mode("track-snr")
+        sdr.start_rx()
+        sdr.read(65536)
+        sdr.read(65536)   # (the floor after the search)
+        asked = []
+        find = sdr.find_gain
+        monkeypatch.setattr(sdr, "find_gain", lambda **k: (asked.append(k), find(**k))[1])
+        sdr.read(65536)
+        assert asked == []
+        sdr.configure(noise=-80)   # 20 dB more noise
+        sdr.read(65536)            # (seen: held)
+        sdr.read(65536)
+        assert len(asked) == 1 and asked[0]["goal"] == "snr"
+        sdr.stop_rx()
+
+
+def test_manual_stops_it():
+    with pysdrlib.open("sim", **SIM) as sdr:
+        sdr.initialize(freq=100e6, rate=1e6, rx_gain=units.dB(0))
+        sdr.set_rx_gain_mode("track")
+        sdr.set_rx_gain_mode("manual")
+        sdr.start_rx()
+        sdr.read(65536)
+        assert sdr.get_rx_gain_db() == 0
+        sdr.stop_rx()
+
+
+def test_the_tracker_holds_a_moved_floor_before_searching(monkeypatch):
+    monkeypatch.setattr(settings.track, "HOLD", 2.0)
+    monkeypatch.setattr(settings.track, "MIN_INTERVAL", 5.0)
+    rng = np.random.default_rng(0)
+    noise = lambda db: (10 ** (db / 20) * (rng.standard_normal(65536) + 1j * rng.standard_normal(65536)) / np.sqrt(2)).astype(np.complex64)
+    t = track.Tracker("clip")
+    assert t.observe(0.0, noise(-80), False) == "started"
+    t.searched(0.0)
+    assert t.observe(1.0, noise(-80), False) is None        # the floor after the search
+    assert t.observe(2.0, noise(-60), False) is None        # moved: held
+    assert t.observe(3.0, noise(-80), False) is None        # back: forgotten
+    assert t.observe(4.0, noise(-60), False) is None
+    assert t.observe(6.5, noise(-60), False).startswith("the floor moved +20")
+    assert t.observe(7.0, noise(-80), True) == "retuned"
+    clipping = np.full(65536, 1 + 1j, np.complex64)
+    assert t.observe(7.1, clipping, False) == "clipping"
+    t.searched(7.2)
+    assert t.observe(7.3, clipping, False) is None          # (not again before CLIP_HOLD)
+
+
+def test_tracking_over_a_server_is_the_clients():
+    pytest.importorskip("zmq")
+    from pysdrlib.remote import Server
+    with Server("tcp://127.0.0.1:0", devices=["sim"], lease=30) as server:
+        with pysdrlib.open(f"{server.endpoint}/sim", init_kwargs={k: v for k, v in SIM.items() if k != "sample_format"}) as sdr:
+            sdr.initialize(freq=100e6, rate=1e6, rx_gain=units.dB(0))
+            sdr.set_rx_gain_mode("track")
+            assert sdr.get_rx_gain_mode() == "track" and sdr._call("get_rx_gain_mode", channel=0) == "manual"
+            sdr.start_rx()
+            sdr.read(65536, timeout=10)
+            assert sdr.get_rx_gain_db() > 20
+            sdr.stop_rx()
+
+
+def test_a_stream_is_tracked_as_reads_are():
+    with pysdrlib.open("sim", **SIM) as sdr:
+        sdr.initialize(freq=100e6, rate=1e6, rx_gain=units.dB(0))
+        sdr.set_rx_gain_mode("track")
+        sdr.start_rx()
+        with sdr.stream(65536) as s:
+            next(iter(s))
+        assert sdr.get_rx_gain_db() > 20
+        sdr.stop_rx()

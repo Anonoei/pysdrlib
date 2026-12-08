@@ -12,6 +12,20 @@ class tx:
     STALL = 1.0              # seconds a write's queue may take nothing before it is stalled, for a device with no `stall_timeout`
     BLOCK = 1 << 17          # the most samples a transmit queue may take in one piece (a remote device's blocks)
 
+class track:
+    LOOK = 65536             # samples at the end of each read the tracker looks at (clipping, the floor)
+    LEAST = 4096             # fewer than this in a read: no floor from it (clipping is still looked for)
+    MAX_CLIP = 1e-4          # a read with more of its samples clipping is searched again at once (find_gain's own limit)
+    CLIP_HOLD = 0.5          # seconds between searches for clipping (a burst that clips every read doesn't make it hunt)
+    DRIFT_DB = 6.0           # dB the floor may move from where it was after a search before it counts as changed
+    HOLD = 2.0               # seconds it must stay moved before the gain is searched again
+    MIN_INTERVAL = 5.0       # seconds at least between searches for a moved floor
+
+class usb:
+    # bytes a second each USB speed (Mbit/s) carries in bulk transfers, in practice: well under its signalling rate
+    # (USB 2.0 high speed: 20 MS/s of 8-bit I/Q, 40 MB/s, is about its most)
+    CARRIES = {1.5: 0.1e6, 12: 1.0e6, 480: 40e6, 5000: 380e6, 10000: 760e6, 20000: 1.5e9}
+
 class io:
     BUSY_SECONDS = 1.0       # how long `retry_busy` waits for another process to let go of a file
 

@@ -15,7 +15,8 @@ class RTLSDR(NativeDevice):
     # The R820T/R820T2/R828D tuner on nearly every current dongle. The older E4000 (52 - 2200 MHz, with a gap) and
     # FC00xx tuners differ; the driver rejects what they can't tune.
     # The RTL2832U accepts 225,001 - 300,000 and 900,001 - 3,200,000 Hz (`SAMPLE_RATE_GAP` is between them). Over
-    # about 2.56 MHz a dongle on USB 2.0 usually drops samples.
+    # about 2.56 MHz a dongle usually drops samples: the chip's limit, not USB's (it is a USB 2.0 device, and USB 2.0
+    # high speed carries some 20 MS/s of its 8-bit I/Q).
     # Tuner gain in dB. It moves in uneven steps (R820T: 0, 0.9, 1.4, 2.7, ... 49.6), which the driver snaps to the
     # nearest of (the real table is read once open).
     CAPS = Capabilities(

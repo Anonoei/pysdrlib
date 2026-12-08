@@ -20,6 +20,13 @@ PyPI.
   RTL-SDR kept their SNR within 0.6 dB with 25-35 dB (B210) and 7-18 dB (RTL-SDR) less gain.
 - `find_gain(near=)`: start the search from a gain, widening until the one that clips is bracketed. `sweep(gain="auto")`
   passes the last step's gain, so a step whose gain hasn't moved takes two or three reads.
+- A USB radio's link, on Linux: `caps.info["usb_speed"]` (the speed the port and the radio agreed on: "high" for USB
+  2.0, "super" for USB 3) and `caps.info["usb_max_rate"]` (the most it carries of one channel), and a warning
+  (`warn.SlowLink`) when a sample rate is set that the link can't carry: a B210 in a USB 2 port above about 10 MS/s,
+  an RX-888 in one at any rate.
+- `set_rx_gain_mode("track")` and `("track-snr")`: `find_gain` searched again between reads when receiving starts, the
+  channel is retuned, a read clips, or the noise floor moves and stays moved. A slow AGC for every receiver with gain
+  stages, run on the client over a server.
 - The sim has a receiver's flaws for such tests: `adc_noise`, `dc`, `lo_leak`, `oip3`, `p1db` (a front end
   compressing) and `spurs`.
 

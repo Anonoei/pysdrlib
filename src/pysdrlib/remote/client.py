@@ -29,6 +29,7 @@ from ..base import caps as _caps
 from ..base import convert
 from ..base import capture as _capture
 from ..base import gain as _gain
+from ..base import track as _track
 from ..base import lifetime
 from ..base.device import Device
 from ..base.stream import RxContext, StreamChanges
@@ -418,6 +419,26 @@ class RemoteDevice(Device):
         if auto:
             self.find_gain(goal=_capture.AUTO[rx_gain])
 
+    # "track" is the client's: its reads are what the tracker looks at, and the server is "manual" and searches when asked
+    def set_rx_gain_mode(self, mode, channel=0):
+        if mode in _track.MODES:
+            if mode not in self.caps.gain_modes.get("rx", ()):
+                raise err.NotSupported(f"{self.id} has no RX gain mode {mode!r}")
+            if self._call("get_rx_gain_mode", channel=channel) != "manual":
+                self._call("set_rx_gain_mode", "manual", channel=channel)
+            self._trackers[channel] = _track.Tracker(_track.MODES[mode])
+            self._gain_mode[("rx", channel)] = mode
+            return mode
+        self._trackers.pop(channel, None)
+        self._gain_mode.pop(("rx", channel), None)
+        return self._call("set_rx_gain_mode", mode, channel=channel)
+
+    def get_rx_gain_mode(self, channel=0):
+        mode = self._gain_mode.get(("rx", channel))
+        return mode if mode in _track.MODES else self._call("get_rx_gain_mode", channel=channel)
+
+    set_rx_gain_mode.__doc__, get_rx_gain_mode.__doc__ = Device.set_rx_gain_mode.__doc__, Device.get_rx_gain_mode.__doc__
+
     def find_gain(self, channel=0, count=65536, max_clip=1e-4, clip_level=0.98, headroom_db=0.0, confirm=None,
                   timeout=None, skip=0, capture=None, goal="clip", report=False, knee_margin_db=6.0, near=None):
         """The gain is found on the server; a `capture` is read here, over the stream"""
@@ -609,7 +630,7 @@ class RemoteDevice(Device):
     def caps(self):
         """The hosted device's capabilities (fetched once per connection)"""
         if self.__dict__.get("_remote_caps") is None:
-            self._remote_caps = _caps.from_json(self._call("get_caps"))
+            self._remote_caps = _track.add_modes(_caps.from_json(self._call("get_caps")))
         return self._remote_caps
 
     # --- samples --- #

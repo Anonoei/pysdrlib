@@ -520,6 +520,7 @@ class _XSeries(USRP):
 
     EXPERIMENTAL: written from UHD's documentation and tested on a fake driver, not on hardware. Rates are rounded by UHD
     to what the master clock gives; read back what was set. The FPGA image on the radio must match the libuhd."""
+    USB_IDS = ()   # (on a network: Ettus's USB vendor ID is the B210's)
     CAN_TRANSMIT = True
     _warned = False
 

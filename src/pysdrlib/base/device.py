@@ -41,6 +41,8 @@ from . import capture as _capture
 from . import gain as _gain
 from . import lifetime
 from . import station as _station
+from . import track as _track
+from . import usb as _usb
 from . import settings
 from .rxstate import RxState, joined, offset_of, realigned
 from .stream import RxContext, RxMeta, RxStream, ShortRead, StreamChanges, check_on_drop, gap_check
@@ -77,6 +79,8 @@ class Device:
     CAN_TRANSMIT = False
     DUPLEX = False
     SAMPLE_FORMAT = None # convert.SampleFormat of the raw stream the driver delivers (None: driver converts itself)
+    USB_IDS = None        # ((what, vendor, product pattern), ...) of a USB radio (None: its `_ext` module's `UDEV`)
+    USB_BYTES = None      # bytes a sample of one channel takes over USB (None: as SAMPLE_FORMAT has it); see `_usb_most`
     TUNE_AT_OPEN = False  # a hardware driver: `open` puts the reported rate and frequency on the radio
     RX_ORDERABLE = True   # whether several channels can be asked for in any order (`set_rx_order`)
     RETUNE_SETTLE = 0.0  # seconds after a retune the hardware may still be settling
@@ -163,6 +167,10 @@ class Device:
         self._rx_order = None   # the order the hardware is asked for several channels in (see set_rx_order)
         self._caps = None
         self._caps_open = False
+        self._usb_speed = None      # the USB link's Mbit/s, once known (`base.usb`)
+        self._trackers = {}         # channel -> `track.Tracker` (gain mode "track" or "track-snr")
+        self._tracking = False      # a tracker's search is under way (its reads aren't looked at)
+        self._usb_warned = set()    # (rate, channels) the link was said to be too slow for
         self._rx_channels = (0,)    # what the receive stream carries (slot k: the k-th of them)
         self._tx_channels = (0,)
         self._txstate = TxState()
@@ -328,6 +336,9 @@ class Device:
             d = self._direction("rx", ch)
             self._rxstate.starts_at("freq", ch, self._tuning.get(("freq", d, ch), self._now_freq))
             self._rxstate.starts_at("rate", ch, self._tuning.get(("rate", d, ch), self._now_rate))
+        self._usb_check(self.get_rx_sample_rate(self._rx_channels[0]), len(self._rx_channels))
+        for tracker in self._trackers.values():   # (a new stream: searched again at its first read)
+            tracker.started = False
         self._start_rx()
         self._state["rx"] = True
     @property
@@ -604,6 +615,7 @@ class Device:
         else:   # the receiver's is as it was, unless the transmit hook moved it with it (and said so)
             self._now_rate = rx_before if self._rate_moved is None else self._rate_moved
         self._tuned("rate", rate, dirs, channel, flush, at)
+        self._usb_check(rate, len(self._rx_channels) if "rx" in dirs else 1)
         return rate
     def _tune_freq(self, freq, direction, channel, flush):
         """The work of `set_*_freq`; `direction` None: both (what a correction re-applies)"""
@@ -815,8 +827,10 @@ class Device:
         """The transmitter's gain modes (["manual"])"""
         return list(self.caps.gain_modes[self._direction("tx", channel)])
     def set_rx_gain_mode(self, mode, channel=0):
-        """"auto": the receiver sets its own gain (AGC), "manual": the gain last set. Raises `err.NotSupported` for a mode
-        the device lacks"""
+        """"auto": the receiver sets its own gain (AGC), "manual": the gain last set. "track" and "track-snr" (every
+        receiver with gain stages): `find_gain` (goal "clip" or "snr") searched again between reads when receiving
+        starts, the channel is retuned, a read clips, or the noise floor moves and stays moved (`pysdrlib.base.track`).
+        Raises `err.NotSupported` for a mode the device lacks"""
         return self._set_gain_mode_of("rx", mode, channel)
     def set_tx_gain_mode(self, mode, channel=0):
         """The transmitter's gain mode (see `set_rx_gain_mode`)"""
@@ -833,9 +847,47 @@ class Device:
         self._ensure_open(f"set_{d}_gain_mode")
         if mode not in self.caps.gain_modes[d]:
             raise err.NotSupported(f"{type(self).NAME} has no {d.upper()} gain mode {mode!r} (it has {self.caps.gain_modes[d]})")
-        self._set_gain_mode(d, mode, channel=channel)
+        if d == "rx" and mode in _track.MODES:   # (the radio's own AGC off: the gain is the tracker's)
+            if self.get_rx_gain_mode(channel) not in ("manual", *_track.MODES):
+                self._set_gain_mode(d, "manual", channel=channel)
+            self._trackers[channel] = _track.Tracker(_track.MODES[mode])
+        else:
+            was_tracking = d == "rx" and self._trackers.pop(channel, None) is not None
+            if not (was_tracking and mode == "manual"):   # (tracking left the radio in manual)
+                self._set_gain_mode(d, mode, channel=channel)
         self._gain_mode[(d, channel)] = mode
         return mode
+
+    def _track_read(self, channels, samples, metas):
+        """After a read: the tracked channels' gains searched again where it showed a reason to (`base.track`)"""
+        if self._tracking:
+            return
+        now = time.monotonic()
+        due = {}
+        for i, ch in enumerate(channels):
+            tracker = self._trackers.get(ch)
+            if tracker is not None:
+                retuned = any(e.kind in ("freq", "rate") for e in metas[i].events)
+                why = tracker.observe(now, samples[i], retuned)
+                if why:
+                    due[ch] = why
+        if not due:
+            return
+        self._tracking = True
+        try:
+            for goal in sorted({self._trackers[ch].goal for ch in due}):
+                chs = [ch for ch in due if self._trackers[ch].goal == goal]
+                before = {ch: self.get_rx_gain_db(channel=ch) for ch in chs}
+                try:
+                    self.find_gain(channel=chs if len(chs) > 1 else chs[0], goal=goal, near=before)
+                except Exception as exc:   # (a search that failed is tried again after the hold, not every read)
+                    self.log.warning("gain tracking: the search on channel %s failed: %s", chs, exc)
+                for ch in chs:
+                    self.log.info("gain tracking: channel %s %s: %g -> %g dB", ch, due[ch], before[ch],
+                                  self.get_rx_gain_db(channel=ch))
+                    self._trackers[ch].searched(time.monotonic())
+        finally:
+            self._tracking = False
 
     # ------------------------------------------------------------------ filter, antenna, clock
     def set_rx_bandwidth(self, bandwidth=None, channel=0):
@@ -991,6 +1043,7 @@ class Device:
                 c.settings["bias_t"] = _caps.Setting(bool, "Power on the antenna port (bias tee)", "set_bias_t", default=False)
             if is_open:
                 c = self._capabilities(c) or c
+                self._usb_info(c)
             if self._chains is not None:
                 c.chains = list(self._chains)
             if self._ports is not None:
@@ -999,11 +1052,50 @@ class Device:
                 c.description = self._description
             if self._info:
                 c.station = dict(self._info)
+            _track.add_modes(c)
             if self._tx_disabled:
                 c.channels = {**c.channels, "tx": 0}
                 c.chains = [ch for ch in c.chains if ch.direction != "tx"]
             self._caps, self._caps_open = c, is_open
         return self._caps
+    # --- the USB link (`base.usb`) --- #
+    def _usb_most(self, speed, channels):
+        """The highest rate (S/s) a USB link of `speed` (Mbit/s) carries with `channels` channels streaming (None: not
+        known, nothing is checked; 0: none). From the bytes a sample takes on the wire (`USB_BYTES`, or SAMPLE_FORMAT's
+        I and Q); a driver whose wire differs from what it delivers overrides it (the RX-888 carries its ADC's samples,
+        whatever the rate)"""
+        size = type(self).USB_BYTES
+        fmt = type(self).SAMPLE_FORMAT
+        if size is None and fmt is not None:
+            size = 2 * fmt.storage / 8
+        return None if not size else _usb.carries(speed) / (size * channels)
+
+    def _usb_info(self, c):
+        """A USB radio's link in `caps.info`: "usb_speed" ("high": 480 Mbit/s, as bladeRF's library names them) and
+        "usb_max_rate", the most it carries of one channel (S/s; `base.usb`)"""
+        ids = _usb.ids_of(type(self))
+        self._usb_speed = _usb.link_speed(ids, c.info.get("serial")) if ids else None
+        if self._usb_speed is None:
+            return
+        c.info.setdefault("usb_speed", _usb.name(self._usb_speed))
+        most = self._usb_most(self._usb_speed, 1)
+        if most is not None:
+            c.info["usb_max_rate"] = f"{most:.4g}"
+
+    def _usb_check(self, rate, channels):
+        """Warn (once for each rate and number of channels) where the USB link can't carry `rate`"""
+        self.caps   # (the link is looked at with the caps)
+        speed = self._usb_speed
+        most = self._usb_most(speed, channels) if speed else None
+        if most is None or rate <= most or (rate, channels) in self._usb_warned:
+            return
+        self._usb_warned.add((rate, channels))
+        each = f" with {channels} channels" if channels > 1 else ""
+        carries = f"carries about {most / 1e6:.3g} MS/s{each}" if most else f"can't carry its stream{each} at any rate"
+        warn.SlowLink(f"{type(self).NAME} is on a USB {_usb.name(speed)} link ({speed:g} Mbit/s), which {carries}, and "
+                      f"{rate / 1e6:.4g} MS/s is set: expect dropped samples. A faster port, not shared through a hub, "
+                      f"carries more (caps.info['usb_max_rate'])")
+
     def set_description(self, text):
         """What this unit is to its owner ("BlackSDR B210"), as `caps.description` then says; None or "": nothing. For a
         radio on this machine (a server's is in its frontends file, `pysdrlib.remote.frontends`)"""
@@ -1234,10 +1326,14 @@ class Device:
         if not np.isscalar(channel):
             out, metas = self._read_aligned(int(count), timeout, True, tuple(channel))
             gap_check(on_drop, out, metas)
+            if self._trackers:
+                self._track_read(tuple(channel), out, metas)
             return (out, metas) if meta else out
         out = np.empty(int(count), dtype=np.complex64)
         m = self._read_into(out, timeout, channel)
         gap_check(on_drop, out, m)
+        if self._trackers:
+            self._track_read((channel,), out[None], [m])
         return (out, m) if meta else out
 
     def _port_channels(self, port, channel):
@@ -1335,8 +1431,14 @@ class Device:
         try:
             if np.isscalar(channel):
                 x = np.empty(count, dtype=np.complex64)
-                return x, self._read_into(x, timeout, channel, until=until)
-            return self._read_aligned(count, timeout, True, tuple(channel), until=until)
+                m = self._read_into(x, timeout, channel, until=until)
+                if self._trackers:
+                    self._track_read((channel,), x[None], [m])
+                return x, m
+            x, metas = self._read_aligned(count, timeout, True, tuple(channel), until=until)
+            if self._trackers:
+                self._track_read(tuple(channel), x, metas)
+            return x, metas
         except ShortRead as short:
             if not ended[1] or not np.isscalar(channel) or short.meta is None:
                 return None

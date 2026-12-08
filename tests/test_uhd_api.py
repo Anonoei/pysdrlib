@@ -80,7 +80,7 @@ class TestGain:
         assert calls(sdr, "set_tx_gain")[-1] == (float(config.stage("tx", "PGA").default), 0)
 
     def test_agc_is_a_receive_gain_mode(self, sdr):
-        assert sdr.rx_gain_modes() == ["manual", "auto"] and sdr.tx_gain_modes() == ["manual"]
+        assert sdr.rx_gain_modes() == ["manual", "auto", "track", "track-snr"] and sdr.tx_gain_modes() == ["manual"]
         sdr.set_rx_gain_mode("auto")
         sdr.set_rx_gain_mode("manual")
         assert calls(sdr, "set_rx_agc") == [(True, 0), (False, 0)]
