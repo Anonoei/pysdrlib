@@ -98,6 +98,7 @@ class FileSink:
         self.append = append
         self.clip = clip
         self.scale = scale   # samples come with full scale at +-1, like a device's (see Formats.unscale)
+        self._native = self.fmt.native if scale else None   # (see `write`)
         self.context = None   # how the radio received (RxContext), for SigMF
         self.rate = rate
         self._rate_from_meta = False  # `rate` came from an RxMeta, so it is this recording's alone
@@ -285,6 +286,11 @@ class FileSink:
                 arr = (arr - middle) * kind(self.digital_gain) + middle
             else:
                 arr = arr * kind(self.digital_gain)
+        native = self._native
+        if native is not None and arr.dtype == np.complex64 and not native.outside(arr):
+            # a device's samples, all in range (as nearly always): encoded in C++ in one pass, as the radio's own are
+            self.f.write(native.from_complex64(arr))
+            return self._wrote(len(arr), 0, meta)
         if self.scale:
             arr = self.fmt.unscale(arr)
         nclipped = 0
@@ -294,11 +300,14 @@ class FileSink:
             self.fmt.write(self.f, arr)
         except RangeError as e:
             raise RangeError(f"{e} (FileSink(clip=True) saturates instead)") from e
-        # only after the write succeeded, so a failed write leaves the counters alone
+        self._wrote(len(arr), nclipped, meta)
+
+    def _wrote(self, count, nclipped, meta):
+        """Count what was written (only after the write succeeded, so a failed one leaves the counters alone)"""
         if meta is not None:
             self._note(meta)
             self._events(meta, self.count)
-        self.count += len(arr)
+        self.count += count
         self.clipped += nclipped
 
     def _clip(self, arr):
@@ -339,3 +348,4 @@ class FileSink:
             extra["core:description"] = self.description
         annotations = sorted(self.annotations, key=lambda a: a["core:sample_start"])   # (as SigMF wants them)
         _sigmf.write(self.path, self.fmt, self.rate, captures, self._datetime, annotations, extra, self.context, self.digital_gain)
+

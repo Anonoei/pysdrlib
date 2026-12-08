@@ -20,6 +20,9 @@ class Report:
     missing: int        # samples the device failed to deliver in the window just closed
     shortfall_start: bool   # ... and the previous window was not short: a new episode, worth one warning
 
+QUIET = Report(False, False, 0, False)   # nothing to tell (one, so a read that finds all well makes none)
+
+
 class Watchdog:
     """Notices when a device's sample stream stops, or delivers fewer samples than its rate requires.
 
@@ -100,38 +103,53 @@ class Watchdog:
         """The driver's counters, in place of `feed`: `samples` delivered since `start`, `age` seconds since
         the latest chunk arrived (None if none has), `max_chunk` samples in the largest one"""
         with self._lock:
+            if self._running:
+                self._observe(samples, age, max_chunk, self._clock())
+
+    def _observe(self, samples, age, max_chunk, now):
+        self._samples = samples
+        self._max_chunk = max_chunk
+        if age is not None:
+            arrived = now - age
+            self._last = max(arrived, self._changed)
+            if self._win_t is None and arrived >= self._changed:   # the latest chunk is a point whose time and running count are both known
+                self._win_t, self._win_n = self._last, samples
+
+    def check(self, samples, age, max_chunk) -> Report:
+        """`observe` then `poll` in one: what a reader calls with each read's counters"""
+        with self._lock:
             if not self._running:
-                return
-            self._samples = samples
-            self._max_chunk = max_chunk
-            if age is not None:
-                arrived = self._clock() - age
-                self._last = max(arrived, self._changed)
-                if self._win_t is None and arrived >= self._changed:   # the latest chunk is a point whose time and running count are both known
-                    self._win_t, self._win_n = self._last, samples
+                return QUIET
+            now = self._clock()
+            self._observe(samples, age, max_chunk, now)
+            return self._poll(now)
 
     def poll(self) -> Report:
         with self._lock:
-            if not self._running or self.stall_timeout is None or self._held:
-                return Report(False, False, 0, False)
-            now = self._clock()
-            stalled = now - self._last > self.stall_timeout
-            new_stall = stalled and not self._stalled
-            self._stalls += new_stall
-            if self._stalled and not stalled:   # resumed: the gap is not a rate shortfall
-                self._win_t, self._win_n = None, 0
-            self._stalled = stalled
-            missing = start = 0
-            if not stalled and self._win_t is not None and now - self._win_t >= self.window:
-                expected = self._rate * (now - self._win_t)
-                short = expected - (self._samples - self._win_n) - 2 * self._max_chunk
-                if short > self.tolerance * expected:
-                    missing = int(short)
-                    self._missing += missing
-                    start = not self._short
-                self._short = missing > 0
-                self._win_t, self._win_n = now, self._samples
-            return Report(stalled, new_stall, missing, bool(start))
+            return self._poll(self._clock()) if self._running else QUIET
+
+    def _poll(self, now) -> Report:
+        if self.stall_timeout is None or self._held:
+            return QUIET
+        stalled = now - self._last > self.stall_timeout
+        new_stall = stalled and not self._stalled
+        self._stalls += new_stall
+        if self._stalled and not stalled:   # resumed: the gap is not a rate shortfall
+            self._win_t, self._win_n = None, 0
+        self._stalled = stalled
+        missing = start = 0
+        if not stalled and self._win_t is not None and now - self._win_t >= self.window:
+            expected = self._rate * (now - self._win_t)
+            short = expected - (self._samples - self._win_n) - 2 * self._max_chunk
+            if short > self.tolerance * expected:
+                missing = int(short)
+                self._missing += missing
+                start = not self._short
+            self._short = missing > 0
+            self._win_t, self._win_n = now, self._samples
+        if not (stalled or new_stall or missing):
+            return QUIET
+        return Report(stalled, new_stall, missing, bool(start))
 
     def stats(self, dropped=0) -> StreamStats:
         """Snapshot; `dropped` is the consumer-side drop count, which the watchdog cannot see"""

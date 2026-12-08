@@ -58,6 +58,7 @@ struct RingStats {
     double busy = 0;           // seconds spent in them (including converting, for the receive path)
     bool seen = false;         // any write since reset_stats()
     double age = 0;            // seconds since the last write (when `seen`)
+    uint64_t stamps = 0;       // stamp()s not yet taken (take_stamps)
 };
 
 class Ring {
@@ -272,6 +273,7 @@ public:
         s.busy = busy_;
         s.seen = seen_;
         s.age = seen_ ? std::chrono::duration<double>(clock::now() - last_).count() : 0.0;
+        s.stamps = stamps_.size();
         return s;
     }
 

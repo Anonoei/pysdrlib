@@ -152,7 +152,7 @@ class RxState:
         doesn't say"""
         events, stamp = [], None
         before = self._ends.get(channel, 0)          # where the last block returned ended: changes before it were reported
-        end = first + count + sum(n for at, n in gaps if at > 0)
+        end = first + count + (sum(n for at, n in gaps if at > 0) if gaps else 0)
         # (a copy, and only what is past is taken out: another thread may be noting a change meanwhile)
         for change in tuple(self.events):
             index, kind, value, ch = change

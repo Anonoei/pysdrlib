@@ -38,8 +38,8 @@ and skipped by `find`. A name is lower case letters, digits and underscores, and
 (unless `register(..., replace=True)`). `PYSDRLIB_NO_PLUGINS=1` ignores entry points.
 """
 import ast
+import functools
 import importlib
-import importlib.metadata
 import inspect
 import pathlib
 import re
@@ -70,13 +70,15 @@ def _source(path: pathlib.Path) -> str:
     except OSError:
         return ""
 
-def packages():
+@functools.cache
+def packages() -> tuple:
     """The packages here that are a driver (`Device = <class>` in __init__.py) or a family of them (`DRIVERS = {...}`).
-    One with neither (a stub, `base`, `_ext`...) isn't a device package"""
-    return sorted(p.name for p in pathlib.Path(__file__).parent.iterdir() if p.is_dir() and _DECLARES.search(_source(p)))
+    One with neither (a stub, `base`, `_ext`...) isn't a device package. Looked for once per process"""
+    return tuple(sorted(p.name for p in pathlib.Path(__file__).parent.iterdir() if p.is_dir() and _DECLARES.search(_source(p))))
 
+@functools.cache
 def _shipped_families() -> dict:
-    """{family: {member: class name}} of the packages that declare `DRIVERS`"""
+    """{family: {member: class name}} of the packages that declare `DRIVERS` (shared: not to be changed)"""
     found = {}
     for name in packages():
         match = _FAMILY.search(_source(pathlib.Path(__file__).parent / name))
@@ -84,8 +86,9 @@ def _shipped_families() -> dict:
             found[name] = ast.literal_eval(match[1])
     return found
 
-def _shipped() -> set:
-    return set(packages()) | set(NOT_DRIVERS) | {m for members_ in _shipped_families().values() for m in members_}
+@functools.cache
+def _shipped() -> frozenset:
+    return frozenset(set(packages()) | set(NOT_DRIVERS) | {m for members_ in _shipped_families().values() for m in members_})
 
 # --- drivers from outside this package (`register`, and the "pysdrlib.drivers" entry points) --- #
 ENTRY_POINT_GROUP = "pysdrlib.drivers"
@@ -110,6 +113,7 @@ def _read_entry_points():
     _entry_points_read = True
     if _env.flag("PYSDRLIB_NO_PLUGINS"):
         return
+    import importlib.metadata   # (only here: its import takes longer than everything else of opening a radio)
     try:
         points = importlib.metadata.entry_points(group=ENTRY_POINT_GROUP)
     except Exception as exc:   # a broken installation of some other package must not break this one
@@ -189,8 +193,8 @@ def _resolve(entry: _Registered) -> types.ModuleType:
 
 # --- names: drivers, and the families that stand for one of them --- #
 def families() -> dict:
-    """{family name: its drivers' names} (see "Families" above)"""
-    _read_entry_points()
+    """{family name: its drivers' names} (see "Families" above). (An entry point can't take a shipped name: only
+    `register` can replace a family)"""
     return {family: tuple(m) for family, m in _shipped_families().items() if family not in _registered}
 
 def members(name: str) -> tuple:
@@ -251,7 +255,8 @@ def get(name: str):
     """The device package `name` (a driver, or "file" / "remote"): something with `Device` and `find`. For a family name,
     its package: `find` and `find_for`, but no `Device` (see `resolve`). Raises err.NoDevice, naming the drivers there
     are, for one that doesn't exist (or a registered one that can't be imported)"""
-    _read_entry_points()
+    if name not in _shipped():   # (an entry point can't take a shipped name: they needn't be read for one)
+        _read_entry_points()
     if name in _registered:
         return _resolve(_registered[name])
     for family, classes in _shipped_families().items():

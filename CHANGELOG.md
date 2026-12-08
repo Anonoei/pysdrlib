@@ -37,6 +37,16 @@ PyPI.
 - `pysdrlib client ADDRESS list` is one table of the server's radios: each with its serial, its name (the frontends
   file's description), and "free" or who has it and where it is tuned. The list of drivers is gone from it and from
   `pysdrlib ls`: only radios that are there can be opened.
+- Faster, by measurement on one machine (`tools/bench_*.py`):
+  - `FileSink` writes ci8, cu8 and ci16 3-6 times as fast (763, 827, 566 MS/s), converting in C++; `File` reads
+    integer formats in C++ too.
+  - A small `read` (256 samples) takes about 14 us, not 24.
+  - A remote client over the socket receives about 2.5 times as fast (about 500 MS/s, unpaced on one machine): blocks
+    are decoded straight into the reader's buffer.
+  - A cold `pysdrlib.open("sim")` takes about 100 ms, not 210: installed drivers' entry points are read only for a name
+    pysdrlib doesn't ship.
+- The benchmarks are `tools/bench_*.py` (overhead, kernels, read, files, remote, open), each with `--check` against a
+  baseline in `.benchmarks/`; `tools/bench/` is gone.
 
 ### Added
 

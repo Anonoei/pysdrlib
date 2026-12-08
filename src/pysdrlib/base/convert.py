@@ -91,10 +91,22 @@ class SampleFormat:
             raw = np.ascontiguousarray(raw)   # the extension reads memory as it is laid out
         return _samples.decode(raw, self.kind, self.bits, self.storage, self.packed, self.byteorder == ">", valid)
 
+    def decode_into(self, raw, out) -> int:
+        """`to_complex64` into `out` (a contiguous complex64 array of yours): as many samples as `raw` and `out` both
+        hold; returns how many"""
+        if out.dtype != np.complex64 or not out.flags.c_contiguous:
+            raise TypeError("decode_into needs a contiguous complex64 array")
+        return _samples.decode_into(raw, out, self.kind, self.bits, self.storage, self.packed, self.byteorder == ">")
+
     def from_complex64(self, iq):
         """complex64 in [-1, 1] -> raw data in this layout (typed array, or uint8 bytes if packed)"""
         raw = _samples.encode(np.asarray(iq), self.kind, self.bits, self.storage, self.packed, self.byteorder == ">")
         return raw if self.packed else raw.view(self.dtype)
+
+    def outside(self, iq) -> int:
+        """How many components (I or Q) of complex64 `iq` `from_complex64` saturates: outside the range before
+        rounding, or NaN. Integer formats of 8 or 16 bits, not packed (ValueError for another)"""
+        return _samples.outside(np.asarray(iq), self.kind, self.bits, self.storage)
 
     def __str__(self):
         return f"{self.kind}{self.bits}" + ("" if self.bits == self.storage else f" in {self.storage}") \

@@ -1,4 +1,12 @@
-"""Benchmarks for the overhead pysdrlib adds on top of raw numpy / the driver.
+"""The overhead pysdrlib adds on the sample path (driver callback, conversion, ring, `get_samples`), against raw numpy
+
+    python tools/bench_overhead.py                     # every benchmark (~40 s; --quick ~7 s, noisier)
+    python tools/bench_overhead.py --hardware          # also stream from every supported SDR that is plugged in
+    python tools/bench_overhead.py --hardware rtl_sdr  # ONLY the hardware benchmarks, for the named devices
+    python tools/bench_overhead.py --group convert --name buffer.update
+    python tools/bench_overhead.py --update-baseline   # .benchmarks/overhead/baseline.json (tools/_bench.py)
+    python tools/bench_overhead.py --quick --check     # exit 1 on a regression
+
 
 Time benchmarks report best-of-N seconds per call (min is the most stable statistic on a busy
 machine), and, where a bare-numpy equivalent exists, a "floor" so you get an overhead ratio.
@@ -7,8 +15,10 @@ Gauge benchmarks report a value from a longer scenario (e.g. dropped samples in 
 Everything except the `hardware` group uses the simulated device (pysdrlib.sim), no hardware.
 The `hardware` group streams from whichever supported devices are plugged in (see HARDWARE).
 """
+import argparse
 import gc
 import io
+import sys
 import platform
 import statistics
 import subprocess
@@ -502,3 +512,52 @@ for _name, _hw in HARDWARE.items():
     for _rate in _hw.rates:
         bench(f"{_name}.stream_{_rate / 1e6:g}MS", "hardware", kind="gauges", hardware=True, device=_name)(
             _make_hw(_name, _hw, _rate))
+
+
+# ------------------------------------------------------------------ results, command line
+def record(results):
+    """A `_bench.Record` of `run`'s results: each time in µs, each gauge in its unit. (The overheads against numpy are
+    ratios of times of a microsecond or less, too noisy to compare runs by: tests/test_benchmarks.py bounds them)"""
+    import _bench
+    rec = _bench.Record("overhead")
+    for name, e in results.items():
+        if e["kind"] == "time":
+            rec.add(name, e["best"] * 1e6, "us", "lower", tol=None)
+        else:
+            rec.add(name, e["value"], e["unit"], "lower" if e["lower_is_better"] else "higher",
+                    tol=e["abs_tol"] or None)
+    return rec
+
+
+def main(argv=None):
+    import _bench
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--quick", action="store_true", help="fewer repeats, skip the slow benchmarks")
+    ap.add_argument("--hardware", nargs="*", metavar="DEVICE",
+                    help=f"include hardware benchmarks for every supported device that is plugged in; "
+                         f"name devices ({', '.join(HARDWARE)}) to run only their hardware benchmarks")
+    ap.add_argument("--group", action="append", help="only this group (repeatable)")
+    ap.add_argument("--name", action="append", help="only this benchmark (repeatable)")
+    ap.add_argument("--list", action="store_true", help="list benchmarks and exit")
+    _bench.add_args(ap)
+    args = ap.parse_args(argv)
+    if args.list:
+        for spec in REGISTRY.values():
+            print(f"{spec.group:<9}{spec.name}{f'  (needs {spec.device})' if spec.hardware else ''}{'  (slow)' if spec.slow else ''}")
+        return 0
+    only_hardware = bool(args.hardware)   # devices named: nothing but their hardware benchmarks
+    unknown = [d for d in args.hardware or () if d not in HARDWARE]
+    if unknown:
+        ap.error(f"unknown device {', '.join(unknown)}; choose from {', '.join(HARDWARE)}")
+    hardware = args.hardware if only_hardware else args.hardware is not None   # names, True (detect) or False
+    if hardware is True and not attached():
+        print("no supported SDR is plugged in; running the software benchmarks only")
+    print("pysdrlib overhead" + (" (quick)" if args.quick else ""))
+    cur = run(names=set(args.name) if args.name else None, groups=set(args.group) if args.group else None,
+              quick=args.quick, hardware=hardware, only_hardware=only_hardware, log=print)
+    return _bench.finish(args, record(cur["results"]))
+
+
+if __name__ == "__main__":
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    sys.exit(main())

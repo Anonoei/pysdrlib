@@ -229,6 +229,18 @@ class Formats(Enum):
         return x
 
     @property
+    def native(self):
+        """The C++ `SampleFormat` (`pysdrlib.base.convert`) that writes this format from complex64 at full scale +-1
+        giving the bytes `unscale` and `write` would: complex two's complement or offset binary integers of 8 or 16
+        bits. None for another (they take numpy). Its `to_complex64` gives what `read` and `scale` do for the signed
+        ones, whose full scale is a power of two"""
+        layout = self.value
+        if not layout.cplx or layout.kind not in ("i", "u") or layout.bits not in (8, 16) or layout.ones or layout.big:
+            return None
+        from .convert import sample_format
+        return sample_format(self)
+
+    @property
     def dtype(self):
         """numpy dtype of one value (I or Q) as stored, byte order included, as for `numpy.memmap`: a complex format
         has two per sample. None for the 4-bit formats, two values to a byte (one's complement reads as unsigned)"""

@@ -1638,7 +1638,11 @@ class Device:
 
     def _meta(self, first, count, channel, gaps, discarded):
         return self._rxstate.meta(first, count, channel, gaps, discarded, rate=self._now_rate, freq=self._now_freq,
-                                  position=lambda: self._rx_position(slot=self._slot(channel)))
+                                  position=lambda: self._read_position(self._slot(channel)))
+
+    def _read_position(self, slot):
+        """`_rx_position` for the RxMeta of a block just read (a driver whose read gave it already keeps it)"""
+        return self._rx_position(slot=slot)
 
     def _rx_mark(self):
         """Where the receive stream is before a setting is sent to the hardware (None: not receiving). The change is

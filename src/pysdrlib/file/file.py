@@ -202,10 +202,14 @@ class File:
 
     def _read(self, count: int):
         """Read <count> samples at the current position (does not touch cur_samp)"""
-        samples = self.fmt.read(self.f, count)
-        if not self.scale:
-            return samples
-        samples = self.fmt.scale(samples)
+        native = self.fmt.native if self.scale else None
+        if native is not None and native.kind == "int":   # (in C++, the same values: full scale is a power of two)
+            samples = native.to_complex64(self.f.read(count * self.fmt.bytes))
+        else:
+            samples = self.fmt.read(self.f, count)
+            if not self.scale:
+                return samples
+            samples = self.fmt.scale(samples)
         gain = self.meta.gain if self.meta is not None else None
         return samples if gain is None else samples / samples.real.dtype.type(gain)
 

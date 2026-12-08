@@ -6,17 +6,15 @@ import collections.abc
 import numpy
 import numpy.typing
 import typing
-__all__: list[str] = ['MAX_RX_SLOTS', 'MAX_TX_SLOTS', 'NullDevice', 'Ring', 'ShmRing', 'decode', 'encode', 'shm_segment_size']
+__all__: list[str] = ['MAX_RX_SLOTS', 'MAX_TX_SLOTS', 'NullDevice', 'Ring', 'ShmRing', 'decode', 'decode_into', 'encode', 'outside', 'shm_segment_size']
 class NullDevice:
     def __init__(self) -> None:
         """
         A closed device; use the module's open() to get an open one.
         """
-    def dispatch_rx(self, data: collections.abc.Buffer, valid: typing.Any = None, slot: typing.SupportsInt | typing.SupportsIndex = 0) -> int:
-        ...
-    def skip_rx(self, samples: typing.SupportsInt | typing.SupportsIndex, slot: typing.SupportsInt | typing.SupportsIndex = 0) -> None:
-        ...
     def close(self) -> None:
+        ...
+    def dispatch_rx(self, data: collections.abc.Buffer, valid: typing.Any = None, slot: typing.SupportsInt | typing.SupportsIndex = 0) -> int:
         ...
     def flush_rx(self, slot: typing.SupportsInt | typing.SupportsIndex = 0) -> int:
         """
@@ -26,7 +24,7 @@ class NullDevice:
         ...
     def read_rx(self, count: typing.Any = None, slot: typing.SupportsInt | typing.SupportsIndex = 0) -> numpy.typing.NDArray[numpy.complex64]:
         ...
-    def read_rx_into(self, out: typing.Annotated[numpy.typing.ArrayLike, numpy.complex64], timeout: typing.SupportsFloat | typing.SupportsIndex, slot: typing.SupportsInt | typing.SupportsIndex = 0) -> tuple[int, int, int, int, int, int, float]:
+    def read_rx_into(self, out: typing.Annotated[numpy.typing.ArrayLike, numpy.complex64], timeout: typing.SupportsFloat | typing.SupportsIndex, slot: typing.SupportsInt | typing.SupportsIndex = 0) -> tuple[int, int, int, int, int, int, int, float]:
         ...
     def reset_rx_stats(self) -> None:
         ...
@@ -44,6 +42,8 @@ class NullDevice:
         """
         Queue up to `samples` complex samples (the oldest are dropped past that) in each of `slots` queues (one per channel of a multi-channel stream); discards pending ones. Returns the `total` of the first queue as it was discarded.
         """
+    def skip_rx(self, samples: typing.SupportsInt | typing.SupportsIndex, slot: typing.SupportsInt | typing.SupportsIndex = 0) -> None:
+        ...
     def stamp_rx(self, t: typing.SupportsFloat | typing.SupportsIndex, slot: typing.SupportsInt | typing.SupportsIndex = 0) -> None:
         ...
     def start_rx(self) -> None:
@@ -155,8 +155,14 @@ class ShmRing:
         ...
 def decode(raw: collections.abc.Buffer, kind: str, bits: typing.SupportsInt | typing.SupportsIndex, storage: typing.SupportsInt | typing.SupportsIndex, packed: bool = False, big_endian: bool = False, valid: typing.Any = None) -> numpy.typing.NDArray[numpy.complex64]:
     ...
+def decode_into(raw: collections.abc.Buffer, out: typing.Annotated[numpy.typing.ArrayLike, numpy.complex64], kind: str, bits: typing.SupportsInt | typing.SupportsIndex, storage: typing.SupportsInt | typing.SupportsIndex, packed: bool = False, big_endian: bool = False) -> int:
+    ...
 def encode(iq: typing.Annotated[numpy.typing.ArrayLike, numpy.complex64], kind: str, bits: typing.SupportsInt | typing.SupportsIndex, storage: typing.SupportsInt | typing.SupportsIndex, packed: bool = False, big_endian: bool = False) -> numpy.typing.NDArray[numpy.uint8]:
     ...
+def outside(iq: typing.Annotated[numpy.typing.ArrayLike, numpy.complex64], kind: str, bits: typing.SupportsInt | typing.SupportsIndex, storage: typing.SupportsInt | typing.SupportsIndex) -> int:
+    """
+    How many components (I or Q) of `iq` `encode` would saturate to this format's range: outside it before rounding, or NaN. Integer formats of 8 or 16 bits, not packed (ValueError for another).
+    """
 def shm_segment_size(capacity: typing.SupportsInt | typing.SupportsIndex) -> int:
     """
     Bytes of memory a ShmRing of `capacity` samples needs.

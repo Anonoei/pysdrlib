@@ -46,6 +46,7 @@ class NativeDevice(Device):
         self._dropped_reported = 0
         self.on_drop = "warn"
         self._rx_base = 0          # stream index of the queue's sample 0 (the queue restarts when the rate changes)
+        self._read_at = {}         # slot -> (`_rx_position`) as the last read of it left it, for its RxMeta
 
     @property
     def stall_timeout(self):
@@ -72,6 +73,7 @@ class NativeDevice(Device):
         reached = self.device.set_rx_buffer(size, len(self._rx_channels))   # a queue per channel
         if self._state["rx"]:   # resizing the queue discards it and restarts its count: keep the stream's indices going
             self._rx_base += reached
+            self._read_at.clear()
             self._rxstate.discard_before(self._rx_base)
             # (the driver's thread stamps the new queue; until then, or if it doesn't, `hw_time` is None)
             self._rxstate.forget_stamps()
@@ -99,6 +101,7 @@ class NativeDevice(Device):
 
     def _start_rx(self):
         self._rx_base = 0
+        self._read_at.clear()
         self._rate_changed()
         self.device.reset_rx_stats()
         self._watchdog.start(self._rx_rate)   # before the device starts, so its startup counts
@@ -128,13 +131,22 @@ class NativeDevice(Device):
         return out[:n], first
     def _rx_read_into(self, out, timeout, slot=0):
         # one native call: wait, read straight into `out`, and the counters the watchdog needs
-        n, first, *counters = self.device.read_rx_into(out, float(timeout), slot)
+        n, first, stamps, *counters = self.device.read_rx_into(out, float(timeout), slot)
+        self._read_at[slot] = self._position_of(counters)
         if slot:   # the stream is judged by its first queue (all are fed together)
             counters = self.device.rx_counters()
         self._check_counters(*counters, have_samples=n > 0)
-        if n:
+        if n and stamps:
             self._take_stamp(slot)
         return n, self._rx_base + first
+
+    def _position_of(self, counters):
+        """`_rx_position` from a slot's counters (`rx_counters`, or `read_rx_into`'s)"""
+        _, total, _, _, age = counters
+        return self._rx_base + total, None if age < 0 else age
+    def _read_position(self, slot):
+        at = self._read_at.pop(slot, None)   # (where the read just made left the stream: no need to ask again)
+        return at if at is not None else self._rx_position(slot)
 
     def _take_stamp(self, slot):
         """The driver's hardware timestamps (`stamp_rx`) go into the stream's state, so they reach RxMeta.hw_time here,
@@ -143,8 +155,7 @@ class NativeDevice(Device):
             index += self._rx_base
             self._rxstate.stamp(index, t, self._rx_channels[slot])
     def _rx_position(self, slot=0):
-        _, total, _, _, age = self.device.rx_counters(slot)
-        return self._rx_base + total, None if age < 0 else age
+        return self._position_of(self.device.rx_counters(slot))
     def _rx_flush(self, slot=0):
         return self.device.flush_rx(slot)   # all of it: a `read_rx` stops at a gap
 
@@ -187,8 +198,7 @@ class NativeDevice(Device):
 
     def _check_counters(self, samples, total, dropped, max_chunk, age, have_samples):
         """Judge the stream by the extension's counters (`rx_counters`): report drops and shortfalls, raise on a stall"""
-        self._watchdog.observe(samples, None if age < 0 else age, max_chunk)
-        report = self._watchdog.poll()
+        report = self._watchdog.check(samples, None if age < 0 else age, max_chunk)
         if dropped > self._dropped_reported:
             count, self._dropped_reported = dropped - self._dropped_reported, dropped
             self._report_drop(count, f"{type(self).NAME}: {count:,} samples dropped because they were not read "

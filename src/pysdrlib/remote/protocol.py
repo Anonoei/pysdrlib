@@ -324,28 +324,39 @@ def unpack_event(payload) -> dict:
     """The `change` an event message carries"""
     return unpack(bytes(payload))
 
-def unpack_block(header: bytes, payload):
-    """-> (seq, timestamp, complex64 samples, channel, index of the first sample or None)"""
+_FORMATS = {}   # (kind, bits, storage, flags) of a block header -> its SampleFormat (a stream's blocks share one)
+
+def unpack_raw(header: bytes, payload):
+    """-> (seq, timestamp, raw payload as bytes, its SampleFormat, samples, channel, index of the first sample or
+    None): a block as it came, to decode later (`SampleFormat.decode_into`)"""
     if len(header) != HEADER.size:
         raise err.ProtocolError("bad block header")
     version, kind, bits, storage, flags, channel, seq, timestamp, n, index = HEADER.unpack(header)
     if version != VERSION:
         raise err.ProtocolError(f"a block of protocol {version}; this pysdrlib speaks {VERSION}: run the same "
                                 "pysdrlib version on the server and the client")
-    if kind >= len(KINDS):
-        raise err.ProtocolError(f"unsupported block (format kind {kind})")
-    try:
-        fmt = convert.SampleFormat(KINDS[kind], bits, storage, bool(flags & FLAG_PACKED),
-                                   ">" if flags & FLAG_BIG_ENDIAN else "<")
-    except ValueError as e:
-        raise err.ProtocolError(f"unsupported block format: {e}") from None
-    if memoryview(payload).nbytes != n * fmt.bytes_per_sample:
+    key = (kind, bits, storage, flags & (FLAG_PACKED | FLAG_BIG_ENDIAN))
+    fmt = _FORMATS.get(key)
+    if fmt is None:
+        if kind >= len(KINDS):
+            raise err.ProtocolError(f"unsupported block (format kind {kind})")
+        try:
+            fmt = convert.SampleFormat(KINDS[kind], bits, storage, bool(flags & FLAG_PACKED),
+                                       ">" if flags & FLAG_BIG_ENDIAN else "<")
+        except ValueError as e:
+            raise err.ProtocolError(f"unsupported block format: {e}") from None
+        _FORMATS[key] = fmt
+    raw = memoryview(payload).cast("B")
+    if raw.nbytes != n * fmt.bytes_per_sample:
         raise err.ProtocolError("block length mismatch")
-    if fmt == convert.FLOAT32:
-        samples = np.frombuffer(payload, dtype=COMPLEX64_LE).astype(np.complex64, copy=False)
-    else:
-        samples = fmt.to_complex64(payload)
-    return seq, timestamp, samples, channel, None if index == NO_INDEX else index
+    return seq, timestamp, raw, fmt, n, channel, None if index == NO_INDEX else index
+
+def unpack_block(header: bytes, payload):
+    """-> (seq, timestamp, complex64 samples, channel, index of the first sample or None)"""
+    seq, timestamp, raw, fmt, n, channel, index = unpack_raw(header, payload)
+    samples = np.empty(n, dtype=np.complex64)
+    fmt.decode_into(raw, samples)
+    return seq, timestamp, samples, channel, index
 
 # Methods that only read but aren't named get_ or split_ (some are drivers' own)
 _READS = frozenset({"settings", "clock_sources", "rx_antennas", "tx_antennas", "rx_antenna_info", "tx_antenna_info",

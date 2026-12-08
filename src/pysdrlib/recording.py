@@ -184,7 +184,7 @@ def record(sdr, path, fmt=None, *, samples=None, seconds=None, size=None, gain=N
             out.fraction = min(max(done), 1.0) if done else None
             if progress is not None:
                 if x.size:
-                    out.peak = max(float(np.abs(x.real).max()), float(np.abs(x.imag).max()))
+                    out.peak = float(np.abs(x.view(np.float32)).max())   # (|I| and |Q| in one pass)
                 if progress(out) is True:
                     break
         out.elapsed = time.monotonic() - start

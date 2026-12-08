@@ -6,6 +6,7 @@
 //
 //     decode_samples(fmt, raw, count, out)    raw -> complex64 in [-1, 1]
 //     encode_samples(fmt, in, count, raw)     complex64 in [-1, 1] -> raw, rounded to nearest and clamped
+//     outside_samples(fmt, in, count)          how many components that clamps (integer formats of 8 or 16 bits)
 //
 // Compile with -ffp-contract=off so the arithmetic matches pysdrlib's numpy reference (tests/reference)
 // to the last bit on every CPU, and -fno-trapping-math so the clamps in the encoder can be vectorised
@@ -194,6 +195,22 @@ HW_SIMD inline void round_out_small(const float* in, size_t count, float scale, 
     }
 }
 
+// How many of `n` components `round_out_small` saturates: outside the range before rounding, NaN included (the same
+// float operations, so a count of 0 means every value was encoded as it is)
+template <typename T>
+HW_SIMD inline size_t outside_small(const float* in, size_t n, float scale, bool offset_binary, int bits) {
+    T lo_t, hi_t;
+    limits<T>(bits, lo_t, hi_t);
+    const float lo = static_cast<float>(lo_t), hi = static_cast<float>(hi_t);
+    size_t bad = 0;
+    for (size_t i = 0; i < n; ++i) {
+        float y = in[i] * scale;
+        if (offset_binary) y = y + scale;
+        bad += !(y >= lo && y <= hi);
+    }
+    return bad;
+}
+
 template <typename T, bool Big>
 inline void cast_out(const float* in, size_t count, unsigned char* dst) {
     for (size_t i = 0; i < count; ++i) store<T, Big>(dst, i, static_cast<T>(in[i]));
@@ -339,6 +356,21 @@ inline void decode_samples(const SampleFormat& f, const unsigned char* src, size
 
 // `count` complex samples at `in` -> layout `f` at `dst` (f.bytes_per_sample() * count bytes), rounded to
 // the nearest value and clamped to the format's range
+// Components of `count` complex64 samples that encoding as `f` saturates (see outside_small): integer formats of 8 or 16
+// bits, not packed. Throws std::invalid_argument for another
+inline size_t outside_samples(const SampleFormat& f, const cfloat* in, size_t count) {
+    if (f.kind == SampleKind::Float || f.packed || (f.storage_bits != 8 && f.storage_bits != 16))
+        throw std::invalid_argument("outside: integer formats of 8 or 16 bits, not packed");
+    const float* x = reinterpret_cast<const float*>(in);
+    const bool is_unsigned = f.kind == SampleKind::UInt;
+    const float scale = static_cast<float>(detail::full_scale(f));
+    if (f.storage_bits == 8)
+        return is_unsigned ? detail::outside_small<uint8_t>(x, 2 * count, scale, true, f.bits)
+                           : detail::outside_small<int8_t>(x, 2 * count, scale, false, f.bits);
+    return is_unsigned ? detail::outside_small<uint16_t>(x, 2 * count, scale, true, f.bits)
+                       : detail::outside_small<int16_t>(x, 2 * count, scale, false, f.bits);
+}
+
 inline void encode_samples(const SampleFormat& f, const cfloat* in, size_t count, unsigned char* dst) {
     const float* x = reinterpret_cast<const float*>(in);
     if (f.packed) {

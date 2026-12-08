@@ -105,13 +105,14 @@ class Receiver:
 
 
 class SocketReceiver(Receiver):
-    """Blocks off the socket, queued per channel"""
+    """Blocks off the socket, queued per channel as they came (raw), and decoded straight into what reads them"""
     kind = "zmq"
 
     def __init__(self, arrival, restarted):
         super().__init__(arrival, restarted)
         self._last_seq = None
-        self._bufs = {}             # channel -> deque of [index of first sample, samples] received, not yet read
+        self._bufs = {}             # channel -> deque of [index of first sample, raw bytes, SampleFormat, samples] not yet read
+        self._queued = {}           # channel -> samples in its deque
         self._ends = {}             # channel -> index after the last sample received
 
     def topic(self, device_id):
@@ -119,7 +120,7 @@ class SocketReceiver(Receiver):
 
     def take(self, header, payload):
         arrival = self.arrival
-        seq, _, samples, channel, index = protocol.unpack_block(header, payload)
+        seq, _, raw, fmt, n, channel, index = protocol.unpack_raw(header, payload)
         if self._last_seq is not None and seq > self._last_seq + 1:
             arrival.dropped_blocks += seq - self._last_seq - 1
         self._last_seq = seq
@@ -130,37 +131,54 @@ class SocketReceiver(Receiver):
             self.restarted()
         if index > self._ends.get(channel, index):   # blocks the socket dropped on the way
             arrival.lost[channel] = arrival.lost.get(channel, 0) + index - self._ends[channel]
-        self._bufs.setdefault(channel, collections.deque()).append([index, samples])
-        self._ends[channel] = index + len(samples)
+        if n:
+            self._bufs.setdefault(channel, collections.deque()).append([index, raw, fmt, n])
+            self._queued[channel] = self._queued.get(channel, 0) + n
+        self._ends[channel] = index + n
         arrival.time = time.monotonic()
         return None
 
     def queued(self, channel):
-        return sum(len(x) for _, x in self._bufs.get(channel, ()))
+        return self._queued.get(channel, 0)
 
     def read_into(self, out, channel, timeout, pull, check, wait):
         wait()
-        x, index = self.read(len(out), channel, None)
-        out[:len(x)] = x
-        return len(x), index
+        return self._fill(out, channel)
 
-    def read(self, count, channel, read_into):
+    def _fill(self, out, channel):
+        """Decode queued blocks into `out` while they follow on from each other (a gap between two shows as the next
+        read's index): (how many, index of the first)"""
         blocks = self._bufs.get(channel)
         if not blocks:
-            return _nothing(), self._ends.get(channel, 0)
-        index, x = blocks[0]   # one block at a time: a gap between blocks shows as the next index
-        if len(x) > count:
-            blocks[0] = [index + count, x[count:]]
-            return x[:count], index
-        blocks.popleft()
-        return x, index
+            return 0, self._ends.get(channel, 0)
+        first = blocks[0][0]
+        got, want = 0, len(out)
+        while blocks and got < want and blocks[0][0] == first + got:
+            block = blocks[0]
+            index, raw, fmt, n = block
+            k = fmt.decode_into(raw, out[got:])
+            got += k
+            if k < n:   # (the rest stays queued)
+                block[0], block[1], block[3] = index + k, raw[k * fmt.bytes_per_sample:], n - k
+            else:
+                blocks.popleft()
+        self._queued[channel] -= got
+        return got, first
+
+    def read(self, count, channel, read_into):
+        out = np.empty(min(count, self.queued(channel)), dtype=np.complex64)
+        n, index = self._fill(out, channel)
+        return out[:n], index
 
     def take_all(self, channel):
         blocks = self._bufs.pop(channel, ())
+        count = self._queued.pop(channel, 0)
         if not blocks:
             return _nothing(), None
-        x = blocks[0][1] if len(blocks) == 1 else np.concatenate([x for _, x in blocks])
-        return x, blocks[-1][0] + len(blocks[-1][1])
+        out, at = np.empty(count, dtype=np.complex64), 0
+        for _, raw, fmt, n in blocks:
+            at += fmt.decode_into(raw, out[at:at + n])
+        return out, blocks[-1][0] + blocks[-1][3]
 
     def position(self, channel):
         return self._ends.get(channel, 0)
@@ -169,13 +187,15 @@ class SocketReceiver(Receiver):
         return self._ends.get(channel, 0)
 
     def flush(self, channel):
-        return sum(len(x) for _, x in self._bufs.pop(channel, ()))
+        self._bufs.pop(channel, None)
+        return self._queued.pop(channel, 0)
 
     def restart(self):
         self._ends.clear()
 
     def drop(self):
         self._bufs.clear()
+        self._queued.clear()
 
 
 class RingReceiver(Receiver):
