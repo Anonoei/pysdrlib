@@ -73,7 +73,8 @@ Building needs `cmake`, a C++17 compiler, `pkg-config` and `libusb`, plus **fftw
 USB access: on Linux `pysdrlib udev` prints the rules every USB radio needs, and `sudo pysdrlib udev --install` writes
 them ([`pysdrlib.udev`](../api/udev.md)). The udev rules on those pages use `TAG+="uaccess"` (whoever is logged in at the machine). For a service or
 an SSH login, grant a group instead (`GROUP="plugdev", MODE="0660"`). Reload with `sudo udevadm control
---reload-rules` and replug. In a container, the rules go on the host.
+--reload-rules` and replug. In a container, the rules go on the host; in an unprivileged one (LXC) the device nodes
+belong to `nobody`, so the host's rule needs `MODE="0666"` (keep it to the radio's USB IDs: see its page).
 
 ## Checking it
 
