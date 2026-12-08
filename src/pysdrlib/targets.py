@@ -18,6 +18,7 @@ A target is `[server/]device`:
 | `tcp://10.0.0.5/<driver>@<serial>` | the same with a scheme |
 | `ipc:///run/pysdrlib/c2/sim-0` | over a local socket (its path ends at the last `/`, so an ipc target names a device) |
 | `tcpiq://host:port`, `tcpiq://:port` | raw I/Q over TCP (the `tcpiq` driver): connect to a sender, or listen for one |
+| `udpiq://:port`, `udpiq://host:port` | raw I/Q in UDP datagrams (the `udpiq` driver): on every interface, or that address or multicast group |
 
 A server is `host`, `host:port` (port 5555 when left out) or a ZeroMQ endpoint (`tcp://...`, `ipc://...`).
 `PYSDRLIB_SERVERS` lists the servers `discover` asks by default, separated by commas or whitespace.
@@ -90,23 +91,35 @@ def short(server: str) -> str:
 
 
 def is_target(text) -> bool:
-    """Whether a string `pysdrlib.open` takes is a target ("<driver>@<serial>", "server/<device>", "tcpiq://host:port")
+    """Whether a string `pysdrlib.open` takes is a target ("<driver>@<serial>", "server/<device>", "tcpiq://host:port",
+    "udpiq://:port")
     rather than a driver's name"""
     return isinstance(text, str) and ("/" in text or "@" in text)
 
 
-def parse_tcpiq(text: str) -> dict:
-    """"tcpiq://host:port" (a sender to connect to) or "tcpiq://:port" (listen for one) -> the `tcpiq` driver's open
-    arguments. Raises ValueError for anything else"""
+STREAMS = ("tcpiq", "udpiq")   # the URL schemes that name a stream of raw I/Q (the driver of the same name)
+
+
+def is_stream(text) -> bool:
+    """Whether a string is a stream URL ("tcpiq://host:port", "udpiq://:port"): one source, opened by its driver"""
+    return isinstance(text, str) and text.partition("://")[0] in STREAMS and "://" in text
+
+
+def parse_stream(text: str) -> tuple:
+    """A stream URL -> (driver, its open arguments). "tcpiq://host:port": connect to a sender; "tcpiq://:port": listen
+    for one. "udpiq://:port": receive datagrams on every interface; "udpiq://host:port": on that address, or join that
+    multicast group. Raises ValueError for anything else"""
     parts = urllib.parse.urlsplit(str(text))
     try:
         port = parts.port
     except ValueError:
         port = None
-    if parts.scheme != "tcpiq" or port is None or parts.path.strip("/") or parts.query or "@" in parts.netloc:
-        raise ValueError(f"{text!r} is not tcpiq://host:port (a sender to connect to) or tcpiq://:port (listen for one)")
-    where = {"host": parts.hostname} if parts.hostname else {"listen": True}
-    return {**where, "port": port}
+    if parts.scheme not in STREAMS or port is None or parts.path.strip("/") or parts.query or "@" in parts.netloc:
+        raise ValueError(f"{text!r} is not tcpiq://host:port (a sender to connect to), tcpiq://:port (listen for one), "
+                         "or udpiq://[host]:port (datagrams to receive)")
+    if parts.scheme == "udpiq":
+        return "udpiq", {**({"host": parts.hostname} if parts.hostname else {}), "port": port}
+    return "tcpiq", {**({"host": parts.hostname} if parts.hostname else {"listen": True}), "port": port}
 
 
 def parse_target(text: str) -> Target:

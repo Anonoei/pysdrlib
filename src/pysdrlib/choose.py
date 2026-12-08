@@ -18,7 +18,7 @@ then comes nearest to it, wins; a radio whose capabilities are unknown comes aft
 means the radio can tune across the whole span (retuning between its ends), not that it sees all of it at once: that is
 `bandwidth`. More rate or bandwidth than `want` asks for is no miss (only a small cost, growing with how much more, so
 the radio nearest above wins); less is. Of radios that do equally well, the one whose antenna is best at the wanted frequency
-comes first. What the radio can actually do nearest to `want` (and `need`) is reported back as `granted`: the rate it will really run at, and
+comes first (and the radio, tuned there, selects that antenna's port itself: `Device.set_rx_antenna`). What the radio can actually do nearest to `want` (and `need`) is reported back as `granted`: the rate it will really run at, and
 for a radio behind a converter the frequency it tunes (`if_freq`), the `antenna` port and whether the spectrum is `inverted`.
 
 This module is pure functions of `pysdrlib.base.caps.Capabilities`: no sockets, no hardware.
@@ -87,64 +87,14 @@ def normalize(spec, what="need"):
     return out
 
 
-def _span(value):
-    return (value, value) if not isinstance(value, (list, tuple)) else (value[0], value[1])
-
-
-def _merged(ranges):
-    """`ranges` as sorted (lo, hi) with those that touch or overlap joined (a span can cross where one ends and the next begins)"""
-    out = []
-    for lo, hi in sorted((r.lo, r.hi) for r in ranges):
-        if out and lo <= out[-1][1]:
-            out[-1][1] = max(out[-1][1], hi)
-        else:
-            out.append([lo, hi])
-    return [tuple(r) for r in out]
-
-
-def _covers(ranges, lo, hi):
-    return any(a <= lo and hi <= b for a, b in _merged(ranges))
-
-
-IDENTITY = _caps.Chain()
-
-
 def _chains(caps, direction):
-    """The chains of one direction of the radio (`IDENTITY`, nothing between it and the air, when it has none)"""
-    return [c for c in caps.chains if c.direction == direction] or [IDENTITY]
-
-
-def _declares(caps, chain):
-    """Whether the radio or the chain says what is reachable (else it is taken to reach anything)"""
-    return bool(caps.freq or chain.usable_ranges())
-
-
-def _reach(caps, chain):
-    """The over-the-air ranges the radio tunes through `chain`"""
-    return chain.rf_ranges(caps.freq) if caps.freq else chain.usable_ranges()
-
-
-def _fits(caps, chain, value):
-    lo, hi = _span(value)
-    return not _declares(caps, chain) or _covers(_reach(caps, chain), lo, hi)
-
-
-def _optimal(chain, value):
-    """How far from its best `chain` is at `value`: 0 when its antenna is best there (or says nothing), else the share of the
-    frequency it is off by, capped at 1"""
-    best = chain.optimal_ranges()
-    if not best:
-        return 0.0
-    lo, hi = _span(value)
-    if _covers(best, lo, hi):
-        return 0.0
-    gap = min(max(a - hi, lo - b, 0.0) for a, b in _merged(best))
-    return max(1e-9, min(1.0, gap / max(abs(hi), 1.0)))
+    """The chains of one direction of the radio (`_caps.IDENTITY`, nothing between it and the air, when it has none)"""
+    return [c for c in caps.chains if c.direction == direction] or [_caps.IDENTITY]
 
 
 def _pick(caps, direction, value):
     """(chain, how far it is from optimal) of the chain that reaches `value` best, None when none reaches it"""
-    fit = [(_optimal(c, value), i, c) for i, c in enumerate(_chains(caps, direction)) if _fits(caps, c, value)]
+    fit = [(_caps.off_optimal(c, value), i, c) for i, c in enumerate(_chains(caps, direction)) if _caps.fits(caps, c, value)]
     if not fit:
         return None
     off, _, chain = min(fit, key=lambda f: f[:2])
@@ -156,9 +106,9 @@ def _freq_ok(caps, value, direction="rx"):
 
 
 def _clip(ranges, value):
-    lo, hi = _span(value)
+    lo, hi = _caps.span(value)
     best = None
-    for a, b in _merged(ranges):
+    for a, b in _caps.merged(ranges):
         g = (min(max(lo, a), b), min(max(hi, a), b))
         cost = abs(g[0] - lo) + abs(g[1] - hi)
         if best is None or cost < best[0]:
@@ -168,14 +118,14 @@ def _clip(ranges, value):
 
 def _freq_granted(caps, value, direction="rx"):
     """(the span (or frequency) nearest `value` that fits one stretch of what the radio tunes, the chain it is through)"""
-    lo, hi = _span(value)
+    lo, hi = _caps.span(value)
     picked = _pick(caps, direction, value)
     if picked is not None:
         chain = picked[0]
         return (lo if lo == hi else [lo, hi]), chain
     best = None
     for chain in _chains(caps, direction):
-        reach = _reach(caps, chain)
+        reach = _caps.reach(caps, chain)
         if not reach:
             continue
         g = _clip(reach, value)
@@ -192,8 +142,8 @@ def _freq_granted(caps, value, direction="rx"):
 def _reach_text(caps, direction):
     out = []
     for c in _chains(caps, direction):
-        text = ", ".join(f"{units.format(a, 'Hz')}-{units.format(b, 'Hz')}" for a, b in _merged(_reach(caps, c)))
-        out.append(text + (f" via {c.name or c.antenna or c.port}" if c is not IDENTITY and (c.name or c.antenna or c.port) else ""))
+        text = ", ".join(f"{units.format(a, 'Hz')}-{units.format(b, 'Hz')}" for a, b in _caps.merged(_caps.reach(caps, c)))
+        out.append(text + (f" via {c.name or c.antenna or c.port}" if c is not _caps.IDENTITY and (c.name or c.antenna or c.port) else ""))
     return "; ".join(out)
 
 
@@ -212,7 +162,7 @@ def problems(caps, spec) -> list:
     spec = normalize(spec)
     out = []
     if "freq" in spec:
-        lo, hi = _span(spec["freq"])
+        lo, hi = _caps.span(spec["freq"])
         wanted = units.format(lo, "Hz") if lo == hi else f"{units.format(lo, 'Hz')}-{units.format(hi, 'Hz')}"
         if not _freq_ok(caps, spec["freq"]):
             out.append(f"cannot tune {wanted} (tunes {_reach_text(caps, 'rx')})")
@@ -242,8 +192,8 @@ def granted(caps, spec) -> dict:
     for key, value in spec.items():
         if key == "freq":
             out[key], chain = _freq_granted(caps, value)
-            if chain is not IDENTITY:
-                lo, hi = _span(value)
+            if chain is not _caps.IDENTITY:
+                lo, hi = _caps.span(value)
                 out["if_freq"] = chain.to_if(lo) if lo == hi else list(chain.span_to_if(lo, hi))
                 out["antenna"] = chain.antenna or chain.port
                 out["inverted"] = chain.invert
@@ -271,7 +221,7 @@ def score(caps, spec) -> tuple:
     for key, value in spec.items():
         if got[key] == value:
             continue
-        a, b = _span(value), _span(got[key])
+        a, b = _caps.span(value), _caps.span(got[key])
         if key == "freq":
             scale = max(abs(a[1] - a[0]), abs(a[0]), 1.0)
             cost = min(1.0, (abs(a[0] - b[0]) + abs(a[1] - b[1])) / scale)

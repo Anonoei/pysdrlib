@@ -7,9 +7,18 @@ PyPI.
 
 ### Changed
 
+- A port with no chain of its own (nor one for any port) has nothing between it and the air: it no longer takes
+  another port's chain (an LNB's LO, a converter's) when it is selected.
+- `targets.parse_tcpiq` is now `targets.parse_stream`, which returns the driver too (`("tcpiq", {...})`), and
+  `targets.is_stream` says whether a string is a stream URL (`tcpiq://`, `udpiq://`).
 - `Formats` names are the common ones, as SigMF and file extensions have them: `ci16`, `ci8`, `cu8`, `i16`, `u8`...
   (were `ci16t`, `ci8t`, `cui8`, `i16t`, `ui8`). The old names are gone from `Formats` and `sample_format`, so a
   stream's format and a file's are named alike; a file named by an old one (`.ci16t`, `.cui8`) still reads.
+- A recording always has its metadata: `FileSink` (and so `record`, `PreRoll`, a replay's transmit file) writes SigMF
+  unless `sigmf=False` (`pysdrlib record --no-sigmf`). A name with no extension (`cap`) is a SigMF recording, as
+  `cap.sigmf` is; one with another extension (`cap.cu8`) keeps the samples there, as other programs expect them, with
+  `cap.cu8.sigmf-meta` beside it naming them (`core:dataset`), which `File` reads back. A format SigMF has no name for,
+  and appending, write the samples alone. `pysdrlib record --sigmf` is the default now.
 - `pysdrlib record --rx-gain` is now `--gain` (and `pysdrlib client rx`'s), as programs on pysdrlib name it.
 - `options.open_device` raises instead of exiting: `ValueError` for options that don't go together, and what
   `pysdrlib.open` raises, so a program with a window can use it. `pysdrlib record` still exits saying why.
@@ -42,8 +51,8 @@ PyPI.
   install works), rather than failing to write the rules.
 - Opening a USB radio that isn't there (`NoDevice`) says why where it can tell: the unit on USB that didn't answer and
   the reason (no udev rule, open in another program, stuck), a library not built, or `pysdrlib ls`.
-- `pysdrlib record` says what it writes before it starts (format, bytes a second, when it stops), and notes an output
-  whose name gives no format (raw, no metadata). `pysdrlib ls` with no radio says what to try.
+- `pysdrlib record` says what it writes before it starts (format, bytes a second, when it stops), and notes a format
+  SigMF has no name for (the samples alone, no metadata). `pysdrlib ls` with no radio says what to try.
 - UHD's own console log shows errors only by default (`UHD_LOG_CONSOLE_LEVEL`, `server --uhd-log`). Its warnings were
   about steps on the way; the driver warns of a rate it couldn't give, and logs an odd decimation (its filter rolls
   off towards the band's edges) once.
@@ -72,6 +81,17 @@ PyPI.
 
 ### Added
 
+- The `udpiq` driver: raw I/Q in UDP datagrams, received like a radio (`pysdrlib.open("udpiq://:5004")`, a
+  multicast group as `udpiq://239.1.2.3:5004`), in any stream format (`sample_format=`). A sample split across datagrams
+  is put back together. Python only, nothing to build; `pysdrlib record udpiq://:5004` records one.
+- A radio picks its antenna port by frequency: where its chains (a frontends file, `set_chains`) say what is on each
+  port, each `set_rx_freq`/`set_tx_freq` selects, on that channel, the port whose antenna is best there (one the radio
+  can tune it through, then the antenna's `optimal` range nearest the band the rate spans). A switch while receiving is
+  an "antenna" `Event`. A port selected by name stays selected until `set_rx_antenna("auto")`. `controls` has an
+  `antenna` control (`auto` or a port) on a radio with several.
+- `--antenna NAME[,NAME]` (`options.add_tuning_args`, `pysdrlib record`, `pysdrlib client rx`): the receive antenna
+  port, kept whatever the frequency, one for every channel or one per channel in order (`auto`: by frequency, the
+  default); `options.antennas_for` reads it.
 - `options.request(args, name)` reads the radio options into a `Request` without opening it (`.open(need=, want=)`
   later); `add_device_args` takes several flags (`("-d", "--device")`) and a dict of values; `add_tuning_args` and
   `tune` are `--freq`, `--rate`, `--gain`, `--headroom` and `--set` for any command, and `check_tuning`,

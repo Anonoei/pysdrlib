@@ -55,12 +55,27 @@ def test_what_is_refused(sdr):
         sdr.set_setting("bias_t", "maybe")
 
 
+def test_antenna_auto_or_a_port(sdr):
+    from pysdrlib.base.caps import Chain, Range
+    assert "antenna" not in by_key(sdr)   # one port: nothing to choose
+    sdr.caps.antennas = {"rx": ["A", "B"], "tx": []}
+    sdr._set_antenna = lambda *a, **k: None
+    sdr.caps.chains = [Chain(port="A", optimal=[Range(400e6, 500e6)]), Chain(port="B", optimal=[Range(50e6, 150e6)])]
+    sdr.set_rx_freq(100e6)
+    found = by_key(sdr)["antenna"]
+    assert found.choices == ("auto", "A", "B") and found.value == "B"
+    assert controls.apply(sdr, "antenna", "A") == "A"
+    sdr.set_rx_freq(100e6)
+    assert sdr.get_rx_antenna() == "A"   # named: kept
+    assert controls.apply(sdr, "antenna", "auto") == "B"
+
+
 def test_show_and_label():
     assert [controls.show(v) for v in (None, True, 2.50, "x")] == ["", "on", "2.5", "x"]
     assert controls.label("dc_offset_auto") == "DC offset auto"
 
 
-def test_unmirror_conjugates_a_mirrored_spectrum():
+def test_spectrum_inversion_conjugates_a_mirrored_spectrum():
     def peak(x):   # the tone's frequency, from where the spectrum peaks
         return np.fft.fftfreq(len(x), 1 / 1e6)[np.argmax(np.abs(np.fft.fft(x)))]
     with Biased(tones=[(100e3, -20)], noise=-90, realtime=False) as sdr:

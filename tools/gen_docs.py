@@ -54,6 +54,7 @@ API_PAGES = {
     "bladerf": ["pysdrlib.bladerf/"],
     "extio": ["pysdrlib.extio/"],
     "tcpiq": ["pysdrlib.tcpiq/"],
+    "udpiq": ["pysdrlib.udpiq/"],
 }
 NOT_API = {"lib", "vendor"}   # a driver's compiled extension and its vendored sources
 

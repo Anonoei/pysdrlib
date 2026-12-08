@@ -21,6 +21,7 @@ class File:
                 ...
 
     A SigMF recording ("x.sigmf-meta", "x.sigmf-data", "x.sigmf", or just "x") needs no `fmt`: it comes from the metadata, with `rate`, `freq` and the rest in `meta`.
+    So does a raw file with its metadata beside it ("x.cf32" and "x.cf32.sigmf-meta" naming it, as `FileSink` writes them).
     Nor does a file whose extension names its format (".cfile", ".cf32", ".cs16", ".cu8"...; see `Formats.from_extension`).
     At the end `read` returns what is left, then nothing (an empty array). Reading opens the file if it isn't open yet.
 
@@ -34,6 +35,7 @@ class File:
         self.fmt: Formats = None # type: ignore
         self.path: Path = None # type: ignore
         self.meta: _sigmf.Meta | None = None   # a SigMF recording's metadata
+        self.meta_path = None                  # ... its file
         self.count = 8192
         self.cur_samp = 0
         self.max_samp = 0
@@ -130,8 +132,11 @@ class File:
         data, meta_path = _sigmf.paths(path)
         meta = None
         if _sigmf.is_sigmf(path) or (not path.exists() and meta_path.is_file()):
-            path = data
             meta = _sigmf.read(meta_path)
+            path = meta_path.with_name(meta.dataset) if meta.dataset else data
+        elif (found := _sigmf.sidecar(path)) is not None:   # a raw file with its metadata beside it (`x.cf32.sigmf-meta`)
+            meta_path, meta = found
+        self.meta_path = meta_path if meta is not None else None
         fmt = self.fmt if self._fmt_given else (meta.fmt if meta is not None else Formats.from_extension(path))
         size = path.stat().st_size
         handle = path.open("rb") if self.f is not None else None

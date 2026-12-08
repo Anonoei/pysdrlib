@@ -24,17 +24,31 @@ def test_is_target():
     assert not targets.is_target("sim") and not targets.is_target(None)
 
 
-def test_parse_tcpiq():
-    assert targets.parse_tcpiq("tcpiq://host:12") == {"host": "host", "port": 12}
-    assert targets.parse_tcpiq("tcpiq://:0") == {"listen": True, "port": 0}
-    for bad in ("tcpiq://host", "tcpiq://host:99999", "tcpiq://h:1/x", "tcp://h:1", "tcpiq://u@h:1"):
+def test_parse_stream():
+    assert targets.parse_stream("tcpiq://host:12") == ("tcpiq", {"host": "host", "port": 12})
+    assert targets.parse_stream("tcpiq://:0") == ("tcpiq", {"listen": True, "port": 0})
+    assert targets.parse_stream("udpiq://:5004") == ("udpiq", {"port": 5004})
+    assert targets.parse_stream("udpiq://239.1.2.3:5004") == ("udpiq", {"host": "239.1.2.3", "port": 5004})
+    for bad in ("tcpiq://host", "tcpiq://host:99999", "tcpiq://h:1/x", "tcp://h:1", "tcpiq://u@h:1", "udpiq://h"):
         with pytest.raises(ValueError):
-            targets.parse_tcpiq(bad)
+            targets.parse_stream(bad)
+    assert targets.is_stream("udpiq://:1") and not targets.is_stream("host/sim-0") and not targets.is_stream(None)
 
 
 def test_open_takes_a_tcpiq_url():
     with pysdrlib.open("tcpiq://:0") as sdr:
         assert sdr.NAME == "TCP IQ" and sdr.port > 0
+
+
+def test_open_takes_a_udpiq_url():
+    with pysdrlib.open("udpiq://127.0.0.1:0") as sdr:
+        assert sdr.NAME == "UDP IQ" and sdr.port > 0
+    req = options.request({}, "udpiq://:0")
+    assert req.server is None
+    with req.open() as sdr:
+        assert sdr.NAME == "UDP IQ"
+    with pytest.raises(ValueError, match="--serial"):
+        options.request({"serial": "x"}, "udpiq://:0")
 
 
 def parse(argv, **kwargs):
@@ -176,6 +190,29 @@ def test_tune_sets_what_the_options_say():
             options.tune(sdr, args, channels=(3,))
     with pytest.raises(ValueError, match="--headroom"):
         options.check_tuning(ap.parse_args(["--headroom", "3"]))
+
+
+def test_antenna_per_channel():
+    from pysdrlib.sim import Device
+    ap = argparse.ArgumentParser()
+    options.add_tuning_args(ap)
+    d = Device(realtime=False, channels=2)
+    d.open()
+    try:
+        d.caps.antennas = {"rx": ["TX/RX", "RX2"], "tx": []}
+        d._set_antenna = lambda *a, **k: None
+        options.tune(d, ap.parse_args(["--antenna", "TX/RX,RX2"]), channels=(0, 1))
+        assert (d.get_rx_antenna(0), d.get_rx_antenna(1)) == ("TX/RX", "RX2")
+        options.tune(d, ap.parse_args(["--antenna", "RX2"]), channels=(0, 1))   # one name: every channel
+        assert (d.get_rx_antenna(0), d.get_rx_antenna(1)) == ("RX2", "RX2")
+        options.tune(d, ap.parse_args(["--antenna", "auto"]), channels=(0, 1))   # by frequency again
+        with pytest.raises(ValueError, match="one per channel"):
+            options.tune(d, ap.parse_args(["--antenna", "TX/RX,RX2"]), channels=(0,))
+        with pytest.raises(ValueError, match="no receive antenna 'nope'"):
+            options.tune(d, ap.parse_args(["--antenna", "nope"]))
+    finally:
+        d.close()
+    assert options.antennas_for({"antenna": "A"}, (0, 1)) == {0: "A", 1: "A"} and options.antennas_for({}, (0,)) == {}
 
 
 def test_servers_are_addresses_once_each():

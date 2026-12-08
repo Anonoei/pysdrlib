@@ -68,7 +68,10 @@ def test_a_description(tmp_path, capsys):
     out = tmp_path / "d.sigmf"
     assert record("sim", "--rate", "1M", "-n", "100", "--description", "roof", "-o", str(out)) == 0
     assert pysdrlib.File(tmp_path / "d.sigmf-data").meta.description == "roof"
-    assert "SigMF" in record("sim", "--rate", "1M", "-n", "100", "--description", "roof", "-o", str(tmp_path / "d.cf32"))
+    assert record("sim", "--rate", "1M", "-n", "100", "--description", "roof", "-o", str(tmp_path / "r.cf32")) == 0
+    assert pysdrlib.File(tmp_path / "r.cf32").meta.description == "roof"   # (beside it: r.cf32.sigmf-meta)
+    assert "metadata" in record("sim", "--rate", "1M", "-n", "100", "--description", "roof", "--no-sigmf", "-o",
+                                str(tmp_path / "d.cf32"))
     assert not (tmp_path / "d.cf32").exists()
 
 
@@ -192,7 +195,7 @@ def test_progress_can_stop_it_and_a_stream_already_running_keeps_running(tmp_pat
 
 
 @pytest.mark.parametrize("kwargs", [{}, {"samples": 1, "headroom_db": 3},
-                                    {"size": 1}, {"samples": 1, "extra": {"myapp:a": 1}}])
+                                    {"size": 1}, {"samples": 1, "extra": {"myapp:a": 1}, "sigmf": False}])
 def test_record_refuses_before_touching_anything(tmp_path, kwargs):
     path = tmp_path / "a.cfile"
     path.write_bytes(b"kept")

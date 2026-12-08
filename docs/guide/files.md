@@ -16,7 +16,15 @@ raises `ValueError` unless the sink was made with `clip=True`.
 
 ## SigMF
 
-A path ending in `.sigmf` (or `.sigmf-data` / `.sigmf-meta`) makes `FileSink` write [SigMF](https://sigmf.org).
+`FileSink` writes the metadata beside the samples unless told not to (`sigmf=False`), as [SigMF](https://sigmf.org):
+
+| Path | Samples | Metadata |
+| --- | --- | --- |
+| `cap`, `cap.sigmf` | `cap.sigmf-data` | `cap.sigmf-meta` |
+| `cap.cu8` (any other extension) | `cap.cu8`, as other programs expect it | `cap.cu8.sigmf-meta`, naming `cap.cu8` as its `core:dataset` |
+
+`File` reads the metadata back either way (`File("cap.cu8")` has its rate and frequency). A format SigMF has no
+datatype for (4-bit, one's complement, float16), and appending, write the samples alone.
 Giving `write` the `RxMeta` of each block records the stream as the radio saw it:
 
 ```python
@@ -103,6 +111,7 @@ Each block is kept with its `RxMeta`, so the file is dated by its first sample a
 
 ```
 pysdrlib record hackrf --freq 100e6 --rate 10e6 -t 5 -f ci8 -o capture.sigmf
+pysdrlib record rtl_sdr --freq 100e6 --rate 2.4M -t 5 -o capture.cu8     # capture.cu8 and capture.cu8.sigmf-meta
 pysdrlib record hackrf --freq 433.92e6 --rate 2e6 --gain auto --headroom 6 -t 10 -o capture.sigmf
 ```
 
@@ -111,16 +120,16 @@ runs until Ctrl-C (or SIGTERM), or stops at the first of `-n`, `-t` and `--size`
 programs can read them the same way, with [`pysdrlib.units`](../api/units.md).
 
 `record` takes a driver name (`--serial` or `--label` picks a unit) or a [target](../api/devices.md), such as
-`radiohost/hackrf-0` or `tcpiq://host:1234`. A command of your own can take the same options and open the radio they
+`radiohost/hackrf-0`, `tcpiq://host:1234` or `udpiq://:5004`. A command of your own can take the same options and open the radio they
 name, with [`pysdrlib.options`](../api/options.md).
 
 A device a server already hosts (`radiohost/hackrf-0`) is recorded as it is set, without taking control of it if it is
 receiving. `--freq`, `--rate`, `--gain` and `--set` take control to change what they name (refused if someone else has
 it), and the device stays hosted afterwards. A type (`radiohost/hackrf`) is opened for the recording and closed after it.
 
-`-c 0,1` records several channels, a file each. `--gain` is a fraction of the gain range, decibels (`30dB`), or `auto`: [`find_gain`](controls.md) measures the
+`-c 0,1` records several channels, a file each, and `--antenna TX/RX,RX2` puts each on its antenna port (one name: all of them). `--gain` is a fraction of the gain range, decibels (`30dB`), or `auto`: [`find_gain`](controls.md) measures the
 signal present before recording starts and sets the highest gain that doesn't clip, less `--headroom` dB. A burst that
-misses that measurement isn't seen.
+misses that measurement isn't seen. Every recording has its metadata beside it; `--no-sigmf` writes the samples alone.
 
 While it records, a line on stderr shows the time, samples, size, progress, the newest block's peak level, and what
 was clipped or lost. It shows on a terminal; `--status` writes it every 5 s elsewhere, and `--no-status` turns it off.

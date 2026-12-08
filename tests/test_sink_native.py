@@ -24,8 +24,8 @@ def signal(fmt, n=50_000, seed=0):
 
 
 def write(path, fmt, x, native, **kw):
-    """-> how many samples the sink clipped (native: as it chooses; else numpy's way)"""
-    with FileSink(path, fmt, open=True, **kw) as sink:
+    """-> how many samples the sink clipped (native: as it chooses; else numpy's way). The samples alone, at `path`"""
+    with FileSink(path, fmt, open=True, sigmf=False, **kw) as sink:
         if not native:
             sink._native = None
         sink.write(x)

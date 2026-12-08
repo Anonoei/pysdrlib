@@ -114,7 +114,9 @@ for block in sdr.stream(65536):   # searched after the first block, then when ne
 --8<-- "examples/controls.py:antennas"
 ```
 
-`set_rx_antenna(name)` selects one. For named connectors, LNBs and converters, see [Antennas and converters](frontends.md).
+`set_rx_antenna(name)` selects one and keeps it; `set_rx_antenna("auto")` goes back to the default, where each `set_rx_freq`
+selects the port whose antenna is best at the frequency, as the chains describe them. For that, and for named
+connectors, LNBs and converters, see [Antennas and converters](frontends.md#which-port-a-channel-receives-on).
 
 ## Clock, calibration and bias tee
 

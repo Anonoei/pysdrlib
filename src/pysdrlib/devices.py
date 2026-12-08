@@ -294,8 +294,8 @@ def capabilities(what):
         what = what.target
     if isinstance(what, DeviceInfo):
         what = what.driver
-    if what.startswith("tcpiq://"):
-        what = "tcpiq"
+    if targets.is_stream(what):
+        what = targets.parse_stream(what)[0]
     if targets.is_target(what):
         t = targets.parse_target(what)
         if t.server is not None:
@@ -633,6 +633,7 @@ def open(what=None, serial=None, *, label=None, need=None, want=None, program=No
         sdr = pysdrlib.open("<driver>@<serial>")        # ... that unit, by (the end of) its serial
         sdr = pysdrlib.open(need={"freq": 433e6, "rate": 2e6}, want={"rate": 10e6})
         sdr = pysdrlib.open("tcpiq://host:1234")        # raw I/Q from a sender ("tcpiq://:1234" listens for one)
+        sdr = pysdrlib.open("udpiq://:5004")            # raw I/Q in UDP datagrams
 
         sdr = pysdrlib.open("radiohost/<driver>")       # a new one on a server: you control it
         sdr = pysdrlib.open("radiohost/<driver>-0")     # one it already hosts: you receive from it
@@ -670,11 +671,11 @@ def open(what=None, serial=None, *, label=None, need=None, want=None, program=No
         if serial is not None:
             kwargs["serial"] = serial
         return what.open(**kwargs)
-    if isinstance(what, str) and what.startswith("tcpiq://"):
+    if targets.is_stream(what):
         if chosen:
-            raise ValueError(f"tcpiq:// is one source: not with {', '.join(chosen)}")
-        kwargs = {**targets.parse_tcpiq(what), **kwargs}
-        what = "tcpiq"
+            raise ValueError(f"{what} is one source: not with {', '.join(chosen)}")
+        what, given = targets.parse_stream(what)
+        kwargs = {**given, **kwargs}
     elif isinstance(what, str) and (what == "*" or what.startswith("*/")):
         name, _, unit = what[2:].partition("@")
         return _open_remote(None, name or None, serial or unit or None, chosen, program, claim, kwargs)

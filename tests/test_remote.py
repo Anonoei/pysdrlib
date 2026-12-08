@@ -495,7 +495,9 @@ class TestCli:
 
         raw = tmp_path / "cap.cu8"
         cli(["client", server.endpoint, "rx", "sim", "--rate", "1e6", "-t", "0.2", "-f", "cu8", "--sigmf", "-o", str(raw)])
-        assert pysdrlib.File(tmp_path / "cap.cu8.sigmf-data").fmt is pysdrlib.Formats.cu8
+        kept = pysdrlib.File(raw)   # (the samples where named, the metadata beside them)
+        assert kept.fmt is pysdrlib.Formats.cu8 and kept.rate == 1e6 and kept.meta_path == tmp_path / "cap.cu8.sigmf-meta"
+        assert pysdrlib.File(out).fmt is pysdrlib.Formats.ci8   # (cap.sigmf's own metadata is untouched)
         with pytest.raises(SystemExit, match="unknown format"):
             cli(["client", server.endpoint, "rx", "sim", "-n", "10", "-f", "cx99", "-o", str(raw)])
 
@@ -1036,18 +1038,17 @@ def test_a_hosted_radio_says_how_it_receives(tmp_path):
 
 
 def test_a_method_the_server_does_not_offer_is_not_supported(monkeypatch, tmp_path):
-    """NotSupported naming it, and a SigMF recording (the only kind that keeps a context) says so; a raw one doesn't
-    need it"""
+    """NotSupported naming it; a recording goes without the context"""
     monkeypatch.setattr(protocol, "REMOTE_METHODS", protocol.REMOTE_METHODS - {"get_rx_context"})
     with Server("tcp://127.0.0.1:0", devices=["sim"], lease=0) as s:
         with RemoteDevice(s.endpoint, "sim") as d:
             with pytest.raises(err.NotSupported, match="no remote method get_rx_context"):
                 d.get_rx_context()
         rx = ["client", s.endpoint, "rx", "sim", "--freq", "100e6", "--rate", "1e6", "-n", "4096", "-o"]
-        with pytest.raises(SystemExit, match="get_rx_context"):
-            cli(rx + [str(tmp_path / "old.sigmf")])
+        cli(rx + [str(tmp_path / "old.sigmf")])
         cli(rx + [str(tmp_path / "old.cfile")])
     assert (tmp_path / "old.cfile").stat().st_size == 4096 * 8
+    assert pysdrlib.File(tmp_path / "old.sigmf").meta.context is None and pysdrlib.File(tmp_path / "old.sigmf").rate == 1e6
 
 
 def test_how_well_the_reference_is_known_crosses_the_wire():

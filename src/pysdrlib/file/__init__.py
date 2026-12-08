@@ -48,8 +48,10 @@ file is ignored.
 
 ## SigMF
 
-- A path ending in `.sigmf` (or `.sigmf-data`/`.sigmf-meta`) makes `FileSink` write SigMF; `sigmf=True` does it for any
-  name. The `.sigmf-meta` file is written when the sink opens, and brought up to date by `flush()` and `close()`.
+- `FileSink` writes the metadata unless `sigmf=False`: a path ending in `.sigmf` (or `.sigmf-data`/`.sigmf-meta`), or
+  with no extension, is a SigMF recording; one with another extension keeps the samples there ("cap.cu8"), with
+  "cap.cu8.sigmf-meta" naming it (`sigmf.layout`), which `File` reads too. The `.sigmf-meta` file is written when the
+  sink opens, and brought up to date by `flush()` and `close()`.
 - `write(x, meta=m)` with the `RxMeta` of `sdr.read(..., meta=True)` records the stream as the device saw it: the
   sample rate and frequency (when not given), a capture at every retune, and an annotation wherever samples were lost or
   skipped by a flush.

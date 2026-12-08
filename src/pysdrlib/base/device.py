@@ -158,6 +158,7 @@ class Device:
         self._gain_mode = {}        # (direction, channel) -> mode
         self._bandwidth = {}        # (direction, channel) -> Hz
         self._antenna = {}          # (direction, channel) -> name
+        self._antenna_chosen = set()   # (direction, channel) whose port the program chose: not picked by frequency
         self._tuning = {}           # (kind "freq"/"rate", direction, channel) -> value set (nominal)
         self._clock_source = None
         self._settings = {}         # (name, channel) -> value
@@ -631,6 +632,9 @@ class Device:
         self._ensure_open(f"set_{direction or 'rx'}_freq")
         self._need_tx(direction)
         dirs = self._tuned_directions(direction, channel, "freq")
+        if freq is not None:
+            for d in dirs:
+                self._auto_port(d, channel, freq)
         chain = self._chain(direction or "rx", channel)    # hardware between the radio and the air (None: none)
         if freq is None:
             freq = self.caps.default_freq if chain is None else chain.to_rf(self.caps.default_freq)
@@ -654,13 +658,42 @@ class Device:
 
     def _chain_for_port(self, direction, port, channel=0):
         """The chain behind `port` on `channel`: of those on this channel (or any), the one of the port, else the one for any
-        port, else the first; one on the channel itself before one on any"""
+        port; one on the channel itself before one on any. A port with neither has nothing between it and the air (None).
+        With no port selected (the radio's default, not known), the one for any port, else the first"""
         chains = [c for c in self.caps.chains if c.direction == direction and c.channel in (None, channel)]
         if not chains:
             return None
         def rank(c):
             return (0 if port is not None and c.port == port else 1 if c.port is None else 2, c.channel is None)
-        return min(chains, key=rank)
+        best = min(chains, key=rank)
+        if port is not None and best.port not in (None, port):
+            return None   # another port's chain: not this one's
+        return best
+
+    def _auto_port(self, d, channel, freq):
+        """Select the antenna port of `d` on `channel` best at `freq` Hz over the air (and the band the rate spans around
+        it), by the chains that say what is on each port (`caps.chains`: an antenna's `optimal`/`usable` ranges, a
+        converter's reach). Not where the program chose the port itself, the radio has one port, or no chain names a port
+        (nothing to tell them apart). Ties keep the port selected, else the first listed"""
+        if (d, channel) in self._antenna_chosen:
+            return
+        ports = list(self.caps.antennas.get(d) or ())
+        if len(ports) < 2 or not any(c.direction == d and c.port is not None and c.channel in (None, channel)
+                                     for c in self.caps.chains):
+            return
+        rate = self._tuning.get(("rate", d, channel), self._now_rate)
+        current = self._antenna.get((d, channel))
+        def score(item):
+            i, port = item
+            return (*_caps.chain_fit(self.caps, self._chain_for_port(d, port, channel), freq, rate), port != current, i)
+        best = min(enumerate(ports), key=score)[1]
+        if best == current:
+            return
+        self._set_antenna(d, best, channel=channel)
+        self._antenna[(d, channel)] = best
+        self.log.debug("%s antenna port %s on channel %s: the best at %.6g Hz", d, best, channel, freq)
+        if d == "rx":
+            self._note("antenna", best, channel, False)
 
     def _need_tx(self, direction):
         if direction == "tx" and not self.caps.channels.get("tx"):
@@ -963,10 +996,14 @@ class Device:
         return out
 
     def set_rx_antenna(self, name, channel=0):
-        """Select a receive antenna port by name (see `rx_antennas`). Raises `err.NotSupported` for a name the device lacks"""
+        """Select a receive antenna port by name (see `rx_antennas`), and keep it whatever the frequency. "auto" (or None):
+        let the frequency pick again, as it does until a port is chosen: each `set_rx_freq` selects the port whose
+        antenna (`caps.chains`) is best there, reported as an "antenna" `Event` while receiving. Raises
+        `err.NotSupported` for a name the device lacks"""
         return self._set_antenna_of("rx", name, channel)
     def set_tx_antenna(self, name, channel=0):
-        """Select a transmit antenna port by name (see `tx_antennas`)"""
+        """Select a transmit antenna port by name (see `tx_antennas`); "auto" (or None): picked by frequency, as
+        `set_rx_antenna` says"""
         return self._set_antenna_of("tx", name, channel)
     def get_rx_antenna(self, channel=0):
         """The receive antenna port last selected (None: never set)"""
@@ -978,11 +1015,21 @@ class Device:
     def _set_antenna_of(self, d, name, channel):
         self._direction(d, channel)
         self._ensure_open(f"set_{d}_antenna")
+        if name is None or name == "auto":
+            self._antenna_chosen.discard((d, channel))
+            tuned = self._tuning.get(("freq", d, channel))
+            if tuned is not None:
+                before = self._chain(d, channel)
+                self._auto_port(d, channel, tuned)
+                if self._chain(d, channel) is not before:
+                    self._tune_freq(tuned, d, channel, False)
+            return self._antenna.get((d, channel))
         if name not in self.caps.antennas[d]:
             raise err.NotSupported(f"{type(self).NAME} has no {d.upper()} antenna {name!r} (it has {self.caps.antennas[d]})")
         before = self._chain(d, channel)
         self._set_antenna(d, name, channel=channel)
         self._antenna[(d, channel)] = name
+        self._antenna_chosen.add((d, channel))
         after = self._chain(d, channel)
         tuned = self._tuning.get(("freq", d, channel))
         if after is not before and tuned is not None:    # another chain moves frequencies differently: tune the same one over the air through it

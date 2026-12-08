@@ -95,6 +95,20 @@ sdr.rx_ports                               # ("RX1", "TRX2")
 receives on one connector at a time. Without a server, `sdr.set_ports({"RX1": Port(0, rx="RX2")})` names them
 (`pysdrlib.base.caps.Port`).
 
+## Which port a channel receives on
+
+A program asks for a frequency, not an antenna. Where the chains say what is on each port, every `set_rx_freq` (and
+`initialize`) selects, on that channel, the port whose chain is best there: one through which the radio can tune it at
+all (a converter's reach, the antenna's `usable`), then the one whose antenna's `optimal` range covers the band the
+sample rate spans, or comes nearest to it. A tie keeps the port selected. Each channel picks among its own ports (a chain
+with a `channel`, or a named port, is that channel's alone), and a switch while receiving is an `"antenna"` `Event` in
+`RxMeta.events`. Transmit does the same with `set_tx_freq`.
+
+So a radio with a VHF antenna on one port and a UHF one on the other receives 145 MHz on the first and 433 MHz on the
+second, with nothing asked of the program. A port selected by name (`set_rx_antenna("RX2")`, `start_rx(ports=...)`, the
+file's `rx_antenna`) stays selected whatever the frequency, until `set_rx_antenna("auto")`. Nothing is switched on a radio
+with one port, or where no chain names a port (nothing tells them apart).
+
 ## Your own antennas
 
 `ANT500` is built in. Others go at the top of the file, and chains name them:
@@ -128,7 +142,7 @@ takes its channels in one order only, so it refuses one.
 | `polarization` | `"H"`, `"V"`, `"RHCP"` or `"LHCP"` |
 | `antenna` | An antenna by name: `ANT500`, or one defined under `antenna` in the file |
 | `usable` | `[low, high]` pairs of over-the-air Hz it works at (left out: the antenna's) |
-| `optimal` | Where it is best (left out: the antenna's): of radios that fit a request, the better one is picked |
+| `optimal` | Where it is best (left out: the antenna's): of radios that fit a request, and of a radio's ports at a frequency, the better one is picked |
 | `name` | Text to show for it |
 | `gain_db` | Gain from the antenna to the radio's connector, negative for a loss: a number, or `[[Hz, dB], ...]` (interpolated) |
 | `azimuth`, `elevation`, `height` | Where the antenna points [degrees] and is [m]. Only told |
@@ -146,7 +160,7 @@ Beside its chains, a radio entry says what the server does when it opens the rad
 | --- | --- |
 | `clock_source` | Selects the reference, as `set_clock_source` |
 | `ppm`, `ppm_accuracy` | Corrects the reference's error, as `set_freq_correction` |
-| `rx_antenna`, `tx_antenna` | Selects the antenna: a name, or a list of one per channel |
+| `rx_antenna`, `tx_antenna` | Selects the antenna and keeps it whatever the frequency: a name, or a list of one per channel (left out: picked by frequency, above) |
 | `settings` | Sets the driver's settings, `{name: value}` |
 | `level` | Loads level calibrations measured beforehand (below) |
 | `bias_t` | Powers the antenna connector. Only set it when what is there takes DC |
@@ -184,10 +198,10 @@ that matches nothing.
 - Driver names are not checked, nor are a chain's port and channel in an entry without `ports`: a misspelled one loads
   without an error. With `ports`, an unknown name is refused when the file is read, and a channel or antenna the radio
   lacks when the server opens it (the open fails, naming the entry).
-- A port with no chain of its own takes another port's chain, so give every port in use a chain once any port has one.
-  A port with nothing in front of it takes `{"port": "..."}` and no `lo` (without `ports`, add the `direction`).
-- Until a program selects a port (`set_rx_antenna`), the first matching chain is used, whatever port the radio
-  powers up on: list the default port's chain first.
+- A port with no chain of its own, nor one for any port, has nothing between it and the air: no conversion, and no
+  antenna said (an antenna directly on it still wants a chain, `{"port": "...", "antenna": "..."}`, to be picked by).
+- Until a port is selected (by frequency or by name), the first matching chain is used, whatever port the radio powers
+  up on: list the default port's chain first. Tuning selects one wherever chains name ports.
 - Channels that share a synthesizer (`caps.shared["freq"]`, as a B210's two receive channels do) need the same `lo`.
   With different ones, the frequency reported for the other channel is wrong. This applies to receive and transmit on a
   radio with one synthesizer for both (a HackRF) too.

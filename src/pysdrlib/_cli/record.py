@@ -6,13 +6,15 @@
     pysdrlib record radiohost/<driver>-0 -o out.cfile -t 5                # a server's radio, as it is set
     pysdrlib record radiohost/<driver> --freq 100e6 --rate 2e6 -o out.cfile -t 5
     pysdrlib record tcpiq://host:1234 --rate 2e6 -o out.cfile -t 5
+    pysdrlib record udpiq://:5004 -f ci16 --arg sample_format=ci16 --rate 2e6 -o out.sigmf -t 5
     pysdrlib record <driver> --set rx_lna_gain=16 -o out.cfile -t 5
     pysdrlib record <driver> --freq 100e6 --rate 2e6 -o out.cfile         # until Ctrl-C
     pysdrlib record <driver> --freq 2.4e9 -c 0,1 -o out.sigmf -t 5        # two channels: out-ch0, out-ch1
 
-Recordings are raw complex64 (GNU Radio `.cfile`) by default; `-f` picks another format (ci16, ci8, cu8...), and an
-output ending in `.sigmf` (or `--sigmf`) records SigMF, with the rate, frequency, retunes and lost samples in its
-metadata. Numbers take units (`pysdrlib.units`): `--freq 433.92M --rate 250k -n 1M -t 5min --size 2GB`. A recording runs until Ctrl-C (or SIGTERM), or to the
+Recordings are complex64 (GNU Radio `.cfile`) unless the output's extension or `-f` picks another format (ci16, ci8,
+cu8...), always with their metadata (SigMF): the rate, frequency, retunes, lost samples and how the radio received.
+`-o cap` or `-o cap.sigmf` writes cap.sigmf-data and cap.sigmf-meta; `-o cap.cu8` writes the samples to cap.cu8, as
+other programs expect them, with cap.cu8.sigmf-meta beside it. `--no-sigmf` writes the samples alone. Numbers take units (`pysdrlib.units`): `--freq 433.92M --rate 250k -n 1M -t 5min --size 2GB`. A recording runs until Ctrl-C (or SIGTERM), or to the
 first of `-n`, `-t` and `--size` (the sample file's size) when given. `--gain` is a fraction of the gain range, decibels (`30dB`), or `auto`: `Device.find_gain` measures the signal there is before
 recording starts and sets the highest gain that doesn't clip, less `--headroom` dB. A burst that misses the measurement
 isn't seen, so leave headroom for one. `auto-snr` sets the least gain below that with the best SNR
@@ -59,12 +61,14 @@ def _channels(text):
 def add_output_args(p):
     """What to write, and when to stop"""
     p.add_argument("-o", "--output", required=True,
-                   help="file to record to; a name ending in .sigmf records SigMF (NAME.sigmf-data and NAME.sigmf-meta)")
+                   help="file to record to, with its metadata beside it: NAME or NAME.sigmf records SigMF (NAME.sigmf-data "
+                        "and NAME.sigmf-meta); NAME.cu8 (another extension) keeps the samples there, with NAME.cu8.sigmf-meta")
     p.add_argument("-f", "--format",
                    help="sample format of the file (default: what its extension names, e.g. .cs16, else cf32: two float32, a "
                         "GNU Radio .cfile): see pysdrlib.Formats, e.g. ci16, ci8, cu8; integer formats saturate at full scale")
-    p.add_argument("--sigmf", action="store_true", help="record SigMF whatever the output's name")
-    p.add_argument("--description", help="what the recording is (SigMF only)")
+    p.add_argument("--sigmf", action=argparse.BooleanOptionalAction,
+                   help="--no-sigmf: the samples alone, no metadata (default: metadata, where the format has a SigMF name)")
+    p.add_argument("--description", help="what the recording is (in its metadata)")
     p.add_argument("-c", "--channel", type=_channels, default=(0,), metavar="N[,N...]",
                    help="receive channel, or several, each into its own file: out.sigmf becomes out-ch0.sigmf, out-ch1.sigmf "
                         "(default 0)")
@@ -92,18 +96,18 @@ def _format(args):
 
 def check_output(args):
     """What is wrong with what to write (`add_output_args`)"""
-    from ..base import Formats
     from ..file.sigmf import is_sigmf
     fmt = _format(args)
     if args.size is not None and args.size < fmt.bytes:
         raise SystemExit(f"error: --size {args.size} bytes holds no {fmt.name} sample ({fmt.bytes} bytes)")
-    if (args.sigmf or is_sigmf(args.output)) and fmt.sigmf is None:
-        raise SystemExit(f"error: SigMF has no datatype for {fmt.name}")
-    if getattr(args, "description", None) is not None and not (args.sigmf or is_sigmf(args.output)):
-        raise SystemExit("error: --description is SigMF metadata: name the output .sigmf, or give --sigmf")
-    if not (args.sigmf or is_sigmf(args.output)) and args.format is None and Formats.from_extension(args.output) is None:
-        print(f"note: {args.output} names no format: raw {fmt.name} with no metadata (an output ending in .sigmf records "
-              f"SigMF; -f picks the format)", file=sys.stderr)
+    asked = args.sigmf or (args.sigmf is None and is_sigmf(args.output))
+    if asked and fmt.sigmf is None:
+        raise SystemExit(f"error: SigMF has no datatype for {fmt.name}: give --no-sigmf for the samples alone")
+    metadata = asked or (args.sigmf is None and fmt.sigmf is not None)
+    if getattr(args, "description", None) is not None and not metadata:
+        raise SystemExit("error: --description goes in the metadata, which isn't written (--no-sigmf, or a format SigMF has no name for)")
+    if not metadata and args.sigmf is None:
+        print(f"note: SigMF has no datatype for {fmt.name}: the samples alone, no metadata", file=sys.stderr)
 
 def check(args):
     """What is wrong with the options, found before a radio is opened"""
@@ -173,7 +177,7 @@ def record_and_report(dev, args):
         try:
             record(dev, args.output, fmt.name,
                    channel=args.channel if len(args.channel) > 1 else args.channel[0], samples=args.samples, seconds=args.time, size=args.size,
-                   timeout=args.timeout, sigmf=bool(args.sigmf) or None,
+                   timeout=args.timeout, sigmf=args.sigmf,
                    description=getattr(args, "description", None), progress=progress)
         except KeyboardInterrupt as exc:   # (it may have come before `progress` heard of what was written)
             done = getattr(exc, "recording", None)

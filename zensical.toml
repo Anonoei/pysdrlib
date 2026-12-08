@@ -57,6 +57,7 @@ nav = [
       "api/bladerf.md",
       "api/extio.md",
       "api/tcpiq.md",
+      "api/udpiq.md",
     ] },
   ] },
   { "Contributing" = "contributing.md" },

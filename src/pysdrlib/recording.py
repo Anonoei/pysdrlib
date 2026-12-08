@@ -26,11 +26,12 @@ from typing import Optional
 
 import numpy as np
 
-from . import settings
+from . import err, logger, settings
 from .base import capture as _capture
 from .file.replay import check_not_the_recording
-from .file.sigmf import is_sigmf, paths as _sigmf_paths
 from .file.sink import FileSink
+
+_log = logger.new("recording")
 
 __all__ = ["record", "Recording"]
 
@@ -99,8 +100,9 @@ def record(sdr, path, fmt=None, *, samples=None, seconds=None, size=None, gain=N
     sample file's, in bytes), or `progress` returns True. At least one of those four must be given.
 
     fmt: a `Formats` name (None: what the extension names, else cf32). Samples are scaled to it and saturate.
-    sigmf: write SigMF (None: when the name says so), with the rate, frequency, retunes, lost samples and how the radio
-    received. extra: more SigMF global fields, and description: what the recording is, both as
+    sigmf: write the metadata beside the samples (None: unless the format can't have it; False: the samples alone), with
+    the rate, frequency, retunes, lost samples and how the radio received: `capture` and `capture.sigmf` are SigMF
+    recordings, `capture.cu8` keeps the samples there with `capture.cu8.sigmf-meta` beside them (see `FileSink`). extra: more SigMF global fields, and description: what the recording is, both as
     `FileSink`'s.
     gain: as `set_rx_gain` takes it: a fraction of the gain range, `units.dB(30)`, or "auto" (`find_gain` on the signal
     there is now, less `headroom_db`; "auto-snr": `find_gain(goal="snr")`, below that). None: the gain stays.
@@ -117,20 +119,21 @@ def record(sdr, path, fmt=None, *, samples=None, seconds=None, size=None, gain=N
     auto = gain in _capture.AUTO if isinstance(gain, str) else False
     if headroom_db and not auto:
         raise ValueError("headroom_db goes with gain='auto' or 'auto-snr'")
-    sigmf = is_sigmf(path) if sigmf is None else bool(sigmf)
     multi = not np.isscalar(channel)
     chans = tuple(channel) if multi else (channel,)
     if not chans or len(set(chans)) != len(chans):
         raise ValueError(f"channel is a channel, or several naming each once, not {channel!r}")
     names = [_channel_path(path, ch) if multi else path for ch in chans]
-    playing = sdr.file   # (the `file` driver: the recording it plays)
-    if playing is not None:
-        for name in names:
-            written = _sigmf_paths(name)[0] if sigmf else name   # (sigmf=True: "cap" writes cap.sigmf-data)
-            check_not_the_recording(playing, written, name="path", doing="recording")
     # (not opened yet: what is wrong with the arguments is said before the radio is touched or a file truncated)
     sinks = [FileSink(name, fmt, clip=True, sigmf=sigmf, hw=sdr.id, extra=extra,
                       description=description) for name in names]
+    sigmf = sinks[0].sigmf
+    playing = sdr.file   # (the `file` driver: the recording it plays)
+    if playing is not None:
+        for name, sink in zip(names, sinks):
+            for written in (sink.path, sink.meta_path):
+                if written is not None:
+                    check_not_the_recording(playing, written, name="path", doing="recording")
     width = sinks[0].fmt.bytes
     limit = samples
     if size is not None:
@@ -155,9 +158,12 @@ def record(sdr, path, fmt=None, *, samples=None, seconds=None, size=None, gain=N
     opened = []
     try:
         rate = sdr.get_rx_sample_rate(chans[0]) or 1e6
-        if sigmf:   # (the chain, reference and gains: only SigMF keeps them)
+        if sigmf:   # (the chain, reference and gains: only the metadata keeps them)
             for sink, ch in zip(sinks, chans):
-                sink.set_context(sdr.get_rx_context(ch))
+                try:
+                    sink.set_context(sdr.get_rx_context(ch))
+                except err.NotSupported as e:   # (a server too old to say: the recording goes without it)
+                    _log.info("recording without the receive context: %s", e)
         start = time.monotonic()
         for sink in sinks:
             sink.open()

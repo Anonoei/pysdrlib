@@ -461,9 +461,12 @@ class TestGain:
         with pytest.raises(ValueError, match="gain"):
             FileSink(tmp_path / "g.sigmf", "ci8", digital_gain=gain, scale=False)
 
-    def test_a_raw_file_cannot_keep_it(self, tmp_path):
-        with pytest.raises(ValueError, match="SigMF"):
-            FileSink(tmp_path / "g.cs8", "ci8", digital_gain=2, scale=False)
+    def test_a_raw_file_keeps_it_beside_it_or_cannot_keep_it(self, tmp_path):
+        with FileSink(tmp_path / "g.cs8", "ci8", digital_gain=2, rate=1e6) as out:
+            out.write(np.full(4, 0.25, np.complex64))
+        assert File(tmp_path / "g.cs8").meta.gain == 2 and np.allclose(File(tmp_path / "g.cs8").read(4), 0.25)
+        with pytest.raises(ValueError, match="metadata"):
+            FileSink(tmp_path / "g.cs8", "ci8", digital_gain=2, sigmf=False)
 
 
 class TestNoRate:
@@ -475,7 +478,7 @@ class TestNoRate:
     def test_a_rate_from_the_samples_does_not(self, tmp_path, caplog):
         with FileSink(tmp_path / "r.sigmf", "cf32", scale=False) as out:
             out.write(tone(10), meta=RxMeta(index=0, count=10, freq=1e8, rate=1e6))
-        with FileSink(tmp_path / "raw.cfile", "cf32", scale=False) as raw:
+        with FileSink(tmp_path / "raw.cfile", "cf32", scale=False, sigmf=False) as raw:
             raw.write(tone(10))
         assert "no sample rate" not in caplog.text
 
@@ -542,9 +545,9 @@ class TestOwnMetadata:
             out.write(tone(10))
         assert sigmf.read(tmp_path / "n.sigmf").description is None
 
-    def test_description_is_sigmf_only(self, tmp_path):
+    def test_description_is_metadata(self, tmp_path):
         with pytest.raises(ValueError, match="SigMF"):
-            FileSink(tmp_path / "r.cf32", description="x", scale=False)
+            FileSink(tmp_path / "r.cf32", description="x", scale=False, sigmf=False)
 
 
 def test_digital_gain_keeps_the_middle_of_an_unsigned_format(tmp_path):
@@ -568,3 +571,37 @@ def test_a_context_says_what_a_frequency_and_a_level_are_worth():
     unknown_gain = RxContext(freq=10.7e9, chain=Chain(lo=9.75e9), level_offset=-10.0)
     assert unknown_gain.level_dbm(-30) == (-40.0, "connector", None) and unknown_gain.freq_accuracy(10.7e9) is None
     assert RxContext().level_dbm(-30) is None
+
+
+class TestMetadataByDefault:
+    def test_where_each_name_puts_the_samples_and_the_metadata(self, tmp_path):
+        from pysdrlib.file.sigmf import layout
+        assert layout(tmp_path / "cap") == (tmp_path / "cap.sigmf-data", tmp_path / "cap.sigmf-meta", None)
+        assert layout(tmp_path / "cap.sigmf")[:2] == (tmp_path / "cap.sigmf-data", tmp_path / "cap.sigmf-meta")
+        assert layout(tmp_path / "cap.cu8") == (tmp_path / "cap.cu8", tmp_path / "cap.cu8.sigmf-meta", "cap.cu8")
+        assert layout(tmp_path / "cap.cu8", sigmf=False) == (tmp_path / "cap.cu8", None, None)
+
+    def test_a_raw_file_has_its_metadata_beside_it(self, tmp_path):
+        with FileSink(tmp_path / "cap.cu8", rate=2e6, freq=433.92e6) as out:
+            out.write(np.full(100, 0.5, np.complex64))
+        assert out.sigmf and (tmp_path / "cap.cu8").stat().st_size == 200   # (the samples alone: what rtl_sdr writes)
+        doc = meta_of(tmp_path / "cap.cu8")
+        assert doc["global"]["core:dataset"] == "cap.cu8" and doc["global"]["core:datatype"] == "cu8"
+        for name in ("cap.cu8", "cap.cu8.sigmf-meta", "cap.cu8.sigmf"):
+            f = File(tmp_path / name)
+            assert f.path == tmp_path / "cap.cu8" and f.rate == 2e6 and f.freq == 433.92e6 and f.fmt is Formats.cu8
+
+    def test_two_raw_files_of_a_name_keep_their_own(self, tmp_path):
+        for name, fmt, rate in (("cap.sigmf", "ci8", 1e6), ("cap.cu8", "cu8", 2e6), ("cap.cs16", "ci16", 3e6)):
+            with FileSink(tmp_path / name, rate=rate, **({"fmt": fmt} if name.endswith("sigmf") else {})) as out:
+                out.write(np.zeros(10, np.complex64))
+        assert [File(tmp_path / n).rate for n in ("cap.sigmf", "cap.cu8", "cap.cs16")] == [1e6, 2e6, 3e6]
+
+    def test_what_has_no_metadata(self, tmp_path):
+        with FileSink(tmp_path / "x.cf32", sigmf=False) as raw:
+            raw.write(np.zeros(4, np.complex64))
+        assert raw.meta_path is None and File(tmp_path / "x.cf32").meta is None
+        assert not FileSink(tmp_path / "x.ci4").sigmf      # (SigMF has no 4-bit datatype)
+        assert not FileSink(tmp_path / "x.cf32", append=True).sigmf
+        with pytest.raises(ValueError, match="sigmf=False"):
+            FileSink(tmp_path / "x.ci4", sigmf=True)

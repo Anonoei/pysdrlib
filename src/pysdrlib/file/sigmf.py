@@ -1,5 +1,8 @@
 """SigMF recordings (https://sigmf.org): samples in `<name>.sigmf-data`, what they are in `<name>.sigmf-meta` (JSON)
 
+A raw file with another name can have its metadata too: `cap.cf32.sigmf-meta` beside `cap.cf32`, naming it in
+`core:dataset` (`layout`, `sidecar`). `FileSink` writes one for any name unless told not to, and `File` reads it.
+
 pysdrlib reads and writes the core namespace: the datatype, sample rate, the captures (the centre frequency from each
 sample on, and when the recording started), and annotations (pysdrlib marks samples lost while recording with one).
 How the radio received is its own extension, `pysdrlib:rx` in the global object (an `RxContext`: the chain between the
@@ -38,6 +41,33 @@ def paths(path):
     p = Path(path)
     base = p.with_suffix("") if p.suffix in _SUFFIXES else p
     return base.with_name(base.name + ".sigmf-data"), base.with_name(base.name + ".sigmf-meta")
+
+def layout(path, sigmf=True):
+    """Where a recording written to `path` goes: (data path, meta path or None, dataset or None). A SigMF name
+    (".sigmf", ".sigmf-data", ".sigmf-meta") or one with no extension is a SigMF recording: `name.sigmf-data` and
+    `name.sigmf-meta`. Another extension (".cf32", ".cu8", ".bin") keeps the samples at `path`, with `name.sigmf-meta`
+    beside them naming it as its `core:dataset` (SigMF's non-conforming dataset): the file other programs expect, and
+    the metadata too. sigmf=False: the samples at `path` alone"""
+    p = Path(path)
+    if not sigmf:
+        return p, None, None
+    if p.suffix in _SUFFIXES or not p.suffix:
+        data, meta = paths(p)
+        return data, meta, None
+    return p, p.with_name(p.name + ".sigmf-meta"), p.name
+
+def sidecar(path):
+    """The metadata of the raw file `path` (as `layout` writes it): its `.sigmf-meta` when that names `path` as its
+    dataset, else None. (meta path, Meta)"""
+    p = Path(path)
+    meta_path = p.with_name(p.name + ".sigmf-meta")
+    if p.suffix in _SUFFIXES or not meta_path.is_file():
+        return None
+    try:
+        meta = read(meta_path)
+    except (ValueError, OSError):
+        return None
+    return (meta_path, meta) if meta.dataset == p.name else None
 
 def iso(seconds):
     """Seconds since the epoch, as SigMF writes a time (ISO 8601, UTC)"""
@@ -79,6 +109,11 @@ class Meta:
         if not (isinstance(value, (int, float)) and 0 < value < float("inf")):
             raise ValueError(f"{EXTENSION}:gain is a number above 0, not {value!r}")
         return float(value)
+
+    @property
+    def dataset(self):
+        """The data file's name where it isn't `name.sigmf-data` (`core:dataset`; None: it is)"""
+        return self.raw.get("global", {}).get("core:dataset")
 
     @property
     def description(self):
@@ -163,18 +198,22 @@ def _plain(obj):
         return item()
     raise TypeError(f"{type(obj).__name__} is not JSON serializable")
 
-def write(path, fmt, rate=None, captures=(), datetime=None, annotations=(), extra=None, context=None, gain=None):
-    """Write the `.sigmf-meta` of the recording `path` names. captures: [(first sample, frequency)]; extra: more
-    global fields ({"core:hw": ...}); context: how the radio received (an `RxContext`, stored as `pysdrlib:rx`); gain:
-    the factor the samples were multiplied by (`pysdrlib:gain`). Written
-    to a temporary file and renamed, so a reader never sees half of it"""
+def write(path, fmt, rate=None, captures=(), datetime=None, annotations=(), extra=None, context=None, gain=None,
+          meta_path=None, dataset=None):
+    """Write the `.sigmf-meta` of the recording `path` names (or `meta_path`). captures: [(first sample, frequency)];
+    extra: more global fields ({"core:hw": ...}); context: how the radio received (an `RxContext`, stored as
+    `pysdrlib:rx`); gain: the factor the samples were multiplied by (`pysdrlib:gain`); dataset: the data file's name,
+    where it isn't `name.sigmf-data` (`core:dataset`, see `layout`). Written to a temporary file and renamed, so a
+    reader never sees half of it"""
     fmt = Formats.get(fmt)
     if fmt.sigmf is None:
         raise ValueError(f"SigMF has no datatype for {fmt.name}: use one of "
                          f"{', '.join(f.name for f in Formats if f.sigmf)}")
-    _, meta_path = paths(path)
+    meta_path = paths(path)[1] if meta_path is None else Path(meta_path)
     from .. import __version__
     glob = {"core:datatype": fmt.sigmf, "core:version": VERSION, "core:recorder": f"pysdrlib {__version__}"}
+    if dataset is not None:
+        glob["core:dataset"] = str(dataset)
     if rate is not None:
         glob["core:sample_rate"] = float(rate)
     glob.update(extra or {})

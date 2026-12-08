@@ -3,7 +3,7 @@
 
     ap = argparse.ArgumentParser()
     options.add_device_args(ap, ("-d", "--device"))   # -d/--device, --remote, --serial, --label, --init, --arg
-    options.add_tuning_args(ap)                       # --freq, --rate, --gain, --headroom, --set
+    options.add_tuning_args(ap)                       # --freq, --rate, --gain, --headroom, --antenna, --set
     args = ap.parse_args()
     try:
         sdr = options.open_device(args, args.device)  # ValueError for options that don't go together
@@ -38,7 +38,7 @@ from typing import Callable, Optional
 from . import _env, devices, err, targets, units
 
 __all__ = ["RADIO_ENV", "Request", "add_record_command", "add_device_args", "add_settings_args", "add_tuning_args",
-           "apply_settings", "check_tuning", "open_device", "parse_value", "parse_setting", "request", "tune"]
+           "antennas_for", "apply_settings", "check_tuning", "open_device", "parse_value", "parse_setting", "request", "tune"]
 
 RADIO_ENV = targets.RADIO_ENV   # the radio a command opens when it is given none (a driver or a target)
 
@@ -82,7 +82,7 @@ def add_device_args(parser, flag=None, dest: str = "device", settings: bool = Tr
     ("-d", "--device"); None: an optional positional); dest: where it goes in the namespace; settings: `--init` and
     `--arg` too; help: that option's help text, where the command says more (a default of its own)"""
     help = help or ("a driver as `pysdrlib ls` shows it (DRIVER, DRIVER@SERIAL), a radio on a server (HOST/DRIVER, "
-                    "HOST/ID, HOST/: it picks) or tcpiq://HOST:PORT (default: $PYSDRLIB_RADIO, else the first radio "
+                    "HOST/ID, HOST/: it picks), tcpiq://HOST:PORT or udpiq://:PORT (default: $PYSDRLIB_RADIO, else the first radio "
                     "attached)")
     if flag is None:
         parser.add_argument(dest, nargs="?", help=help)
@@ -113,7 +113,7 @@ def _get(args, key, default=None):
 @dataclass(frozen=True)
 class Request:
     """The radio the options ask for, not opened yet. target: a driver, a target string (`--remote` folded in:
-    "radiohost/<driver>") or a tcpiq:// URL, None when none was named (`open` takes $PYSDRLIB_RADIO, else the first radio
+    "radiohost/<driver>") or a stream URL (tcpiq://, udpiq://), None when none was named (`open` takes $PYSDRLIB_RADIO, else the first radio
     attached); serial, label: which unit; init, open_args: `--init` and `--arg`"""
     target: Optional[str] = None
     serial: Optional[str] = None
@@ -124,7 +124,7 @@ class Request:
     @property
     def server(self) -> Optional[str]:
         """The server the radio is on (an endpoint, or "*" for any on the local network), None for this machine"""
-        if self.target is None or self.target.startswith("tcpiq://") or not targets.is_target(self.target):
+        if self.target is None or targets.is_stream(self.target) or not targets.is_target(self.target):
             return None
         if self.target == "*" or self.target.startswith("*/"):
             return "*"
@@ -137,10 +137,11 @@ class Request:
         target = self.target
         if target is None and self.serial is None and self.label is None:
             target = _env.get(RADIO_ENV).strip() or None
-        if target is not None and target.startswith("tcpiq://"):
+        if targets.is_stream(target):
             if self.label is not None or self.serial is not None or need or want:
-                raise ValueError("tcpiq:// is one source: not with --serial, --label, need or want")
-            return devices.open_here("tcpiq", init=self.init, open_args={**targets.parse_tcpiq(target), **self.open_args})
+                raise ValueError(f"{target} is one source: not with --serial, --label, need or want")
+            driver, given = targets.parse_stream(target)
+            return devices.open_here(driver, init=self.init, open_args={**given, **self.open_args})
         if target is not None and (target == "*" or target.startswith("*/")):
             if self.init or self.open_args:
                 raise ValueError("--init and --arg open a radio of a type: name its server, not */")
@@ -178,12 +179,12 @@ def request(args, name: Optional[str]) -> Request:
             name = targets.format_target(targets.endpoint(remote), device or None, unit or None)
         except ValueError as e:
             raise ValueError(f"--remote: {e}") from None
-    elif name is not None and name.startswith("tcpiq://"):
-        targets.parse_tcpiq(name)   # (ValueError saying what is wrong with it)
+    elif targets.is_stream(name):
+        targets.parse_stream(name)   # (ValueError saying what is wrong with it)
         if label is not None:
-            raise ValueError("--label chooses a radio: not with tcpiq://")
+            raise ValueError(f"--label chooses a radio: not with {name}")
         if serial is not None:
-            raise ValueError("--serial chooses a unit: not with tcpiq://")
+            raise ValueError(f"--serial chooses a unit: not with {name}")
     elif targets.is_target(name):
         targets.parse_target(name)
     return Request(name, serial, label, init, open_args)
@@ -216,8 +217,8 @@ def open_device(args, name: Optional[str], **how):
 
 # --- tuning it --- #
 def add_tuning_args(parser, settings: bool = True):
-    """Add the options that tune a radio to receive: `--freq`, `--rate`, `--gain` and `--headroom` (and `--set`, a
-    driver's own setters, with `settings`). `tune` applies them"""
+    """Add the options that tune a radio to receive: `--freq`, `--rate`, `--gain`, `--headroom` and `--antenna` (and
+    `--set`, a driver's own setters, with `settings`). `tune` applies them"""
     parser.add_argument("--freq", type=units.parse_hz, help="centre frequency, Hz: 433.92M")
     parser.add_argument("--rate", type=units.parse_hz, help="sample rate, samples/s: 2.4M")
     parser.add_argument("--gain", type=units.parse_gain,
@@ -227,9 +228,33 @@ def add_tuning_args(parser, settings: bool = True):
     parser.add_argument("--headroom", type=units.parse_db, metavar="DB",
                         help="with --gain auto: set this many dB below the gain found (auto-snr: below the most that "
                              "doesn't clip)")
+    parser.add_argument("--antenna", type=_names, metavar="NAME[,NAME]",
+                        help="receive antenna port, kept whatever the frequency: one for every channel, or one per "
+                             "channel in order (TX/RX,RX2). Default: on each channel the port whose antenna is best at "
+                             "--freq, where the radio's chains say (auto)")
     if settings:
         parser.add_argument("--set", action="append", default=[], metavar="KEY=VALUE",
                             help="a driver's own setter, e.g. rx_lna_gain=16 or bias_t=on (repeatable)")
+
+def _names(text: str) -> tuple:
+    names = tuple(n.strip() for n in str(text).split(","))
+    if not all(names):
+        raise ValueError(f"antenna names separated by commas, not {text!r}")
+    return names
+
+def antennas_for(args, channels) -> dict:
+    """{channel: antenna port} that `--antenna` gives `channels` ({} when it isn't given): one name for every channel,
+    or one per channel in order. ValueError for another count"""
+    names = _get(args, "antenna")
+    if not names:
+        return {}
+    names = _names(names) if isinstance(names, str) else tuple(names)
+    channels = tuple(channels)
+    if len(names) == 1:
+        names *= len(channels)
+    if len(names) != len(channels):
+        raise ValueError(f"--antenna names {len(names)} antennas for {len(channels)} channel(s): give one, or one per channel")
+    return dict(zip(channels, names))
 
 def check_tuning(args):
     """What is wrong with the options of `add_tuning_args`, found before a radio is opened: ValueError saying it"""
@@ -275,13 +300,19 @@ def tune(dev, args, channels=(0,), timeout: float = 5.0, say: Optional[Callable]
     missing = [ch for ch in channels if ch >= have]
     if missing:
         raise ValueError(f"{dev.NAME} has {have} receive channel(s): no channel {missing[0]}")
+    antennas = antennas_for(args, channels)
+    for ch, name in antennas.items():
+        if name != "auto" and name not in dev.rx_antennas(ch):
+            ports = dev.rx_antennas(ch)
+            raise ValueError(f"{dev.NAME} has no receive antenna {name!r} on channel {ch} "
+                             f"({'it has ' + ', '.join(ports) if ports else 'it has just the one'})")
     auto = gain in ("auto", "auto-snr")
     fixed = None if auto else gain
     if getattr(dev, "attached", False):   # (a server's, attached to by its id)
         if dev.state["rx"] and not set(channels) <= set(dev.rx_channels):
             raise ValueError(f"{dev.id} is receiving channel(s) {','.join(map(str, dev.rx_channels))}, not "
                              f"{','.join(map(str, channels))}")
-        if freq is not None or rate is not None or gain is not None or settings or not dev.state["rx"]:
+        if freq is not None or rate is not None or gain is not None or settings or antennas or not dev.state["rx"]:
             dev.claim()
         for ch in channels:
             if freq is not None:
@@ -298,6 +329,8 @@ def tune(dev, args, channels=(0,), timeout: float = 5.0, say: Optional[Callable]
                 if dev.caps.shared.get("rate") != "device":
                     dev.set_rx_sample_rate(dev.get_rx_sample_rate(), channel=ch)
                 dev.set_rx_gain(fixed, channel=ch)
+    for ch, name in antennas.items():
+        dev.set_rx_antenna(name, channel=ch)
     apply_settings(dev, settings, say)
     if say is not None:
         for ch in channels:

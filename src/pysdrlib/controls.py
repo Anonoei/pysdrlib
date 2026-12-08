@@ -14,6 +14,7 @@ is named here, and the same for a radio on a server (its caps are the hosted rad
 | `gain_mode` | `set_rx_gain_mode` | one of `rx_gain_modes()` ("auto": the radio's AGC) |
 | `bandwidth` | `set_rx_bandwidth` | Hz (`1.5M`); empty or `auto`: the radio's choice for the rate |
 | `ppm` | `set_freq_correction` | the reference's error, ppm |
+| `antenna` | `set_rx_antenna` | one of `rx_antennas()`, or `auto`: the port best at the frequency (the default) |
 | `clock` | `set_clock_source` | one of `caps.clock_sources` |
 | `set:<NAME>` | `set_setting(NAME)` | each of `caps.settings` (bias-T is `set:bias_t`, where the radio has one) |
 | `spectrum_inversion` | `Device.spectrum_inversion` | on/off: conjugate a mirrored spectrum (only where `get_rx_inverted`) |
@@ -117,6 +118,11 @@ def controls(dev, channel: int = 0) -> list:
         add("bandwidth", "Filter", "number", _read(lambda: dev.get_rx_bandwidth(ch)), min=min(r.lo for r in ranges),
             max=max(r.hi for r in ranges), unit="Hz",
             doc="the analog filter: the narrowest that is at least this wide (empty: the radio's choice for the rate)")
+    ports = dev.rx_antennas(ch)
+    if len(ports) > 1:
+        add("antenna", "Antenna", "choice", _read(lambda: dev.get_rx_antenna(ch)), choices=("auto", *ports),
+            doc="the antenna port: auto picks, at each frequency, the port whose antenna is best there (as the radio's "
+                "chains say); a port named stays selected")
     add("ppm", "Reference error", "number", _read(lambda: dev.get_freq_correction(ch), 0.0), unit="ppm",
         doc="the error of the radio's reference clock: frequencies and rates are corrected by it")
     if caps.clock_sources:
@@ -157,6 +163,8 @@ def apply(dev, key: str, value, channel: int = 0):
         empty = text is None or (isinstance(text, str) and text.lower() in ("", "auto"))
         return dev.set_rx_bandwidth(None if empty else units.parse_hz(text) if isinstance(text, str) else float(text),
                                     channel=ch)
+    if key == "antenna":
+        return dev.set_rx_antenna(str(text), channel=ch)
     if key == "ppm":
         return dev.set_freq_correction(float(text), channel=ch)
     if key == "clock":
@@ -166,4 +174,4 @@ def apply(dev, key: str, value, channel: int = 0):
         if name not in dev.caps.settings:
             raise ValueError(f"{dev.NAME} has no setting {name!r} (it has {', '.join(dev.caps.settings) or 'none'})")
         return dev.set_setting(name, text, channel=ch)
-    raise ValueError(f"no control {key!r}: one of gain, gain:STAGE, gain_mode, bandwidth, ppm, clock, set:NAME, spectrum_inversion, dc")
+    raise ValueError(f"no control {key!r}: one of gain, gain:STAGE, gain_mode, bandwidth, antenna, ppm, clock, set:NAME, spectrum_inversion, dc")

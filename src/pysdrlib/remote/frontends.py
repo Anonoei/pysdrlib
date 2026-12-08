@@ -16,7 +16,7 @@ just ask for the over-the-air frequency they want (see `choose`, `pysdrlib.base.
         // "ppm": -1.3, "ppm_accuracy": 0.1,   // the reference's error, applied when the radio opens (`set_freq_correction`)
         // "clock_source": "external",         // its reference (`clock_sources()`)
         // "bias_t": true,                     // power on the antenna connector, for an LNB. Only if what is there takes DC
-        // "rx_antenna": "RX2",                // selected at open; a list gives one per channel. Also "tx_antenna"
+        // "rx_antenna": "RX2",                // selected at open and kept (left out: by frequency); a list: one per channel. Also "tx_antenna"
         // "settings": {"dc_offset": true},    // the driver's (`settings()`)
         // "tx": false,                        // don't transmit with this radio (`disable_tx`)
         // "level": [{"freq": 433e6, "span": 20e6, "gain_db": 40, "offset_db": -52.5, "accuracy": 1}],   // `set_level_table`

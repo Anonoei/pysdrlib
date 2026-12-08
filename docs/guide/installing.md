@@ -68,7 +68,7 @@ Building needs `cmake`, a C++17 compiler, `pkg-config` and `libusb`, plus **fftw
   network need an FPGA image on the radio that matches the libuhd.
 - [bladeRF](../api/bladerf.md): an FPGA image, only if none is in the radio's flash (`pysdrlib images bladerf`).
 - [HackRF](../api/hackrf.md): nothing more.
-- [TCP IQ](../api/tcpiq.md), [sim](../api/sim.md), [file](../api/file.md): nothing.
+- [TCP IQ](../api/tcpiq.md), [UDP IQ](../api/udpiq.md), [sim](../api/sim.md), [file](../api/file.md): nothing.
 
 USB access: on Linux `pysdrlib udev` prints the rules every USB radio needs, and `pysdrlib udev --install` writes
 them, asking sudo for it ([`pysdrlib.udev`](../api/udev.md)). The udev rules on those pages use `TAG+="uaccess"` (whoever is logged in at the machine). For a service or
