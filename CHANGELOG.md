@@ -3,7 +3,7 @@
 What changed in each release, newest first. Each release is tagged `vX.Y.Z` on GitHub, and the same version is on
 PyPI.
 
-## 0.9.0 (unreleased)
+## 0.9.0 (2026-12-08)
 
 ### Changed
 
@@ -59,7 +59,7 @@ PyPI.
 - A USRP's and a bladeRF's label no longer repeats its serial (`DeviceInfo.serial` has it). A frontends entry matched
   on a label with the serial in it needs `serial` instead.
 - A client waits up to 30 s for a server to open a radio, whatever its `timeout` (a USRP's first open loads its FPGA).
-- Between releases the version is the next one's `.devN` (now `0.8.1.dev0`); `require()` accepts such a version.
+- Between releases the version is the next one's `.devN`; `require()` accepts such a version.
 - `pysdrlib client ADDRESS list` is one table of the server's radios: each with its serial, its name (the frontends
   file's description), and "free" or who has it and where it is tuned. The list of drivers is gone from it and from
   `pysdrlib ls`: only radios that are there can be opened.
