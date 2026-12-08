@@ -11,3 +11,6 @@ class recording:
 
 class reset:
     SETTLE = 4.0   # seconds a radio takes to come back after a USB reset (`pysdrlib reset`)
+
+class bench:
+    REPEAT = 5   # times `pysdrlib bench` measures each thing (the best is kept)

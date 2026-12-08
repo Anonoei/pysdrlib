@@ -26,6 +26,7 @@ each); `--set` calls its setter without a channel, so it changes channel 0.
 import argparse
 import contextlib
 import signal
+import sys
 import threading
 
 import numpy as np
@@ -78,12 +79,12 @@ def add_output_args(p):
     p.add_argument("-t", "--time", type=units.parse_time, help="stop after this long: seconds, or 500ms, 5m, 2h")
     p.add_argument("--size", type=units.parse_size, help="stop before the sample file would pass this size, e.g. 500MB or 2GiB")
 
-def add_rx_args(p):
-    """The options of a command that configures a radio and records it (`record`, `client rx`)"""
+def add_rx_args(p, settings=True):
+    """The options of a command that configures a radio and records it (`record`, `client rx`). settings: `--init` and
+    `--arg` too (`options.add_device_args` adds them otherwise)"""
     add_output_args(p)
-    p.add_argument("--init", action="append", default=[], metavar="KEY=VALUE", help="device constructor argument (repeatable)")
-    p.add_argument("--arg", action="append", default=[], metavar="KEY=VALUE",
-                   help="argument to the device's open(), e.g. path=cap.sigmf for `file`, host=... for `tcpiq` (repeatable)")
+    if settings:
+        options.add_settings_args(p)
     p.add_argument("--freq", type=units.parse_hz, help="Hz, e.g. 433.92M")
     p.add_argument("--rate", type=units.parse_hz, help="samples/s, e.g. 2.4M")
     p.add_argument("--rx-gain", type=units.parse_gain,
@@ -104,6 +105,7 @@ def _format(args):
 
 def check_output(args):
     """What is wrong with what to write (`add_output_args`)"""
+    from ..base import Formats
     from ..file.sigmf import is_sigmf
     fmt = _format(args)
     if args.size is not None and args.size < fmt.bytes:
@@ -112,6 +114,9 @@ def check_output(args):
         raise SystemExit(f"error: SigMF has no datatype for {fmt.name}")
     if getattr(args, "description", None) is not None and not (args.sigmf or is_sigmf(args.output)):
         raise SystemExit("error: --description is SigMF metadata: name the output .sigmf, or give --sigmf")
+    if not (args.sigmf or is_sigmf(args.output)) and args.format is None and Formats.from_extension(args.output) is None:
+        print(f"note: {args.output} names no format: raw {fmt.name} with no metadata (an output ending in .sigmf records "
+              f"SigMF; -f picks the format)", file=sys.stderr)
 
 def check(args):
     """What is wrong with the options, found before a radio is opened"""
@@ -203,10 +208,20 @@ def _stopped_like_ctrl_c():
         for signum, handler in before.items():
             signal.signal(signum, handler)
 
+def plan(args, fmt, rate) -> str:
+    """The line saying what a recording will write, and when it stops"""
+    stops = [f for f in ((f"{args.samples:,} samples" if args.samples else None),
+                         (f"{args.time:g} s" if args.time else None),
+                         (f"{short(args.size, 'B')}" if args.size else None)) if f]
+    each = f" ({len(args.channel)} channels)" if len(args.channel) > 1 else ""
+    return (f"recording {fmt.name}, {short(rate * fmt.bytes * len(args.channel), 'B')}/s{each}, "
+            + (f"until {' or '.join(stops)} (or Ctrl-C)" if stops else "until Ctrl-C"))
+
 def record_and_report(dev, args):
     """`pysdrlib.record` as the options say, showing its progress; Ctrl-C (or SIGTERM) ends it"""
     fmt = _format(args)
     last = []
+    print(plan(args, fmt, dev.get_rx_sample_rate(args.channel[0])), flush=True)
 
     def line():
         if not last:
@@ -246,8 +261,8 @@ def add_arguments(sub):
     """Add the `record` command to the `pysdrlib` command's subparsers (or another's: `options.add_record_command`).
     -> its parser"""
     p = sub.add_parser("record", help="record from a radio to a file", description=__doc__.split("\n\n")[0])
-    options.add_device_args(p, dest="type", settings=False)   # (add_rx_args has --init and --arg)
-    add_rx_args(p)
+    options.add_device_args(p, dest="type")
+    add_rx_args(p, settings=False)
     p.add_argument("--timeout", type=units.parse_time, default=5.0,
                    help="seconds the radio may be late with samples (default %(default)s)")
     return p

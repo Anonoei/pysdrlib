@@ -60,7 +60,7 @@ def run(args) -> int:
     targets = list(libs) if args.all else args.drivers
     if not targets:
         return status(libs)
-    failed = 0
+    failed = built = 0
     for driver in targets:
         lib = libs[driver]
         have = lib.locate()
@@ -76,9 +76,16 @@ def run(args) -> int:
             failed += 1
             continue
         print(f"{driver}: built {path} in {time.monotonic() - started:.0f} s")
+        built += 1
         if have and have[0] == "system":
             print(f"{driver}: (the installed {have[1]} is still the one that gets loaded)")
-    return 1 if failed else 0
+    if failed:
+        return 1
+    if built:   # (where things stand now, in a process that loads what was built)
+        import subprocess
+        print(flush=True)
+        subprocess.run([sys.executable, "-m", "pysdrlib", "info"])
+    return 0
 
 
 def status(libs) -> int:
@@ -86,6 +93,6 @@ def status(libs) -> int:
     width = max(map(len, libs))
     for driver, lib in libs.items():
         have = lib.locate()
-        where = f"{have[0]}: {have[1]}" + (f" (built from older sources: run `pysdrlib build {driver}`)" if have and have[0] == "stale" else "") if have else f"missing: run `pysdrlib build {driver}`" + (f" ({lib.note})" if lib.note else "")
+        where = f"{have[0]}: {have[1]}" + (" (built from older sources: run `pysdrlib build --all`)" if have and have[0] == "stale" else "") if have else f"missing: run `pysdrlib build {driver}`" + (f" ({lib.note})" if lib.note else "")
         print(f"{driver:<{width}}  {lib.name:<10} {where}")
     return 0

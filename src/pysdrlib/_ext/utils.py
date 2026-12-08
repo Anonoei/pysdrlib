@@ -19,7 +19,7 @@ PATH_MOD = Path(__file__).parent.parent
 PATH_LIB = PATH_MOD / "_ext" / "cache"
 PATH_BUNDLED = PATH_MOD / "_libs"   # the libraries a wheel carries (tools/bundle.py builds them)
 
-class _StaleLibrary(UserWarning):
+class StaleLibrary(UserWarning):
     """A cached vendor library was built from older sources than the installed pysdrlib's"""
 
 def rmdir(path: Path):
@@ -369,8 +369,8 @@ class VendorLibrary:
                 continue
             if kind == "stale":
                 driver = self.driver or self.name
-                warnings.warn(f"{found} was built from older sources than this pysdrlib's: run "
-                              f"`pysdrlib build {driver} --force` (or set PYSDRLIB_BUILD=auto) to rebuild it", _StaleLibrary,
+                warnings.warn(f"{self.name}{'' if driver == self.name else f' ({driver})'} was built from older sources than this pysdrlib's: run "
+                              f"`pysdrlib build --all` (or set PYSDRLIB_BUILD=auto) to rebuild it", StaleLibrary,
                               skip_file_prefixes=(f"{PATH_MOD.absolute()}{os.sep}",))
             return f"system library {found}" if kind == "system" else f"{kind} {found}"
         if not build:

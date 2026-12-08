@@ -7,6 +7,15 @@ PyPI.
 
 ### Changed
 
+- `pysdrlib play --fmt` is now `-f/--format`, as in `pysdrlib record`.
+- A stale vendor library's warning names one fix, `pysdrlib build --all`, and no longer its cache path.
+- `pysdrlib` with no command prints its help and succeeds; `pysdrlib --version` says the version.
+- `pysdrlib udev --install` run as a user runs itself again through sudo (with this Python, so a virtual environment's
+  install works), rather than failing to write the rules.
+- Opening a USB radio that isn't there (`NoDevice`) says why where it can tell: the unit on USB that didn't answer and
+  the reason (no udev rule, open in another program, stuck), a library not built, or `pysdrlib ls`.
+- `pysdrlib record` says what it writes before it starts (format, bytes a second, when it stops), and notes an output
+  whose name gives no format (raw, no metadata). `pysdrlib ls` with no radio says what to try.
 - UHD's own console log shows errors only by default (`UHD_LOG_CONSOLE_LEVEL`, `server --uhd-log`). Its warnings were
   about steps on the way; the driver warns of a rate it couldn't give, and logs an odd decimation (its filter rolls
   off towards the band's edges) once.
@@ -20,6 +29,12 @@ PyPI.
 
 ### Added
 
+- `pysdrlib info` (`--json`): the version and install, extensions, each driver's library, udev rules, images, radios
+  and those on USB that didn't answer, optional packages and `PYSDRLIB_*` variables, ending with what to do and the
+  command for each. `pysdrlib build` runs it after building.
+- `pysdrlib bench`: each sample format into and out of complex64, the drive's speed, and the fastest rate `record` keeps
+  up with in each format there.
+- `pysdrlib completion bash|zsh`: a completion script for the commands, their options and the drivers.
 - `pysdrlib reset TARGET` (Linux): a USB reset of a stuck radio, as if unplugged and plugged in again
   (`devices.reset_usb`). It refuses one a program has open, unless `--force`. A stuck radio in `ls` names it.
 - `pysdrlib ls` and `client list` show a radio that is on the USB bus but that no driver answered for (Linux), and

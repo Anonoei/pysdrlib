@@ -150,7 +150,7 @@ def _tx_gain(text):
 def build_parser():
     """A parser of just the remote commands, for `main` here"""
     p = argparse.ArgumentParser(prog="pysdrlib", description="pysdrlib remote server, relay and client")
-    add_parsers(p.add_subparsers(dest="mode", required=True))
+    add_parsers(p.add_subparsers(dest="command", required=True))
     return p
 
 def _choose_args(p):
@@ -505,7 +505,7 @@ def run(args):
     except ImportError:
         raise SystemExit("pysdrlib's remote support needs pyzmq: pip install pysdrlib[remote]")
     try:
-        {"server": run_server, "relay": run_relay, "client": run_client, "discover": run_discover, "frontends": run_frontends}[args.mode](args)
+        {"server": run_server, "relay": run_relay, "client": run_client, "discover": run_discover, "frontends": run_frontends}[args.command](args)
     except (TimeoutError, OSError) as e:
         raise SystemExit(f"error: {e}")
     except Exception as e:

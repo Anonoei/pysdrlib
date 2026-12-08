@@ -65,5 +65,5 @@ sdr.on_drop = "ignore"                                              # or "warn",
 - A mirrored spectrum: a converter with its LO above the signal (`get_rx_inverted()`).
 - Two channels swapped: see [receive order](frontends.md#receive-order).
 
-Report bugs on [GitHub](https://github.com/Anonoei/pysdrlib/issues) with the radio, `pip show pysdrlib`, the OS, a short
+Report bugs on [GitHub](https://github.com/Anonoei/pysdrlib/issues) with the radio, `pysdrlib info` (its output), the OS, a short
 script and the debug log.

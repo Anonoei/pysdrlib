@@ -34,6 +34,11 @@ def run(args):
     for warning in dict.fromkeys(str(w.message) for w in warned):
         print(f"warning: {warning}", file=sys.stderr)
     print("\n".join(radio_table((i.driver, i.serial, i.label) for i in found)) if found else "no radios found")
+    if not found:
+        from .. import udev
+        if sys.platform.startswith("linux") and not udev.RULES_FILE.is_file():
+            print("  no udev rules, so USB radios open only as root: `pysdrlib udev --install`")
+        print("  no hardware? `pysdrlib record sim -o test.sigmf -t 1` records a simulated radio; `pysdrlib info` checks the setup")
     silent = devices.unanswered(found)
     if silent:
         print("on USB, not usable:")

@@ -50,7 +50,7 @@ With `path` too, it plays a recording and records what is transmitted at once: a
 
 ```
 pysdrlib play capture.sigmf                         what it is, then its power second by second as it plays
-pysdrlib play capture.cfile --fmt cf32 --rate 2e6 --freq 100e6 --loop
+pysdrlib play capture.cfile -f cf32 --rate 2e6 --freq 100e6 --loop
 pysdrlib play capture.sigmf --info                  just what it is: format, length, rate, captures, annotations
 pysdrlib play capture.sigmf --serve tcp://0.0.0.0:5555 --loop    host it: clients watch (or claim) device file-0
 ```

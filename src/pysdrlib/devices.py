@@ -425,6 +425,36 @@ def unanswered(found=None, held=(), root=None) -> list:
             out.append({"driver": name, "serial": u["serial"], "path": u["path"], "what": u["what"].split(",")[0], "reason": reason})
     return out
 
+def _on_usb(driver: str) -> bool:
+    """`driver`'s radios are on USB (a stream, a file or a network radio is not "attached")"""
+    from .base import usb
+    try:
+        return bool(usb.ids_of(getattr(get(driver), "Device", None)))
+    except Exception:
+        return False
+
+def why_none(driver: Optional[str] = None) -> str:
+    """What to say when no `driver` radio (None: any) could be opened: the radios of it on USB that didn't answer and
+    why (`unanswered`), the drivers not looked for (`unbuilt`), else where to look. "" when there is nothing to add"""
+    import warnings
+    name = (family_of(driver) or driver) if driver else None
+    try:
+        with warnings.catch_warnings():   # (other drivers' libraries, asked on the way, aren't what went wrong)
+            warnings.simplefilter("ignore")
+            silent = unanswered()
+    except Exception:   # (an explanation is no reason to fail differently)
+        _log.debug("why_none: unanswered() failed", exc_info=True)
+        silent = []
+    if name is not None:
+        silent = [u for u in silent if (family_of(u["driver"]) or u["driver"]) == name]
+    parts = [f"{u['what']} on USB {u['path']}: {u['reason']}" for u in silent]
+    if parts:
+        return "; ".join(parts)
+    missing = [m for m in unbuilt() if name is None or m == name]
+    if missing:
+        return f"not looked for, library missing: {', '.join(missing)} (`pysdrlib build {' '.join(missing)}`)"
+    return "`pysdrlib ls` lists the radios attached" + ("; `open(\"sim\")` needs no hardware" if driver is None else "")
+
 def usb_units(driver: Optional[str] = None, root=None) -> list:
     """The units on this machine's USB bus of `driver` (a driver or a family; None: every driver), as `base.usb.units`
     gives them plus `driver`. [] where not Linux"""
@@ -619,7 +649,13 @@ def open_here(driver=None, serial=None, *, label=None, need=None, want=None, ini
         if serial is not None:
             open_args["serial"] = serial
         sdr = device(driver, **init)
-        sdr.open(**open_args)
+        try:
+            sdr.open(**open_args)
+        except err.NoDevice as e:
+            hint = why_none(driver) if serial is None and _on_usb(driver) else ""
+            if hint and e.args:   # (the same error, its attributes kept, saying more)
+                e.args = (f"{e.args[0]} ({hint})", *e.args[1:])
+            raise
         return sdr
     from . import choose
     need, want = choose.normalize(need, "need"), choose.normalize(want, "want")
@@ -669,4 +705,4 @@ def open_here(driver=None, serial=None, *, label=None, need=None, want=None, ini
         return sdr
     wanted = " and ".join(f"{k} {v!r}" for k, v in (("serial", serial), ("label", label)) if v is not None)
     raise err.NoDevice(f"no {driver or 'radio'} attached{' with ' + wanted if wanted else ''} will do"
-                       + (f": {' | '.join(reasons)}" if reasons else ""))
+                       + (f": {' | '.join(reasons)}" if reasons else f" ({why_none(driver)})" if not infos else ""))

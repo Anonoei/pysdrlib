@@ -41,13 +41,13 @@ def test_a_raw_file_needs_its_format_and_rate(tmp_path):
     with pytest.raises(SystemExit, match="fmt"):
         main(["play", str(path)])
     with pytest.raises(SystemExit, match="--rate"):
-        main(["play", str(path), "--fmt", "cf32"])
+        main(["play", str(path), "--format", "cf32"])
     named = path.rename(path.with_suffix(".cfile"))   # its extension names the format: only the rate is missing
     with pytest.raises(SystemExit, match="--rate"):
         main(["play", str(named)])
     path = named.rename(path)
     with pytest.raises(SystemExit) as e:
-        main(["play", str(path), "--fmt", "cf32", "--rate", "1e6", "--fast"])
+        main(["play", str(path), "-f", "cf32", "--rate", "1e6", "--fast"])
     assert e.value.code == 0
 
 @pytest.mark.skipif(sys.platform == "win32", reason="SIGINT to a child process")

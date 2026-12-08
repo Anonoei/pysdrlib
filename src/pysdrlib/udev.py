@@ -2,14 +2,17 @@
 
     pysdrlib udev                                     # print them
     pysdrlib udev | sudo tee /etc/udev/rules.d/60-pysdrlib.rules
-    sudo pysdrlib udev --install                      # write that file and reload udev
-    sudo pysdrlib udev --install --group plugdev      # for services and SSH logins: members of a group
+    pysdrlib udev --install                           # write that file and reload udev (asks sudo for it)
+    pysdrlib udev --install --group plugdev           # for services and SSH logins: members of a group
 
 Without a rule a USB radio can be opened only as root. The rules grant whoever is logged in at the machine (`uaccess`);
 `--group` grants a group instead of that, which a service or an SSH login needs. Replug the radio afterwards. In a
-container the rules go on the host. Nothing here runs sudo: writing the file takes root, so you choose to.
+container the rules go on the host. Writing the file takes root: `--install` run as another user runs itself again
+through sudo, with this Python (a virtual environment's `pysdrlib` is seldom on root's PATH), after saying so.
 """
 import importlib
+import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -58,6 +61,10 @@ def run(args, path: Path | None = None) -> int:
     if not sys.platform.startswith("linux"):
         print("error: udev rules are for Linux", file=sys.stderr)
         return 1
+    if path == RULES_FILE and os.geteuid() != 0 and shutil.which("sudo"):
+        command = [sys.executable, "-m", "pysdrlib", "udev", "--install"] + (["--group", args.group] if args.group else [])
+        print(f"writing {path} takes root: sudo {' '.join(command)}", flush=True)
+        return subprocess.run(["sudo", *command]).returncode
     try:
         path.write_text(text)
     except OSError as exc:

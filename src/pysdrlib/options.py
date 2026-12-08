@@ -23,7 +23,7 @@ A device a server already hosts ("radiohost/<driver>-0") comes back attached as 
 """
 from . import devices, err, targets, units
 
-__all__ = ["add_record_command", "add_device_args", "open_device", "parse_value", "parse_setting"]
+__all__ = ["add_record_command", "add_device_args", "add_settings_args", "open_device", "parse_value", "parse_setting"]
 
 # Arguments that are names, never quantities: "5G" is a stream's name, not 5e9
 _TEXT_KEYS = ("serial", "serial_number", "addr", "name", "path", "tx_path", "host", "args", "label", "air", "set_ports")
@@ -63,7 +63,8 @@ def add_device_args(parser, flag: str | None = None, dest: str = "device", setti
     """Add the options that name a radio. flag: the option for the driver or target ("--radio"; None: an optional
     positional); dest: where it goes in the namespace; settings: `--init` and `--arg` too; help: that option's help text,
     where the command says more (a default of its own)"""
-    help = help or "driver or target (see pysdrlib.targets); optional with --serial or --label"
+    help = help or ("a driver as `pysdrlib ls` shows it (DRIVER, DRIVER@SERIAL) or a radio on a server (HOST/DRIVER); "
+                    "optional with --serial or --label")
     if flag is None:
         parser.add_argument(dest, nargs="?", help=help)
     else:
@@ -73,10 +74,14 @@ def add_device_args(parser, flag: str | None = None, dest: str = "device", setti
     parser.add_argument("--serial", help="open the unit with this serial number")
     parser.add_argument("--label", help="open a unit whose label contains this")
     if settings:
-        parser.add_argument("--init", action="append", default=[], metavar="KEY=VALUE",
-                            help="device constructor argument (repeatable)")
-        parser.add_argument("--arg", action="append", default=[], metavar="KEY=VALUE",
-                            help="argument to the device's open(), e.g. path=cap.sigmf for `file` (repeatable)")
+        add_settings_args(parser)
+
+def add_settings_args(parser):
+    """`--init` and `--arg`: what a radio is constructed and opened with"""
+    parser.add_argument("--init", action="append", default=[], metavar="KEY=VALUE",
+                        help="device constructor argument (repeatable)")
+    parser.add_argument("--arg", action="append", default=[], metavar="KEY=VALUE",
+                        help="argument to the device's open(), e.g. path=cap.sigmf for `file`, host=... for `tcpiq` (repeatable)")
 
 def add_record_command(sub):
     """Add `record`, with the options of `pysdrlib record`, to a command's subparsers (`add_subparsers`). -> its parser.

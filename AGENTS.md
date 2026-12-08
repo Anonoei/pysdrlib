@@ -19,6 +19,7 @@ public signatures in one file).
 | `settings.py`, `<package>/settings.py` | Tuning values, a class a module (`docs/contributing.md`, Settings) |
 | `_env.py` | The one reader of environment variables |
 | `udev.py`, `_update.py` | `pysdrlib udev` and `pysdrlib update` |
+| `_info.py`, `_bench.py` | `pysdrlib info` (what is installed and ready, with the fix for what isn't) and `pysdrlib bench` (format and drive speed) |
 | `__init__.py` imports | Lazy (`_EXPORTS`): a new export goes there, in the `TYPE_CHECKING` block and `__all__` |
 | `options.py` | The command line options that name a radio and open it (`pysdrlib record`, and downstream commands) |
 | `choose.py` | Which radio meets `need` and is nearest `want` (`open`, here and on a server) |
@@ -42,7 +43,7 @@ public signatures in one file).
 | `shm/` | Streams in shared memory: `ShmStream` publishes under a name (ring + JSON manifest), the `shm` driver receives it (`open("shm@NAME")`); `ring.py` (`ShmWriter`/`ShmReader`) is also the remote server's local transport |
 | `remote/` | ZeroMQ server/client, controllers and viewers, shared-memory transport on one machine, relays, mDNS discovery, the `pysdrlib server/client/relay/discover` commands. Server side: `server.py` (control socket, leases), `worker.py` (a hosted device), `publisher.py` (its stream out), `relay.py`, `inventory.py` (which radio). Client side: `client.py` (`RemoteDevice`), `receive.py` (socket or shm), `control.py` (`Client`) |
 | `testing.py`, `contributing.py`, `scaffold.py` | Driver checks (`check_driver`, `check_package`), the driver-writing guide (a docstring), the skeleton generator |
-| `cli.py`, `_cli/` | The `pysdrlib` command (`build`, `play`, `server`, `client`...); the code of `ls`, `play` and `record` |
+| `cli.py`, `_cli/` | The `pysdrlib` command (`build`, `play`, `server`, `client`...); the code of `ls`, `play`, `record`, `reset` and `completion` |
 
 ## The device model
 
@@ -93,6 +94,7 @@ python tools/dev/api_check.py     # the generic API on a real radio, by eye (too
 pysdrlib build [DRIVER|--all]     # vendor libraries: status, or build into the per-user cache
 python examples/quickstart.py     # every example runs on the simulated radio
 pysdrlib ls                       # radios attached here, and the drivers
+pysdrlib info                     # this installation: libraries, udev, radios, and what to fix
 ```
 
 ## Conventions

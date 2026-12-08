@@ -70,8 +70,8 @@ Building needs `cmake`, a C++17 compiler, `pkg-config` and `libusb`, plus **fftw
 - [HackRF](../api/hackrf.md): nothing more.
 - [TCP IQ](../api/tcpiq.md), [sim](../api/sim.md), [file](../api/file.md): nothing.
 
-USB access: on Linux `pysdrlib udev` prints the rules every USB radio needs, and `sudo pysdrlib udev --install` writes
-them ([`pysdrlib.udev`](../api/udev.md)). The udev rules on those pages use `TAG+="uaccess"` (whoever is logged in at the machine). For a service or
+USB access: on Linux `pysdrlib udev` prints the rules every USB radio needs, and `pysdrlib udev --install` writes
+them, asking sudo for it ([`pysdrlib.udev`](../api/udev.md)). The udev rules on those pages use `TAG+="uaccess"` (whoever is logged in at the machine). For a service or
 an SSH login, grant a group instead (`GROUP="plugdev", MODE="0660"`). Reload with `sudo udevadm control
 --reload-rules` and replug. In a container, the rules go on the host; in an unprivileged one (LXC) the device nodes
 belong to `nobody`, so the host's rule needs `MODE="0666"` (keep it to the radio's USB IDs: see its page).
@@ -79,8 +79,17 @@ belong to `nobody`, so the host's rule needs `MODE="0666"` (keep it to the radio
 ## Checking it
 
 ```
-pysdrlib build                                   # which libraries are there
-python -c "import pysdrlib; print(pysdrlib.find())"
+pysdrlib info                                    # what is ready, and the command that fixes what isn't
+pysdrlib bench                                   # how fast this machine converts and records, format by format
 ```
+
+`pysdrlib info` reports the version and whether it is a wheel or a source checkout. Then the compiled extensions, each
+driver's vendor library (bundled, cached, stale or missing), the udev rules, the FPGA and firmware images and the radios
+found. A radio on USB that didn't answer is listed, with the reason. Last come the optional packages and the
+`PYSDRLIB_*` variables set. It ends with a "To do" list, each line with the command that fixes it; `--json` gives the
+same as JSON. `pysdrlib build` runs it when a build is done.
+
+`pysdrlib completion bash` (or `zsh`) prints a completion script for the commands, their options and the drivers:
+`pysdrlib completion bash > ~/.local/share/bash-completion/completions/pysdrlib`.
 
 Then the [quickstart](receiving.md).
