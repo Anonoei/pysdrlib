@@ -15,7 +15,8 @@ output ending in `.sigmf` (or `--sigmf`) records SigMF, with the rate, frequency
 metadata. Numbers take units (`pysdrlib.units`): `--freq 433.92M --rate 250k -n 1M -t 5min --size 2GB`. A recording runs until Ctrl-C (or SIGTERM), or to the
 first of `-n`, `-t` and `--size` (the sample file's size) when given. `--rx-gain` is a fraction of the gain range, decibels (`30dB`), or `auto`: `Device.find_gain` measures the signal there is before
 recording starts and sets the highest gain that doesn't clip, less `--headroom` dB. A burst that misses the measurement
-isn't seen, so leave headroom for one.
+isn't seen, so leave headroom for one. `auto-snr` sets the least gain below that with the best SNR
+(`find_gain(goal="snr")`): past the point where the front end's noise takes over, more gain only adds distortion.
 
 `-c 0,1` records several channels together, a file each. `--freq` and `--rx-gain` apply to each (`auto` is found for
 each); `--set` calls its setter without a channel, so it changes channel 0.
@@ -86,9 +87,10 @@ def add_rx_args(p):
     p.add_argument("--freq", type=units.parse_hz, help="Hz, e.g. 433.92M")
     p.add_argument("--rate", type=units.parse_hz, help="samples/s, e.g. 2.4M")
     p.add_argument("--rx-gain", type=units.parse_gain,
-                   help="fraction of the gain range (0 to 1), decibels (30dB), or `auto`: the highest gain at which the signal "
-                        "there is now doesn't clip")
-    p.add_argument("--headroom", type=units.parse_db, metavar="DB", help="with --rx-gain auto: set this many dB below the gain found")
+                   help="fraction of the gain range (0 to 1), decibels (30dB), `auto`: the highest gain at which the signal "
+                        "there is now doesn't clip, or `auto-snr`: the least gain below that with the best SNR")
+    p.add_argument("--headroom", type=units.parse_db, metavar="DB", help="with --rx-gain auto: set this many dB below the gain found "
+                        "(auto-snr: below the most that doesn't clip)")
     p.add_argument("--set", action="append", default=[], metavar="KEY=VALUE", help="device specific setter, e.g. rx_lna_gain=16 (repeatable)")
 
 def _format(args):
@@ -116,15 +118,15 @@ def check(args):
     check_output(args)
     gain = args.rx_gain
     if args.headroom is not None:
-        if gain != "auto":
-            raise SystemExit("error: --headroom goes with --rx-gain auto")
+        if gain not in ("auto", "auto-snr"):
+            raise SystemExit("error: --headroom goes with --rx-gain auto or auto-snr")
         if args.headroom < 0:
             raise SystemExit("error: --headroom is 0 dB or more")
-    if gain == "auto":
+    if gain in ("auto", "auto-snr"):
         for key, _ in (parse_setting(s) for s in args.set):
             name = key.removeprefix("set_")
             if name.startswith("rx_") and "gain" in name:
-                raise SystemExit(f"error: --rx-gain auto would overwrite --set {key}: give one or the other")
+                raise SystemExit(f"error: --rx-gain {gain} would overwrite --set {key}: give one or the other")
 
 def _configure_hosted(dev, args, gain):
     """A radio a server already had open: change only what the options give (`initialize` would put the gain back to
@@ -159,7 +161,7 @@ def configure_and_record(dev, args):
     if missing:
         raise SystemExit(f"error: {dev.NAME} has {dev.caps.channels.get('rx', 1)} receive channel(s): "
                          f"no channel {missing[0]}")
-    auto = args.rx_gain == "auto"
+    auto = args.rx_gain in ("auto", "auto-snr")
     gain = None if auto else args.rx_gain
     if dev.attached:   # (a server's, attached to by its id)
         _configure_hosted(dev, args, gain)
@@ -174,7 +176,8 @@ def configure_and_record(dev, args):
         print("auto gain: measuring ...", flush=True)
         chans = args.channel if len(args.channel) > 1 else args.channel[0]
         found = dev.find_gain(channel=chans, headroom_db=args.headroom or 0.0,
-                              timeout=gain_timeout(dev, args.channel[0], args.timeout))
+                              timeout=gain_timeout(dev, args.channel[0], args.timeout),
+                              goal="snr" if args.rx_gain == "auto-snr" else "clip")
         for ch in args.channel:
             fraction = found[ch] if len(args.channel) > 1 else found
             which = f" channel {ch}" if args.channel != (0,) else ""

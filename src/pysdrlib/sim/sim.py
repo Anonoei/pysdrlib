@@ -23,6 +23,16 @@ For testing what reads it, the signal can instead be built from parts, and the s
     sdr.stall(2.0); sdr.resume()    # stop delivering (for 2 s, or until resume()); what would have come is lost
     sdr.disconnect()                # unplugged: once what is queued is read, read raises err.Lost
 
+and a receiver's flaws, for what a gain search has to weigh (`Device.find_gain(goal="snr")`): with `gain_ref`, `noise`
+is the front end's (it grows with the gain), and these are not:
+
+    sdr = Sim(tones=[(100e3, -40), (130e3, -40)], noise=-100, gain_ref=30,
+              adc_noise=-75,        # dBFS of noise added after the gain (the ADC's): the floor at low gain
+              dc=0.01+0.005j,       # a DC offset after the gain (full scale 1)
+              lo_leak=-70,          # LO leakage: a tone at DC before the gain (dBFS at gain_ref), growing with it
+              oip3=-5,              # third-order distortion after the gain: two tones make products at 2f1-f2, 2f2-f1
+              spurs=[(250e3, -80)]) # spurs of the radio's own (offset Hz, dBFS), after the gain
+
 Sims can share an air (`air="lab"`, `pysdrlib.air`): what one transmits, every one in it hears, in this process or
 another, shifted to its frequency and resampled to its rate. The transmit gain (the "PA" stage, 0-47 dB, full scale at
 47) scales what goes into it.
@@ -44,7 +54,7 @@ class Sim(NativeDevice):
     OWN_EXTENSION = False
     NAME = "Simulated"
     CLIENT_INIT_ARGS = ("realtime", "block_samples", "tone", "channels", "transmit", "tones", "noise", "bursts", "gain_ref",
-                        "retune_delay", "seed", "channel_db", "air")
+                        "retune_delay", "seed", "channel_db", "air", "adc_noise", "dc", "lo_leak", "oip3", "spurs")
     CLIENT_OPEN_ARGS = ("serial", "serial_number", "index") + CLIENT_INIT_ARGS
     REMOTE_METHODS = ("configure", "set_tone", "get_tone", "drop", "stall", "resume", "disconnect", "reset_stats")
     CAPS = Capabilities(
@@ -65,7 +75,7 @@ class Sim(NativeDevice):
 
     def __init__(self, realtime=True, block_samples=BLOCK_SAMPLES, tone=None, sample_format=convert.INT8, channels=1,
                  transmit=False, *, tones=None, noise=None, bursts=None, gain_ref=None, retune_delay=0.0, seed=None,
-                 channel_db=None, air=None):
+                 channel_db=None, air=None, adc_noise=None, dc=None, lo_leak=None, oip3=None, spurs=None):
         """
         realtime: pace delivery to the sample rate. False delivers as fast as the host allows.
         block_samples: complex samples per callback.
@@ -84,6 +94,12 @@ class Sim(NativeDevice):
         seed: of the noise and burst symbols
         channel_db: dB added to the built signal of each channel (a list, one per channel): channels of different strength
         air: a `pysdrlib.air.Air`, or its name: transmit into it, and hear it (see `pysdrlib.air`)
+        A receiver's flaws (none by default):
+        adc_noise: dBFS of complex white noise added after the gain (with `gain_ref`, `noise` is before it)
+        dc: a DC offset added after the gain (a complex number, full scale 1)
+        lo_leak: dBFS of LO leakage: a tone at DC, before the gain (at `gain_ref`; it grows with the gain)
+        oip3: the output third-order intercept (dBFS) of distortion after the gain: x - x|x|^2 / 10^(oip3/10)
+        spurs: tones of the radio's own after the gain, as `tones` (offset Hz, level dBFS): they don't change with it
 
         Every argument can also be given to `open` (so `pysdrlib.open("sim", channels=2, realtime=False)` and
         `pysdrlib.open("sim", air="lab", transmit=True)` work, and a server's `--open sim:air=lab,transmit=true`)
@@ -112,7 +128,7 @@ class Sim(NativeDevice):
         self._gains = [self._default_gains() for _ in range(self.channels)]
         self.channel_db = [0.0] * self.channels
         self.configure(tones=tones, noise=noise, bursts=bursts, gain_ref=gain_ref, retune_delay=retune_delay, seed=seed,
-                       channel_db=channel_db)
+                       channel_db=channel_db, adc_noise=adc_noise, dc=dc, lo_leak=lo_leak, oip3=oip3, spurs=spurs)
         self._produced = 0          # samples per channel delivered or lost since open
         self._sim_cf = None         # the frequency the signal is at (None: the device's)
         self._pending_cf = None     # (sample index, frequency): a retune not yet showing
@@ -150,11 +166,13 @@ class Sim(NativeDevice):
         return {n.lower(): s.default for n, s in self.CAPS.gains["rx"].items()}
 
     # --- simulation interface --- #
-    SIGNAL = ("tone", "tones", "noise", "bursts", "gain_ref", "retune_delay", "seed", "channel_db")
+    SIGNAL = ("tone", "tones", "noise", "bursts", "gain_ref", "retune_delay", "seed", "channel_db",
+              "adc_noise", "dc", "lo_leak", "oip3", "spurs")
 
     def configure(self, **signal):
         """Change the signal: any of the constructor's `tone`, `tones`, `noise`, `bursts`, `gain_ref`, `retune_delay`,
-        `seed` and `channel_db` (also taken by `open`, so `pysdrlib.open("sim", tones=...)` works). Parts beyond
+        `seed` and `channel_db`, and the receiver's flaws `adc_noise`, `dc`, `lo_leak`, `oip3` and `spurs` (also taken by
+        `open`, so `pysdrlib.open("sim", tones=...)` works). Parts beyond
         +-rate/2 of the frequency it is tuned to are not received, as a radio's filters would have it"""
         unknown = set(signal) - set(self.SIGNAL)
         if unknown:
@@ -167,6 +185,15 @@ class Sim(NativeDevice):
             self.bursts = [self._part(b) for b in (signal["bursts"] or ())]
         if "gain_ref" in signal:
             self.gain_ref = signal["gain_ref"]
+        for flaw in ("adc_noise", "lo_leak", "oip3"):
+            if flaw in signal:
+                setattr(self, flaw, None if signal[flaw] is None else float(signal[flaw]))
+        if "dc" in signal:
+            self.dc = None if signal["dc"] is None else complex(signal["dc"])
+        if "spurs" in signal:
+            self.spurs = [self._part(t) for t in (signal["spurs"] or ())]
+            if any("freq" in t for t in self.spurs):
+                raise ValueError("sim spurs are the radio's own: they sit at an 'offset' from its tuning")
         if "retune_delay" in signal:
             self.retune_delay = float(signal["retune_delay"] or 0.0)
         if "seed" in signal or not hasattr(self, "_rng"):
@@ -260,7 +287,11 @@ class Sim(NativeDevice):
     @property
     def _synthetic(self):
         return bool(self.tones or self.bursts or self.noise is not None or self.gain_ref is not None
-                    or any(self.channel_db) or self.air is not None)
+                    or any(self.channel_db) or self.air is not None or self._flawed)
+
+    @property
+    def _flawed(self):
+        return bool(self.spurs) or any(v is not None for v in (self.adc_noise, self.dc, self.lo_leak, self.oip3))
 
     @property
     def _clock(self):
@@ -291,12 +322,28 @@ class Sim(NativeDevice):
         return asked if asked is not None and len(asked) == len(self.rx_channels) else self.rx_channels
 
     def _received(self, x, ch):
-        """Channel `ch`'s samples of the built signal `x`: turned by ch*90 degrees, scaled by its gain, clipped as an ADC
-        would"""
+        """Channel `ch`'s samples of the built signal `x` (the block being made, from sample `_produced`): turned by
+        ch*90 degrees, scaled by its gain, with the receiver's flaws, clipped as an ADC would"""
         scale = 10 ** (self.channel_db[ch] / 20) * np.exp(0.5j * np.pi * ch)
+        gain = 1.0
         if self.gain_ref is not None:
-            scale *= 10 ** ((sum(self._gains[ch].values()) - self.gain_ref) / 20)
-        out = x * scale
+            gain = 10 ** ((sum(self._gains[ch].values()) - self.gain_ref) / 20)
+        out = x * np.complex64(scale * gain)
+        if self.lo_leak is not None:
+            out += np.complex64(10 ** (self.lo_leak / 20) * gain)
+        if self.oip3 is not None:
+            out -= out * (out.real ** 2 + out.imag ** 2) / np.float32(10 ** (self.oip3 / 10))
+        if self.dc is not None:
+            out += np.complex64(self.dc)
+        if self.spurs:
+            idx = self._produced + np.arange(len(x), dtype=np.float64)
+            for t in self.spurs:
+                if abs(t["offset"]) < self._rx_rate / 2:
+                    out += np.float32(10 ** (t["level"] / 20)) * self._carrier(t["offset"] / self._rx_rate, idx)
+        if self.adc_noise is not None:
+            sigma = np.float32(np.sqrt(10 ** (self.adc_noise / 10) / 2))
+            out += sigma * (self._rng.standard_normal(len(x), dtype=np.float32)
+                            + 1j * self._rng.standard_normal(len(x), dtype=np.float32))
         return (np.clip(out.real, -1, 1) + 1j * np.clip(out.imag, -1, 1)).astype(np.complex64)
 
     def _synth(self, first, n):

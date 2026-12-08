@@ -27,6 +27,7 @@ from typing import Optional
 import numpy as np
 
 from . import settings
+from .base import capture as _capture
 from .file.replay import check_not_the_recording
 from .file.sigmf import is_sigmf, paths as _sigmf_paths
 from .file.sink import FileSink
@@ -102,7 +103,7 @@ def record(sdr, path, fmt=None, *, samples=None, seconds=None, size=None, gain=N
     received. extra: more SigMF global fields, and description: what the recording is, both as
     `FileSink`'s.
     gain: as `set_rx_gain` takes it: a fraction of the gain range, `units.dB(30)`, or "auto" (`find_gain` on the signal
-    there is now, less `headroom_db`). None: the gain stays.
+    there is now, less `headroom_db`; "auto-snr": `find_gain(goal="snr")`, below that). None: the gain stays.
     timeout: seconds the radio may be late with samples.
 
     channel: one, or several (a sequence), received together into a file each: "cap.sigmf" becomes cap-ch0.sigmf,
@@ -113,8 +114,9 @@ def record(sdr, path, fmt=None, *, samples=None, seconds=None, size=None, gain=N
     block being written, so that it counts what the files hold"""
     if samples is None and seconds is None and size is None and progress is None:
         raise ValueError("give a stop: samples, seconds, size, or a progress that returns True")
-    if headroom_db and gain != "auto":
-        raise ValueError("headroom_db goes with gain='auto'")
+    auto = gain in _capture.AUTO if isinstance(gain, str) else False
+    if headroom_db and not auto:
+        raise ValueError("headroom_db goes with gain='auto' or 'auto-snr'")
     sigmf = is_sigmf(path) if sigmf is None else bool(sigmf)
     multi = not np.isscalar(channel)
     chans = tuple(channel) if multi else (channel,)
@@ -138,9 +140,9 @@ def record(sdr, path, fmt=None, *, samples=None, seconds=None, size=None, gain=N
     parts = [Recording(sink.path, sigmf, channel=ch) for sink, ch in zip(sinks, chans)]
     out = Recording(Path(path), sigmf, channels=tuple(parts)) if multi else parts[0]
 
-    if gain == "auto":
+    if auto:
         found = sdr.find_gain(channel=chans if multi else channel, headroom_db=headroom_db,
-                              timeout=gain_timeout(sdr, chans[0], timeout))
+                              timeout=gain_timeout(sdr, chans[0], timeout), goal=_capture.AUTO[gain])
         for part in parts:
             part.gain = found[part.channel] if multi else found
     elif gain is not None:   # (flush: what a running stream has queued was received at the old gain)

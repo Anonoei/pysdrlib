@@ -387,6 +387,9 @@ class DeviceWorker:
             starts = method == "start_rx" and not self._receiving()
             try:
                 result = getattr(self.device, method)(*args, **kwargs)
+                if method == "find_gain" and kwargs.get("report"):   # (its reports, as JSON)
+                    result = ({ch: r.to_dict() for ch, r in result.items()} if isinstance(result, dict)
+                              else result.to_dict())
                 if method in ("start_rx", "stop_rx", "start_tx", "stop_tx"):
                     self.log.info("%s: %s by %s", self.id, method, protocol.describe_client(self.program, self._peer))
                 if starts:

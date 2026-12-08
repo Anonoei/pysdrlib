@@ -28,6 +28,7 @@ from .. import logger
 from ..base import caps as _caps
 from ..base import convert
 from ..base import capture as _capture
+from ..base import gain as _gain
 from ..base import lifetime
 from ..base.device import Device
 from ..base.stream import RxContext, StreamChanges
@@ -406,27 +407,32 @@ class RemoteDevice(Device):
 
     # "auto" is `find_gain`, called as such: a server is given longer to answer it
     def set_rx_gain(self, gain=None, stage=None, channel=0, flush=False):
-        if isinstance(gain, str) and gain == "auto" and stage is None:
-            return self.find_gain(channel=channel)
+        if isinstance(gain, str) and gain in _capture.AUTO and stage is None:
+            return self.find_gain(channel=channel, goal=_capture.AUTO[gain])
         return self._call("set_rx_gain", gain, stage=stage, channel=channel, flush=flush)
 
     def initialize(self, freq=None, rate=None, rx_gain=None, tx_gain=None):
-        auto = isinstance(rx_gain, str) and rx_gain == "auto"
+        auto = isinstance(rx_gain, str) and rx_gain in _capture.AUTO
         self._call("initialize", freq=freq, rate=rate, rx_gain=None if auto else rx_gain, tx_gain=tx_gain)
         if auto:
-            self.find_gain()
+            self.find_gain(goal=_capture.AUTO[rx_gain])
 
     def find_gain(self, channel=0, count=65536, max_clip=1e-4, clip_level=0.98, headroom_db=0.0, confirm=None,
-                  timeout=None, skip=0, capture=None):
+                  timeout=None, skip=0, capture=None, goal="clip", report=False, knee_margin_db=6.0):
         """The gain is found on the server; a `capture` is read here, over the stream"""
         args = dict(channel=channel, count=count, max_clip=max_clip, clip_level=clip_level, headroom_db=headroom_db,
                     confirm=confirm, timeout=timeout, skip=skip)
+        if goal != "clip" or report:   # (a server older than goal= takes the call as it always did)
+            args.update(goal=goal, report=bool(report), knee_margin_db=knee_margin_db)
         found = self._call("find_gain", **args)
         multi = not np.isscalar(channel)
         if multi:   # (the wire's JSON makes the channels' numbers strings)
             found = {int(ch): gain for ch, gain in found.items()}
+        if report:
+            reports = {ch: _gain.GainReport.from_dict(r) for ch, r in (found.items() if multi else [(channel, found)])}
+            found = {ch: r.gain for ch, r in reports.items()} if multi else reports[channel].gain
         if capture is None:
-            return found
+            return found if not report else (reports if multi else reports[channel])
         found = dict(found) if multi else {channel: found}
         started = not self.state["rx"]
         if started:
@@ -438,6 +444,10 @@ class RemoteDevice(Device):
         finally:
             if started and self.state["rx"]:
                 self.stop_rx()
+        if report:
+            for ch, r in reports.items():
+                r.gain, r.gain_db = found[ch], self.get_rx_gain_db(channel=ch)
+            found = reports
         return (found if multi else found[channel]), x
 
     set_rx_gain.__doc__, initialize.__doc__ = Device.set_rx_gain.__doc__, Device.initialize.__doc__
@@ -457,8 +467,8 @@ class RemoteDevice(Device):
             self.__dict__.pop("_kept_ports", None)
         token = self.token
         extra = {}
-        if method == "find_gain":   # many reads: seconds at a low sample rate
-            extra["wait"] = self.timeout + settings.client.FIND_GAIN_SECONDS
+        if method == "find_gain":   # many reads: seconds at a low sample rate (goal="snr": three times as many)
+            extra["wait"] = self.timeout + settings.client.FIND_GAIN_SECONDS * (3 if kwargs.get("goal") == "snr" else 1)
         try:
             reply = self._control().exchange(protocol.Op.CALL, method=method, args=list(args), kwargs=kwargs, token=token, **extra)
         except err.NotController:

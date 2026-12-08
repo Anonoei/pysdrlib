@@ -27,7 +27,8 @@ There are three ways to set gain, and they're meant for different code:
   of radio uses the fraction. A value outside 0-1 raises rather than being clamped: it is nearly always decibels
   given to the wrong call.
 - **`set_rx_gain(units.dB(30))`** (`from pysdrlib import units`) sets a total in dB, which the device splits across
-  its stages, and **`set_rx_gain("auto")`** the highest gain that doesn't clip. `initialize`, `record` and
+  its stages, **`set_rx_gain("auto")`** the highest gain that doesn't clip, and **`"auto-snr"`** the least gain
+  below that with the best SNR (below). `initialize`, `record` and
   `set_tx_gain` take the same values (no "auto" to transmit). `set_rx_gain` returns what is in effect in the same terms:
   a `units.dB` for a `units.dB` (`float()` gives the number), else a fraction.
 - **`set_rx_gain_db(db, "...")`** sets one stage, by the device's own names (`rx_gain_stages()`). Each
@@ -39,6 +40,40 @@ bursty signal, `count` has to span a burst:
 ```python
 --8<-- "examples/controls.py:find-gain"
 ```
+
+### Gain for SNR
+
+The most gain that doesn't clip is rarely the best gain. Each dB of gain improves SNR only while noise from after the
+gain (the ADC's, the baseband's) is what limits it. Past the *knee*, where the antenna's and front end's noise takes
+over, that noise grows with the signal and SNR stays where it is. Meanwhile more gain keeps growing:
+
+- third-order intermodulation, 3 dB for every dB: the spurs that appear as the gain goes up
+- compression in the front end, which happens before the ADC clips and which the clip test can't see
+- LO leakage that comes back in through the front end
+
+`find_gain(goal="snr")` (or `set_rx_gain("auto-snr")`, `--rx-gain auto-snr`) measures the noise floor at several
+gains below the one that clips, fits the knee, and takes the least gain 6 dB past it (`knee_margin_db`), which is
+within about 1 dB of the best SNR. Then, while anything in the spectrum grows faster than the gain (distortion), it
+steps down, by at most 10 dB. `report=True` says what it found:
+
+```python
+--8<-- "examples/controls.py:find-gain-snr"
+```
+
+Where strong signals are present, their own SNR checks the knee. In a band full of signals (FM broadcast), the
+floor the knee is fitted to is partly signal, so the knee comes too early: if the strongest signals' SNR still grows
+past it, the gain goes up to where it stops growing. On a radio with several gain stages (the HackRF's RF amplifier,
+LNA and VGA), the splits of the chosen gain between them are compared, and the one with the least noise for that
+gain is kept, if it beats the radio's own split by more than 0.5 dB. Gain nearer the antenna lowers the noise figure,
+but where the antenna's own noise dominates (a busy band) it buys nothing, and there the radio's own, more linear,
+split stays. `report.stages_db` is the split set; a later `set_rx_gain` puts the radio's own split back.
+
+Gain doesn't remove DC offset or LO leakage. The search leaves the bins at DC out, and `report.dc_db` says how strong
+they are. Remove them with `dc_correction`, the radio's own correction (UHD's `dc_offset_auto`), or by tuning beside
+the signal and shifting it back (`sweep(offset=)`). Fixed spurs of the radio's own (clocks) don't grow with gain, so
+the distortion test passes over them. The floor is the median bin of the quietest part of each read, so bursts
+don't raise it, and the distortion test compares two pairs of reads, so a burst isn't taken for distortion. A signal
+that is always there and fills more than half the band reads as the floor: there, use goal="clip" with `headroom_db`.
 
 ## Antennas
 

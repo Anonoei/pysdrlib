@@ -142,9 +142,9 @@ def add_parsers(sub):
     t.add_argument("--arg", action="append", default=[], metavar="KEY=VALUE", help="argument to the device's open() (repeatable)")
 
 def _tx_gain(text):
-    """As `--rx-gain` takes it, without "auto" """
+    """As `--rx-gain` takes it, without "auto" or "auto-snr" """
     gain = units.parse_gain(text)
-    if gain == "auto":
+    if gain in ("auto", "auto-snr"):
         raise units.UnitError("there is no auto gain to transmit: a fraction (0 to 1) or decibels such as 30dB")
     return gain
 

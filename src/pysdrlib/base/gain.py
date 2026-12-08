@@ -1,12 +1,17 @@
 """Gain arithmetic, pure: what a device's stages can make, how a total is shared between them (`Device.set_rx_gain`),
-and whether samples clip (`clip_fraction`, `Device.find_gain`)"""
+whether samples clip (`clip_fraction`, `Device.find_gain`), and what the noise floor says about the gain worth having
+(`psd`, `noise_floor`, `noise_knee`, `nonlinear_bins`: `Device.find_gain(goal="snr")`)"""
 import contextlib
 import contextvars
+import dataclasses
 import functools
 import itertools
+import math
 import weakref
 
 import numpy as np
+
+from . import settings
 
 # The stage setters `Device` made from CAPS (a driver's own method of the same name is left alone)
 GENERATED_SETTERS: "weakref.WeakSet" = weakref.WeakSet()
@@ -37,6 +42,230 @@ def clip_fraction(samples, level: float = 0.98):
     over = (np.abs(x.real) >= level) | (np.abs(x.imag) >= level)
     share = over.mean(axis=-1) if x.shape[-1] else np.zeros(x.shape[:-1])
     return float(share) if x.ndim == 1 else share
+
+# --- the spectrum: the noise floor, its knee, and what grows faster than the gain (find_gain(goal="snr")) --- #
+def psd(samples, nfft: int | None = None):
+    """The averaged power spectrum of `samples` (full scale +-1), in dB per bin with DC in the middle (`fftshift`'s
+    order): a full-scale tone reads 0 dB in its bin. Hann-windowed blocks of `nfft` (None: `settings.gain.NFFT`; fewer
+    when there are fewer samples). (nfft,) for 1-D samples, (channels, nfft) for (channels, n)"""
+    x = np.asarray(samples)
+    nfft = int(min(settings.gain.NFFT if nfft is None else nfft, x.shape[-1]))
+    if nfft < 1:
+        raise ValueError("psd: no samples")
+    n = x.shape[-1] // nfft
+    window = np.hanning(nfft).astype(np.float32) if nfft > 1 else np.ones(1, np.float32)
+    frames = x[..., :n * nfft].reshape(*x.shape[:-1], n, nfft) * window
+    power = np.mean(np.abs(np.fft.fft(frames, axis=-1)) ** 2, axis=-2) / float(np.sum(window)) ** 2
+    return 10 * np.log10(np.fft.fftshift(power, axes=-1) + 1e-30)
+
+def dc_width(nfft: int) -> int:
+    """Bins either side of DC that the floor and spur measures leave out: DC offset and LO leakage, and the window's
+    spread of them"""
+    return max(3, math.ceil(0.005 * nfft))
+
+def _outside_dc(p_db, dc):
+    nfft = p_db.shape[-1]
+    keep = np.ones(nfft, bool)
+    keep[max(0, nfft // 2 - dc):nfft // 2 + dc + 1] = False
+    return keep
+
+def noise_floor(p_db, dc: int | None = None):
+    """The noise floor of a `psd` (dB per bin): its median bin, leaving out DC (`dc_width` bins either side) and the
+    strongest tenth of the bins (signals). A signal over more than about half the band reads as the floor"""
+    p = np.asarray(p_db)
+    keep = _outside_dc(p, dc_width(p.shape[-1]) if dc is None else dc)
+    floor = np.percentile(p[..., keep], 45, axis=-1)   # the median of the weakest nine tenths
+    return float(floor) if p.ndim == 1 else floor
+
+def quiet_floor(samples, parts: int = 8, nfft: int | None = None):
+    """The `noise_floor` of `samples` (full scale +-1; (channels, n): each channel's) in their quietest of `parts`
+    pieces: noise is there all the time, while a burst (or anything else that comes and goes) raises the floor of the
+    pieces it is in"""
+    x = np.asarray(samples)
+    n = x.shape[-1] // parts
+    if n < 64:
+        return noise_floor(psd(x, nfft))
+    floors = [noise_floor(psd(x[..., k * n:(k + 1) * n], nfft)) for k in range(parts)]
+    return np.min(floors, axis=0) if x.ndim > 1 else float(min(floors))
+
+def quiet_psd(samples, parts: int = 8, nfft: int | None = None):
+    """The `psd` of what is there all the time: each bin's least over `parts` pieces of `samples`. A burst (and
+    distortion it makes) is not in it, and a modulated signal's bins move less than in one psd"""
+    x = np.asarray(samples)
+    n = x.shape[-1] // parts
+    if n < 64:
+        return psd(x, nfft)
+    return np.min([psd(x[..., k * n:(k + 1) * n], nfft) for k in range(parts)], axis=0)
+
+def dc_level(p_db, dc: int | None = None):
+    """How far the strongest bin within `dc_width` of DC stands over the `noise_floor` (dB): DC offset and LO leakage.
+    Over ~10 dB, turn on `Device.dc_correction` (or the radio's own, as UHD's `dc_offset_auto`), or tune off the signal
+    (`sweep(offset=)`): gain doesn't remove it"""
+    p = np.asarray(p_db)
+    dc = dc_width(p.shape[-1]) if dc is None else dc
+    near = p[..., ~_outside_dc(p, dc)].max(axis=-1)
+    level = near - noise_floor(p, dc)
+    return float(level) if p.ndim == 1 else level
+
+def noise_knee(gains_db, floors_db, margin_db: float = 6.0):
+    """Where more gain stops buying SNR, from the noise floor measured at several gains (dB, dB per bin).
+
+    The floor is noise added after the gain (ADC, baseband: flat as the gain changes, or rising slowly where a radio's
+    gain table moves stages around: `slope` dB per dB, 0 to 0.8) and noise from before it (the antenna's and the front
+    end's: up 1 dB for each dB): floor(g) = 10 log10(10^((post + slope g)/10) + 10^((g + pre)/10)). Below the knee the
+    first dominates and each dB of gain is (1 - slope) dB of SNR; above it the second does and SNR holds, while
+    distortion keeps growing. The knee is the gain where the front-end noise is `margin_db` over the post-gain noise
+    (6 dB: SNR within 1 dB of its best).
+
+    Returns (knee_db, post_db, pre_db, slope). knee_db is inf when the front end's noise isn't seen (the noise after
+    the gain hides it at every gain measured: more gain is all SNR) and -inf when it dominates throughout (even the
+    least gain is enough); pre_db or post_db is then -inf"""
+    g = np.asarray(gains_db, float)
+    p = 10 ** (np.asarray(floors_db, float) / 10)
+    ok = p > 1e-25   # (a read of zeros: nothing measured)
+    g, p = g[ok], p[ok]
+    if len(g) < 2 or np.ptp(g) <= 0:
+        return math.inf, -math.inf, -math.inf, 0.0
+    G = 10 ** (g / 10)
+    # least squares on the relative error (each floor counts the same however low): (a S_i + b G_i) / p_i ~ 1, for
+    # each slope of the post-gain noise; the slope whose fit is closest (in dB)
+    best = None
+    for slope in np.arange(0.0, 0.81, 0.05):
+        S = 10 ** (slope * g / 10)
+        (a, b), *_ = np.linalg.lstsq(np.stack([S / p, G / p], axis=1), np.ones_like(p), rcond=None)
+        if a > 0 and b > 0:
+            err = float(np.sum(np.log10(p / (a * S + b * G)) ** 2))
+            if best is None or err < best[0] - 1e-12:
+                best = (err, float(slope), float(a), float(b))
+    if best is not None:
+        _, slope, a, b = best
+    else:   # one of the two isn't seen: fit the other alone (flat)
+        slope, u = 0.0, G / p
+        if np.sum(u) > 0 and np.ptp(10 * np.log10(p)) >= 0.9 * np.ptp(g):
+            a, b = 0.0, float(np.sum(u) / np.sum(u * u))
+        else:
+            a, b = float(1 / np.mean(1 / p)), 0.0
+    S = 10 ** (slope * g / 10)
+    fitted = a * S + b * G
+    scatter = float(np.std(10 * np.log10(p / fitted)))
+    # the front end's noise is seen when it adds more than the measurements' own scatter at the most gain
+    seen = 10 * np.log10(fitted[-1] / (a * S[-1])) if a > 0 else math.inf
+    if b <= 0 or seen < max(1.0, 3 * scatter):
+        return math.inf, 10 * math.log10(a), -math.inf, slope
+    pre = 10 * math.log10(b)
+    if a <= 0:
+        return -math.inf, -math.inf, pre, slope
+    post = 10 * math.log10(a)
+    return (post - pre + margin_db) / (1 - slope), post, pre, slope
+
+def snr_loss(gain_db, post_db, pre_db, slope: float = 0.0):
+    """dB of SNR lost at `gain_db` to noise added after the gain (the `noise_knee` model): 0 where it doesn't count"""
+    if not math.isfinite(pre_db):
+        return math.inf if math.isfinite(post_db) else 0.0
+    if not math.isfinite(post_db):
+        return 0.0
+    return 10 * math.log10(1 + 10 ** ((post_db + slope * gain_db - pre_db - gain_db) / 10))
+
+def signal_bins(p_db, floor_db, above_db: float = 15.0, most: int | None = None, dc: int | None = None):
+    """The strongest bins of a `psd` that stand `above_db` over its floor, leaving DC out: at most `most` (None: a
+    fiftieth of the bins, and at least 3), strongest first. How far they stand over the floor as the gain changes is
+    the SNR itself (a signal's SNR grows with gain while the noise after the gain counts, and holds once the noise
+    from before it does): `find_gain(goal="snr")` checks the knee against it, as a band full of signals (FM
+    broadcast) raises the floor the knee is fitted to"""
+    p = np.asarray(p_db)
+    keep = _outside_dc(p, dc_width(p.shape[-1]) if dc is None else dc)
+    idx = np.flatnonzero(keep & (p > floor_db + above_db))
+    most = max(3, p.shape[-1] // 50) if most is None else most
+    return idx[np.argsort(p[idx])[::-1][:most]]
+
+def plateau(gains_db, snr_db, within_db: float):
+    """The least gain at which `snr_db` (measured at `gains_db`, ascending) comes within `within_db` of its best,
+    interpolated between the gains measured"""
+    g, v = np.asarray(gains_db, float), np.asarray(snr_db, float)
+    target = v.max() - within_db
+    k = int(np.argmax(v >= target))
+    if k == 0:
+        return float(g[0])
+    return float(g[k - 1] + (g[k] - g[k - 1]) * (target - v[k - 1]) / (v[k] - v[k - 1]))
+
+def splits_near(stages, total, most: int = 8):
+    """Ways a direction's stages ({name: GainStage}, in signal order) can make `total` dB, for comparing their noise:
+    each setting of the stages before the last (nearer the antenna), with the last (nearest the ADC) making up the rest,
+    kept when the sum is within 1 dB (or half the last stage's step) of `total`. At most `most`, spread from the least
+    gain ahead of the last stage to the most. A list of {name: gain}, the least front gain first; [] for one stage"""
+    names = list(stages)
+    if len(names) < 2:
+        return []
+    last = stage_values(stages[names[-1]])
+    tol = max(1.0, resolution(stages[names[-1]]) / 2) + 1e-9
+    found = {}
+    for front in itertools.product(*(stage_values(stages[n]) for n in names[:-1])):
+        rest = min(last, key=lambda v: abs(sum(front) + v - total))
+        if abs(sum(front) + rest - total) <= tol:
+            found[front] = dict(zip(names, (*front, rest)))
+    order = sorted(found, key=lambda f: (sum(f), tuple(-v for v in f)))
+    if len(order) > most:
+        order = [order[round(k * (len(order) - 1) / (most - 1))] for k in range(most)]
+    return [found[f] for f in order]
+
+def nonlinear_bins(p_low, p_high, step_db, floor_db=None, above_db: float = 15.0, slope: float = 1.8,
+                   dc: int | None = None, scatter_db=0.0):
+    """The bins of two `psd`s, at a gain and `step_db` above it, that grew faster than the gain: distortion (a third-order
+    product grows 3 dB for each dB, a second-order one 2). Anything linear grows at most 1 dB/dB (noise after the gain
+    grows less), and spurs of the radio's own (clocks) not at all. A bin counts when it stands `above_db` over the floor
+    at the higher gain (`floor_db`: its `noise_floor`) and grew more than `slope` times the step, and `scatter_db` more
+    (each bin's, or one for all: how much it moves between reads at one gain; a modulated signal's bins move several
+    dB). DC is left out.
+    Returns their indexes (in the psd's order, DC at nfft // 2)"""
+    lo, hi = np.asarray(p_low), np.asarray(p_high)
+    floor = noise_floor(hi, dc) if floor_db is None else floor_db
+    keep = _outside_dc(hi, dc_width(hi.shape[-1]) if dc is None else dc)
+    grew = (hi - lo > slope * step_db + np.asarray(scatter_db)) & (hi > floor + above_db) & keep
+    return np.flatnonzero(grew)
+
+@dataclasses.dataclass
+class GainReport:
+    """What `Device.find_gain(report=True)` measured on a channel, and the gain it set.
+
+    gain, gain_db: the gain set (a fraction of the range, dB). clip_db: the highest that doesn't clip.
+    The rest only for goal="snr": knee_db: where SNR stops growing (`noise_knee`: inf, more gain is all SNR; -inf, none
+    is); floor_db: the noise floor (dB per bin) at each gain measured ({gain dB: floor}); snr_loss_db: the SNR given up
+    at the gain set, against the most there is (`snr_loss`; None when more gain would be all SNR: the ceiling is set);
+    nonlinear_hz: offsets (Hz) of the distortion seen at the gain set; dc_db: DC and LO leakage over the floor at the
+    gain set (`dc_level`); signal_db: the strongest signals over the floor at each gain measured ({gain dB: dB}; empty
+    when there were none: `signal_bins`); stages_db: the gain of each stage set; split_db: dB less noise for the gain
+    than the radio's own split of it would have had (0: its own was kept)"""
+    gain: float
+    gain_db: float
+    clip_db: float
+    knee_db: float | None = None
+    floor_db: dict = dataclasses.field(default_factory=dict)
+    snr_loss_db: float | None = None
+    nonlinear_hz: list = dataclasses.field(default_factory=list)
+    dc_db: float | None = None
+    signal_db: dict = dataclasses.field(default_factory=dict)
+    stages_db: dict = dataclasses.field(default_factory=dict)
+    split_db: float | None = None
+
+    def to_dict(self):
+        """For JSON (a server's reply): infinities as strings"""
+        def num(v):
+            return v if v is None or math.isfinite(v) else str(v)
+        out = dataclasses.asdict(self)
+        out.update(knee_db=num(self.knee_db), snr_loss_db=num(self.snr_loss_db),
+                   floor_db=[[g, f] for g, f in self.floor_db.items()],
+                   signal_db=[[g, f] for g, f in self.signal_db.items()])
+        return out
+
+    @classmethod
+    def from_dict(cls, d):
+        fields = dict(d)
+        for name in ("knee_db", "snr_loss_db"):
+            if isinstance(fields.get(name), str):
+                fields[name] = float(fields[name])
+        for name in ("floor_db", "signal_db"):
+            fields[name] = {float(g): float(f) for g, f in fields.get(name) or ()}
+        return cls(**fields)
 
 def settings_of(stages):
     """The total gains (dB, ascending) a direction's stages ({name: GainStage}) can make"""

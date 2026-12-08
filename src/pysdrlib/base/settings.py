@@ -15,5 +15,14 @@ class tx:
 class io:
     BUSY_SECONDS = 1.0       # how long `retry_busy` waits for another process to let go of a file
 
+class gain:
+    NFFT = 1024              # bins of the spectra `find_gain(goal="snr")` measures the noise floor and distortion in
+    LADDER = 7               # gains `find_gain(goal="snr")` measures the noise floor at, from the least to the ceiling
+    STEP_DB = 6.0            # the least gain step its distortion test compares across (linear: 6 dB; third-order: 18)
+    MAX_BACKOFF_DB = 12.0    # how far below the knee (or the ceiling) distortion may push the gain (two steps)
+    PLATEAU_DB = 1.5         # the strongest signals within this of their best SNR over the gains measured: at their plateau
+    SPLITS = 12              # splits of the gain chosen between the stages that are compared (radios with several stages)
+    SPLIT_TOL_DB = 0.5       # how close to the quietest split another may be and win by having less gain in front
+
 class station:
     GAIN_SLACK = 0.05        # dB two gains may differ and still be the same one (a level calibration's point)

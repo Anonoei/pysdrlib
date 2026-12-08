@@ -5,6 +5,18 @@ PyPI.
 
 ## Unreleased
 
+### Added
+
+- `find_gain(goal="snr")` (and `set_rx_gain("auto-snr")`, `--rx-gain auto-snr`, `sweep(gain="auto-snr")`): the least
+  gain with the best SNR, under the one that clips. It measures the noise floor across gains and stops where the
+  front end's noise takes over, then steps down while distortion grows faster than the gain. More gain past that
+  point buys no SNR, only intermodulation spurs, compression and LO leakage. `find_gain(report=True)` returns a
+  `GainReport`: the knee, the floors it measured, the SNR given up, any distortion, and how far DC stands over the floor.
+  Where strong signals are present, their own SNR checks the knee (a busy band raises the floor it is fitted to). On
+  a radio with several stages (HackRF), the split of the gain with the least noise is chosen. Tried on a B210, a
+  HackRF and an RTL-SDR: on the HackRF it set 18-20 dB less gain than goal="clip" for the same SNR.
+- The sim has a receiver's flaws for such tests: `adc_noise`, `dc`, `lo_leak`, `oip3` and `spurs`.
+
 ### Fixed
 
 - `Formats.from_extension` (and so `File`, `FileSink` and `pysdrlib record`) recognises a format's own name as an

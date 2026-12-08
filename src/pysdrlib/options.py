@@ -2,7 +2,7 @@
 
     ap = argparse.ArgumentParser()
     options.add_device_args(ap, "--radio")            # --radio, --serial, --label, --init, --arg
-    ap.add_argument("--gain", type=units.parse_gain)  # 0.5, 30dB or auto, as set_rx_gain takes it
+    ap.add_argument("--gain", type=units.parse_gain)  # 0.5, 30dB, auto or auto-snr, as set_rx_gain takes it
     args = ap.parse_args()
     with options.open_device(args, args.radio) as sdr:
         ...

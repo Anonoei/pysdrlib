@@ -264,12 +264,12 @@ class Device:
             self.set_tx_freq(freq)
         if can_tx and self.caps.shared.get("rate") != "device":
             self.set_tx_sample_rate(rate)
-        auto = isinstance(rx_gain, str) and rx_gain == "auto"   # measured once the radio is set up
+        auto = isinstance(rx_gain, str) and rx_gain in _capture.AUTO   # measured once the radio is set up
         self._initial_gain("rx", None if auto else rx_gain)
         if can_tx:
             self._initial_gain("tx", tx_gain)
         if auto:
-            self.find_gain()
+            self.find_gain(goal=_capture.AUTO[rx_gain])
 
     def _initial_gain(self, d, gain):
         """Set a direction's gain from initialize's argument"""
@@ -687,13 +687,14 @@ class Device:
           outside 0-1 raises `err.InvalidValue` rather than being clamped: it is nearly always meant as decibels
         - `units.dB(30)`: decibels, which mean different things on different radios
         - "auto": the highest gain that doesn't clip what is there now (`find_gain`; not for one stage)
+        - "auto-snr": the least gain that gives the best SNR, below that (`find_gain(goal="snr")`)
         - None: the defaults
         flush: while receiving, discard what was received before the change and its settling time (see `set_rx_freq`).
         Returns the gain in effect, as it was asked for: a `units.dB` for a `units.dB`, else the fraction"""
-        if isinstance(gain, str) and gain == "auto":
+        if isinstance(gain, str) and gain in _capture.AUTO:
             if stage is not None:
-                raise err.InvalidValue('set_rx_gain: "auto" sets the total gain, not one stage\'s')
-            return self.find_gain(channel=channel)
+                raise err.InvalidValue(f'set_rx_gain: "{gain}" sets the total gain, not one stage\'s')
+            return self.find_gain(channel=channel, goal=_capture.AUTO[gain])
         return self._set_gain(gain, "rx", stage, channel, flush)
     def set_tx_gain(self, gain=None, stage=None, channel=0):
         """The transmit gain: a fraction of the device's range, `units.dB(30)` or None (see `set_rx_gain`; there is no
@@ -1356,14 +1357,15 @@ class Device:
         meta: yield (frequency, samples, RxMeta). on_drop: "raise" (as `read`'s), or "retry": capture a step again
         when samples were lost inside it, up to `retries` times, then raise err.Dropped. Starts receiving if it wasn't,
         and stops it again when the sweep ends (or the loop breaks).
-        gain: what `set_rx_gain` takes, set before the sweep; "auto": `find_gain` at each step. With `meta`, each step's
+        gain: what `set_rx_gain` takes, set before the sweep; "auto" (or "auto-snr"): `find_gain` at each step. With `meta`, each step's
         `RxMeta.gain_db` is the total gain it was received at"""
         return _capture.sweep(self, start, stop, step, count, timeout, meta, channel, repeat, offset, skip, on_drop,
                               retries, gain)
     def find_gain(self, channel=0, count=65536, max_clip=1e-4, clip_level=0.98, headroom_db=0.0, confirm=None,
-                  timeout=None, skip=0, capture=None):
-        """The highest receive gain at which the signal doesn't clip, found by bisecting the gains the device can set
-        (clipping only grows with gain), and set. Returns it as a fraction of the gain range:
+                  timeout=None, skip=0, capture=None, goal="clip", report=False, knee_margin_db=6.0):
+        """The highest receive gain at which the signal doesn't clip (or with goal="snr", the least below it with the
+        best SNR), found by bisecting the gains the device can set (clipping only grows with gain), and set. Returns it
+        as a fraction of the gain range:
 
             sdr.find_gain()                        # -> 0.62: channel 0's gain, now in effect
             sdr.find_gain(channel=[0, 1])          # -> {0: 0.62, 1: 0.71}: each channel's, from aligned reads
@@ -1377,8 +1379,29 @@ class Device:
         The gain mode is set to "manual" (an AGC would undo it). Starts receiving if it wasn't, and stops it again; when
         already receiving, the channels must be among `rx_channels`. The result holds while the signal stays as it was.
         capture: also return this many samples received at the gain returned, as (gain, samples): if they clip, the gain
-        is stepped down and they are read again. For several channels, samples are (channels, count)"""
-        return _capture.find_gain(self, channel, count, max_clip, clip_level, headroom_db, confirm, timeout, skip, capture)
+        is stepped down and they are read again. For several channels, samples are (channels, count).
+
+        goal="snr": the gain that doesn't clip is a ceiling, not the aim. Past a point more gain buys no SNR: the noise
+        that sets it comes from before the gain (the antenna, the front end) and grows with the signal, while what more
+        gain does still grow is distortion (third-order products rise 3 dB for each dB), compression the clip test can't
+        see, and LO leakage. So the noise floor is measured at gains up to the ceiling, the knee where the front end's
+        noise takes over found (`gain.noise_knee`: `knee_margin_db` past it, 6 dB, is within 1 dB of the best SNR),
+        and the least gain past it chosen; then, while anything grows faster than the gain from a few dB below
+        (`gain.nonlinear_bins`, in two pairs of reads, so a burst is not taken for it), it steps down, at most 10 dB.
+        The floor is the median bin of the quietest part of each read (`gain.quiet_floor`: bursts don't raise it),
+        leaving DC out; a signal that is always there over more than half the band reads as the floor. Where there are
+        strong signals, their own SNR is the check on the knee: if it still grows past it (a busy band, or a radio whose
+        floor the model misreads), the gain goes up to where it stops (`gain.plateau`). On a radio with several
+        stages, the splits of the gain chosen are compared, and the one with the least noise for the gain kept, if
+        it beats the radio's own split by over 0.5 dB (`capture.best_split`: gain nearer the antenna lowers the
+        noise figure, where the antenna's noise doesn't dominate); the split set is `report`'s `stages_db`. A later
+        `set_rx_gain` puts the radio's own split back. DC offset and LO leakage don't go with gain: `report`'s `dc_db` says how
+        strong they are, and `dc_correction` (or the radio's own, or tuning off the signal: `sweep(offset=)`)
+        removes them. It takes about a dozen reads of `count` more than goal="clip".
+        report: return a `gain.GainReport` (for several channels, one for each) instead of the fraction: the gain, the
+        ceiling, and with goal="snr" the knee, the floors measured, the SNR given up, distortion and DC"""
+        return _capture.find_gain(self, channel, count, max_clip, clip_level, headroom_db, confirm, timeout, skip, capture,
+                                  goal, report, knee_margin_db)
 
     def read_available(self, channel=0, count=None):
         """What is queued for a channel now (up to `count`), without waiting: (samples, index of the first). Stops at a
