@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 import pysdrlib
-from pysdrlib import _bench, _info, cli, devices, err
+from pysdrlib import bench, cli, info, devices, err
 from pysdrlib._cli import completion, record
 
 
@@ -36,41 +36,41 @@ def test_info_has_every_part_and_is_json(capsys):
 
 
 def test_info_text_ends_with_what_to_do(monkeypatch):
-    d = _info.info()
+    d = info.info()
     d["libraries"]["hackrf"]["kind"] = None
     d["udev"] = {"needed": True, "installed": False, "file": "/etc/udev/rules.d/60-pysdrlib.rules"}
     d["optional"]["pyzmq"] = None
-    d["todo"] = _info.todo(d)
+    d["todo"] = info.todo(d)
     fixes = dict(d["todo"])
     assert any("pysdrlib build" in fix and "hackrf" in fix for fix in fixes.values())
     assert any("udev --install" in fix for fix in fixes.values())
     assert "pip install 'pysdrlib[remote]'" in fixes.values()
-    lines = _info.text(d)
+    lines = info.text(d)
     assert "To do:" in lines and lines[-1].startswith("  ")
 
 
 def test_info_says_ready_when_nothing_is_left(monkeypatch):
-    d = _info.info()
+    d = info.info()
     d["todo"] = []
-    assert _info.text(d)[-1] == "Ready."
+    assert info.text(d)[-1] == "Ready."
 
 
 def test_a_stale_library_has_one_fix():
     d = {"pysdrlib": {"kind": "installed"}, "extensions": {}, "udev": {"needed": False},
          "libraries": {"uhd": {"kind": "stale"}, "extio": {"kind": "stale"}}, "radios": {"unanswered": []},
          "optional": {"pyzmq": "1"}}
-    assert _info.todo(d) == [("vendor library built from older sources: uhd, extio", "pysdrlib build --all")]
+    assert info.todo(d) == [("vendor library built from older sources: uhd, extio", "pysdrlib build --all")]
 
 
 def test_bench_formats_reports_each_format():
     said = []
-    out = _bench.formats(say=said.append, size=1 << 12)
-    assert set(out) == set(_bench.FORMATS) and len(said) == len(_bench.FORMATS)
+    out = bench.formats(say=said.append, size=1 << 12)
+    assert set(out) == set(bench.FORMATS) and len(said) == len(bench.FORMATS)
     assert all(v["read"] > 0 and v["write"] > 0 for v in out.values())
 
 
 def test_bench_recording_is_the_lesser_of_encoding_and_drive(tmp_path):
-    out = _bench.recording(tmp_path, drive_mb_s=8.0, say=lambda *_: None, size=1 << 12)
+    out = bench.recording(tmp_path, drive_mb_s=8.0, say=lambda *_: None, size=1 << 12)
     assert out["cf32"]["drive"] == 1 and out["cf32"]["rate"] <= out["cf32"]["encode"]
     assert list(tmp_path.iterdir()) == []   # (nothing left behind)
 

@@ -10,7 +10,7 @@ public signatures in one file).
 
 | Where | What |
 | --- | --- |
-| `pysdrlib/__init__.py` | Re-exports: `find`, `open`, `capabilities`, `device`, `register`, `discover`, `record`, `require`, `Device`, `DeviceInfo`, `Radio`, `Recording`, `Capabilities`, `Range`, `Setting`, `Chain`, `SampleFormat`, `sample_format`, `clip_fraction`, `RxMeta`, `RxContext`, `Event`, `File`, `FileSink`, `Formats`, `err`, `warn` |
+| `pysdrlib/__init__.py` | Re-exports: `find`, `open`, `capabilities`, `device`, `register`, `discover`, `record`, `require`, `Device`, `DeviceInfo`, `Radio`, `Recording`, `Capabilities`, `Range`, `Setting`, `Chain`, `SampleFormat`, `sample_format`, `clip_fraction`, `RxMeta`, `RxContext`, `Event`, `File`, `FileSink`, `PreRoll`, `Formats`, `err`, `warn` |
 | `devices.py` | The driver registry (`ls`, `get`, family names such as `uhd` (`families`, `resolve`); entry points `pysdrlib.drivers`), `find`, `open`, `device`, `register`, `DeviceInfo` |
 | `images.py` | `pysdrlib images`: pinned FPGA/firmware downloads (update with a vendored UHD or libbladeRF bump) |
 | `units.py` | Frequencies, counts, times, sizes and dB as people write them (`Quantity`, `parse_*`, `format`), public for downstream |
@@ -19,9 +19,10 @@ public signatures in one file).
 | `settings.py`, `<package>/settings.py` | Tuning values, a class a module (`docs/contributing.md`, Settings) |
 | `_env.py` | The one reader of environment variables |
 | `udev.py`, `_update.py` | `pysdrlib udev` and `pysdrlib update` |
-| `_info.py`, `_bench.py` | `pysdrlib info` (what is installed and ready, with the fix for what isn't) and `pysdrlib bench` (format and drive speed) |
+| `info.py`, `bench.py` | `pysdrlib info` (what is installed and ready, with the fix for what isn't) and `pysdrlib bench` (format and drive speed); public, so a program's own report embeds them |
 | `__init__.py` imports | Lazy (`_EXPORTS`): a new export goes there, in the `TYPE_CHECKING` block and `__all__` |
-| `options.py` | The command line options that name a radio and open it (`pysdrlib record`, and downstream commands) |
+| `options.py` | The command line options that name a radio, open it and tune it (`pysdrlib record`, and downstream commands): nothing in it exits, so a GUI uses it too |
+| `controls.py` | A radio's receive controls built from `caps` (gain, stages, filter, settings...), listed and applied by key, for a program's controls panel |
 | `choose.py` | Which radio meets `need` and is nearest `want` (`open`, here and on a server) |
 | `targets.py` | `discover()` and target strings (`"hackrf@SERIAL"`, `"host/hackrf-0"`, `"*/"`) |
 | `base/device.py` | `Device`: the API every driver presents, and the generic logic (gain and tuning, range checks, `read`/`stream`, the hooks a driver overrides); what it delegates to is below |
@@ -39,7 +40,7 @@ public signatures in one file).
 | `csrc/pysdrlib_native/<driver>/` | C++: `<name>_device.hpp/.cpp` (the wrapper) and `<name>_pybind.cpp`; `csrc/pysdrlib_native/include/` is shared (queue, shm ring, the polled-library `ThreadedDevice`); the sample conversion's loops are `include/convert/loops.inl`, built for any CPU and with AVX2 (`csrc/pysdrlib_native/convert/`, linked into every extension by setup.py's build_ext) and picked at run time (`PYSDRLIB_SIMD` caps it) |
 | `sim/` | A simulated radio on the real native streaming path: tones, noise, bursts, channels, drops/stalls on demand; with `air=` it transmits into and hears an air |
 | `air/` | `Air` (a name and its settings) and the `TxChannel`/`RxChannel` a device attaches to transmit into it or receive from it, across processes (each transmit channel a `shm` stream) |
-| `file/` | `File`, `FileSink`, SigMF, `Replay` (`open("file", path=...)`: a recording as a radio, and transmit into a file) |
+| `file/` | `File`, `FileSink`, SigMF, `PreRoll` (the last seconds of a stream, written when something happens), `Replay` (`open("file", path=...)`: a recording as a radio, and transmit into a file) |
 | `shm/` | Streams in shared memory: `ShmStream` publishes under a name (ring + JSON manifest), the `shm` driver receives it (`open("shm@NAME")`); `ring.py` (`ShmWriter`/`ShmReader`) is also the remote server's local transport |
 | `remote/` | ZeroMQ server/client, controllers and viewers, shared-memory transport on one machine, relays, mDNS discovery, the `pysdrlib server/client/relay/discover` commands. Server side: `server.py` (control socket, leases), `worker.py` (a hosted device), `publisher.py` (its stream out), `relay.py`, `inventory.py` (which radio), `service.py` (`--config`, `--install-service`). Client side: `client.py` (`RemoteDevice`), `receive.py` (socket or shm), `control.py` (`Client`) |
 | `testing.py`, `contributing.py`, `scaffold.py` | Driver checks (`check_driver`, `check_package`), the driver-writing guide (a docstring), the skeleton generator |

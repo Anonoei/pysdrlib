@@ -1,6 +1,7 @@
 """SigMF recordings: FileSink writes them, File reads them"""
 import datetime
 import json
+import math
 import os
 
 import numpy as np
@@ -23,18 +24,18 @@ class TestFormats:
     def test_datatypes(self):
         assert Formats.cf32.sigmf == "cf32_le"
         assert Formats.ci8.sigmf == "ci8"
-        assert Formats.cui8.sigmf == "cu8"
+        assert Formats.cu8.sigmf == "cu8"
         assert Formats.i16.sigmf == "ri16_le"
         assert Formats.ci4.sigmf is None and Formats.cf16.sigmf is None and Formats.i8o.sigmf is None
 
     def test_get_takes_sigmf_names(self):
         assert Formats.get("cf32_le") is Formats.cf32
-        assert Formats.get("cu8") is Formats.cui8
-        assert Formats.get("ci16_le") is Formats.ci16t
+        assert Formats.get("cu8") is Formats.cu8
+        assert Formats.get("ci16_le") is Formats.ci16
         assert Formats.get(Formats.cf64) is Formats.cf64
-        assert Formats.get("ci16_be") is Formats.ci16t_be and Formats.ci16t_be.sigmf == "ci16_be"
-        assert Formats.get("rf32_be") is Formats.f32_be and Formats.get("cu16_be") is Formats.cui16_be
-        assert Formats.get("cu32") is Formats.cui32 and Formats.get("cu32_be") is Formats.cui32_be
+        assert Formats.get("ci16_be") is Formats.ci16_be and Formats.ci16_be.sigmf == "ci16_be"
+        assert Formats.get("rf32_be") is Formats.f32_be and Formats.get("cu16_be") is Formats.cu16_be
+        assert Formats.get("cu32") is Formats.cu32 and Formats.get("cu32_be") is Formats.cu32_be
         with pytest.raises(KeyError, match="unknown format"):
             Formats.get("ci8_be")
 
@@ -130,7 +131,7 @@ class TestRead:
             out.write(x)
         for name in ("rec", "rec.sigmf", "rec.sigmf-meta", "rec.sigmf-data"):
             with File(tmp_path / name, scale=False) as f:
-                assert f.fmt is Formats.ci8t and f.rate == 1e6 and f.freq == 433.92e6
+                assert f.fmt is Formats.ci8 and f.rate == 1e6 and f.freq == 433.92e6
                 assert np.array_equal(f.read(500), x)
 
     def test_written_by_another_program(self, tmp_path):
@@ -143,7 +144,7 @@ class TestRead:
             "annotations": [{"core:sample_start": 3, "core:label": "burst"}],
         }))
         f = File(tmp_path / "rtl.sigmf", scale=True)
-        assert f.fmt is Formats.cui8 and f.max_samp == 20
+        assert f.fmt is Formats.cu8 and f.max_samp == 20
         assert f.meta.captures == [(0, 1e6), (10, 2e6)]
         assert f.meta.freq_at(9) == 1e6 and f.meta.freq_at(10) == 2e6
         assert f.meta.annotations[0]["core:label"] == "burst" and f.meta.raw["global"]["x:other"] == 1
@@ -179,7 +180,7 @@ def test_big_endian_recordings(tmp_path):
     raw = np.fromfile(tmp_path / "be.sigmf-data", ">i2")
     assert np.array_equal(raw[0::2], x.real) and np.array_equal(raw[1::2], x.imag)
     with File(tmp_path / "be", scale=False) as f:
-        assert f.fmt is Formats.ci16t_be and np.array_equal(f.read(300), x)
+        assert f.fmt is Formats.ci16_be and np.array_equal(f.read(300), x)
 
 
 class TestRxContext:
@@ -550,5 +551,20 @@ def test_digital_gain_keeps_the_middle_of_an_unsigned_format(tmp_path):
     with FileSink(tmp_path / "u.sigmf", "cu8", rate=1e6, digital_gain=2, scale=False) as out:
         out.write(np.array([128 + 127j, 130 + 128j], np.complex64))
     with File(tmp_path / "u.sigmf", scale=True) as f:
-        stored = Formats.cui8.scale(np.array([128 + 127j, 130 + 128j], np.complex64))
+        stored = Formats.cu8.scale(np.array([128 + 127j, 130 + 128j], np.complex64))
         np.testing.assert_allclose(f.read(2), stored, atol=1 / 128)
+
+
+def test_a_context_says_what_a_frequency_and_a_level_are_worth():
+    from pysdrlib import RxContext
+    from pysdrlib.base.caps import Chain
+    bare = RxContext(freq=100e6, ppm_accuracy=0.5, level_offset=-10.0, level_accuracy=1.0)
+    assert bare.freq_accuracy(100e6) == pytest.approx(50.0)
+    assert bare.level_dbm(-30) == (-40.0, "antenna port", 1.0)
+    lnb = Chain(lo=9.75e9, lo_accuracy=30e3, gain_db=50.0)
+    sat = RxContext(freq=10.7e9, ppm_accuracy=0.5, chain=lnb, level_offset=-10.0)
+    assert sat.freq_accuracy(10.7e9) == pytest.approx(math.hypot(0.95e9 * 0.5e-6, 30e3))
+    assert sat.level_dbm(-30) == (-90.0, "antenna", None)
+    unknown_gain = RxContext(freq=10.7e9, chain=Chain(lo=9.75e9), level_offset=-10.0)
+    assert unknown_gain.level_dbm(-30) == (-40.0, "connector", None) and unknown_gain.freq_accuracy(10.7e9) is None
+    assert RxContext().level_dbm(-30) is None

@@ -33,6 +33,7 @@ from . import _env
 from . import settings
 
 SERVERS_ENV = "PYSDRLIB_SERVERS"
+RADIO_ENV = "PYSDRLIB_RADIO"   # the radio `pysdrlib.open()` (and a command given none) opens: a driver or a target
 
 _log = logger.new("targets")
 
@@ -138,12 +139,20 @@ def format_target(server: Optional[str], device: Optional[str], serial: Optional
     return name if server is None else f"{short(server)}/{name}"
 
 
-def servers(value: Optional[str] = None) -> list:
-    """The server endpoints in `value`, or in $PYSDRLIB_SERVERS when it is None: addresses separated by commas or
-    whitespace"""
+def servers(value=None) -> list:
+    """The server endpoints in `value` (a string of addresses separated by commas or whitespace, or a list of them), or
+    in $PYSDRLIB_SERVERS when it is None: each once, in order. Raises ValueError for an entry that names a radio
+    ("radiohost/<driver>"), not a server, saying so"""
     if value is None:
         value = _env.get(SERVERS_ENV)
-    return [endpoint(s) for s in re.split(r"[,\s]+", value) if s]
+    parts = re.split(r"[,\s]+", value) if isinstance(value, str) else [str(v).strip() for v in value]
+    out = []
+    for part in filter(None, parts):
+        rest = part.split("://", 1)[1] if "://" in part else part
+        if "@" in rest or ("/" in rest.rstrip("/") and not part.startswith(("ipc://", "inproc://"))):
+            raise ValueError(f"a server is an address without a radio (radiohost, host:port, tcp://host:port), not {part!r}")
+        out.append(endpoint(part))
+    return list(dict.fromkeys(out))
 
 
 _servers = servers   # (discover's argument has the name)
@@ -169,6 +178,22 @@ class Radio:
     antennas: tuple = ()
     receiving: Optional[bool] = None
     extra: dict = field(default_factory=dict, compare=False)
+
+    def describe(self) -> str:
+        """One line for a list or a picker: what it is, where, and in what state ("sim-0 sim on radiohost
+        (receiving 433.92 MHz at 2 MS/s, controlled by pyspecan)"); `target` opens it"""
+        if self.server is None:
+            return self.label
+        where = short(self.server)
+        if self.state == "openable":
+            return f"a new {self.driver} on {where}"
+        if self.state == "attached":
+            return f"{self.label} (attached, not open)"
+        from . import units
+        freq, rate = self.extra.get("freq"), self.extra.get("rate")
+        tuned = f" {units.format(freq, 'Hz')} at {units.format(rate, 'S/s')}" if freq and rate else ""
+        who = (f"controlled by {self.program}" if self.program else "controlled") if self.controlled else "free"
+        return f"{self.id} {self.driver} on {where} ({'receiving' + tuned if self.receiving else 'idle'}, {who})"
 
 
 def _chains(chains):
@@ -224,7 +249,7 @@ def _remote(server, timeout):
     return out
 
 
-def discover(servers=None, local=True, zeroconf=False, timeout=2.0, virtual=False, errors=None) -> list:
+def discover(servers=None, local=True, zeroconf=False, timeout=2.0, virtual=False, errors=None, quiet=False) -> list:
     """The radios attached here and on servers, as `Radio`s (each with the `target` `pysdrlib.open` takes):
 
         for r in pysdrlib.discover(servers=["radiohost", "10.0.0.5:5556"]):
@@ -233,11 +258,13 @@ def discover(servers=None, local=True, zeroconf=False, timeout=2.0, virtual=Fals
     servers: addresses (see `endpoint`), or a string of them; None: $PYSDRLIB_SERVERS. Asked at once, each given
     `timeout` seconds; one that doesn't answer is left out (and, when `errors` is a list, (server, exception) is
     added to it). local: list the radios attached here (`pysdrlib.find`; `virtual` adds simulated ones).
-    zeroconf: also the servers announcing themselves on the local network (needs zeroconf)"""
-    if servers is None or isinstance(servers, str):
-        addresses = _servers(servers)
-    else:
-        addresses = [endpoint(s) for s in servers]
+    zeroconf: also the servers announcing themselves on the local network (needs zeroconf). quiet: what the vendor
+    libraries print while looking is logged at debug level, not written to stderr (`devices.stderr_to_log`)"""
+    if quiet:
+        from .devices import stderr_to_log
+        with stderr_to_log():
+            return discover(servers, local, zeroconf, timeout, virtual, errors)
+    addresses = _servers(servers)
     if zeroconf:
         from .remote import discovery
         for s in discovery.discover(timeout):

@@ -3,7 +3,7 @@
 `File` reads a sample file, `FileSink` writes one, and the `file` driver plays a recording back as a radio (and
 records what is transmitted to it). The formats are `pysdrlib.Formats` (`Formats.ls()` lists them). Their names
 follow SigMF: the number is the bits of one value (I or Q). So a GNU Radio `.cfile` is `cf32`, an RTL-SDR `.cu8` is
-`cui8`, and `ci16` is two int16. The semantics of every call are on the [`pysdrlib.file`](../api/file.md) page.
+`cu8`, and `ci16` is two int16. The semantics of every call are on the [`pysdrlib.file`](../api/file.md) page.
 
 ## Raw files
 
@@ -81,11 +81,29 @@ project's own notes, and
 `description="..."` (on `record` and `FileSink`) says what the recording is, as SigMF's `core:description`
 (`--description` on the command line).
 
+## Keeping the last seconds
+
+`PreRoll(seconds)` holds the last seconds of a stream in memory. When something happens, `start` writes what it held
+to a new file, and what follows goes after it, so a recording made after an event still holds what came just before:
+
+```python
+pre = pysdrlib.PreRoll(2.0)
+while True:
+    x, meta = sdr.read(65536, meta=True)
+    pre.feed(x, meta)
+    if triggered(x):
+        sink = pre.start("event.sigmf", context=sdr.get_rx_context(), mark="trigger")
+        ...                         # sink.write(x, meta=meta) for what follows, then sink.close()
+```
+
+Each block is kept with its `RxMeta`, so the file is dated by its first sample and says where samples were lost.
+`write(path)` saves what is held without letting go of it.
+
 ## Recording from the command line
 
 ```
 pysdrlib record hackrf --freq 100e6 --rate 10e6 -t 5 -f ci8 -o capture.sigmf
-pysdrlib record hackrf --freq 433.92e6 --rate 2e6 --rx-gain auto --headroom 6 -t 10 -o capture.sigmf
+pysdrlib record hackrf --freq 433.92e6 --rate 2e6 --gain auto --headroom 6 -t 10 -o capture.sigmf
 ```
 
 Numbers take units, here and in `client` and `play`: `--freq 433.92M --rate 250k -n 1M -t 5min --size 2GB`. A recording
@@ -97,10 +115,10 @@ programs can read them the same way, with [`pysdrlib.units`](../api/units.md).
 name, with [`pysdrlib.options`](../api/options.md).
 
 A device a server already hosts (`radiohost/hackrf-0`) is recorded as it is set, without taking control of it if it is
-receiving. `--freq`, `--rate`, `--rx-gain` and `--set` take control to change what they name (refused if someone else has
+receiving. `--freq`, `--rate`, `--gain` and `--set` take control to change what they name (refused if someone else has
 it), and the device stays hosted afterwards. A type (`radiohost/hackrf`) is opened for the recording and closed after it.
 
-`-c 0,1` records several channels, a file each. `--rx-gain` is a fraction of the gain range, decibels (`30dB`), or `auto`: [`find_gain`](controls.md) measures the
+`-c 0,1` records several channels, a file each. `--gain` is a fraction of the gain range, decibels (`30dB`), or `auto`: [`find_gain`](controls.md) measures the
 signal present before recording starts and sets the highest gain that doesn't clip, less `--headroom` dB. A burst that
 misses that measurement isn't seen.
 

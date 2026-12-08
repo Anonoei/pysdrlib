@@ -278,6 +278,18 @@ class Setting:
     default: Any = None
     per_channel: bool = False
 
+    def coerce(self, value):
+        """`value` as this setting's kind: a bool also from text, "on"/"off" (true/false, yes/no, 1/0). ValueError for
+        text that is neither"""
+        if self.kind is bool and isinstance(value, str):
+            low = value.strip().lower()
+            if low in ("1", "on", "true", "yes"):
+                return True
+            if low in ("0", "off", "false", "no"):
+                return False
+            raise ValueError(f"expected on or off, not {value!r}")
+        return self.kind(value)
+
 @dataclass
 class Capabilities:
     """See the module docstring. Lists are empty when the device has no such control"""

@@ -6,6 +6,9 @@
 
 Nothing is measured (`pysdrlib bench` does that), nothing is written and no radio is opened. Each thing that is not
 ready ends its line with the command that fixes it, and those are gathered at the end under "To do".
+
+A program built on pysdrlib can put the same in its own report: `info()` is the dict, `todo(d)` what isn't ready and
+the command for each, `text(d)` the lines `pysdrlib info` prints.
 """
 import importlib.machinery
 import os
@@ -19,7 +22,7 @@ from . import _env
 PACKAGE = Path(__file__).resolve().parent
 
 
-def _cpu():
+def cpu():
     """The CPU's model name (as the platform gives it)"""
     try:
         for line in Path("/proc/cpuinfo").read_text().splitlines():
@@ -39,7 +42,7 @@ def installation():
     from . import __version__
     return {"version": __version__, "path": str(PACKAGE), "kind": "source checkout" if _checkout() else "installed",
             "python": f"{platform.python_implementation()} {platform.python_version()}", "platform": platform.platform(),
-            "cpu": _cpu(), "cpus": os.cpu_count(), "simd": _simd()}
+            "cpu": cpu(), "cpus": os.cpu_count(), "simd": _simd()}
 
 
 def _simd():

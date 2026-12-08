@@ -150,6 +150,7 @@ class Device:
         self._rate_moved = None     # the receive rate a tuning hook recorded itself (`_record_tuning`)
         self.strict = False         # out-of-range values raise err.InvalidValue instead of being clamped
         self.dc_correction = False  # remove the DC offset (a slow running mean) from what `read` returns
+        self.spectrum_inversion = False   # put a mirrored spectrum right: conjugate what `read` returns of such a channel
         self._ppm = 0.0
         self._ppm_accuracy = None   # how well _ppm is known [ppm] (None: not known)
         self._level_cal = {}        # rx channel -> level calibration (see set_level_calibration)
@@ -435,7 +436,8 @@ class Device:
         return self._tune_freq(freq, "tx", channel, False)
     def get_rx_inverted(self, channel=0):
         """Whether the receive spectrum comes mirrored, from a converter whose LO is above the signal (see `caps.Chain`):
-        flip it (`samples[::-1]` of the spectrum, or conjugate the samples) to read it the right way round"""
+        flip it (`samples[::-1]` of the spectrum, or conjugate the samples) to read it the right way round, or
+        set `spectrum_inversion = True` and `read` conjugates them (and `get_rx_context` says so: `undone`)"""
         chain = self._chain("rx", channel)
         return bool(chain and chain.invert)
     def get_rx_context(self, channel=0):
@@ -444,10 +446,14 @@ class Device:
         serial = self.caps.info.get("serial")
         cal = self.get_level_calibration(channel)
         held = cal is not None and cal["holds"]
-        return RxContext(freq=self.get_rx_freq(channel), rate=self.get_rx_sample_rate(channel), chain=self._chain("rx", channel),
+        return self._inversion_put_right(RxContext(freq=self.get_rx_freq(channel), rate=self.get_rx_sample_rate(channel), chain=self._chain("rx", channel),
                          ppm=self.get_freq_correction(channel), ppm_accuracy=self.get_freq_correction_accuracy(channel), clock_source=self._clock_source, gains=self.get_rx_gains_db(channel),
                          level_offset=cal["offset_db"] if held else None, level_accuracy=cal["accuracy"] if held else None,
-                         port=self.get_rx_antenna(channel), hw=f"{type(self).NAME}" + (f" {serial}" if serial else ""))
+                         port=self.get_rx_antenna(channel), hw=f"{type(self).NAME}" + (f" {serial}" if serial else "")))
+
+    def _inversion_put_right(self, context):
+        """`context`, saying its samples were put right (`undone`) where `spectrum_inversion` conjugates what `read` returns"""
+        return dataclasses.replace(context, undone=True) if self.spectrum_inversion and context.inverted else context
 
     def set_level_calibration(self, offset_db, accuracy=None, span=None, channel=0):
         """What a level in these samples is at the antenna port: dBm = dBFS + `offset_db`, where dBFS has full scale at
@@ -1016,7 +1022,10 @@ class Device:
         spec = self.caps.settings.get(name)
         if spec is None:
             raise err.NotSupported(f"{type(self).NAME} has no setting {name!r} (it has {list(self.caps.settings)})")
-        value = spec.kind(value)
+        try:
+            value = spec.coerce(value)
+        except ValueError as e:
+            raise err.InvalidValue(f"{name}: {e}") from None
         if spec.choices is not None and value not in spec.choices:
             raise err.InvalidValue(f"{name} must be one of {spec.choices}, not {value!r}")
         method = getattr(self, spec.method)
@@ -1491,7 +1500,7 @@ class Device:
         `RxMeta.gain_db` is the total gain it was received at"""
         return _capture.sweep(self, start, stop, step, count, timeout, meta, channel, repeat, offset, skip, on_drop,
                               retries, gain)
-    def find_gain(self, channel=0, count=65536, max_clip=1e-4, clip_level=0.98, headroom_db=0.0, confirm=None,
+    def find_gain(self, channel=0, count=65536, max_clip=_gain.MAX_CLIP, clip_level=_gain.CLIP_LEVEL, headroom_db=0.0, confirm=None,
                   timeout=None, skip=0, capture=None, goal="clip", report=False, knee_margin_db=6.0, near=None):
         """The highest receive gain at which the signal doesn't clip (or with goal="snr", the least below it with the
         best SNR), found by bisecting the gains the device can set (clipping only grows with gain), and set. Returns it
@@ -1645,8 +1654,7 @@ class Device:
                     got += n
                     first = int(idx) if first is None else first
                     self._rxstate.handed_out(channel, int(idx) + n)
-                if self.dc_correction and got:
-                    self._rxstate.remove_dc(out[:got], channel, self._now_rate)
+                self._finish(out[:got], channel)
                 raise ShortRead(out[:got].copy(),
                                 self._meta(first, got, channel, gaps, discarded) if got else None)
             if n == 0:
@@ -1660,9 +1668,17 @@ class Device:
             if first is None:
                 first = idx
             got += n
-        if self.dc_correction and count:
-            self._rxstate.remove_dc(out, channel, self._now_rate)
+        self._finish(out, channel)
         return self._meta(first if first is not None else self._rxstate.expected(channel), count, channel, gaps, discarded)
+
+    def _finish(self, out, channel):
+        """What `read` does to the samples it returns: `dc_correction`, `spectrum_inversion`"""
+        if not len(out):
+            return
+        if self.dc_correction:
+            self._rxstate.remove_dc(out, channel, self._now_rate)
+        if self.spectrum_inversion and self.get_rx_inverted(channel):
+            np.conjugate(out, out=out)
 
     def _meta(self, first, count, channel, gaps, discarded):
         return self._rxstate.meta(first, count, channel, gaps, discarded, rate=self._now_rate, freq=self._now_freq,

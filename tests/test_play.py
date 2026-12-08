@@ -24,7 +24,7 @@ def test_info(rec, capsys):
         main(["play", str(rec), "--info"])
     assert e.value.code == 0
     out = capsys.readouterr().out
-    assert "format ci8t (SigMF ci8), 100,000 samples, 0.500 s at 200 kHz" in out
+    assert "format ci8 (SigMF ci8), 100,000 samples, 0.500 s at 200 kHz" in out
     assert "on test" in out and "2 capture(s): 433.92 MHz from 0, 434 MHz from 50,000" in out
 
 def test_play_shows_the_power_as_it_goes(rec, capsys):

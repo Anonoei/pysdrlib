@@ -127,29 +127,25 @@ INT4_PACKED = SampleFormat("int", 4, 4, packed=True)    # I and Q in one byte (I
 FLOAT16 = SampleFormat("float", 16, 16)                 # IEEE half
 FLOAT32 = SampleFormat("float", 32, 32)
 
-_NAMES = {"ci4": INT4_PACKED, "ci8": INT8, "cu8": UINT8, "cui8": UINT8, "ci16": INT16, "cf16": FLOAT16, "cf32": FLOAT32,
-          "cu16": SampleFormat("uint", 16, 16), "cui16": SampleFormat("uint", 16, 16),
-          "ci32": SampleFormat("int", 32, 32), "cf64": SampleFormat("float", 64, 64)}
+_NAMES = {"ci4": INT4_PACKED, "ci8": INT8, "cu8": UINT8, "ci16": INT16, "cf16": FLOAT16, "cf32": FLOAT32,
+          "cu16": SampleFormat("uint", 16, 16), "ci32": SampleFormat("int", 32, 32), "cf64": SampleFormat("float", 64, 64)}
 
-# The names `sample_format` takes, each once (aliases aside: "cui8" = "cu8", "ci16t" = "ci16", "_le" = no suffix): what a
-# stream's format can be (e.g. tcpiq's). Multi-byte ones also big-endian. Files take more (`pysdrlib.Formats`: 4-bit,
-# float16...), which the stream converters don't decode
-NAMES = tuple(sorted(n for n in _NAMES if n not in ("cui8", "cui16"))) + tuple(
-    sorted(f"{n}_be" for n, f in _NAMES.items() if f.storage > 8 and n not in ("cui16",)))
+# The names `sample_format` takes ("_le" aside, the same as no suffix): what a stream's format can be (e.g. tcpiq's).
+# Multi-byte ones also big-endian. They are `Formats` names too; files take more (`pysdrlib.Formats`: real, one's
+# complement...), which the stream converters don't decode
+NAMES = tuple(sorted(_NAMES)) + tuple(sorted(f"{n}_be" for n, f in _NAMES.items() if f.storage > 8))
 
 def sample_format(fmt) -> SampleFormat:
-    """A `SampleFormat` from itself or a SigMF-style name: "cf32" (GNU Radio complex64), "ci16", "ci8", "cu8"/"cui8"
+    """A `SampleFormat` from itself or a SigMF-style name: "cf32" (GNU Radio complex64), "ci16", "ci8", "cu8"
     (RTL-SDR), "cu16", "ci32", "cf64", "cf16" (IEEE half), "ci4" (I and Q nibbles in a byte), or the `Formats` member of
-    one of those (`Formats.ci16t`), so the names File and FileSink take work here too. Two's complement may be spelled out ("ci16t"), and "_le"/"_be" picks the byte
-    order (default little-endian)."""
+    one of those (`Formats.ci16`): the names File and FileSink take. "_le"/"_be" picks the byte order (default
+    little-endian)."""
     if isinstance(fmt, SampleFormat):
         return fmt
     name = (fmt.name if isinstance(fmt, Enum) else str(fmt)).lower()   # a Formats member, as File and FileSink take
     order = "<"
     if name.endswith(("_le", "_be")):
         name, order = name[:-3], "<" if name.endswith("_le") else ">"
-    if name.startswith("ci") and name.endswith("t"):
-        name = name[:-1]
     if name not in _NAMES:
         raise err.UnknownFormat(f"unknown sample format {fmt!r}: one of {', '.join(sorted(_NAMES))} or a SampleFormat")
     f = _NAMES[name]

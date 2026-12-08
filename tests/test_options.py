@@ -55,13 +55,12 @@ def test_options_open_a_driver_and_a_target():
 def test_options_without_settings():
     args = parse([], flag="--radio", dest="radio", settings=False)
     assert args.radio is None and not hasattr(args, "init")
-    with pytest.raises(SystemExit, match="--serial or --label"):
-        options.open_device(args, args.radio)
+    assert options.request(args, args.radio) == options.Request()
 
 
 def test_options_refuse_a_label_with_a_target():
     args = parse(["tcpiq://host:1", "--label", "x"])
-    with pytest.raises(SystemExit, match="--label"):
+    with pytest.raises(ValueError, match="--label"):
         options.open_device(args, args.device)
 
 
@@ -74,7 +73,7 @@ def test_record_takes_a_target(tmp_path):
 
 def test_options_refuse_a_serial_with_tcpiq():
     args = parse(["tcpiq://:0", "--serial", "x"])
-    with pytest.raises(SystemExit, match="--serial"):
+    with pytest.raises(ValueError, match="--serial"):
         options.open_device(args, args.device)
 
 
@@ -103,7 +102,7 @@ def hosted(server):
         return {d["id"]: d for d in client.list()}
 
 
-@pytest.mark.parametrize("settings", [[], ["--freq", "200M", "--rx-gain", "10dB"]])
+@pytest.mark.parametrize("settings", [[], ["--freq", "200M", "--gain", "10dB"]])
 def test_record_a_hosted_device_and_leave_it_hosted(server, tmp_path, settings):
     out = tmp_path / "a.sigmf"
     assert record(target(server, "sim-0"), *settings, "-n", "1000", "-o", str(out)) == 0
@@ -127,8 +126,8 @@ def test_a_hosted_device_someone_controls_is_only_watched(server, tmp_path):
         holder.detach()
 
 
-def test_a_server_alone_names_no_radio(server, tmp_path):
-    assert "name a radio" in record(f"{server.endpoint}/", "-n", "10", "-o", str(tmp_path / "a.cf32"))
+def test_a_server_alone_picks_the_radio(server, tmp_path):
+    assert record(f"{server.endpoint}/", "-n", "10", "-o", str(tmp_path / "a.cf32")) == 0
 
 
 def test_a_type_on_a_server_takes_the_open_arguments(server, tmp_path):
@@ -136,3 +135,74 @@ def test_a_type_on_a_server_takes_the_open_arguments(server, tmp_path):
     assert record(target(server, "sim"), "--init", "channels=2", "--rate", "1M", "-n", "1000", "-o", out) == 0
     assert list(hosted(server)) == ["sim-0"]   # (the one it opened is closed again)
     assert "--init and --arg" in record(target(server, "sim-0"), "--arg", "x=1", "-n", "10", "-o", out)
+
+
+def test_several_flags_and_a_dict_of_options():
+    args = parse(["-d", "sim", "--init", "channels=2"], flag=("-d", "--device"))
+    assert options.request(args, args.device) == options.Request("sim", init={"channels": 2})
+    req = options.request({"device": "sim", "remote": "radiohost:5556", "serial": "12"}, "sim@ab")
+    assert req.target == "radiohost:5556/sim@ab" and req.serial == "12" and req.server == "tcp://radiohost:5556"
+    with pytest.raises(ValueError, match="KEY=VALUE"):
+        options.request({"init": ["x"]}, "sim")
+    with pytest.raises(ValueError):
+        options.request({}, "tcpiq://host")
+
+
+def test_a_radio_named_nowhere_is_the_environments(monkeypatch):
+    monkeypatch.setenv(options.RADIO_ENV, "sim")
+    with options.open_device(parse([]), None) as sdr:
+        assert sdr.NAME == "Simulated"
+    with pysdrlib.open() as sdr:
+        assert sdr.NAME == "Simulated"
+
+
+def test_on_and_off_are_booleans():
+    assert options.parse_setting("bias_t=on") == ("bias_t", True)
+    assert options.parse_setting("bias_t=Off") == ("bias_t", False)
+
+
+def test_tune_sets_what_the_options_say():
+    ap = argparse.ArgumentParser()
+    options.add_tuning_args(ap)
+    args = ap.parse_args(["--freq", "433.92M", "--rate", "1M", "--gain", "10dB", "--set", "rx_if_gain=5"])
+    said = []
+    with pysdrlib.open("sim") as sdr:
+        assert options.tune(sdr, args, say=said.append) == {}
+        assert sdr.get_rx_freq() == 433.92e6 and sdr.get_rx_sample_rate() == 1e6
+        assert any("rx_if_gain" in line for line in said) and any("freq=433,920,000" in line for line in said)
+        with pytest.raises(ValueError, match="no setting"):
+            options.tune(sdr, ap.parse_args(["--set", "nothing=1"]))
+        with pytest.raises(ValueError, match="no channel 3"):
+            options.tune(sdr, args, channels=(3,))
+    with pytest.raises(ValueError, match="--headroom"):
+        options.check_tuning(ap.parse_args(["--headroom", "3"]))
+
+
+def test_servers_are_addresses_once_each():
+    assert targets.servers("a, b:5556 a/") == ["tcp://a:5555", "tcp://b:5556"]
+    assert targets.servers(["a", "tcp://a:5555"]) == ["tcp://a:5555"]
+    with pytest.raises(ValueError, match="without a radio"):
+        targets.servers("radiohost/hackrf")
+
+
+def test_open_any_of_the_servers_given(server):
+    with pysdrlib.open("*/", servers=[server.endpoint], need={"rate": 1e6}) as sdr:
+        assert sdr.id == "sim-0"
+
+
+def test_a_server_of_one_type_opens_it_when_nothing_is_attached(monkeypatch):
+    pytest.importorskip("zmq")
+    from pysdrlib.remote import Server
+    with Server("tcp://127.0.0.1:0", devices=["sim"], lease=0) as s:
+        with pysdrlib.open(f"{s.endpoint}/") as sdr:
+            assert sdr.id == "sim-0" and sdr.is_controller
+
+
+def test_ls_lists_a_servers_radios(server, capsys):
+    with pytest.raises(SystemExit) as done:
+        main(["ls", "--servers", server.endpoint])
+    assert not done.value.code
+    out = capsys.readouterr().out
+    assert f"{targets.short(server.endpoint)}/sim-0" in out and "sim-0 sim on" in out and "(idle, free)" in out
+    with pytest.raises(SystemExit, match="without a radio"):
+        main(["ls", "--servers", "radiohost/sim"])

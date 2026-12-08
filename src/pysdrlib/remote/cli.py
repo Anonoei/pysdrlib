@@ -7,7 +7,7 @@
     pysdrlib client host rx <driver> --freq 100e6 --rate 10e6 -o out.cfile -t 5
     pysdrlib client host rx --serial <serial> --program myapp -o out.cfile -t 5
     pysdrlib client host rx --need freq=433e6 --need rate=2e6 --freq 433.92e6 --rate 10e6 -o out.cfile -t 5
-    pysdrlib client host rx <driver> --freq 433.92e6 --rate 2e6 --rx-gain auto --headroom 6 -o out.sigmf -t 10
+    pysdrlib client host rx <driver> --freq 433.92e6 --rate 2e6 --gain auto --headroom 6 -o out.sigmf -t 10
     pysdrlib client host watch <driver>-0 -o out.cfile -t 5
     pysdrlib client host rx <driver> --freq 433.92e6 --rate 2e6 -f ci8 -o capture.sigmf -t 10
     pysdrlib client host tx <driver> -i out.cfile --freq 915e6 --rate 2e6 --tx-gain 0 --tx-wire ci8
@@ -171,7 +171,7 @@ def add_parsers(sub):
     t.add_argument("--arg", action="append", default=[], metavar="KEY=VALUE", help="argument to the device's open() (repeatable)")
 
 def _tx_gain(text):
-    """As `--rx-gain` takes it, without "auto" or "auto-snr" """
+    """As `--gain` takes it, without "auto" or "auto-snr" """
     gain = units.parse_gain(text)
     if gain in ("auto", "auto-snr"):
         raise units.UnitError("there is no auto gain to transmit: a fraction (0 to 1) or decibels such as 30dB")

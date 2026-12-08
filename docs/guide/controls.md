@@ -51,7 +51,7 @@ over, that noise grows with the signal and SNR stays where it is. Meanwhile more
 - compression in the front end, which happens before the ADC clips and which the clip test can't see
 - LO leakage that comes back in through the front end
 
-`find_gain(goal="snr")` (or `set_rx_gain("auto-snr")`, `--rx-gain auto-snr`) measures the noise floor at several
+`find_gain(goal="snr")` (or `set_rx_gain("auto-snr")`, `--gain auto-snr`) measures the noise floor at several
 gains below the one that clips, fits the knee, and takes the least gain 6 dB past it (`knee_margin_db`), which is
 within about 1 dB of the best SNR. Then it steps down, by at most 12 dB, while anything in the spectrum grows faster
 than the gain (distortion) or the strong signals grow more slowly than it (compression: a front end that compresses
@@ -148,6 +148,20 @@ Bias tee (DC power on the antenna port; check your equipment takes it):
 Each control that differs between receiving and transmitting has a call for each direction: `set_rx_freq` /
 `set_tx_freq`, `set_rx_gain` / `set_tx_gain`, `set_rx_bandwidth` / `set_tx_bandwidth`, `set_rx_antenna` /
 `set_tx_antenna`... Each takes `channel=0`. `sdr.rx_antennas()` and `sdr.clock_sources()` list what a device has.
+
+A program with a controls panel builds it from `pysdrlib.controls`: `controls(sdr)` lists every receive control the
+radio has (gain, its stages, gain mode, filter, reference error, clock, its own settings, DC correction), each with its
+kind, range and value now, and `apply(sdr, key, text)` sets one from what was typed ("30dB", "1.5M", "on"):
+
+```python
+for c in pysdrlib.controls.controls(sdr):
+    print(c.key, c.label, c.kind, pysdrlib.controls.show(c.value), c.unit)
+pysdrlib.controls.apply(sdr, "set:bias_t", "on")
+```
+
+A radio behind a converter whose LO is above the signal (`invert` in a [frontends](frontends.md) chain) delivers a
+mirrored spectrum: `sdr.get_rx_inverted()` says so, and `sdr.spectrum_inversion = True` has `read` put it right (the
+receive context, and so a recording, says it was).
 
 ## Channels
 

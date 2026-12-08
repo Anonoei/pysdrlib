@@ -467,7 +467,7 @@ class RemoteDevice(Device):
 
     set_rx_gain_mode.__doc__, get_rx_gain_mode.__doc__ = Device.set_rx_gain_mode.__doc__, Device.get_rx_gain_mode.__doc__
 
-    def find_gain(self, channel=0, count=65536, max_clip=1e-4, clip_level=0.98, headroom_db=0.0, confirm=None,
+    def find_gain(self, channel=0, count=65536, max_clip=_gain.MAX_CLIP, clip_level=_gain.CLIP_LEVEL, headroom_db=0.0, confirm=None,
                   timeout=None, skip=0, capture=None, goal="clip", report=False, knee_margin_db=6.0, near=None):
         """The gain is found on the server; a `capture` is read here, over the stream"""
         args = dict(channel=channel, count=count, max_clip=max_clip, clip_level=clip_level, headroom_db=headroom_db,
@@ -685,7 +685,7 @@ class RemoteDevice(Device):
 
     def get_rx_context(self, channel=0):
         """How the hosted radio receives on this channel (`RxContext`; see `Device.get_rx_context`)"""
-        return RxContext.from_json(self._call("get_rx_context", channel))
+        return self._inversion_put_right(RxContext.from_json(self._call("get_rx_context", channel)))
     def get_chains(self):
         """The hosted radio's chains, from the server's frontends file (`caps.chains`)"""
         return list(self.caps.chains)

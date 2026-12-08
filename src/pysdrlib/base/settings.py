@@ -15,7 +15,7 @@ class tx:
 class track:
     LOOK = 65536             # samples at the end of each read the tracker looks at (clipping, the floor)
     LEAST = 4096             # fewer than this in a read: no floor from it (clipping is still looked for)
-    MAX_CLIP = 1e-4          # a read with more of its samples clipping is searched again at once (find_gain's own limit)
+    MAX_CLIP = 1e-4          # a read with more of its samples clipping is searched again at once (gain.MAX_CLIP, find_gain's own)
     CLIP_HOLD = 0.5          # seconds between searches for clipping (a burst that clips every read doesn't make it hunt)
     DRIFT_DB = 6.0           # dB the floor may move from where it was after a search before it counts as changed
     HOLD = 2.0               # seconds it must stay moved before the gain is searched again

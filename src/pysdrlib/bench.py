@@ -6,7 +6,8 @@
 
 A recording keeps up while the radio's rate is under what both its format's encoding and the drive manage: the last
 table says that rate for each format. The repository's own benchmarks (tools/bench_*.py) keep baselines and catch
-regressions; this is the user's question, "will it keep up here?".
+regressions; this is the user's question, "will it keep up here?". A program's own report can call `formats`,
+`storage` and `recording` (each says a line per result through `say`, and returns them).
 """
 import os
 import tempfile
@@ -36,12 +37,13 @@ def _noise(n):
     return x.view(np.complex64)
 
 
-def formats(say=print, size=1 << 20) -> dict:
-    """Each format into and out of complex64: {format: {"bytes" (a sample), "read", "write" (Msamples/s)}}"""
+def formats(say=print, size=1 << 20, names=FORMATS) -> dict:
+    """Each format of `names` (`sample_format`'s) into and out of complex64: {format: {"bytes" (a sample), "read",
+    "write" (Msamples/s)}}"""
     from .base.convert import sample_format
     x = _noise(size)
     out = {}
-    for name in FORMATS:
+    for name in names:
         f = sample_format(name)
         raw = f.from_complex64(x)
         read, write = _best(lambda: f.to_complex64(raw)), _best(lambda: f.from_complex64(x))
@@ -80,14 +82,14 @@ def storage(directory, say=print, size=1 << 28) -> dict:
     return {"directory": str(directory), "write": round(write), "read": round(read), "cached": cached}
 
 
-def recording(directory, drive_mb_s, say=print, size=1 << 20) -> dict:
+def recording(directory, drive_mb_s, say=print, size=1 << 20, names=FORMATS) -> dict:
     """What `pysdrlib record` sustains in each format to `directory`: {format: {"encode" (MS/s through FileSink, as
     record writes, saturating), "drive" (MS/s the drive takes), "rate" (the lesser)}}"""
     from .file import FileSink
     x = _noise(size)
     out = {}
     with tempfile.TemporaryDirectory(dir=directory, prefix=".pysdrlib-bench-") as tmp:
-        for name in FORMATS:
+        for name in names:
             path = Path(tmp) / f"bench.{name}"
             with FileSink(path, name, clip=True, open=True) as sink:
                 encode = size / _best(lambda: sink.write(x)) / 1e6

@@ -3,10 +3,26 @@
 What changed in each release, newest first. Each release is tagged `vX.Y.Z` on GitHub, and the same version is on
 PyPI.
 
-## Unreleased
+## 0.9.0 (unreleased)
 
 ### Changed
 
+- `Formats` names are the common ones, as SigMF and file extensions have them: `ci16`, `ci8`, `cu8`, `i16`, `u8`...
+  (were `ci16t`, `ci8t`, `cui8`, `i16t`, `ui8`). The old names are gone from `Formats` and `sample_format`, so a
+  stream's format and a file's are named alike; a file named by an old one (`.ci16t`, `.cui8`) still reads.
+- `pysdrlib record --rx-gain` is now `--gain` (and `pysdrlib client rx`'s), as programs on pysdrlib name it.
+- `options.open_device` raises instead of exiting: `ValueError` for options that don't go together, and what
+  `pysdrlib.open` raises, so a program with a window can use it. `pysdrlib record` still exits saying why.
+- A command given no radio (`options`) opens `$PYSDRLIB_RADIO`, else the first radio attached, rather than refusing;
+  `pysdrlib.open()` takes `$PYSDRLIB_RADIO` too.
+- `"radiohost/"` (a server, no radio named) opens what the server picks, rather than asking for a radio; a server with
+  nothing attached that can open only one type (`pysdrlib server --devices sim`) opens that.
+- `pysdrlib._info` and `pysdrlib._bench` are public: `pysdrlib.info` (`info()`, `todo()`, `text()`, `cpu()`) and
+  `pysdrlib.bench` (`formats(names=)`, `storage`, `recording`), for a program's own report.
+- A SigMF recording written from `RxMeta`s is dated by when its first sample was received, not when the file opened
+  (where the radio's clock holds no date).
+- A bool device setting given as text takes on/off, true/false, yes/no or 1/0 (`"off"` was True); other text is
+  `err.InvalidValue`.
 - The remote protocol is version 7: a server and its clients must both be this release (the version check says so).
 - A controller whose lease runs out no longer stops receiving: transmitting stops, the stream goes on for whoever
   listens, and the controller has the radio back without asking if it is heard from within two minutes
@@ -55,6 +71,30 @@ PyPI.
   baseline in `.benchmarks/`; `tools/bench/` is gone.
 
 ### Added
+
+- `options.request(args, name)` reads the radio options into a `Request` without opening it (`.open(need=, want=)`
+  later); `add_device_args` takes several flags (`("-d", "--device")`) and a dict of values; `add_tuning_args` and
+  `tune` are `--freq`, `--rate`, `--gain`, `--headroom` and `--set` for any command, and `check_tuning`,
+  `apply_settings` go with them.
+- `pysdrlib.controls`: a radio's receive controls built from its caps (gain, stages, gain mode, filter, reference
+  error, clock, its own settings, DC correction), listed with their values and applied by key from text.
+- `PreRoll(seconds)`: the last seconds of a stream held in memory with their `RxMeta`, written to a `FileSink` when
+  something happens (`start(path, mark="trigger")`), or saved as they are (`write`).
+- `Device.spectrum_inversion = True`: `read` conjugates the samples of a channel whose spectrum arrives mirrored
+  (`get_rx_inverted`), and `get_rx_context` says they were put right (`undone`).
+- `RxContext.freq_accuracy(freq)` (what a frequency read off the samples is worth, in Hz) and `level_dbm(dbfs)` (dBm,
+  and whether at the antenna, its port or the radio's connector).
+- `pysdrlib.open("*/", servers=[...])` chooses among the servers given rather than those announcing themselves.
+- `targets.servers` takes a list, gives each server once, and says when an entry names a radio rather than a server.
+- `Radio.describe()`: one line for a list or a picker; `pysdrlib ls --servers [SERVER ...]` lists what servers have,
+  with the target of each.
+- `find(quiet=True)` and `discover(quiet=True)` log what the vendor libraries print while looking (debug) instead of
+  writing it to stderr; `devices.stderr_to_log()` does it around anything else.
+- The tcpiq driver logs what happens to its connection: a sender connecting, dropping or taking over, the server
+  closing the stream, an rtl_tcp header, the rate samples arrive at.
+- `base.gain.CLIP_LEVEL` and `MAX_CLIP`: the clipping rule `find_gain` and `clip_fraction` use, for a program that
+  judges samples alike.
+- A client reports `python -m package command` and a command's subcommand as its program ("rpps rx"), not "__main__".
 
 - `Device.read` and `read_into` are typed by `meta` and `channel` (overloads): a type checker knows `read(n, meta=True)`
   gives `(ndarray of complex64, RxMeta)`, and `read(n, channel=(0, 1), meta=True)` a list of `RxMeta`.

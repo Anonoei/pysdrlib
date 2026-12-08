@@ -7,6 +7,7 @@ samples were received (`Device.get_rx_context`: what a recording keeps of the re
             if m.events: ...                       # the frequency / rate / gain changed inside it (m.events)
 """
 import dataclasses
+import math
 import time
 from dataclasses import dataclass, field
 from typing import Optional
@@ -61,6 +62,32 @@ class RxContext:
             return self.level_offset
         gain = self.chain.gain_at(self.freq)
         return None if gain is None else self.level_offset - gain
+
+    def freq_accuracy(self, freq):
+        """What a frequency read off these samples at `freq` [Hz] over the air is worth: its standard error [Hz], from
+        the reference's error (`ppm_accuracy`) at the radio's frequency and the chain's LO (`lo_accuracy`), None when
+        either isn't known"""
+        lo = self.chain is not None and bool(self.chain.lo)
+        lo_accuracy = self.chain.lo_accuracy if lo else 0.0
+        if self.ppm_accuracy is None or lo_accuracy is None:
+            return None
+        at_radio = abs(self.chain.to_if(freq)) if lo else abs(freq)
+        return float(math.hypot(at_radio * self.ppm_accuracy * 1e-6, lo_accuracy))
+
+    def level_dbm(self, dbfs):
+        """A level in dBFS (full scale |x| = 1) as (dBm, where, accuracy [dB, a standard error, or None]): where is
+        "antenna" (through a chain of known gain), "antenna port" (nothing between) or "connector" (the radio's: a chain
+        of unknown gain between). None without a level calibration (`Device.set_level_calibration`)"""
+        if self.level_offset is None:
+            return None
+        offset = self.antenna_level_offset
+        if self.chain is None:
+            where = "antenna port"
+        elif offset is not None:
+            where = "antenna"
+        else:
+            offset, where = self.level_offset, "connector"
+        return float(dbfs) + offset, where, self.level_accuracy
 
     @property
     def inverted(self):

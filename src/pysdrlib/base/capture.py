@@ -67,7 +67,7 @@ def sweep(dev, start, stop, step, count, timeout, meta, channel, repeat, offset,
         if started and dev.state["rx"]:
             dev.stop_rx()
 
-# What `set_rx_gain` (and `sweep(gain=)`, `initialize(rx_gain=)`, `record --rx-gain`) take for `find_gain`: its goal
+# What `set_rx_gain` (and `sweep(gain=)`, `initialize(rx_gain=)`, `record --gain`) take for `find_gain`: its goal
 AUTO = {"auto": "clip", "auto-snr": "snr"}
 GOALS = ("clip", "snr")
 

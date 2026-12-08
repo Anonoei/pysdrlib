@@ -38,6 +38,7 @@ nav = [
     "api/options.md",
     "api/images.md",
     "api/udev.md",
+    "api/info.md",
     "api/recording.md",
     "api/errors.md",
     "api/file.md",

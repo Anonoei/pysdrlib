@@ -7,7 +7,7 @@ from pysdrlib.base import Formats
 from pysdrlib.base.io import RangeError
 from pysdrlib.file import FileSink
 
-NATIVE = ("ci8t", "ci16t", "cui8", "cui16")
+NATIVE = ("ci8", "ci16", "cu8", "cu16")
 
 
 def signal(fmt, n=50_000, seed=0):
@@ -57,21 +57,21 @@ def test_out_of_range_is_clipped_and_counted_as_before(tmp_path, fmt):
 
 
 def test_other_formats_and_inputs_take_numpy(tmp_path):
-    for fmt in ("cf32", "cf16", "ci32t", "ci4t", "i8t"):
+    for fmt in ("cf32", "cf16", "ci32", "ci4", "i8"):
         assert Formats[fmt].native is None
-    with FileSink(tmp_path / "x.ci8", "ci8t", open=True, scale=False) as sink:
+    with FileSink(tmp_path / "x.ci8", "ci8", open=True, scale=False) as sink:
         assert sink._native is None   # (stored units: nothing to scale)
-    x = signal("ci8t").astype(np.complex128)   # (not a device's complex64: numpy, as always)
+    x = signal("ci8").astype(np.complex128)   # (not a device's complex64: numpy, as always)
     a, b = tmp_path / "a", tmp_path / "b"
-    write(a, "ci8t", x, True)
-    write(b, "ci8t", x, False)
+    write(a, "ci8", x, True)
+    write(b, "ci8", x, False)
     assert a.read_bytes() == b.read_bytes()
 
 
-@pytest.mark.parametrize("fmt", ["ci8t", "ci16t", "cui8", "cf32"])
+@pytest.mark.parametrize("fmt", ["ci8", "ci16", "cu8", "cf32"])
 def test_file_reads_what_numpy_would(tmp_path, fmt):
     from pysdrlib.file import File
-    x = signal("ci16t" if fmt == "cf32" else fmt)
+    x = signal("ci16" if fmt == "cf32" else fmt)
     path = tmp_path / f"x.{fmt}"
     with FileSink(path, fmt, open=True, clip=True) as sink:
         sink.write(x)

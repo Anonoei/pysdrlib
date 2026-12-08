@@ -18,6 +18,10 @@ GENERATED_SETTERS: "weakref.WeakSet" = weakref.WeakSet()
 
 # Whether rounding a gain to a stage's step passes without a warning. It reaches `Device._clamp_gain` through drivers'
 # gain hooks, so it is not an argument; a context variable keeps it to the thread that is making the gain call
+# The clipping rule `find_gain` goes by, for a program that judges samples the same way (`clip_fraction`)
+CLIP_LEVEL = 0.98   # I or Q at this share of full scale or beyond counts as clipping
+MAX_CLIP = 1e-4     # the share of samples that may clip at a gain that "doesn't clip"
+
 _QUIET = contextvars.ContextVar("pysdrlib_quiet_gain_rounding", default=False)
 
 @contextlib.contextmanager
@@ -32,7 +36,7 @@ def quiet_rounding():
 def rounding_is_quiet():
     return _QUIET.get()
 
-def clip_fraction(samples, level: float = 0.98):
+def clip_fraction(samples, level: float = CLIP_LEVEL):
     """The share of `samples` (full scale +-1, as a device gives them) with I or Q at `level` of full scale or beyond:
     the rule `Device.find_gain` goes by. A float for 1-D samples; for (channels, n), an array with each channel's.
     0 for no samples.

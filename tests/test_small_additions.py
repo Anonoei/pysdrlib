@@ -43,5 +43,5 @@ def test_parse_range_refuses(text):
 
 
 def test_dtypes_and_converters():
-    assert Formats.ci16t.dtype == np.dtype("<i2") and Formats.cf32_be.dtype == np.dtype(">f4") and Formats.ci4t.dtype is None
+    assert Formats.ci16.dtype == np.dtype("<i2") and Formats.cf32_be.dtype == np.dtype(">f4") and Formats.ci4.dtype is None
     assert pysdrlib.sample_format("ci8") == pysdrlib.SampleFormat("int", 8, 8)

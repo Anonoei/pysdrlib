@@ -375,19 +375,19 @@ def _(quick):
 
 
 # ------------------------------------------------------------------ benchmarks: file / format IO
-_FORMATS_READ = ["i8t", "i16t", "f32", "i4t", "i8o", "i16o", "ci4t", "ci8t", "cf32"]
-_FORMATS_WRITE = ["i8t", "ci8t", "cf32", "i4t"]
+_FORMATS_READ = ["i8", "i16", "f32", "i4", "i8o", "i16o", "ci4", "ci8", "cf32"]
+_FORMATS_WRITE = ["i8", "ci8", "cf32", "i4"]
 M = 1 << 20
 
 
 def _values(fmt):
     rng = np.random.default_rng(2)
     if fmt.is_complex:
-        lim = {"ci4t": 7, "ci8t": 127}.get(fmt.name, 1.0)
+        lim = {"ci4": 7, "ci8": 127}.get(fmt.name, 1.0)
         return lim * (rng.uniform(-1, 1, M) + 1j * rng.uniform(-1, 1, M))
     if fmt.name.startswith("f"):
         return rng.standard_normal(M)
-    lim = {"i4t": 7, "i4o": 7}.get(fmt.name, 100)
+    lim = {"i4": 7, "i4o": 7}.get(fmt.name, 100)
     return rng.integers(-lim, lim, M)
 
 
@@ -427,11 +427,11 @@ def _(quick):
     from pysdrlib.base import Formats
     from pysdrlib.file import File
     tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".bin")
-    Formats.i16t.write(tmp, np.arange(M) % 30000)
+    Formats.i16.write(tmp, np.arange(M) % 30000)
     tmp.close()
     f = File(scale=False)   # (against a floor that reads the stored values)
     f.set_path(tmp.name)
-    f.set_fmt("i16t")
+    f.set_fmt("i16")
     f.open()
     raw = open(tmp.name, "rb")
     def fn():
@@ -440,7 +440,7 @@ def _(quick):
         return f.read(8192)
     def floor():
         raw.seek(0)
-        return Formats.i16t.read(raw, 8192)
+        return Formats.i16.read(raw, 8192)
     return Case(fn, floor, items=8192)
 
 

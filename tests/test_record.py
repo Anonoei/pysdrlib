@@ -19,7 +19,7 @@ def record(*args):
 
 def test_records_sigmf_with_auto_gain(tmp_path, capsys):
     out = tmp_path / "a.sigmf"
-    assert record("sim", "--freq", "433e6", "--rate", "1e6", "--rx-gain", "auto", "--headroom", "6", "-f", "ci8",
+    assert record("sim", "--freq", "433e6", "--rate", "1e6", "--gain", "auto", "--headroom", "6", "-f", "ci8",
                   "-n", "50000", "-o", str(out)) == 0
     text = capsys.readouterr().out
     assert "auto gain:" in text and "wrote 50,000 samples" in text
@@ -34,7 +34,7 @@ def test_records_sigmf_with_auto_gain(tmp_path, capsys):
 
 def test_records_raw_with_a_gain_and_a_setting(tmp_path, capsys):
     out = tmp_path / "a.cfile"
-    assert record("sim", "--rate", "1e6", "--rx-gain", "0.5", "--set", "rx_if_gain=5", "-n", "1000", "-o", str(out)) == 0
+    assert record("sim", "--rate", "1e6", "--gain", "0.5", "--set", "rx_if_gain=5", "-n", "1000", "-o", str(out)) == 0
     assert "set_rx_if_gain(5) -> 5" in capsys.readouterr().out
     assert np.fromfile(out, dtype=np.complex64).size == 1000
 
@@ -43,9 +43,9 @@ def test_records_raw_with_a_gain_and_a_setting(tmp_path, capsys):
     (("sim", "-n", "10", "-f", "cx99"), "unknown format"),
     (("sim", "--size", "1"), "holds no"),
     (("sim", "-n", "10", "--headroom", "3"), "--headroom"),
-    (("sim", "-n", "10", "--rx-gain", "auto", "--headroom", "-3"), "--headroom"),
-    (("sim", "-n", "10", "--rx-gain", "auto", "--set", "rx_if_gain=3"), "overwrite"),
-    (("-n", "10"), "device type"),
+    (("sim", "-n", "10", "--gain", "auto", "--headroom", "-3"), "--headroom"),
+    (("sim", "-n", "10", "--gain", "auto", "--set", "rx_if_gain=3"), "overwrite"),
+    (("-n", "10"), "no radio attached"),
     (("nosuch", "-n", "10"), "no driver"),
     (("sim", "--label", "no such radio", "-n", "10"), "no sim attached"),
 ])
@@ -113,12 +113,12 @@ def test_a_signal_during_the_first_write_still_counts_it(tmp_path, capsys, monke
 
 def test_the_options_take_units():
     args = cli.build_parser().parse_args(["record", "sim", "--freq", "1200.36M", "--rate", "250k", "-n", "1M", "-t", "5min",
-                                          "--size", "2MB", "--rx-gain", "30dB", "-o", "x"])
+                                          "--size", "2MB", "--gain", "30dB", "-o", "x"])
     assert (args.freq, args.rate, args.samples, args.time) == (1_200_360_000, 250_000, 1_000_000, 300)
-    assert args.size == 2_000_000 and args.rx_gain == units.dB(30)
+    assert args.size == 2_000_000 and args.gain == units.dB(30)
     from pysdrlib.options import parse_setting
     assert parse_setting("rx_freq=2.4G") == ("rx_freq", 2.4e9) and parse_setting("name=100m") == ("name", "100m")
-    for bad in (["--freq", "100m"], ["-t", "5w"], ["-n", "1.5"], ["--rx-gain", "high"]):
+    for bad in (["--freq", "100m"], ["-t", "5w"], ["-n", "1.5"], ["--gain", "high"]):
         with pytest.raises(SystemExit):
             cli.build_parser().parse_args(["record", "sim", *bad, "-o", "x"])
 
@@ -132,7 +132,7 @@ def test_a_recording_stops_at_its_size(tmp_path, extra, samples):
 
 def test_gain_in_decibels(tmp_path):
     out = tmp_path / "a.sigmf"
-    assert record("sim", "--rx-gain", "30dB", "-n", "100", "-o", str(out)) == 0
+    assert record("sim", "--gain", "30dB", "-n", "100", "-o", str(out)) == 0
     assert sum(pysdrlib.File(out).meta.context.gains.values()) == 30
 
 
@@ -214,7 +214,7 @@ def test_a_replay_is_never_recorded_onto_itself(tmp_path, name):
 def test_auto_gain_gives_up_when_samples_stop(tmp_path):
     path = tmp_path / "short.cfile"
     np.zeros(1000, np.complex64).tofile(path)
-    assert "error" in str(record("file", "--arg", f"path={path}", "--arg", "rate=1e6", "--rx-gain", "auto", "--timeout",
+    assert "error" in str(record("file", "--arg", f"path={path}", "--arg", "rate=1e6", "--gain", "auto", "--timeout",
                                  "500ms", "-n", "10", "-o", str(tmp_path / "o.cfile")))
 
 

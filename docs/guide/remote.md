@@ -104,7 +104,7 @@ sdr = pysdrlib.open("*/", need={"freq": 433e6, "rate": 2e6})           # */: the
 sdr = pysdrlib.open("*/hackrf")                                      # a server with a HackRF attached
 ```
 
-`PYSDRLIB_SERVERS` lists the servers `pysdrlib.discover()` asks by default.
+`PYSDRLIB_SERVERS` lists the servers `pysdrlib.discover()` and `pysdrlib ls --servers` ask by default. `PYSDRLIB_RADIO=radiohost/` points every program that opens "a radio" (`pysdrlib.open()`, or a command given none) at a server's.
 
 ## Sharing a radio between programs on one machine
 
@@ -145,7 +145,7 @@ pysdrlib discover [--timeout S] [--list] [--all-versions]
 | `list` | The devices the server hosts, the radios attached to it and not open, and the drivers it allows |
 | `stats [DEVICE] [--json]` | What each hosted device has published, to how many subscribers, and what was lost |
 | `info DEVICE` | A hosted device's capabilities, as JSON |
-| `rx TYPE -o FILE [-f FORMAT] [--sigmf] [--description TEXT] [-n SAMPLES] [-t TIME] [--size SIZE]` | Open a device (`--arg KEY=VALUE` for its `open()`), configure it (`--freq`, `--rate`, `--rx-gain` (a fraction, decibels like `30dB`, or `auto` with `--headroom DB`), `--set KEY=VALUE`, `-c 0,1` for a file per channel) and record |
+| `rx TYPE -o FILE [-f FORMAT] [--sigmf] [--description TEXT] [-n SAMPLES] [-t TIME] [--size SIZE]` | Open a device (`--arg KEY=VALUE` for its `open()`), configure it (`--freq`, `--rate`, `--gain` (a fraction, decibels like `30dB`, or `auto` with `--headroom DB`), `--set KEY=VALUE`, `-c 0,1` for a file per channel) and record |
 | `watch DEVICE -o FILE [--description TEXT] [-n] [-t] [--size]` | Record from an already hosted device without controlling it |
 | `set DEVICE KEY=VALUE...` | Change settings on a hosted device (takes control briefly) |
 | `tx TYPE -i FILE` | Open a device, configure it (`--freq`, `--rate`, `--tx-gain` (a fraction, or decibels like `30dB`), `--set`) and transmit; `--loop` repeats |

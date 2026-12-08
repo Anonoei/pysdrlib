@@ -412,3 +412,15 @@ class TestMeasuredRate:
 
     def test_default_is_ten_seconds(self, listening):
         assert listening.reconnect_timeout == 10.0
+
+
+def test_what_happens_to_the_connection_is_logged(listening, caplog):
+    import logging
+    listening.WATCH = 0.02
+    with caplog.at_level(logging.INFO, logger="pysdrlib"):
+        with client(listening) as c:
+            c.sendall(rtl_header() + tone(20_000).tobytes())
+            assert wait_for(lambda: any("rtl_tcp server" in r.getMessage() for r in caplog.records))
+        assert wait_for(lambda: any("dropped" in r.getMessage() for r in caplog.records))
+    said = [r.getMessage() for r in caplog.records]
+    assert any("connected" in m for m in said) and any("waiting for one to connect" in m for m in said)

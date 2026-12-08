@@ -9,7 +9,7 @@
 | --- | --- |
 | `pysdrlib info` | This installation: version, extensions, libraries, udev, images, radios, environment, and what to do (`--json`) |
 | `pysdrlib bench` | How fast this machine converts each sample format and how fast `record` can write each to a drive |
-| `pysdrlib ls` | The radios attached to this machine, and those on its USB bus that couldn't be used |
+| `pysdrlib ls` | The radios attached to this machine, and those on its USB bus that couldn't be used; `--servers` adds what pysdrlib servers have, with the target of each |
 | `pysdrlib completion bash` | A shell completion script (bash, zsh) |
 | `pysdrlib reset TARGET [--force]` | [USB-reset a stuck radio](troubleshooting.md#a-radio-isnt-found) (Linux) |
 | `pysdrlib build [DRIVER...] [--all] [--force]` | Show or build [vendor libraries](installing.md#vendor-libraries) |
@@ -33,6 +33,7 @@
 | `PYSDRLIB_BUILD=auto` | Build a missing library on first use |
 | `PYSDRLIB_CACHE=DIR` | Where libraries are built |
 | `PYSDRLIB_SERVERS` | Servers `discover()` asks, separated by commas or spaces |
+| `PYSDRLIB_RADIO` | The radio `pysdrlib.open()`, and a command given none (`pysdrlib.options`), opens: a driver or a target (`radiohost/`) |
 | `PYSDRLIB_NO_PLUGINS=1` | Ignore drivers from other packages |
 | `PYSDRLIB_SHM_DIR=DIR` | Where shared-memory streams are listed (default: `pysdrlib-shm` in the temporary directory) |
 | `PYSDRLIB_HW=1` | Run the hardware [tests](../contributing.md#tests) |

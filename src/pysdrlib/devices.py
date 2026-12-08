@@ -38,12 +38,15 @@ and skipped by `find`. A name is lower case letters, digits and underscores, and
 (unless `register(..., replace=True)`). `PYSDRLIB_NO_PLUGINS=1` ignores entry points.
 """
 import ast
+import contextlib
 import functools
 import importlib
 import inspect
+import os
 import pathlib
 import re
 import sys
+import tempfile
 import types
 from dataclasses import dataclass, field
 from typing import Optional
@@ -359,7 +362,27 @@ def _finder_args(finder, addresses, timeout):
     wanted = {"addresses": addresses, "timeout": timeout}
     return {k: v for k, v in wanted.items() if v is not None and (k in params or any_keyword)}
 
-def find(driver: Optional[str] = None, build=False, virtual=False, addresses=None, timeout=None) -> list:
+@contextlib.contextmanager
+def stderr_to_log():
+    """While inside: what is written to the process's stderr (file descriptor 2: the vendor libraries' own messages, and
+    Python's) is held, then logged at debug level, so a program whose stderr is read by another (Wireshark's extcap)
+    doesn't show it as an error"""
+    sys.stderr.flush()
+    saved = os.dup(2)
+    with tempfile.TemporaryFile() as held:
+        os.dup2(held.fileno(), 2)
+        try:
+            yield
+        finally:
+            sys.stderr.flush()
+            os.dup2(saved, 2)
+            os.close(saved)
+            held.seek(0)
+            for line in held.read().decode(errors="replace").splitlines():
+                if line.strip():
+                    _log.debug("(stderr) %s", line)
+
+def find(driver: Optional[str] = None, build=False, virtual=False, addresses=None, timeout=None, quiet=False) -> list:
     """The radios attached to this machine, as DeviceInfo (`driver`: a driver name, or a family's for every
     member's units; what is returned always says the driver). Only drivers whose vendor library is installed or was
     built before are asked (`pysdrlib build <driver>` builds one; `build=True` builds the ones that are missing now).
@@ -367,7 +390,11 @@ def find(driver: Optional[str] = None, build=False, virtual=False, addresses=Non
     addresses: network addresses (a host or "host:port", or a list of them) to look at as well. Only drivers for radios
     that can be on a network use them (their `find` takes `addresses`); the rest list what is attached here, as always.
     Without addresses nothing is probed over a network.
-    timeout: seconds a driver may wait for a network answer (drivers whose `find` takes `timeout`)"""
+    timeout: seconds a driver may wait for a network answer (drivers whose `find` takes `timeout`).
+    quiet: what the vendor libraries print while looking is logged at debug level, not written to stderr"""
+    if quiet:
+        with stderr_to_log():
+            return find(driver, build, virtual, addresses, timeout)
     if isinstance(addresses, str):
         addresses = [addresses]
     addresses = list(addresses) if addresses else None
@@ -531,8 +558,15 @@ def _connect(address: Optional[str] = None, device: Optional[str] = None, *, cla
         if device is not None and not accepts(device, types):
             raise err.NoDevice(f"{address} cannot open a device of type {device!r} (types: {describe_drivers(types)})",
                                reason="no_type")
-        dev = RemoteDevice(address, device, **kwargs)
-        dev.open()
+        # (asking for nothing: "address/" lets the server pick any radio it has)
+        dev = RemoteDevice(address, device, **({"want": {}} if device is None and not choosing else {}), **kwargs)
+        try:
+            dev.open()
+        except err.NoDevice as e:
+            # Nothing attached for it to pick: a server of one type that needs no hardware (`--devices sim`) opens that
+            if not (device is None and not choosing and e.reason == "none_attached" and len(types) == 1):
+                raise
+            return _connect(address, types[0], claim=claim, reuse=reuse, **kwargs)
         return dev
     if device in ids:
         dev = RemoteDevice(address, id=device, **kwargs)
@@ -554,12 +588,20 @@ def _connect(address: Optional[str] = None, device: Optional[str] = None, *, cla
     dev.open()
     return dev
 
-def _connect_anywhere(device, claim, reuse, discover_timeout=2.0, **kwargs) -> Device:
-    """`_connect` with no address: the best server on the local network for the request"""
+def _connect_anywhere(device, claim, reuse, discover_timeout=2.0, servers=None, **kwargs) -> Device:
+    """`_connect` with no address: the best server for the request, of `servers` (addresses) or, None, of those on the
+    local network"""
+    from . import targets
     from .remote import discovery
-    servers = discovery.discover(discover_timeout)
-    if not servers:
-        raise err.NoDevice("no pysdrlib server announces itself on this network: start one with --advertise, or give its address")
+    if servers is None:
+        servers = discovery.discover(discover_timeout)
+        if not servers:
+            raise err.NoDevice("no pysdrlib server announces itself on this network: start one with --advertise, or give its address")
+    else:
+        servers = [{"address": a, "name": targets.short(a)}
+                   for a in dict.fromkeys(targets.servers(servers) if isinstance(servers, str) else map(targets.endpoint, servers))]
+        if not servers:
+            raise err.NoDevice("no servers given")
     choices, hosting, reasons = discovery.rank(servers, device, kwargs.get("serial"), kwargs.get("label"), kwargs.get("need"),
                                                kwargs.get("want"), kwargs.get("timeout", 5.0))
     if hosting:
@@ -609,9 +651,16 @@ def open(what=None, serial=None, *, label=None, need=None, want=None, program=No
     `init_kwargs`...); reuse=True takes over a hosted device of a type nobody controls before opening another.
 
     `"*/"` finds the servers announcing themselves on the local network (`pysdrlib.remote.discover`, which needs zeroconf;
-    `discover_timeout`, default 2, is how many seconds to listen). Without it nothing is looked for over a network.
-    A server's devices need pyzmq (`pip install pysdrlib[remote]`)"""
-    from . import targets
+    `discover_timeout`, default 2, is how many seconds to listen), or, given `servers=` (addresses, or a string of them),
+    asks those: `open("*/", servers=["radiohost", "lab:5556"], need={"rate": 10e6})`. Without it nothing is looked for
+    over a network. A server that has no radio attached and can open only one type (`pysdrlib server --devices sim`) opens
+    that for `"radiohost/"`. A server's devices need pyzmq (`pip install pysdrlib[remote]`).
+
+    With `what` None, `$PYSDRLIB_RADIO` (a driver or target) is opened when it is set: `PYSDRLIB_RADIO=radiohost/` points
+    every program that opens "a radio" at a server's"""
+    from . import targets, _env
+    if what is None and serial is None and label is None:
+        what = _env.get(targets.RADIO_ENV).strip() or None
     chosen = {k: v for k, v in (("label", label), ("need", need), ("want", want)) if v is not None}
     if isinstance(what, targets.Radio):
         what = what.target

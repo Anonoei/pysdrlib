@@ -1,6 +1,7 @@
 """Write samples to a file in any of the Formats"""
 
 import math
+import time
 from pathlib import Path
 
 import numpy as np
@@ -42,7 +43,7 @@ def _own_field(key):
 
 class FileSink:
     """Counterpart of File: `FileSink(path, fmt)`, then `write(samples)`. `fmt` left out: the one the extension names
-    (".cs16" -> ci16t...; see `Formats.from_extension`), else cf32.
+    (".cs16" -> ci16...; see `Formats.from_extension`), else cf32.
 
     Truncates an existing file unless `append=True` (the format of an existing file is not checked). So opening a sink
     again after `close` starts the file over: `count`, `clipped`, the captures and the annotations start over with it.
@@ -57,7 +58,8 @@ class FileSink:
     of the radio) and `context` (how it received: `Device.get_rx_context()`, kept as `pysdrlib:rx`; its rate, frequency
     and radio fill in those not given). The meta file is written on open and kept up to date by `flush` and `close`. `write(samples, meta=m)`
     with a device's `RxMeta` fills in the rate and frequency, starts a new capture at each retune, and annotates where
-    samples were lost; `retune(freq)` starts a capture by hand. Closing one that was given no rate logs a warning.
+    samples were lost, and dates the recording (`core:datetime`) by its first sample: the radio's clock where it holds a
+    date, else when this machine received it (without one, when the sink opened); `retune(freq)` starts a capture by hand. Closing one that was given no rate logs a warning.
 
     `digital_gain=k` (SigMF only) multiplies the samples by `k` before they are stored, so a weak signal uses more of an integer
     format's range. It is saved as `pysdrlib:gain`, and `File` divides it out again. Samples that `k`
@@ -223,6 +225,8 @@ class FileSink:
         """What a device's RxMeta says about the block about to be written"""
         if self.count == 0 and meta.hw_time is not None and meta.hw_time > _EPOCH_PLAUSIBLE:
             self._datetime = _sigmf.iso(meta.hw_time)   # the radio's clock holds a date (GPS, set_time_now): it's exact
+        elif self.count == 0 and meta.time is not None:   # when this machine received the first sample (not when opened)
+            self._datetime = _sigmf.iso(time.time() - (time.monotonic() - meta.time))
         if self.rate is None:
             self.rate, self._rate_from_meta = meta.rate, True
         elif meta.rate != self.rate and self.sigmf and not self._rate_warned:

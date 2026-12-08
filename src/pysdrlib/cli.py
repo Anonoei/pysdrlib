@@ -1,7 +1,7 @@
 """The `pysdrlib` command (also `python -m pysdrlib`): sends each subcommand to the module that does it
 
-    pysdrlib info                                        this installation, its libraries and radios (pysdrlib._info)
-    pysdrlib bench                                       how fast this machine converts and records  (pysdrlib._bench)
+    pysdrlib info                                        this installation, its libraries and radios (pysdrlib.info)
+    pysdrlib bench                                       how fast this machine converts and records  (pysdrlib.bench)
     pysdrlib ls                                          the radios attached here                    (pysdrlib._cli.ls)
     pysdrlib reset b210@SERIAL                           USB-reset a stuck radio                     (pysdrlib._cli.reset)
     pysdrlib build uhd                                   build a driver's vendor library             (pysdrlib._ext.build)
@@ -23,7 +23,7 @@ import importlib
 import sys
 
 # command -> the module with its `add_arguments` and `run`. None of them needs pyzmq
-LOCAL = {"info": "._info", "bench": "._bench", "ls": "._cli.ls", "reset": "._cli.reset", "build": "._ext.build", "play": "._cli.play", "record": "._cli.record", "images": ".images", "udev": ".udev",
+LOCAL = {"info": ".info", "bench": ".bench", "ls": "._cli.ls", "reset": "._cli.reset", "build": "._ext.build", "play": "._cli.play", "record": "._cli.record", "images": ".images", "udev": ".udev",
          "update": "._update", "completion": "._cli.completion"}
 # These import neither numpy nor the device stack: their parser holds only their own command
 LIGHT = ("build", "images", "udev", "update", "completion")

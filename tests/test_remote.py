@@ -487,7 +487,7 @@ class TestCli:
              "-o", str(out)])
         assert "wrote 100,000 samples" in capsys.readouterr().out
         f = pysdrlib.File(out, scale=True)
-        assert f.fmt is pysdrlib.Formats.ci8t and f.max_samp == 100_000
+        assert f.fmt is pysdrlib.Formats.ci8 and f.max_samp == 100_000
         assert f.rate == 1e6 and f.freq == 433e6 and f.meta.raw["global"]["core:hw"].startswith("sim")
         with f:
             x = f.read(4096)
@@ -495,13 +495,13 @@ class TestCli:
 
         raw = tmp_path / "cap.cu8"
         cli(["client", server.endpoint, "rx", "sim", "--rate", "1e6", "-t", "0.2", "-f", "cu8", "--sigmf", "-o", str(raw)])
-        assert pysdrlib.File(tmp_path / "cap.cu8.sigmf-data").fmt is pysdrlib.Formats.cui8
+        assert pysdrlib.File(tmp_path / "cap.cu8.sigmf-data").fmt is pysdrlib.Formats.cu8
         with pytest.raises(SystemExit, match="unknown format"):
             cli(["client", server.endpoint, "rx", "sim", "-n", "10", "-f", "cx99", "-o", str(raw)])
 
     def test_rx_with_auto_gain(self, server, tmp_path, capsys):
         out = tmp_path / "auto.sigmf"
-        cli(["client", server.endpoint, "--timeout", "2", "rx", "sim", "--rate", "1e6", "--rx-gain", "auto",
+        cli(["client", server.endpoint, "--timeout", "2", "rx", "sim", "--rate", "1e6", "--gain", "auto",
              "--headroom", "6", "-n", "20000", "-o", str(out)])
         assert "auto gain:" in capsys.readouterr().out
         f = pysdrlib.File(out)

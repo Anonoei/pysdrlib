@@ -156,7 +156,7 @@ class TestTransmit:
             with pytest.raises(pysdrlib.err.NotSupported, match="only transmits"):
                 sdr.start_rx()
         f = pysdrlib.File(tmp_path / "sent", scale=True)
-        assert f.fmt is pysdrlib.Formats.ci16t and f.rate == 2e6 and f.meta.captures == [(0, 915e6), (20_000, 916e6)]
+        assert f.fmt is pysdrlib.Formats.ci16 and f.rate == 2e6 and f.meta.captures == [(0, 915e6), (20_000, 916e6)]
         with f:
             assert np.allclose(f.read(40_000), x, atol=1e-4)
 

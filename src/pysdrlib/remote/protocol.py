@@ -172,15 +172,24 @@ def mismatch(version, package, peer_version, peer_package, peer):
             f"pysdrlib {package} (protocol {version}): update the {older} (pip install -U pysdrlib)")
 
 def default_program() -> str:
-    """The name a client reports when its caller gave none: the script or command that is running (`python -m x`: x; a
-    shell with no script: "python")"""
+    """The name a client reports when its caller gave none: the script or command that is running, with its subcommand
+    where it is a command (`rpps rx ...`, `python -m rpps rx ...`: "rpps rx"; `scan.py ...`: "scan"; a shell with no
+    script: "python")"""
     import os
+    import re
     import sys
-    name = os.path.splitext(os.path.basename(sys.argv[0] if sys.argv else ""))[0]
-    if name and name not in ("-c", "-m", "-"):
-        return name
+    argv = sys.argv or [""]
+    first = argv[0] or ""
+    name = os.path.splitext(os.path.basename(first))[0]
     spec = getattr(sys.modules.get("__main__"), "__spec__", None)
-    return getattr(spec, "name", None) or "python"
+    if name in ("", "-c", "-m", "-"):
+        return getattr(spec, "name", None) or "python"
+    command = not first.endswith(".py")   # (a console script; a script file's arguments are its own)
+    if name == "__main__":   # python -m package
+        name = getattr(spec, "name", "").removesuffix(".__main__") or os.path.basename(os.path.dirname(first)) or "python"
+        command = True
+    sub = argv[1] if command and len(argv) > 1 else ""
+    return f"{name} {sub}" if re.fullmatch(r"[a-z][a-z0-9_-]*", sub) else name
 
 
 def peer_of(frame):

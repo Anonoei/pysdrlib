@@ -207,7 +207,7 @@ class TestNames:
     def test_sigmf_names(self):
         assert convert.sample_format("cf32") is convert.FLOAT32
         assert convert.sample_format("ci16") is convert.INT16
-        assert convert.sample_format("ci16t") is convert.INT16
+        assert convert.sample_format("ci16") is convert.INT16
         assert convert.sample_format("CU8") is convert.UINT8
         assert convert.sample_format("ci8_le") is convert.INT8
         assert convert.sample_format("ci16_be") == SampleFormat("int", 16, 16, byteorder=">")
@@ -216,10 +216,10 @@ class TestNames:
 
     def test_formats_members(self):
         from pysdrlib import Formats
-        assert convert.sample_format(Formats.ci16t) is convert.INT16
+        assert convert.sample_format(Formats.ci16) is convert.INT16
         assert convert.sample_format(Formats.cf32) is convert.FLOAT32
         assert convert.sample_format(Formats.get("cu8")) is convert.UINT8
-        assert convert.sample_format(Formats.ci16t_be) == SampleFormat("int", 16, 16, byteorder=">")
+        assert convert.sample_format(Formats.ci16_be) == SampleFormat("int", 16, 16, byteorder=">")
         with pytest.raises(ValueError, match="unknown sample format"):
             convert.sample_format(Formats.f32)   # real, not I/Q
 
@@ -234,7 +234,7 @@ class TestFourBitAndHalf:
         # I in the high nibble, Q in the low, two's complement, full scale 8
         out = convert.sample_format("ci4").to_complex64(np.array([0x7F, 0x81, 0x0F], dtype=np.uint8))
         np.testing.assert_array_equal(out, np.array([7 / 8 - 1j / 8, -1 + 1j / 8, -1j / 8], dtype=np.complex64))
-        assert convert.sample_format("ci4t") == convert.INT4_PACKED and convert.INT4_PACKED.bytes_per_sample == 1
+        assert convert.sample_format("ci4") == convert.INT4_PACKED and convert.INT4_PACKED.bytes_per_sample == 1
 
     def test_ci4_matches_the_file_format(self, tmp_path):
         from pysdrlib import File
@@ -242,7 +242,7 @@ class TestFourBitAndHalf:
         raw = convert.INT4_PACKED.from_complex64(iq)
         path = tmp_path / "x.bin"
         raw.tofile(path)
-        with File(path, "ci4t", scale=True) as f:
+        with File(path, "ci4", scale=True) as f:
             np.testing.assert_array_equal(f.read(len(iq)), iq)
 
     def test_cf16(self):
