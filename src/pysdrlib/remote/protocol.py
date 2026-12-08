@@ -66,7 +66,7 @@ from ..base import convert
 
 COMPLEX64_LE = np.dtype("<c8")
 
-VERSION = 6   # server and client must agree (checked at `hello`)
+VERSION = 7   # server and client must agree (checked at `hello`)
 
 
 class Op:
@@ -99,6 +99,20 @@ FLAG_BIG_ENDIAN = 2
 FLAG_SHM = 4
 FLAG_EVENT = 8
 SHM_PREFIX = b"shm:"
+PROFILE_PREFIX = b"wire:"   # + format name + ":" + device id: a device's blocks in a format of the subscriber's choosing
+
+def profile_topic(device_id: str, name: str) -> bytes:
+    """The topic of a device's blocks in wire format `name` (a `WIRE_FORMATS` name), for a client that receives in its own
+    format rather than the device's (`RemoteDevice.set_rx_wire`). No topic of a device's is a prefix of another's"""
+    return PROFILE_PREFIX + name.encode() + b":" + device_id.encode()
+
+def profile_of(topic: bytes, device_id: str):
+    """The wire format name of a profile topic of `device_id` (None: it isn't one, or names no format)"""
+    end = b":" + device_id.encode()
+    if not (topic.startswith(PROFILE_PREFIX) and topic.endswith(end)):
+        return None
+    name = topic[len(PROFILE_PREFIX):-len(end)].decode("ascii", "replace")
+    return name if name in WIRE_FORMATS else None
 
 # Names accepted wherever a wire format is chosen: `convert.sample_format`'s, and "ci12"/"ci12p" (12-bit I and Q in 16-bit
 # words, or packed in 3 bytes). "native" is resolved per device (see `resolve_wire`).

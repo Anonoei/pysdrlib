@@ -56,8 +56,9 @@ class Receiver:
         self.restarted = restarted
         self.from_start = False   # a stream next heard of is one this client saw (or made) start: take it from its first sample
 
-    def topic(self, device_id: str) -> bytes:
-        """What to subscribe to"""
+    def topic(self, device_id: str, wire=None) -> bytes:
+        """What to subscribe to. wire: the format to receive blocks in (a `protocol.WIRE_FORMATS` name; None: the
+        device's)"""
         raise NotImplementedError
 
     def take(self, header, payload):
@@ -115,8 +116,8 @@ class SocketReceiver(Receiver):
         self._queued = {}           # channel -> samples in its deque
         self._ends = {}             # channel -> index after the last sample received
 
-    def topic(self, device_id):
-        return device_id.encode()
+    def topic(self, device_id, wire=None):
+        return device_id.encode() if wire is None else protocol.profile_topic(device_id, wire)
 
     def take(self, header, payload):
         arrival = self.arrival
@@ -208,8 +209,8 @@ class RingReceiver(Receiver):
         self._retired = collections.deque(maxlen=32)   # names of the rings closed (an old stream's)
         self._pos = {}              # channel -> stream index of the next sample to read from its ring
 
-    def topic(self, device_id):
-        return protocol.SHM_PREFIX + device_id.encode()
+    def topic(self, device_id, wire=None):
+        return protocol.SHM_PREFIX + device_id.encode()   # (complex64 in the ring: no format to choose)
 
     def take(self, header, payload):
         """A block was written to a ring: attach to the ring if it is a new one, and note when it arrived"""

@@ -204,3 +204,59 @@ def test_without_reconnect_a_lost_server_is_an_error(monkeypatch):
             d.read(10_000_000, timeout=10)
     finally:
         d._teardown()
+
+
+# --- a format of each client's own --- #
+
+def test_a_viewer_receives_in_its_own_format_beside_the_controller():
+    with Server("tcp://127.0.0.1:0", devices=["sim"], lease=0, wire="cf32") as s:
+        ctl = RemoteDevice(s.endpoint, "sim", transport="zmq")
+        ctl.open()
+        try:
+            ctl.initialize(rate=1e6)
+            ctl.start_rx()
+            viewer = RemoteDevice(s.endpoint, id=ctl.id, transport="zmq", rx_wire="ci8")
+            viewer.open()
+            try:
+                (a, ma), (b, mb) = ctl.read(200_000, timeout=10, meta=True), viewer.read(20_000, timeout=10, meta=True)
+                assert a.dtype == b.dtype == np.complex64
+                assert ctl.rx_wire == "cf32" and viewer.rx_wire == "ci8"
+                # The sim's samples are 8-bit: in ci8 they are the same values, at the same stream index
+                start = mb.index - ma.index
+                assert 0 <= start <= len(a) - len(b) and not ma.gaps and all(at == 0 for at, _ in mb.gaps)   # (joined late)
+                np.testing.assert_array_equal(a[start:start + len(b)], b)
+                rx = s.workers[ctl.id].publisher.metrics()
+                assert rx["profiles"] == {"ci8": 1} and rx["socket_subscribers"] == 2
+            finally:
+                viewer.close()
+        finally:
+            ctl.close()
+
+
+def test_a_client_changes_its_format_while_receiving():
+    with Server("tcp://127.0.0.1:0", devices=["sim"], lease=0) as s:
+        d = RemoteDevice(s.endpoint, "sim", transport="zmq")
+        d.open()
+        try:
+            d.initialize(rate=1e6)
+            d.start_rx()
+            d.read(10_000, timeout=10)
+            assert d.set_rx_wire("ci16") == "ci16"
+            got, deadline = 0, time.monotonic() + 10
+            while time.monotonic() < deadline and not s.workers[d.id].publisher.metrics()["profiles"]:
+                d.read(1000, timeout=5)
+            for _ in range(5):
+                x, m = d.read(20_000, timeout=10, meta=True)
+                got += len(x)
+                assert x.dtype == np.complex64 and not m.events or all(e.kind != "restart" for e in m.events)
+            assert s.workers[d.id].publisher.metrics()["profiles"] == {"ci16": 1}
+            d.set_rx_wire(None)
+            d.read(20_000, timeout=10)
+            assert got == 100_000 and d.rx_wire == d.wire
+        finally:
+            d.close()
+
+
+def test_an_unknown_format_is_refused():
+    with pytest.raises(ValueError, match="unknown wire format"):
+        RemoteDevice("127.0.0.1:1", "sim", rx_wire="ci7")

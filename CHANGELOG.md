@@ -7,6 +7,7 @@ PyPI.
 
 ### Changed
 
+- The remote protocol is version 7: a server and its clients must both be this release (the version check says so).
 - A controller whose lease runs out no longer stops receiving: transmitting stops, the stream goes on for whoever
   listens, and the controller has the radio back without asking if it is heard from within two minutes
   (`settings.server.RECLAIM_GRACE`) and nobody claimed it. After that, with nobody listening, receiving stops.
@@ -55,6 +56,8 @@ PyPI.
 
 ### Added
 
+- A remote client may receive in a wire format of its own, a viewer too: `RemoteDevice(rx_wire="ci8")`,
+  `set_rx_wire()`. The server encodes each format in use once; `metrics()` counts the subscribers of each (`profiles`).
 - `pysdrlib server --lan`: serve the network (bind every interface) and announce the server on it.
 - `pysdrlib server --config FILE`: the options from a TOML file; and `--install-service [--user]`: a systemd unit that
   runs the server with the options given (`pysdrlib.remote.service`).

@@ -116,6 +116,11 @@ several times smaller than `complex64`. The client always hands you `complex64`.
 
 A narrower format than the device's own loses precision; one wider only costs bandwidth.
 
+That format is the device's, the controller's to choose (`set_wire`). Any client, a viewer too, may receive in a format
+of its own instead: `RemoteDevice(..., rx_wire="ci8")` or `set_rx_wire("ci8")` (None: back to the device's). The
+server encodes each format in use once, however many subscribe to it: a viewer on a slow link takes `ci8` while one beside
+the radio takes `cf32`. (Shared memory carries complex64: there it changes nothing.)
+
 ## Sharing a radio between programs on one machine
 
 Run `pysdrlib server` next to the radio and let each program connect to it: one program controls the radio, any number of

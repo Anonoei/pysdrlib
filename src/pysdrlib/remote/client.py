@@ -67,7 +67,7 @@ class RemoteDevice(Device):
     NAME = "pysdrlib Remote Device"
 
     def __init__(self, address: str, device=None, *, id=None, timeout=None, init_args=(), init_kwargs=None, wire=None, tx_wire="native",
-                 transport="auto", program=None, serial=None, label=None, need=None, want=None, pick=None, reconnect=False):
+                 rx_wire=None, transport="auto", program=None, serial=None, label=None, need=None, want=None, pick=None, reconnect=False):
         """
         address: the server, as "host", "host:port" or its C2 endpoint ("tcp://host:5555")
         device: device type to open on the server (this client becomes its controller)
@@ -86,6 +86,9 @@ class RemoteDevice(Device):
         tx_wire: wire format the TX stream is sent in: "native" (the device's own layout, lossless: the device
               quantises to it anyway, and it is several times smaller than complex64), "cf32", "ci8", ...
               See `set_tx_wire`.
+        rx_wire: the format this client receives blocks over the socket in, whatever the device's (None: the device's
+              wire format, `set_wire`). A viewer may choose one too: the server encodes each format in use once. See
+              `set_rx_wire`.
         transport: how samples reach this client. "auto": from shared memory when the server is on this machine and
               offers it (any number of clients then read one copy, each at its own pace), else over the socket; "zmq":
               always over the socket; "shm": shared memory, or `err.NotSupported`.
@@ -122,6 +125,9 @@ class RemoteDevice(Device):
         protocol.wire_format(tx_wire) if tx_wire != "native" else None    # validate now
         self.tx_wire = tx_wire      # format of the TX stream we send ("native": the device's own layout)
         self.wire = None            # format of the RX stream, e.g. "ci8" (see `refresh`)
+        if rx_wire is not None:
+            protocol.wire_format(rx_wire)   # validate now
+        self._rx_wire = rx_wire     # the format this client's blocks come in (None: the device's, `wire`)
         if transport not in ("auto", "zmq", "shm"):
             raise ValueError(f"transport is 'auto', 'zmq' or 'shm', not {transport!r}")
         self.transport = transport
@@ -259,7 +265,7 @@ class RemoteDevice(Device):
             raise err.NotSupported(f"the server at {self.address} offers no shared memory to this machine")
         ring = self.transport != "zmq" and bool(caps.get("shm")) and local
         self._use(receive.RingReceiver if ring else receive.SocketReceiver)
-        self._sub.setsockopt(zmq.SUBSCRIBE, self._receiver.topic(self.id))
+        self._sub.setsockopt(zmq.SUBSCRIBE, self._receiver.topic(self.id, self._rx_wire))
 
     def _use(self, kind):
         """Receive with a `receive` class from here on"""
@@ -275,9 +281,9 @@ class RemoteDevice(Device):
         if self.transport == "shm":
             raise err.NotSupported(f"shared memory: {why}")
         self.log.info("using the socket for samples (%s)", why)
-        self._sub.setsockopt(zmq.UNSUBSCRIBE, self._receiver.topic(self.id))
+        self._sub.setsockopt(zmq.UNSUBSCRIBE, self._receiver.topic(self.id, self._rx_wire))
         self._use(receive.SocketReceiver)
-        self._sub.setsockopt(zmq.SUBSCRIBE, self._receiver.topic(self.id))
+        self._sub.setsockopt(zmq.SUBSCRIBE, self._receiver.topic(self.id, self._rx_wire))
 
     def close(self):
         """Disconnect. A device this client put on the server (by opening a type) is closed there, if this client still
@@ -617,6 +623,28 @@ class RemoteDevice(Device):
         self._ensure_open("set_wire")
         self.wire = self._control().request(protocol.Op.SET_WIRE, format=fmt, token=self.token)
         return self.wire
+
+    def set_rx_wire(self, fmt=None):
+        """The format this client receives blocks over the socket in, for this client alone (a viewer may choose one):
+        "cf32", "ci16", "ci8"... (see `protocol.WIRE_FORMATS`), or None: the device's wire format (`set_wire`, the
+        controller's to choose). A narrow one saves bandwidth on a slow link; the server encodes each format in use
+        once. Samples arriving from shared memory are complex64 already: it changes nothing there. Returns it"""
+        if fmt is not None:
+            protocol.wire_format(fmt)
+        with self._rx_lock:
+            subscribed = self._sub is not None and self._receiver is not None and self._receiver.kind == "zmq"
+            if subscribed and fmt != self._rx_wire:
+                # The old one given up first: the server takes them in order, so no block comes in both formats (blocks
+                # published in between are lost, and show as a gap)
+                self._sub.setsockopt(zmq.UNSUBSCRIBE, self._receiver.topic(self.id, self._rx_wire))
+                self._sub.setsockopt(zmq.SUBSCRIBE, self._receiver.topic(self.id, fmt))
+            self._rx_wire = fmt
+        return fmt
+
+    @property
+    def rx_wire(self):
+        """The format this client's blocks come in: `set_rx_wire`'s, or the device's (`wire`)"""
+        return self._rx_wire or self.wire
 
     def set_tx_wire(self, fmt="native"):
         """Choose the wire format of the TX stream this client sends (it is the controller's alone, so this is local):
