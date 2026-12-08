@@ -177,6 +177,11 @@ PyPI.
 
 ### Fixed
 
+- A radio with no gain modes of its own (sim, RX-888...) takes back the mode it reports: `set_rx_gain_mode("manual")`
+  raised `NotSupported`, so a program that saved its controls and set them again failed. Only a change of the radio's
+  own mode reaches its driver.
+- `err.Lost.samples` are corrected as `read`'s own are (`dc_correction`, `spectrum_inversion`): they were handed over
+  as the radio gave them.
 - RTL-SDR: a gain, frequency or rate change while samples stream is retried once when USB stalls the control transfer
   (`LIBUSB_ERROR_PIPE`). An RTL-SDR Blog V4 in an LXC container stalled the first control transfer after about a
   second of streaming, every time, and a gain search failed with `rtlsdr_set_tuner_gain_mode failed (-9)`.

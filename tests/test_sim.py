@@ -545,6 +545,24 @@ class TestLost:
         live.resume()
         assert live.stalled   # unplugged stays unplugged
 
+    def test_the_samples_lost_with_the_radio_are_as_read_returns_them(self, live, monkeypatch):
+        """`err.Lost.samples` are corrected as `read`'s own are: a mirrored spectrum the right way round"""
+        x = np.exp(2j * np.pi * 0.1 * np.arange(1000)).astype(np.complex64)
+        live.spectrum_inversion = True
+        monkeypatch.setattr(live, "get_rx_inverted", lambda channel=0: True)
+        calls = []
+        def once_then_lost(out, timeout, slot=0):
+            if calls:
+                raise err.Lost("gone")
+            calls.append(1)
+            out[:1000] = x
+            return 1000, 0
+        monkeypatch.setattr(live, "_rx_read_into", once_then_lost)
+        with pytest.raises(err.Lost) as e:
+            live.read(2000, timeout=1.0)
+        np.testing.assert_array_equal(e.value.samples, x.conj())
+
+
     def test_a_stall_is_not_lost(self, live):
         live.stall_timeout = 0.2
         live.read(4096, timeout=1.0)
@@ -732,3 +750,13 @@ def test_a_lower_rate_while_receiving_is_not_a_shortfall():
             dev.read(100_000, timeout=2)
         assert dev.stats.missing == 0
         dev.stop_rx()
+
+
+def test_a_radio_without_gain_modes_takes_back_the_mode_it_reports():
+    """Its modes are pysdrlib's ("manual", tracking): setting the one `get_rx_gain_mode` gave (a saved control) works"""
+    with Sim(realtime=False) as d:
+        d.open()
+        d.set_rx_gain_mode(d.get_rx_gain_mode(0), 0)
+        assert d.set_rx_gain_mode("track", 0) == "track" and d.set_rx_gain_mode("manual", 0) == "manual"
+        with pytest.raises(err.NotSupported):
+            d.set_rx_gain_mode("auto", 0)

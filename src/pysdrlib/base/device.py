@@ -888,14 +888,15 @@ class Device:
         self._ensure_open(f"set_{d}_gain_mode")
         if mode not in self.caps.gain_modes[d]:
             raise err.NotSupported(f"{type(self).NAME} has no {d.upper()} gain mode {mode!r} (it has {self.caps.gain_modes[d]})")
-        if d == "rx" and mode in _track.MODES:   # (the radio's own AGC off: the gain is the tracker's)
-            if self.get_rx_gain_mode(channel) not in ("manual", *_track.MODES):
-                self._set_gain_mode(d, "manual", channel=channel)
+        now = self._gain_mode.get((d, channel), "manual")
+        radio_now = "manual" if now in _track.MODES else now     # (tracking leaves the radio itself in manual)
+        radio = "manual" if d == "rx" and mode in _track.MODES else mode   # (the tracker's gain: the radio's AGC off)
+        if radio != radio_now:   # only a change reaches the radio: one with no modes of its own is always in manual
+            self._set_gain_mode(d, radio, channel=channel)
+        if d == "rx" and mode in _track.MODES:
             self._trackers[channel] = _track.Tracker(_track.MODES[mode])
-        else:
-            was_tracking = d == "rx" and self._trackers.pop(channel, None) is not None
-            if not (was_tracking and mode == "manual"):   # (tracking left the radio in manual)
-                self._set_gain_mode(d, mode, channel=channel)
+        elif d == "rx":
+            self._trackers.pop(channel, None)
         self._gain_mode[(d, channel)] = mode
         return mode
 
@@ -1692,7 +1693,8 @@ class Device:
                 n, idx = self._rx_read_into(out[got:], tick if left is None else max(0.0, min(tick, left)), slot)
                 if n == 0:
                     self._rx_idle()
-            except err.Lost as exc:   # the end of the stream: what this read had goes with the error
+            except err.Lost as exc:   # the end of the stream: what this read had goes with the error, as read returns it
+                self._finish(out[:got], channel)
                 exc.samples = out[:got].copy()
                 exc.meta = self._meta(first, got, channel, gaps, discarded) if got else None
                 raise
