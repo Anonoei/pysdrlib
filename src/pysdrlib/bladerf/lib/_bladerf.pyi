@@ -192,6 +192,10 @@ class device:
         ...
     def rx_overflows(self) -> int:
         ...
+    def rx_overload(self, slot: typing.SupportsInt | typing.SupportsIndex = 0) -> tuple[int, int]:
+        """
+        (over, total): the samples of the input of a DDC at full scale, and all, counted so far
+        """
     def rx_rate_range(self, channel: typing.SupportsInt | typing.SupportsIndex = 0) -> list[float]:
         ...
     def rx_rf_ports(self, channel: typing.SupportsInt | typing.SupportsIndex = 0) -> list[str]:
@@ -226,6 +230,10 @@ class device:
         ...
     def set_rx_gain_stage(self, stage: str, gain: typing.SupportsInt | typing.SupportsIndex, channel: typing.SupportsInt | typing.SupportsIndex = 0) -> None:
         ...
+    def set_rx_overload_level(self, level: typing.SupportsFloat | typing.SupportsIndex) -> None:
+        """
+        What counts as full scale in the input of a DDC, for take_rx_overload (a fraction of it)
+        """
     def set_rx_rate(self, rate: typing.SupportsFloat | typing.SupportsIndex, channel: typing.SupportsInt | typing.SupportsIndex = 0) -> float:
         ...
     def set_rx_rf_port(self, port: str, channel: typing.SupportsInt | typing.SupportsIndex = 0) -> None:

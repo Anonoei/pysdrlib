@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "dsp/ddc.hpp"
+#include "dsp/overload.hpp"
 #include "hardware_convert.hpp"
 #include "hardware_format.hpp"
 #include "hardware_ring.hpp"
@@ -58,6 +59,10 @@ public:
 
     void reset_stats() { ring_.reset_stats(); }
 
+    // The input's full-scale samples before a DDC (dsp/overload.hpp): its level, and (over, total) since the last take
+    void set_overload_level(double level) { overload_.set_level(level); }
+    std::pair<uint64_t, uint64_t> overload() const { return overload_.counts(); }
+
     // The driver's thread: convert one transfer (`valid_bytes` of raw data) into the ring
     void push(const void* data, size_t valid_bytes) noexcept {
         const size_t bps = format_.bytes_per_sample();
@@ -66,6 +71,7 @@ public:
             const size_t n = valid_bytes / bps;
             in_.resize(n);
             decode_samples(format_, src, n, in_.data());
+            overload_.count_complex(reinterpret_cast<const float*>(in_.data()), n);
             const double shift = shift_.load();
             if (shift != ddc_->shift()) ddc_->set_shift(shift);
             out_.clear();
@@ -95,6 +101,7 @@ public:
 private:
     Ring ring_;
     std::atomic<bool> enabled_{false};
+    dsp::Overload overload_;
     std::unique_ptr<dsp::Ddc> ddc_;              // (the driver's thread's, between configures)
     std::vector<cfloat> in_, out_;
     std::atomic<double> shift_{0.0};

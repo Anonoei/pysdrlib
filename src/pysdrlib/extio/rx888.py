@@ -7,6 +7,7 @@ from . import lib
 
 class RX888(NativeDevice):
     TUNE_AT_OPEN = True
+    DDC_IN_DEVICE = True
     DDC = False   # (its rates are all made by the DDC in the extension)
     NAME = "RX-888"
     CLIENT_OPEN_ARGS = ()

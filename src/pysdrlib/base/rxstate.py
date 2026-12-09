@@ -260,4 +260,4 @@ def realigned(m, early, tail):
     return RxMeta(index=index, count=m.count, channel=m.channel, freq=now["freq"], rate=now["rate"], gaps=gaps,
                   discarded=m.discarded + early + tail.discarded, events=events,
                   time=None if m.time is None else m.time + later,
-                  hw_time=None if m.hw_time is None else m.hw_time + later)
+                  hw_time=None if m.hw_time is None else m.hw_time + later, overload=m.overload)

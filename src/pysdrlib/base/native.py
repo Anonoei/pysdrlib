@@ -47,6 +47,7 @@ class NativeDevice(Device):
     100 dB down beyond it. Everything else (`get_rx_sample_rate`, `read`'s indices, gaps, timestamps) is the stream's at
     the rate set; a transmitter on the same clock runs at the hardware's. `DDC = False` turns it off for a driver, `ddc = False` for one device.
     """
+    DDC_IN_DEVICE = False  # the extension has a DDC of its own always (the RX-888's): it counts the input's overload
     DDC = True             # receive rates the hardware doesn't make, through pysdrlib's DDC
     OWN_EXTENSION = True   # streams through an extension of its package's (False: pysdrlib's hardware-less NullDevice)
     BUFFER_SECONDS = 0.5   # how much stream `get_samples` may fall behind by before dropping the oldest
@@ -65,6 +66,8 @@ class NativeDevice(Device):
         self._ddc_source = None    # ... from the hardware's
         self._ddc_logged = None    # (source, rate) of the DDC last logged
         self._ddc_on = bool(type(self).DDC)
+        self._overload_seen = {}   # (who, slot) -> the input counted at full scale when `take_rx_overload` last looked
+        self._overload_warned = False
 
     @property
     def stall_timeout(self):
@@ -150,6 +153,26 @@ class NativeDevice(Device):
     def _rx_ddc_made(self):
         return self.device.set_rx_ddc(float(self._ddc_source), float(self._ddc_rate))
 
+    def set_rx_overload_level(self, level):
+        set_level = getattr(self.device, "set_rx_overload_level", None)   # (a fake of an older extension has none)
+        if set_level is not None:
+            set_level(float(level))
+
+    def take_rx_overload(self, channels, who="find_gain"):
+        counts = getattr(self.device, "rx_overload", None)
+        if counts is None or not (self._ddc_rate or type(self).DDC_IN_DEVICE):
+            return None
+        shares = []
+        for ch in channels:
+            slot = self._rx_channels.index(ch)
+            now = counts(slot)
+            if now is None:   # (a fake of the extension)
+                return None
+            over, total = (a - b for a, b in zip(now, self._overload_seen.get((who, slot), (0, 0))))
+            self._overload_seen[(who, slot)] = tuple(now)
+            shares.append(over / total if total > 0 else 0.0)
+        return shares
+
     @property
     def _rx_rate(self):
         """The hardware's receive rate now (in a rate hook, the one being set): with a DDC, what it makes the stream's
@@ -181,6 +204,7 @@ class NativeDevice(Device):
         return None
 
     def _start_rx(self):
+        self._overload_warned = False
         self._rx_base = 0
         self._read_at.clear()
         self._rate_changed()

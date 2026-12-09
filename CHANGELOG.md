@@ -5,8 +5,19 @@ PyPI.
 
 ## Unreleased
 
+### Added
+
+- `RxMeta.overload`: with a software DDC (and on the RX-888), the share of the converter's samples at full scale since
+  the previous read, which the DDC's output can't show. A stream logs a warning once when it passes 0.1%
+  (`settings.native.OVERLOAD_WARN`).
+
 ### Fixed
 
+- `find_gain` through a software DDC (and on the RX-888) judged clipping by the DDC's output, which hides what overloads
+  the converter: a strong signal outside the band it keeps (an AM broadcast station on HF) clipped the ADC, and the
+  search went on to the radio's most gain, with the distortion landing in the band. The DDC counts the input's samples
+  at full scale, and the search stops at the gain where they clip, as it does at a rate the hardware makes. Rebuild an
+  extension built before this release (a driver without the counter is judged by its output, as before).
 - A UHD radio (B210, X3xx) at a receive rate made by the DDC reported the hardware's rate (`get_rx_sample_rate` 220,690
   for 44,100) after `initialize` or a two-channel `start_rx` moved its master clock, and the DDC kept decimating from
   the clock's old rate. It follows the clock now.

@@ -5,6 +5,7 @@ class device:
     ALIGNED_BLOCK = 1 << 16  # the most samples a read of several channels takes of one before turning to the next
 
 class native:
+    OVERLOAD_WARN = 0.001    # the share of a DDC's input at full scale from which a stream warns of an overloaded converter
     DDC_MIN_RATE = 1000.0    # S/s: the lowest rate a DDC makes (below it a block of its output takes longer than a read waits)
 
 class lifetime:

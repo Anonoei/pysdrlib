@@ -209,3 +209,47 @@ def test_a_server_radios_ddc_is_not_open_argument():
     from pysdrlib import err
     with pytest.raises(err.NotSupported, match="ddc"):
         pysdrlib.open("radiohost:5555/sim", ddc=False)
+
+
+class TestFindGainThroughTheDdc:
+    """The ADC's overload is the input's: a signal outside the band the DDC keeps clips it all the same"""
+
+    def test_a_strong_signal_outside_the_band_limits_the_gain(self):
+        found = {}
+        for rate in (250e3, 2e6):   # (2 MS/s: the hardware's own, which sees the signal)
+            sdr = NarrowSim(tones=[(30e3, -40), (400e3, -6)], gain_ref=32, block_samples=65536)
+            sdr.open()
+            try:
+                sdr.initialize(freq=100e6, rate=rate)
+                sdr.find_gain(count=65536, skip=65536)
+                found[rate] = sdr.get_rx_gain_db()
+            finally:
+                sdr.close()
+        assert found[250e3] == found[2e6] < 45   # (not the most gain there is: 102 dB)
+
+
+class TestOverloadReadOut:
+    """`RxMeta.overload`: the converter's samples at full scale, which the DDC's output doesn't show"""
+
+    def _read(self, tones, rate=250e3, gain_ref=32):
+        sdr = NarrowSim(tones=tones, gain_ref=gain_ref, block_samples=65536)
+        sdr.open()
+        try:
+            sdr.initialize(freq=100e6, rate=rate)
+            sdr.start_rx()
+            sdr.read(20000, timeout=5)
+            return sdr.read(20000, timeout=5, meta=True)[1]
+        finally:
+            sdr.close()
+
+    def test_it_is_the_inputs_share_at_full_scale(self):
+        assert self._read([(30e3, -40), (400e3, 6)]).overload > 0.05
+        assert self._read([(30e3, -40), (400e3, -20)]).overload == 0.0
+
+    def test_none_without_a_ddc(self):
+        assert self._read([(30e3, -40)], rate=2e6).overload is None
+
+    def test_it_warns_once(self, caplog):
+        with caplog.at_level("WARNING"):
+            self._read([(30e3, -40), (400e3, 6)])
+        assert len([r for r in caplog.records if "overloaded" in r.getMessage()]) == 1

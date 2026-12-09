@@ -11,6 +11,7 @@
 
 #include <pybind11/numpy.h>
 #include <pybind11/pybind11.h>
+#include <pybind11/stl.h>
 
 #include <algorithm>
 #include <cstring>
@@ -199,6 +200,10 @@ py::class_<Device> bind_device(py::module_& m, const char* name) {
              "none). Returns the rate it makes")
         .def("set_rx_shift", &Device::set_rx_shift, py::arg("hz"),
              "What the DDC moves to 0 Hz, from the stream's centre: at once")
+        .def("set_rx_overload_level", &Device::set_rx_overload_level, py::arg("level"),
+             "What counts as full scale in the input of a DDC, for take_rx_overload (a fraction of it)")
+        .def("rx_overload", &Device::rx_overload, py::arg("slot") = 0,
+             "(over, total): the samples of the input of a DDC at full scale, and all, counted so far")
         .def("rx_stats", [](const Device& d, size_t slot) {
             RingStats s = d.rx_stats(slot);
             py::dict out;

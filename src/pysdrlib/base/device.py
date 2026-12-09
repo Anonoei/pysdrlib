@@ -1579,7 +1579,9 @@ class Device:
 
         At each step the gain is set (skipping its settling, `flush=True`), `skip` more samples are discarded, and
         `count` are read; a block clips when more than `max_clip` of its samples have I or Q at `clip_level` of full
-        scale or beyond (`clip_fraction`). For a bursty signal (TDMA, WiFi, BLE...) `count` must span a burst: a window that misses
+        scale or beyond (`clip_fraction`). Where a DDC makes the rate (`ddc`), it counts the
+        samples at full scale going into it too: a strong signal outside the band it keeps still overloads the converter, and
+        its distortion lands inside. For a bursty signal (TDMA, WiFi, BLE...) `count` must span a burst: a window that misses
         them reads as clean. confirm: then read this many samples (default 4 * count) at the gain found, and step down
         while that clips. headroom_db: back off this much below the gain found.
         Channels whose gain is one setting (`caps.shared["gain"]`) get the gain at which none clips.
@@ -1750,8 +1752,16 @@ class Device:
             np.conjugate(out, out=out)
 
     def _meta(self, first, count, channel, gaps, discarded):
-        return self._rxstate.meta(first, count, channel, gaps, discarded, rate=self._now_rate, freq=self._now_freq,
+        meta = self._rxstate.meta(first, count, channel, gaps, discarded, rate=self._now_rate, freq=self._now_freq,
                                   position=lambda: self._read_position(self._slot(channel)))
+        seen = self.take_rx_overload((channel,), "read")
+        if seen is None:
+            return meta
+        if seen[0] > settings.native.OVERLOAD_WARN and not self._overload_warned:
+            self._overload_warned = True
+            self.log.warning("the converter is overloaded: %.2g%% of its samples are at full scale (a strong signal, maybe "
+                             "outside the band you receive): lower the gain (`find_gain`)", 100 * seen[0])
+        return dataclasses.replace(meta, overload=seen[0])
 
     def _read_position(self, slot):
         """`_rx_position` for the RxMeta of a block just read (a driver whose read gave it already keeps it)"""
@@ -2084,6 +2094,13 @@ class Device:
     def _rx_ddc_made(self):
         """The rate the DDC makes (once the hardware's rate is set)"""
         return self._now_rate
+    def set_rx_overload_level(self, level):
+        """What counts as full scale in the input of a DDC: `level` of it (`find_gain`'s clip_level)"""
+    def take_rx_overload(self, channels, who="find_gain"):
+        """The share of each of `channels`' input at full scale since `who` last asked, as a DDC took it (what its output
+        can't show: a strong signal outside its band still overloads the converter), or None: the samples read are the
+        input. `find_gain` counts that as clipping, and `read` reports it (`RxMeta.overload`)"""
+        return None
 
     def _set_bias_t(self, bias):
         raise err.NotSupported(f"{type(self).NAME} has no bias tee")

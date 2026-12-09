@@ -33,6 +33,10 @@ class device:
         ...
     def rx_counters(self, slot: typing.SupportsInt | typing.SupportsIndex = 0) -> tuple[int, int, int, int, float]:
         ...
+    def rx_overload(self, slot: typing.SupportsInt | typing.SupportsIndex = 0) -> tuple[int, int]:
+        """
+        (over, total): the samples of the input of a DDC at full scale, and all, counted so far
+        """
     def rx_sample_format(self) -> tuple[str, int, int, bool]:
         ...
     def rx_stats(self, slot: typing.SupportsInt | typing.SupportsIndex = 0) -> dict:
@@ -52,6 +56,10 @@ class device:
     def set_rx_ddc(self, in_rate: typing.SupportsFloat | typing.SupportsIndex, out_rate: typing.SupportsFloat | typing.SupportsIndex) -> float:
         """
         A DDC between each receive queue and the stream from the next set_rx_buffer: rate in, rate wanted out (0: none). Returns the rate it makes
+        """
+    def set_rx_overload_level(self, level: typing.SupportsFloat | typing.SupportsIndex) -> None:
+        """
+        What counts as full scale in the input of a DDC, for take_rx_overload (a fraction of it)
         """
     def set_rx_rf_gain(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> float:
         ...

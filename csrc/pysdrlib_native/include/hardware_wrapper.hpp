@@ -77,6 +77,10 @@ public:
     }
     // What the DDC moves to 0 Hz [Hz from the stream's centre], at once (from each queue's next transfer)
     void set_rx_shift(double hz) { for (auto& r : rx_) r.set_shift(hz); }
+    // The input at full scale before a DDC: the level counting as full scale (a fraction of it), and each slot's
+    // (over, total) counted so far. Only with a DDC counts (without, the samples read are the input)
+    virtual void set_rx_overload_level(double level) { for (auto& r : rx_) r.set_overload_level(level); }
+    virtual std::pair<uint64_t, uint64_t> rx_overload(size_t slot = 0) const { return rx_.at(slot).overload(); }
 
     // How many times the queues have been (re)sized: a driver that stamps its stream (stamp_rx) stamps it again when
     // this changes, as a resize discards the stamps
