@@ -7,6 +7,7 @@ extension's queue. A driver subclasses it and implements only what is particular
 """
 import contextlib
 import math
+import types
 
 import numpy as np
 
@@ -69,6 +70,7 @@ class NativeDevice(Device):
         self._ddc_on = bool(type(self).DDC)
         self._ddc_bandwidth = settings.native.DDC_BANDWIDTH   # (`ddc_bandwidth`)
         self._ddc_rejection = settings.native.DDC_REJECTION   # (`ddc_rejection`)
+        self._taps = []            # the `RxTap`s open
         self._overload_seen = {}   # (who, slot) -> the input counted at full scale when `take_rx_overload` last looked
         self._overload_warned = False
 
@@ -105,6 +107,8 @@ class NativeDevice(Device):
             rate = self._rx_rate if rate is None else rate
         if self._rx_offset:
             self._check_rx_offset()
+        for tap in self._taps:
+            tap.retarget()
         size = int(type(self).BUFFER_SECONDS * rate)
         if type(self).MAX_BUFFER_SAMPLES is not None:
             size = min(size, type(self).MAX_BUFFER_SAMPLES)
@@ -212,6 +216,27 @@ class NativeDevice(Device):
         if set_filter is not None:
             set_filter(self._ddc_bandwidth / 2, self._ddc_rejection)
 
+    def open_rx_tap(self, offset=0.0, rate=None, channel=0, buffer=None):
+        """Another receive channel from this radio: a DDC of its own on the stream, `offset` Hz from the frequency the radio
+        is tuned to, at `rate` (default: the stream's), read apart from it (`RxTap`, and the module's page). Before or
+        while receiving. buffer: seconds queued (default as the stream's). `err.NotSupported` where there is no software
+        DDC to make it (`ddc`, the RX-888's own)"""
+        from .tap import RxTap
+        self._ensure_open("open_rx_tap")
+        self._check_channel("rx", channel)
+        if not self._ddc_on or type(self).DDC_IN_DEVICE:
+            raise err.NotSupported(f"{type(self).NAME} has no software DDC to make a tap with")
+        rate = float(self.get_rx_sample_rate(channel) if rate is None else rate)
+        if rate < settings.native.DDC_MIN_RATE:
+            raise err.InvalidValue(f"a tap's rate is at least {settings.native.DDC_MIN_RATE:,.0f} S/s")
+        host = types.SimpleNamespace(
+            in_rate=lambda: self._rx_rate,   # (the stream as the hardware delivers it, before any DDC of the radio's)
+            slot=lambda ch: self._rx_channels.index(ch) if ch in self._rx_channels else 0,
+            forget=lambda tap: self._taps.remove(tap) if tap in self._taps else None)
+        tap = RxTap(self, host, channel, offset, rate, type(self).BUFFER_SECONDS if buffer is None else float(buffer))
+        self._taps.append(tap)
+        return tap
+
     def _rx_offset_limit(self):
         if not self._ddc_on or type(self).DDC_IN_DEVICE:
             return None
@@ -275,6 +300,8 @@ class NativeDevice(Device):
             self._watchdog.release()
 
     def _close(self):
+        for tap in list(self._taps):
+            tap.close()
         self.device.close()
 
     def _rx_failed(self):

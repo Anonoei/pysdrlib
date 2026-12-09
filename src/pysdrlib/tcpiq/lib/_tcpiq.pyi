@@ -13,6 +13,10 @@ class device:
         """
         A closed device; use the module's open() to get an open one.
         """
+    def add_rx_tap(self, slot: typing.SupportsInt | typing.SupportsIndex, in_rate: typing.SupportsFloat | typing.SupportsIndex, out_rate: typing.SupportsFloat | typing.SupportsIndex, offset: typing.SupportsFloat | typing.SupportsIndex, pass_: typing.SupportsFloat | typing.SupportsIndex, atten_db: typing.SupportsFloat | typing.SupportsIndex, capacity: typing.SupportsInt | typing.SupportsIndex) -> int:
+        """
+        Another DDC on the slot's stream, centred `offset` Hz from it, at `out_rate`, into a queue of `capacity` samples: the tap's number
+        """
     def close(self) -> None:
         ...
     def dispatch_rx(self, data: collections.abc.Buffer, valid: typing.Any = None, slot: typing.SupportsInt | typing.SupportsIndex = 0) -> int:
@@ -21,14 +25,24 @@ class device:
         """
         Discard everything queued in a slot, gaps and all; returns how many samples.
         """
+    def flush_rx_tap(self, id: typing.SupportsInt | typing.SupportsIndex) -> int:
+        ...
     def is_streaming(self) -> bool:
         ...
     def read_rx(self, count: typing.Any = None, slot: typing.SupportsInt | typing.SupportsIndex = 0) -> numpy.typing.NDArray[numpy.complex64]:
         ...
     def read_rx_into(self, out: typing.Annotated[numpy.typing.ArrayLike, numpy.complex64], timeout: typing.SupportsFloat | typing.SupportsIndex, slot: typing.SupportsInt | typing.SupportsIndex = 0) -> tuple[int, int, int, int, int, int, int, float]:
         ...
+    def read_rx_tap(self, id: typing.SupportsInt | typing.SupportsIndex, count: typing.SupportsInt | typing.SupportsIndex, timeout: typing.SupportsFloat | typing.SupportsIndex) -> numpy.typing.NDArray[numpy.complex64]:
+        ...
+    def remove_rx_tap(self, id: typing.SupportsInt | typing.SupportsIndex) -> None:
+        ...
     def reset_rx_stats(self) -> None:
         ...
+    def retarget_rx_tap(self, id: typing.SupportsInt | typing.SupportsIndex, in_rate: typing.SupportsFloat | typing.SupportsIndex, out_rate: typing.SupportsFloat | typing.SupportsIndex, pass_: typing.SupportsFloat | typing.SupportsIndex, atten_db: typing.SupportsFloat | typing.SupportsIndex) -> None:
+        """
+        Make a tap again for a new rate in (its queue is discarded)
+        """
     def rx_counters(self, slot: typing.SupportsInt | typing.SupportsIndex = 0) -> tuple[int, int, int, int, float]:
         ...
     def rx_overload(self, slot: typing.SupportsInt | typing.SupportsIndex = 0) -> tuple[int, int]:
@@ -38,6 +52,8 @@ class device:
     def rx_sample_format(self) -> tuple[str, int, int, bool]:
         ...
     def rx_stats(self, slot: typing.SupportsInt | typing.SupportsIndex = 0) -> dict:
+        ...
+    def rx_tap_stats(self, id: typing.SupportsInt | typing.SupportsIndex) -> dict:
         ...
     def set_rx_buffer(self, samples: typing.SupportsInt | typing.SupportsIndex, slots: typing.SupportsInt | typing.SupportsIndex = 1) -> int:
         """
@@ -59,6 +75,8 @@ class device:
         """
         What the DDC moves to 0 Hz, from the stream's centre: at once
         """
+    def set_rx_tap_offset(self, id: typing.SupportsInt | typing.SupportsIndex, hz: typing.SupportsFloat | typing.SupportsIndex) -> None:
+        ...
     def skip_rx(self, samples: typing.SupportsInt | typing.SupportsIndex, slot: typing.SupportsInt | typing.SupportsIndex = 0) -> None:
         ...
     def stamp_rx(self, t: typing.SupportsFloat | typing.SupportsIndex, slot: typing.SupportsInt | typing.SupportsIndex = 0) -> None:

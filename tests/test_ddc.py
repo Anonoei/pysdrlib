@@ -369,3 +369,65 @@ class TestFilter:
                 sdr.ddc_bandwidth = 0.99
         finally:
             sdr.close()
+
+
+class TestTaps:
+    """`open_rx_tap`: more channels from the one radio, each at its own centre and rate"""
+
+    def _peak(self, y, rate):
+        return np.fft.fftfreq(len(y), 1 / rate)[np.argmax(np.abs(np.fft.fft(y * np.hanning(len(y)))))]
+
+    @pytest.fixture
+    def sdr(self):
+        sdr = NarrowSim(tones=[(200e3, -20), (-300e3, -26), (20e3, -40)], block_samples=65536)
+        sdr.open()
+        sdr.initialize(freq=100e6, rate=250e3)
+        yield sdr
+        sdr.close()
+
+    def test_each_tap_has_its_own_signal(self, sdr):
+        with sdr.open_rx_tap(offset=200e3, rate=100e3) as a, sdr.open_rx_tap(offset=-300e3, rate=50e3) as b:
+            sdr.start_rx()
+            x, y, z = a.read(40000, timeout=5), b.read(20000, timeout=5), sdr.read(20000, timeout=5)
+            assert x.dtype == np.complex64 and a.rate == 100e3 and b.rate == 50e3
+            assert abs(self._peak(x[2000:], 100e3)) < 100 and abs(self._peak(y[1000:], 50e3)) < 100
+            assert abs(self._peak(z, 250e3) - 20e3) < 500
+            assert np.sqrt(np.mean(np.abs(x[2000:]) ** 2)) == pytest.approx(10 ** (-20 / 20), rel=0.05)
+            assert a.freq == 100.2e6 and b.freq == 99.7e6
+
+    def test_a_tap_moves_with_its_offset_and_ends(self, sdr):
+        tap = sdr.open_rx_tap(offset=0.0, rate=100e3)
+        sdr.start_rx()
+        tap.read(10000, timeout=5)
+        tap.offset = 200e3
+        tap.flush()
+        y = tap.read(40000, timeout=5)
+        assert abs(self._peak(y[4000:], 100e3)) < 100
+        tap.close()
+        with pytest.raises(Exception, match="closed"):
+            tap.read(10, timeout=0.1)
+
+    def test_it_does_not_fit_where_the_stream_cant_hold_it(self, sdr):
+        with pytest.raises(Exception, match="doesn't fit"):
+            sdr.open_rx_tap(offset=450e3, rate=100e3)
+        with pytest.raises(Exception, match="at most the radio's"):
+            sdr.open_rx_tap(rate=5e6)
+
+    def test_a_new_rate_makes_it_again(self, sdr):
+        tap = sdr.open_rx_tap(offset=200e3, rate=100e3)
+        sdr.start_rx()
+        tap.read(10000, timeout=5)
+        sdr.stop_rx()
+        sdr.set_rx_sample_rate(500e3)   # (the DDC from the hardware's 1 MS/s still)
+        sdr.start_rx()
+        assert len(tap.read(10000, timeout=5)) == 10000
+        tap.close()
+
+    def test_no_ddc_no_tap(self):
+        sdr = NarrowSim(realtime=False, block_samples=65536)
+        sdr.open(ddc=False)
+        try:
+            with pytest.raises(Exception, match="DDC"):
+                sdr.open_rx_tap(rate=100e3)
+        finally:
+            sdr.close()

@@ -203,6 +203,40 @@ py::class_<Device> bind_device(py::module_& m, const char* name) {
              "stopband's depth (40-140 dB)")
         .def("set_rx_shift", &Device::set_rx_shift, py::arg("hz"),
              "What the DDC moves to 0 Hz, from the stream's centre: at once")
+        .def("add_rx_tap", &Device::add_rx_tap, py::arg("slot"), py::arg("in_rate"), py::arg("out_rate"), py::arg("offset"),
+             py::arg("pass_"), py::arg("atten_db"), py::arg("capacity"),
+             "Another DDC on the slot's stream, centred `offset` Hz from it, at `out_rate`, into a queue of `capacity` "
+             "samples: the tap's number")
+        .def("retarget_rx_tap", &Device::retarget_rx_tap, py::arg("id"), py::arg("in_rate"), py::arg("out_rate"),
+             py::arg("pass_"), py::arg("atten_db"), "Make a tap again for a new rate in (its queue is discarded)")
+        .def("remove_rx_tap", &Device::remove_rx_tap, py::arg("id"))
+        .def("set_rx_tap_offset", [](Device& d, size_t id, double hz) { d.rx_tap(id)->set_offset(hz); }, py::arg("id"), py::arg("hz"))
+        .def("read_rx_tap", [](Device& d, size_t id, size_t count, double timeout) {
+            // Up to `count` samples, waiting up to `timeout` seconds for that many (negative: no limit); a read never spans a gap
+            auto tap = d.rx_tap(id);
+            size_t got = 0;
+            py::array_t<cfloat> out(count);
+            {
+                py::gil_scoped_release release;
+                tap->wait(count, timeout);
+                got = tap->read(out.mutable_data(), count, nullptr);
+            }
+            if (got == count) return out;
+            py::array_t<cfloat> trimmed(got);
+            if (got) std::memcpy(trimmed.mutable_data(), out.data(), got * sizeof(cfloat));
+            return trimmed;
+        }, py::arg("id"), py::arg("count"), py::arg("timeout"))
+        .def("flush_rx_tap", [](Device& d, size_t id) { return d.rx_tap(id)->discard(); }, py::arg("id"))
+        .def("rx_tap_stats", [](Device& d, size_t id) {
+            RingStats s = d.rx_tap(id)->stats();
+            py::dict out;
+            out["samples"] = s.samples;
+            out["total"] = s.total;
+            out["skipped"] = s.skipped;
+            out["dropped"] = s.dropped;
+            out["pending"] = s.pending;
+            return out;
+        }, py::arg("id"))
         .def("set_rx_overload_level", &Device::set_rx_overload_level, py::arg("level"),
              "What counts as full scale in the input of a DDC, for take_rx_overload (a fraction of it)")
         .def("rx_overload", &Device::rx_overload, py::arg("slot") = 0,

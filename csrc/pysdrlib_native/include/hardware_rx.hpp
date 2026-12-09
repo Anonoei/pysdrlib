@@ -14,7 +14,9 @@
 // transfer goes through pysdrlib's (dsp/ddc.hpp) between the two: the ring holds its output, and counts in its samples.
 
 #include <atomic>
+#include <algorithm>
 #include <memory>
+#include <mutex>
 #include <stdexcept>
 #include <vector>
 
@@ -23,6 +25,7 @@
 #include "hardware_convert.hpp"
 #include "hardware_format.hpp"
 #include "hardware_ring.hpp"
+#include "hardware_tap.hpp"
 
 namespace hw {
 
@@ -58,6 +61,18 @@ public:
 
     bool enabled() const { return enabled_.load(std::memory_order_acquire); }
 
+    // Taps on the input (hardware_tap.hpp): fed with each transfer as it is decoded, before this stream's own DDC
+    void add_tap(std::shared_ptr<RxTap> tap) {
+        std::lock_guard<std::mutex> lock(taps_m_);
+        taps_.push_back(std::move(tap));
+        ntaps_.store(taps_.size());
+    }
+    void remove_tap(const std::shared_ptr<RxTap>& tap) {
+        std::lock_guard<std::mutex> lock(taps_m_);
+        taps_.erase(std::remove(taps_.begin(), taps_.end(), tap), taps_.end());
+        ntaps_.store(taps_.size());
+    }
+
     void reset_stats() { ring_.reset_stats(); }
 
     // The input's full-scale samples before a DDC (dsp/overload.hpp): its level, and (over, total) since the last take
@@ -68,10 +83,19 @@ public:
     void push(const void* data, size_t valid_bytes) noexcept {
         const size_t bps = format_.bytes_per_sample();
         const unsigned char* src = static_cast<const unsigned char*>(data);
-        if (ddc_) {
+        const bool tapped = ntaps_.load(std::memory_order_relaxed) > 0;
+        if (ddc_ || tapped) {   // (decoded whole, for the DDC, or for the taps and then the ring)
             const size_t n = valid_bytes / bps;
             in_.resize(n);
             decode_samples(format_, src, n, in_.data());
+            if (tapped) {
+                std::lock_guard<std::mutex> lock(taps_m_);
+                for (auto& tap : taps_) tap->push(in_.data(), n);
+            }
+            if (!ddc_) {
+                ring_.push(n, [&](cfloat* dst, size_t first, size_t count) { std::copy_n(in_.data() + first, count, dst); });
+                return;
+            }
             overload_.count_complex(reinterpret_cast<const float*>(in_.data()), n);
             const double shift = shift_.load();
             if (shift != ddc_->shift()) ddc_->set_shift(shift);
@@ -91,7 +115,13 @@ public:
     size_t read(cfloat* dst, size_t max_count, uint64_t* first = nullptr) { return ring_.read(dst, max_count, first); }
     size_t wait(size_t n, double timeout) { return ring_.wait(n, timeout); }
     // `n` samples of the stream lost (with a DDC: what it would have made of them, and of what it had pending)
-    void skip(size_t n) { ring_.skip(ddc_ ? static_cast<size_t>(ddc_->skip(n)) : n); }
+    void skip(size_t n) {
+        if (ntaps_.load(std::memory_order_relaxed)) {
+            std::lock_guard<std::mutex> lock(taps_m_);
+            for (auto& tap : taps_) tap->skip(n);
+        }
+        ring_.skip(ddc_ ? static_cast<size_t>(ddc_->skip(n)) : n);
+    }
     size_t discard() { return ring_.discard(); }
     // The next sample of the stream was taken at `t`. With a DDC the next one out is from earlier: what it has pending,
     // and its filters' delay, come before it
@@ -103,6 +133,9 @@ private:
     Ring ring_;
     std::atomic<bool> enabled_{false};
     dsp::Overload overload_;
+    std::mutex taps_m_;
+    std::vector<std::shared_ptr<RxTap>> taps_;
+    std::atomic<size_t> ntaps_{0};
     std::unique_ptr<dsp::Ddc> ddc_;              // (the driver's thread's, between configures)
     std::vector<cfloat> in_, out_;
     std::atomic<double> shift_{0.0};

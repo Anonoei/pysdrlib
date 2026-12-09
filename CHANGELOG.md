@@ -7,6 +7,9 @@ PyPI.
 
 ### Added
 
+- `open_rx_tap(offset, rate)`: another receive channel from the same radio. A DDC of its own on the stream, centred where
+  you say and at the rate you say, into a queue of its own (`RxTap`: `read`, `offset`, `freq`, `stats`): an FM band and
+  an airband channel from one RTL-SDR. Local radios with the software DDC.
 - The DDC's filter is yours to shape: `ddc_bandwidth` (the share of the rate out that is passband: 0.5 to 0.92, default 0.8) and
   `ddc_rejection` (how far down the stopband is: 40 to 140 dB, default 100), as properties and settings (`set_setting`,
   over a server too), and `Ddc(..., pass_, atten_db)`. A wider passband is a sharper filter, and a shallower stopband a
