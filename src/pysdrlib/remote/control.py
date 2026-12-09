@@ -110,6 +110,10 @@ class Client:
         """Device types the server can open"""
         return self.info["types"]
 
+    def openable(self):
+        """The device types to offer as a choice: those that open with no radio attached"""
+        return protocol.openable(self.info)
+
     def listing(self) -> dict:
         """All of the server's `list` reply: `types`, `devices` (what it hosts) and `available` (see `available`)"""
         return self._c2.request(protocol.Op.LIST)

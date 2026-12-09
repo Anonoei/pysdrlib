@@ -255,7 +255,8 @@ def _remote(server, timeout):
             continue   # listed above, as the device that has it open
         out.append(Radio(label=f"{a['label']} on {where}", target=format_target(server, a["driver"], a.get("serial")),
                          state="attached", driver=a["driver"], serial=a.get("serial"), server=server))
-    for t in listing.get("types", []):
+    from .remote import protocol
+    for t in protocol.openable(listing):
         if t not in attached:
             out.append(Radio(label=f"{t} on {where}", target=format_target(server, t), state="openable", driver=t,
                              server=server))

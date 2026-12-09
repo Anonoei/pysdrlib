@@ -163,6 +163,10 @@ _ERRORS = {
 # What an error carries besides its message that code relies on (`err.NoDevice.reason`, `err.Dropped.lost`)
 _ERROR_ATTRS = ("reason", "lost")
 
+def openable(reply: dict) -> list:
+    """The types a `hello` or `list` reply offers as a choice (`Server.openable`); an older server: all its types"""
+    return reply["openable"] if "openable" in reply else reply.get("types") or []
+
 def mismatch(version, package, peer_version, peer_package, peer):
     """Why this side (protocol `version`, pysdrlib `package`) and `peer` ("server" or "client", running protocol
     `peer_version` and pysdrlib `peer_package`) can't talk, naming the one to update; None when they can"""

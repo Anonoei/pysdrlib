@@ -7,6 +7,9 @@ PyPI.
 
 ### Fixed
 
+- `discover` listed every driver a server could name as "openable", attached or not ("a new bladerf" on a host with
+  none). A server now says which of its types open with no radio (`Server.openable`: sim, tcpiq, udpiq, shm...),
+  and `discover` and `client list` offer only those unless a unit is attached.
 - A call to a server whose connection was lost (it restarted while the client ran) no longer blocks forever in the
   send: it raises `TimeoutError` within the call's timeout, as a missing reply does.
 

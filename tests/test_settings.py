@@ -32,7 +32,7 @@ def _numeric(v):
     for s in ast.walk(v):
         if isinstance(s, (ast.Call, ast.Dict, ast.Set, ast.DictComp, ast.ListComp, ast.Lambda)):
             return False
-        if isinstance(s, ast.Constant) and not isinstance(s.value, (int, float)):
+        if isinstance(s, ast.Constant) and (isinstance(s.value, bool) or not isinstance(s.value, (int, float))):   # (a flag is not a number)
             return False
         if isinstance(s, ast.Name) and not re.fullmatch(r"_?[A-Z0-9_]+", s.id):
             return False

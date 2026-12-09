@@ -218,6 +218,12 @@ def accepts(name: str, drivers) -> bool:
     """Whether `name` (a driver, or a family) can be had where the drivers are `drivers`"""
     return any(is_a(driver, name) for driver in drivers)
 
+def require_type(name: str, drivers, where: str = "this server", also: str = "") -> None:
+    """`err.NoDevice` (reason "no_type") unless `name` can be had among `drivers`; `also` goes in the parentheses"""
+    if not accepts(name, drivers):
+        raise err.NoDevice(f"{where} cannot open a device of type {name!r} ({also}types: {describe_drivers(drivers)})",
+                           reason="no_type")
+
 def describe_drivers(names) -> str:
     """Driver names as a listing shows them, a family once: "one, family (a, b), two" (none: "(none)")"""
     shown = {}
@@ -253,6 +259,26 @@ def ls():
     family = _shipped_families()
     shipped = [name for name in packages() if name not in NOT_DRIVERS and name not in family]
     return sorted(set(shipped) | {m for ms in family.values() for m in ms} | set(_registered))
+
+_NO_HARDWARE = re.compile(r"^NEEDS_HARDWARE\s*=\s*False\b", re.MULTILINE)
+
+@functools.cache
+def _shipped_needs_hardware(package: str) -> bool:
+    return not _NO_HARDWARE.search(_source(pathlib.Path(__file__).parent / package))
+
+def needs_hardware(name: str) -> bool:
+    """Whether driver `name` opens only a radio that is attached (False: `sim`, `tcpiq`... say `NEEDS_HARDWARE = False`
+    beside their `Device`)"""
+    _read_entry_points()
+    if name in _registered:
+        try:
+            return bool(getattr(get(name), "NEEDS_HARDWARE", True))
+        except Exception:
+            return True
+    package = next((f for f, members_ in _shipped_families().items() if name in members_), name)
+    if package in NOT_DRIVERS or package not in packages():
+        return True
+    return _shipped_needs_hardware(package)
 
 def get(name: str):
     """The device package `name` (a driver, or "file" / "remote"): something with `Device` and `find`. For a family name,
@@ -563,9 +589,8 @@ def _connect(address: Optional[str] = None, device: Optional[str] = None, *, cla
     ids = {d["id"]: d for d in hosted}
     choosing = any(kwargs.get(k) is not None for k in ("serial", "label", "need", "want", "pick"))
     if device is None or (choosing and device not in ids):
-        if device is not None and not accepts(device, types):
-            raise err.NoDevice(f"{address} cannot open a device of type {device!r} (types: {describe_drivers(types)})",
-                               reason="no_type")
+        if device is not None:
+            require_type(device, types, address)
         # (asking for nothing: "address/" lets the server pick any radio it has)
         dev = RemoteDevice(address, device, **({"want": {}} if device is None and not choosing else {}), **kwargs)
         try:
@@ -586,9 +611,7 @@ def _connect(address: Optional[str] = None, device: Optional[str] = None, *, cla
                 dev.close()
                 raise
         return dev
-    if not accepts(device, types):
-        raise err.NoDevice(f"{address} hosts no device {device!r} and cannot open one of that type "
-                           f"(hosted: {', '.join(ids) or 'none'}; types: {describe_drivers(types)})", reason="no_type")
+    require_type(device, types, address, f"hosted: {', '.join(ids) or 'none'}; ")
     free = [d["id"] for d in hosted if is_a(d["type"], device) and not d["controlled"]]
     if reuse and free:
         return _connect(address, free[0], claim=True, **kwargs)

@@ -419,7 +419,7 @@ def print_list(c):
     res = c.listing()
     header, rows, details = list_rows(res)
     if not rows:   # (a server of simulated radios, or one whose radios are unplugged: say what it would open)
-        types = res.get("types") or []
+        types = protocol.openable(res)
         print("no radios on this server" + (f"; it opens {devices_mod.describe_drivers(types)}" if types else ""))
         return
     widths = [max(len(r[i]) for r in (header, *rows)) for i in range(4)]

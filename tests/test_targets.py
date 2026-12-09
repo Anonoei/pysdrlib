@@ -115,3 +115,25 @@ def test_a_server_that_does_not_answer(server):
     assert time.monotonic() - t < 2.0   # asked at once
     assert any(r.driver == "sim" for r in found)
     assert [s for s, _ in errors] == ["tcp://127.0.0.1:1"]
+
+
+def test_needs_hardware():
+    from pysdrlib import devices
+    assert [d for d in ("sim", "tcpiq", "udpiq", "shm", "hackrf", "bladerf", "b210") if not devices.needs_hardware(d)] == ["sim", "tcpiq", "udpiq", "shm"]
+
+
+def test_remote_lists_only_openable_types_as_openable(monkeypatch):
+    from pysdrlib import targets
+    from pysdrlib import remote
+
+    class FakeClient:
+        def __init__(self, *a): pass
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def listing(self):
+            return {"types": ["sim", "hackrf", "b210"], "devices": [], "openable": ["sim"],
+                    "available": [{"driver": "b210", "label": "B210", "serial": "1", "hosted": None}]}
+
+    monkeypatch.setattr(remote, "Client", FakeClient)
+    got = {(r.driver, r.state) for r in targets._remote("host:5556", 1)}
+    assert got == {("sim", "openable"), ("b210", "attached")}

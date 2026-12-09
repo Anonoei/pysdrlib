@@ -61,4 +61,5 @@ from .stream import ShmStream, streams
 from .device import ShmDevice
 
 Device = ShmDevice
+NEEDS_HARDWARE = False   # opens with no radio attached (`devices.needs_hardware`)
 find = ShmDevice.find
