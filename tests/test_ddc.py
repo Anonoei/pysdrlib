@@ -328,3 +328,44 @@ class TestOverAServer:
                 assert "ddc" in sdr.caps.settings
             finally:
                 sdr.close()
+
+
+class TestFilter:
+    """The filter's passband and stopband, chosen"""
+
+    def test_a_wider_passband_is_flat_further_out(self):
+        for pass_, offset in ((0.4, 0.44e6), (0.45, 0.44e6)):
+            ddc = Ddc(10e6, 1e6, False, pass_)
+            y = run(ddc, np.exp(2j * np.pi * offset / 10e6 * np.arange(1 << 19)).astype(np.complex64))
+            amplitude = fit(y, 1e6, offset, settled(ddc))[0]
+            assert (abs(amplitude - 1) < 1e-3) == (pass_ == 0.45)   # (0.44 is in the 0.45's, and on the 0.4's skirt)
+
+    def test_a_shallower_stopband_is_shorter_and_as_deep_as_said(self):
+        deep, shallow = Ddc(64e6, 2e6, True, 0.4, 100.0), Ddc(64e6, 2e6, True, 0.4, 60.0)
+        assert shallow.delay < deep.delay
+        shallow.shift = 7.1e6
+        y = run(shallow, np.cos(2 * np.pi * (7.1e6 + 1.2e6) / 64e6 * np.arange(1 << 20)).astype(np.float32))
+        level = 20 * np.log10(np.sqrt(np.mean(np.abs(y[settled(shallow):]) ** 2)))
+        assert -90 < level < -55
+
+    def test_out_of_range_is_refused(self):
+        for args in ((0.2, 100.0), (0.5, 100.0), (0.4, 30.0), (0.4, 150.0)):
+            with pytest.raises(ValueError):
+                Ddc(10e6, 1e6, False, *args)
+
+    def test_a_device_takes_it_as_properties_and_settings(self):
+        sdr = NarrowSim(realtime=False, block_samples=65536, tones=[(30e3, -6)])
+        sdr.open()
+        try:
+            sdr.initialize(freq=100e6, rate=250e3)
+            assert (sdr.ddc_bandwidth, sdr.ddc_rejection) == (0.8, 100.0)
+            sdr.ddc_bandwidth = 0.9
+            sdr.set_setting("ddc_rejection", 70)
+            assert (sdr.get_setting("ddc_bandwidth"), sdr.ddc_rejection) == (0.9, 70.0)
+            assert sdr.get_rx_sample_rate() == 250e3
+            sdr.pump(12)
+            assert len(sdr.get_samples()) > 0
+            with pytest.raises(Exception, match="ddc_bandwidth"):
+                sdr.ddc_bandwidth = 0.99
+        finally:
+            sdr.close()

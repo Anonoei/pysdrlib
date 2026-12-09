@@ -198,6 +198,9 @@ py::class_<Device> bind_device(py::module_& m, const char* name) {
         .def("set_rx_ddc", &Device::set_rx_ddc, py::arg("in_rate"), py::arg("out_rate"),
              "A DDC between each receive queue and the stream from the next set_rx_buffer: rate in, rate wanted out (0: "
              "none). Returns the rate it makes")
+        .def("set_rx_filter", &Device::set_rx_filter, py::arg("pass_"), py::arg("atten_db"),
+             "The DDC's filter, from the next set_rx_buffer: its passband's edge (0.25-0.46 of the rate out) and the "
+             "stopband's depth (40-140 dB)")
         .def("set_rx_shift", &Device::set_rx_shift, py::arg("hz"),
              "What the DDC moves to 0 Hz, from the stream's centre: at once")
         .def("set_rx_overload_level", &Device::set_rx_overload_level, py::arg("level"),

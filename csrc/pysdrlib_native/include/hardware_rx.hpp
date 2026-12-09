@@ -29,6 +29,7 @@ namespace hw {
 // What a DDC between the conversion and the ring is made for: the stream's rate in and the rate out (0: none)
 struct RxDdcSpec {
     double in_rate = 0, out_rate = 0;
+    double pass = 0.4, atten_db = 100.0;   // the filter: its passband (of the rate out) and stopband depth
 };
 
 class RxPipeline {
@@ -45,7 +46,7 @@ public:
         }
         ddc_.reset();
         if (ddc.out_rate > 0 && capacity) {
-            ddc_ = std::make_unique<dsp::Ddc>(ddc.in_rate, ddc.out_rate, false);
+            ddc_ = std::make_unique<dsp::Ddc>(ddc.in_rate, ddc.out_rate, false, ddc.pass, ddc.atten_db);
             ddc_->set_shift(shift_.load());
         }
         ring_.reset(capacity);

@@ -72,9 +72,18 @@ public:
             return in_rate;
         }
         if (!(in_rate > 0) || out_rate > in_rate) throw std::invalid_argument("a DDC's rate out is at most its rate in");
-        rx_ddc_ = {in_rate, out_rate};
+        rx_ddc_ = {in_rate, out_rate, rx_filter_.pass, rx_filter_.atten_db};
         return out_rate;
     }
+    // The DDC's filter, from the next set_rx_buffer: the passband's edge (0.25-0.46 of the rate out) and the stopband's
+    // depth (40-140 dB)
+    virtual void set_rx_filter(double pass, double atten_db) {
+        if (!(pass >= 0.25 && pass <= 0.46)) throw std::invalid_argument("the passband is 0.25 to 0.46 of the rate out");
+        if (!(atten_db >= 40 && atten_db <= 140)) throw std::invalid_argument("the stopband is 40 to 140 dB down");
+        rx_filter_ = {0, 0, pass, atten_db};
+        if (rx_ddc_.out_rate > 0) rx_ddc_ = {rx_ddc_.in_rate, rx_ddc_.out_rate, pass, atten_db};
+    }
+    const hw::RxDdcSpec& rx_filter() const { return rx_filter_; }
     // What the DDC moves to 0 Hz [Hz from the stream's centre], at once (from each queue's next transfer)
     void set_rx_shift(double hz) { for (auto& r : rx_) r.set_shift(hz); }
     // The input at full scale before a DDC: the level counting as full scale (a fraction of it), and each slot's
@@ -176,6 +185,7 @@ protected:
     std::array<hw::TxQueue, MAX_TX_SLOTS> tx_;
     size_t rx_slots_ = 1;
     hw::RxDdcSpec rx_ddc_;   // (set_rx_ddc)
+    hw::RxDdcSpec rx_filter_;   // (set_rx_filter: only its filter)
     // A driver holds this in start, stop and close (and in whatever else uses the handle that close() frees), as they can
     // come from different threads. Its streaming threads and callbacks must never take it: stop and close wait for them
     mutable std::recursive_mutex life_;

@@ -50,6 +50,10 @@ class NullDevice:
         """
         A DDC between each receive queue and the stream from the next set_rx_buffer: rate in, rate wanted out (0: none). Returns the rate it makes
         """
+    def set_rx_filter(self, pass_: typing.SupportsFloat | typing.SupportsIndex, atten_db: typing.SupportsFloat | typing.SupportsIndex) -> None:
+        """
+        The DDC's filter, from the next set_rx_buffer: its passband's edge (0.25-0.46 of the rate out) and the stopband's depth (40-140 dB)
+        """
     def set_rx_overload_level(self, level: typing.SupportsFloat | typing.SupportsIndex) -> None:
         """
         What counts as full scale in the input of a DDC, for take_rx_overload (a fraction of it)
@@ -135,7 +139,7 @@ class Ddc:
     """
     pysdrlib's digital down-converter (csrc/pysdrlib_native/include/dsp/ddc.hpp): any rate out, exact.
     """
-    def __init__(self, in_rate: typing.SupportsFloat | typing.SupportsIndex, out_rate: typing.SupportsFloat | typing.SupportsIndex, real: bool = False) -> None:
+    def __init__(self, in_rate: typing.SupportsFloat | typing.SupportsIndex, out_rate: typing.SupportsFloat | typing.SupportsIndex, real: bool = False, pass_: typing.SupportsFloat | typing.SupportsIndex = 0.4, atten_db: typing.SupportsFloat | typing.SupportsIndex = 100.0) -> None:
         ...
     def process(self, samples: numpy.ndarray) -> numpy.typing.NDArray[numpy.complex64]:
         ...

@@ -1180,6 +1180,12 @@ class Device:
             if isinstance(getattr(type(self), "ddc", None), property) and type(self).DDC and "ddc" not in c.settings:
                 c.settings["ddc"] = _caps.Setting(bool, "Software DDC for receive rates the hardware can't make", "_set_ddc",
                                                   getter="_get_ddc", default=True)
+                c.settings["ddc_bandwidth"] = _caps.Setting(float, "Share of the DDC's rate out that is passband (0.5 to 0.92)",
+                                                            "_set_ddc_bandwidth", getter="_get_ddc_bandwidth",
+                                                            default=settings.native.DDC_BANDWIDTH)
+                c.settings["ddc_rejection"] = _caps.Setting(float, "How far down the DDC's stopband is [dB] (40 to 140)",
+                                                            "_set_ddc_rejection", getter="_get_ddc_rejection",
+                                                            default=settings.native.DDC_REJECTION)
             if type(self)._set_bias_t is not Device._set_bias_t and "bias_t" not in c.settings:
                 c.settings["bias_t"] = _caps.Setting(bool, "Power on the antenna port (bias tee)", "set_bias_t", default=False)
             if is_open:

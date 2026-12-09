@@ -73,7 +73,8 @@ public:
 
     void TurnOn() override {
         TurnOff();
-        ddc_ = std::make_unique<hw::dsp::Ddc>(adc_rate(), rate_, true);
+        const hw::RxDdcSpec& filter = device_->rx_filter();
+        ddc_ = std::make_unique<hw::dsp::Ddc>(adc_rate(), rate_, true, filter.pass, filter.atten_db);
         input_->Start();
         output_->Start();
         r2iqOn = true;
@@ -327,6 +328,13 @@ double ExtIODevice::set_sample_rate(double rate_hz) {
 
 std::pair<double, double> ExtIODevice::sample_rate_range() { return {MIN_RATE, adc_rate() / 2}; }
 
+void ExtIODevice::set_rx_filter(double pass, double atten_db) {
+    HardwareDevice<RadioHandlerClass*>::set_rx_filter(pass, atten_db);
+    if (streaming_) {
+        pause_rx();
+        resume_rx();
+    }
+}
 void ExtIODevice::set_rx_overload_level(double level) {
     if (ddc_) ddc_->overload.set_level(level);
     overload_level_ = level;

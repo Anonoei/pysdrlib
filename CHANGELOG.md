@@ -7,6 +7,10 @@ PyPI.
 
 ### Added
 
+- The DDC's filter is yours to shape: `ddc_bandwidth` (the share of the rate out that is passband: 0.5 to 0.92, default 0.8) and
+  `ddc_rejection` (how far down the stopband is: 40 to 140 dB, default 100), as properties and settings (`set_setting`,
+  over a server too), and `Ddc(..., pass_, atten_db)`. A wider passband is a sharper filter, and a shallower stopband a
+  shorter one, with less delay and cost. What is beyond the output's edge never aliases in, to the depth chosen.
 - The software DDC over a server: `open("host/driver", ddc=False)` opens a radio there without it, and `ddc` is a setting
   (`set_setting("ddc", False)`, listed in `caps.settings`) for any radio with a DDC, local or remote.
 - `set_rx_offset` (`get_rx_offset`, `get_rx_offset_range`): the software DDC centres the stream above or below the frequency

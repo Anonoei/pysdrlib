@@ -67,6 +67,8 @@ class NativeDevice(Device):
         self._ddc_source = None    # ... from the hardware's
         self._ddc_logged = None    # (source, rate) of the DDC last logged
         self._ddc_on = bool(type(self).DDC)
+        self._ddc_bandwidth = settings.native.DDC_BANDWIDTH   # (`ddc_bandwidth`)
+        self._ddc_rejection = settings.native.DDC_REJECTION   # (`ddc_rejection`)
         self._overload_seen = {}   # (who, slot) -> the input counted at full scale when `take_rx_overload` last looked
         self._overload_warned = False
 
@@ -88,6 +90,8 @@ class NativeDevice(Device):
     def _rate_changed(self, rate=None):
         """Size the queue, and judge the stream, for a new sample rate; call when it changes. rate: the one the hardware
         chose, where it isn't the one being set (`_rx_rate`)"""
+        if self._ddc_rate or type(self).DDC_IN_DEVICE:
+            self._apply_ddc_filter()
         if self._ddc_rate:   # the queue holds, and the watchdog counts, what the DDC makes
             self._ddc_source = self._ddc_source if rate is None else rate
             rate = self.device.set_rx_ddc(float(self._ddc_source), float(self._ddc_rate))
@@ -156,10 +160,57 @@ class NativeDevice(Device):
     def _rx_ddc_made(self):
         return self.device.set_rx_ddc(float(self._ddc_source), float(self._ddc_rate))
 
+    def _set_ddc_bandwidth(self, share):
+        self.ddc_bandwidth = share
+    def _get_ddc_bandwidth(self):
+        return self._ddc_bandwidth
+    def _set_ddc_rejection(self, db):
+        self.ddc_rejection = db
+    def _get_ddc_rejection(self):
+        return self._ddc_rejection
     def _set_ddc(self, on):   # (the `ddc` setting: the same, where `set_setting` reaches it, over a server too)
         self.ddc = on
     def _get_ddc(self):
         return self.ddc
+
+    @property
+    def ddc_bandwidth(self) -> float:
+        """The share of the DDC's rate out that is passband, flat to a few thousandths of a dB (default 0.8: 80%; 0.5 to
+        0.92). The rest, to the edge, is where its filter falls away: a wider passband is a sharper, longer (costlier,
+        later) filter, a narrower one more margin at the edges. What lies beyond the rate out's edge never aliases in"""
+        return self._ddc_bandwidth
+    @ddc_bandwidth.setter
+    def ddc_bandwidth(self, share):
+        self._set_ddc_filter(self._checked(share, 0.5, 0.92, "ddc_bandwidth"), self._ddc_rejection)
+
+    @property
+    def ddc_rejection(self) -> float:
+        """How far down the DDC's stopband is [dB] (default 100; 40 to 140): what is beyond its edge, which would alias,
+        comes in this much quieter. Less is a shorter filter (cheaper, with less delay), and enough for a front end whose
+        converter has no more range than that"""
+        return self._ddc_rejection
+    @ddc_rejection.setter
+    def ddc_rejection(self, db):
+        self._set_ddc_filter(self._ddc_bandwidth, self._checked(db, 40.0, 140.0, "ddc_rejection"))
+
+    def _checked(self, value, low, high, name):
+        value = float(value)
+        if not low <= value <= high:
+            raise err.InvalidValue(f"{name} is {low:g} to {high:g}, not {value:g}")
+        return value
+
+    def _set_ddc_filter(self, bandwidth, rejection):
+        changed = (bandwidth, rejection) != (self._ddc_bandwidth, self._ddc_rejection)
+        self._ddc_bandwidth, self._ddc_rejection = bandwidth, rejection
+        if changed and self._state["open"]:
+            self._apply_ddc_filter()
+            if self._ddc_rate:
+                self._rate_changed()   # (the DDC made again, with it: the stream goes on, as for a new rate)
+
+    def _apply_ddc_filter(self):
+        set_filter = getattr(self.device, "set_rx_filter", None)   # (a fake of an older extension has none)
+        if set_filter is not None:
+            set_filter(self._ddc_bandwidth / 2, self._ddc_rejection)
 
     def _rx_offset_limit(self):
         if not self._ddc_on or type(self).DDC_IN_DEVICE:
