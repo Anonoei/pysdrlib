@@ -431,3 +431,51 @@ class TestTaps:
                 sdr.open_rx_tap(rate=100e3)
         finally:
             sdr.close()
+
+
+class TestNotchAndDigitalGain:
+    def _level(self, y, rate, freq, n=None):
+        k = np.arange(len(y))
+        return abs(np.vdot(np.exp(2j * np.pi * freq / rate * k), y) / len(y))
+
+    @pytest.fixture
+    def sdr(self):
+        sdr = NarrowSim(tones=[{"freq": 100.1e6, "level": -20}, (20e3, -20)], block_samples=65536)
+        sdr.open()
+        sdr.initialize(freq=100e6, rate=250e3)
+        sdr.start_rx()
+        sdr.read(20000, timeout=5)
+        yield sdr
+        sdr.close()
+
+    def test_a_notch_takes_one_signal_out_and_leaves_the_rest(self, sdr):
+        y = sdr.read(40000, timeout=5)
+        assert self._level(y, 250e3, 100e3) == pytest.approx(0.1, rel=0.05)
+        assert sdr.add_rx_notch(100.1e6, 2e3) == [(100.1e6, 2e3)]
+        sdr.read(20000, timeout=5)   # (what was queued)
+        y = sdr.read(40000, timeout=5)
+        assert self._level(y, 250e3, 100e3) < 0.1 * 10 ** (-40 / 20)
+        assert self._level(y, 250e3, 20e3) == pytest.approx(0.1, rel=0.05)
+        sdr.remove_rx_notch(100.1e6)
+        sdr.read(20000, timeout=5)
+        assert self._level(sdr.read(40000, timeout=5), 250e3, 100e3) == pytest.approx(0.1, rel=0.05)
+
+    def test_a_notch_stays_where_it_is_over_the_air_when_the_radio_retunes(self, sdr):
+        sdr.add_rx_notch(100.1e6, 2e3)
+        sdr.set_rx_freq(100.05e6, flush=True)   # (the signal is at +50 kHz now)
+        sdr.read(30000, timeout=5)
+        y = sdr.read(40000, timeout=5)
+        assert self._level(y, 250e3, 50e3) < 0.1 * 10 ** (-40 / 20)
+
+    def test_digital_gain(self, sdr):
+        base = np.sqrt(np.mean(np.abs(sdr.read(40000, timeout=5)) ** 2))
+        assert sdr.set_rx_digital_gain(6.0206) == 6.0206 and sdr.get_rx_digital_gain() == 6.0206
+        sdr.read(30000, timeout=5)
+        louder = np.sqrt(np.mean(np.abs(sdr.read(40000, timeout=5)) ** 2))
+        assert louder / base == pytest.approx(2.0, rel=0.02)
+
+    def test_a_level_calibration_is_for_the_digital_gain_it_was_made_at(self, sdr):
+        sdr.set_level_calibration(-30.0)
+        assert sdr.get_level_calibration()["holds"]
+        sdr.set_rx_digital_gain(3.0)
+        assert not sdr.get_level_calibration()["holds"]

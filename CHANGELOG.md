@@ -7,6 +7,9 @@ PyPI.
 
 ### Added
 
+- `add_rx_notch(freq, width)` (`remove_rx_notch`, `get_rx_notches`): a strong signal at a known frequency taken out of the stream
+  before anything decimates it, staying put over the air when the radio retunes. `set_rx_digital_gain(db)`: a gain in
+  software after the radio, in float (a level calibration is for the one it was made at).
 - `open_rx_tap(offset, rate)`: another receive channel from the same radio. A DDC of its own on the stream, centred where
   you say and at the rate you say, into a queue of its own (`RxTap`: `read`, `offset`, `freq`, `stats`): an FM band and
   an airband channel from one RTL-SDR. Local radios with the software DDC.

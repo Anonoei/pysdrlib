@@ -107,6 +107,10 @@ class NativeDevice(Device):
             rate = self._rx_rate if rate is None else rate
         if self._rx_offset:
             self._check_rx_offset()
+        if self._notches:
+            self._refresh_notches()   # (and again for the new rate)
+        if self._digital_db:
+            self._set_rx_digital_gain(10 ** (self._digital_db / 20))   # (a radio opened again)
         for tap in self._taps:
             tap.retarget()
         size = int(type(self).BUFFER_SECONDS * rate)
@@ -236,6 +240,12 @@ class NativeDevice(Device):
         tap = RxTap(self, host, channel, offset, rate, type(self).BUFFER_SECONDS if buffer is None else float(buffer))
         self._taps.append(tap)
         return tap
+
+    def _set_rx_digital_gain(self, linear):
+        self.device.set_rx_gain_linear(float(linear))
+
+    def _set_rx_notches(self, notches, rate):
+        self.device.set_rx_notches([(float(o), float(w)) for o, w in notches], float(rate))
 
     def _rx_offset_limit(self):
         if not self._ddc_on or type(self).DDC_IN_DEVICE:

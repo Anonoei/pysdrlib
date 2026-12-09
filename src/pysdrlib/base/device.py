@@ -160,6 +160,9 @@ class Device:
         self._bandwidth = {}        # (direction, channel) -> Hz
         self._antenna = {}          # (direction, channel) -> name
         self._antenna_chosen = set()   # (direction, channel) whose port the program chose: not picked by frequency
+        self._notched = False       # notches are in the driver
+        self._digital_db = 0.0      # [dB] the gain after the radio, in software (`set_rx_digital_gain`)
+        self._notches = []          # [(frequency over the air, width)] taken out of the stream (`add_rx_notch`)
         self._rx_offset = 0.0       # [Hz] the receive stream is centred above the frequency the hardware is tuned to (`set_rx_offset`)
         self._tuning = {}           # (kind "freq"/"rate", direction, channel) -> value set (nominal)
         self._clock_source = None
@@ -515,10 +518,69 @@ class Device:
     def _level_gains(self, channel):
         """The receive gain state a level calibration is made at: each stage's dB, and the gain mode"""
         return {"db": {str(k): float(v) for k, v in self.get_rx_gains_db(channel).items()},
-                "mode": self.get_rx_gain_mode(channel)}
+                "mode": self.get_rx_gain_mode(channel), "digital": self._digital_db}
     def get_rx_freq(self, channel=0):
         """Receive center frequency [Hz] last set for this channel (over the air, whatever converter is on the radio)"""
         return self._tuning.get(("freq", self._direction("rx", channel), channel), self._now_freq)
+    def set_rx_digital_gain(self, db, channel=0):
+        """A gain in software, after the radio (and its DDC): the samples `read` returns are `db` louder (negative: quieter).
+        Free, and in float: it adds no noise, but the radio's own gain is what sets its noise figure and overload
+        (`find_gain` is about that), and samples scaled past 1 are no longer full scale. A level calibration is for the
+        digital gain it was made at. Takes effect from the next transfer. Returns it"""
+        self._ensure_open("set_rx_digital_gain")
+        self._check_channel("rx", channel)
+        db = float(db)
+        if not -120 <= db <= 120:
+            raise err.InvalidValue(f"the digital gain is -120 to 120 dB, not {db:g}")
+        self._set_rx_digital_gain(10 ** (db / 20))
+        self._digital_db = db
+        return db
+    def get_rx_digital_gain(self, channel=0):
+        """The software gain after the radio [dB] (`set_rx_digital_gain`; default 0)"""
+        self._check_channel("rx", channel)
+        return self._digital_db
+    def _set_rx_digital_gain(self, linear):
+        raise err.NotSupported(f"{type(self).NAME} has no software gain")
+
+    def add_rx_notch(self, freq, width=10e3):
+        """Take a signal out of the receive stream, before anything decimates it: a notch `width` Hz wide (-3 dB) at `freq` [Hz,
+        over the air]. For a strong one at a known frequency (a pager, a broadcast carrier) that would otherwise take the
+        converter's range or leak into the band. It stays at that frequency when the radio is retuned (and is off while it
+        is outside the stream's band). About 6 ns of the driver's thread for each sample of each notch (a third of a core at 60 MS/s), so keep
+        them few; the stream's own `overload` (`RxMeta`) still counts what the converter had. Returns the notches
+        (`get_rx_notches`). `err.NotSupported`: a radio whose samples are not made here"""
+        self._ensure_open("add_rx_notch")
+        freq, width = float(freq), float(width)
+        if not width > 0:
+            raise err.InvalidValue(f"a notch's width is more than 0 Hz, not {width:g}")
+        before = list(self._notches)
+        self._notches = [n for n in self._notches if n[0] != freq] + [(freq, width)]
+        try:
+            self._refresh_notches()
+        except BaseException:
+            self._notches = before
+            raise
+        return self.get_rx_notches()
+    def remove_rx_notch(self, freq):
+        """Take the notch at `freq` [Hz] away (none there: nothing happens). Returns the notches"""
+        self._ensure_open("remove_rx_notch")
+        self._notches = [n for n in self._notches if n[0] != float(freq)]
+        self._refresh_notches()
+        return self.get_rx_notches()
+    def get_rx_notches(self):
+        """The notches: [(frequency over the air [Hz], width [Hz])]"""
+        return list(self._notches)
+    def _refresh_notches(self):
+        """The notches as offsets from the stream's centre, for the driver: after they, the radio's tuning or its rate change"""
+        if not self._state["open"] or (not self._notches and not self._notched):
+            return
+        centre = self.get_rx_freq(0) - self._rx_offset   # (over the air: what the radio is tuned to)
+        sign = -1.0 if self.get_rx_inverted(0) else 1.0
+        self._set_rx_notches([(sign * (f - centre), w) for f, w in self._notches], float(self._rx_rate))
+        self._notched = bool(self._notches)
+    def _set_rx_notches(self, notches, rate):
+        raise err.NotSupported(f"{type(self).NAME} has no notches")
+
     def set_rx_offset(self, hz, channel=0, flush=False):
         """Centre the receive stream `hz` above (below, if negative) the frequency the hardware is tuned to, by the software
         DDC: at once, with no retune of the radio, so no gap and no wait for its synthesizer. `get_rx_freq` follows (the
@@ -728,6 +790,8 @@ class Device:
             hw = hw / self._ppm_scale() if self._ppm else hw
             (self._set_rx_freq if d == "rx" else self._set_tx_freq)(hw, channel=channel)
         self._tuned("freq", freq, dirs, channel, flush, at)
+        if "rx" in dirs and self._notches:   # (they stay where they are over the air)
+            self._refresh_notches()
         return freq
 
     def _chain(self, direction, channel=0):

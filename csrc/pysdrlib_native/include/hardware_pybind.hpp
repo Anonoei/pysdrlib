@@ -237,6 +237,10 @@ py::class_<Device> bind_device(py::module_& m, const char* name) {
             out["pending"] = s.pending;
             return out;
         }, py::arg("id"))
+        .def("set_rx_notches", &Device::set_rx_notches, py::arg("notches"), py::arg("rate"),
+             "Notches on the stream: (offset from its centre, width) in Hz each, for a stream at `rate`; replaces the last")
+        .def("set_rx_gain_linear", &Device::set_rx_gain_linear, py::arg("gain"),
+             "A gain (linear) on what each receive queue gets, from the next transfer")
         .def("set_rx_overload_level", &Device::set_rx_overload_level, py::arg("level"),
              "What counts as full scale in the input of a DDC, for take_rx_overload (a fraction of it)")
         .def("rx_overload", &Device::rx_overload, py::arg("slot") = 0,

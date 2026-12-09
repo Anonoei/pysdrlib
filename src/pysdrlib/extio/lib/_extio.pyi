@@ -84,8 +84,16 @@ class device:
         """
         The DDC's filter, from the next set_rx_buffer: its passband's edge (0.25-0.46 of the rate out) and the stopband's depth (40-140 dB)
         """
+    def set_rx_gain_linear(self, gain: typing.SupportsFloat | typing.SupportsIndex) -> None:
+        """
+        A gain (linear) on what each receive queue gets, from the next transfer
+        """
     def set_rx_if_gain(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> float | None:
         ...
+    def set_rx_notches(self, notches: collections.abc.Sequence[tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]], rate: typing.SupportsFloat | typing.SupportsIndex) -> None:
+        """
+        Notches on the stream: (offset from its centre, width) in Hz each, for a stream at `rate`; replaces the last
+        """
     def set_rx_overload_level(self, level: typing.SupportsFloat | typing.SupportsIndex) -> None:
         """
         What counts as full scale in the input of a DDC, for take_rx_overload (a fraction of it)

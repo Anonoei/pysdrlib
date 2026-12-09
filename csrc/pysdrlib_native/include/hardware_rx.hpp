@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "dsp/ddc.hpp"
+#include "dsp/notch.hpp"
 #include "dsp/overload.hpp"
 #include "hardware_convert.hpp"
 #include "hardware_format.hpp"
@@ -56,6 +57,15 @@ public:
         enabled_.store(true, std::memory_order_release);
     }
 
+    // What is done to the samples besides the DDC: notches on the input (decoded, before the taps and the DDC): at `offset`
+    // from the stream's centre [Hz], `width` wide, for a stream at `rate`; and a gain on what goes in the ring (linear)
+    void set_notches(const std::vector<dsp::NotchBank::Spec>& specs, double rate) {
+        std::lock_guard<std::mutex> lock(fx_m_);
+        notches_.set(specs, rate);
+        notched_.store(!notches_.empty());
+    }
+    void set_gain(double linear) { gain_.store(static_cast<float>(linear)); }
+
     // The input frequency the DDC moves to 0 Hz [Hz, relative to the stream's centre]: from the next transfer
     void set_shift(double hz) { shift_.store(hz); }
 
@@ -83,32 +93,50 @@ public:
     void push(const void* data, size_t valid_bytes) noexcept {
         const size_t bps = format_.bytes_per_sample();
         const unsigned char* src = static_cast<const unsigned char*>(data);
-        const bool tapped = ntaps_.load(std::memory_order_relaxed) > 0;
-        if (ddc_ || tapped) {   // (decoded whole, for the DDC, or for the taps and then the ring)
+        const bool tapped = ntaps_.load(std::memory_order_relaxed) > 0, notched = notched_.load(std::memory_order_relaxed);
+        const float gain = gain_.load(std::memory_order_relaxed);
+        if (ddc_ || tapped || notched) {   // (decoded whole, for the DDC, the notches, or the taps and then the ring)
             const size_t n = valid_bytes / bps;
             in_.resize(n);
             decode_samples(format_, src, n, in_.data());
+            if (ddc_) overload_.count_complex(reinterpret_cast<const float*>(in_.data()), n);   // (before the notches)
+            if (notched) {
+                std::lock_guard<std::mutex> lock(fx_m_);
+                notches_.process(in_.data(), n);
+            }
             if (tapped) {
                 std::lock_guard<std::mutex> lock(taps_m_);
                 for (auto& tap : taps_) tap->push(in_.data(), n);
             }
             if (!ddc_) {
-                ring_.push(n, [&](cfloat* dst, size_t first, size_t count) { std::copy_n(in_.data() + first, count, dst); });
+                ring_.push(n, [&](cfloat* dst, size_t first, size_t count) { emit(dst, in_.data() + first, count, gain); });
                 return;
             }
-            overload_.count_complex(reinterpret_cast<const float*>(in_.data()), n);
             const double shift = shift_.load();
             if (shift != ddc_->shift()) ddc_->set_shift(shift);
             out_.clear();
             ddc_->process(reinterpret_cast<const float*>(in_.data()), n, out_);
             ring_.push(out_.size(), [&](cfloat* dst, size_t first, size_t count) {
-                std::copy_n(out_.data() + first, count, dst);
+                emit(dst, out_.data() + first, count, gain);
             });
             return;
         }
         ring_.push(valid_bytes / bps, [&](cfloat* dst, size_t first, size_t count) {   // whole samples only
             decode_samples(format_, src + first * bps, count, dst);
+            if (gain != 1.0f) scale(dst, count, gain);
         });
+    }
+
+    // `count` samples to the ring, with the gain
+    static void emit(cfloat* dst, const cfloat* src, size_t count, float gain) {
+        if (gain == 1.0f) {
+            std::copy_n(src, count, dst);
+        } else {
+            for (size_t i = 0; i < count; i++) dst[i] = src[i] * gain;
+        }
+    }
+    static void scale(cfloat* x, size_t count, float gain) {
+        for (size_t i = 0; i < count; i++) x[i] *= gain;
     }
 
     size_t available() const { return ring_.available(); }
@@ -133,6 +161,10 @@ private:
     Ring ring_;
     std::atomic<bool> enabled_{false};
     dsp::Overload overload_;
+    std::mutex fx_m_;
+    dsp::NotchBank notches_;
+    std::atomic<bool> notched_{false};
+    std::atomic<float> gain_{1.0f};
     std::mutex taps_m_;
     std::vector<std::shared_ptr<RxTap>> taps_;
     std::atomic<size_t> ntaps_{0};

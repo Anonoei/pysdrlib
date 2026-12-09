@@ -246,10 +246,18 @@ class device:
         """
     def set_rx_freq(self, freq: typing.SupportsInt | typing.SupportsIndex, channel: typing.SupportsInt | typing.SupportsIndex = 0) -> None:
         ...
+    def set_rx_gain_linear(self, gain: typing.SupportsFloat | typing.SupportsIndex) -> None:
+        """
+        A gain (linear) on what each receive queue gets, from the next transfer
+        """
     def set_rx_gain_mode(self, mode: GAIN_MODE, channel: typing.SupportsInt | typing.SupportsIndex = 0) -> None:
         ...
     def set_rx_gain_stage(self, stage: str, gain: typing.SupportsInt | typing.SupportsIndex, channel: typing.SupportsInt | typing.SupportsIndex = 0) -> None:
         ...
+    def set_rx_notches(self, notches: collections.abc.Sequence[tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]], rate: typing.SupportsFloat | typing.SupportsIndex) -> None:
+        """
+        Notches on the stream: (offset from its centre, width) in Hz each, for a stream at `rate`; replaces the last
+        """
     def set_rx_overload_level(self, level: typing.SupportsFloat | typing.SupportsIndex) -> None:
         """
         What counts as full scale in the input of a DDC, for take_rx_overload (a fraction of it)

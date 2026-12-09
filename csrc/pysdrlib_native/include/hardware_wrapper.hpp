@@ -123,6 +123,15 @@ public:
         return tap_at(id).tap;
     }
 
+    // Notches (dsp/notch.hpp) on the stream as the driver gives it: each (offset from its centre [Hz], width [Hz]), for a
+    // stream at `rate`; replaces the last. And a gain (linear) on what each queue gets
+    void set_rx_notches(const std::vector<std::pair<double, double>>& notches, double rate) {
+        std::vector<hw::dsp::NotchBank::Spec> specs;
+        for (const auto& [offset, width] : notches) specs.push_back({offset, width});
+        for (auto& r : rx_) r.set_notches(specs, rate);
+    }
+    void set_rx_gain_linear(double gain) { for (auto& r : rx_) r.set_gain(gain); }
+
     // The input at full scale before a DDC: the level counting as full scale (a fraction of it), and each slot's
     // (over, total) counted so far. Only with a DDC counts (without, the samples read are the input)
     virtual void set_rx_overload_level(double level) { for (auto& r : rx_) r.set_overload_level(level); }
