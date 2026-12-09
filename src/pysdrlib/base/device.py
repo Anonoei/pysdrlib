@@ -25,6 +25,7 @@ A device that lacks a control raises `err.NotSupported`. Values out of range are
 """
 import contextlib
 import dataclasses
+import math
 import inspect
 import time
 from types import MappingProxyType
@@ -159,6 +160,7 @@ class Device:
         self._bandwidth = {}        # (direction, channel) -> Hz
         self._antenna = {}          # (direction, channel) -> name
         self._antenna_chosen = set()   # (direction, channel) whose port the program chose: not picked by frequency
+        self._rx_offset = 0.0       # [Hz] the receive stream is centred above the frequency the hardware is tuned to (`set_rx_offset`)
         self._tuning = {}           # (kind "freq"/"rate", direction, channel) -> value set (nominal)
         self._clock_source = None
         self._settings = {}         # (name, channel) -> value
@@ -517,6 +519,62 @@ class Device:
     def get_rx_freq(self, channel=0):
         """Receive center frequency [Hz] last set for this channel (over the air, whatever converter is on the radio)"""
         return self._tuning.get(("freq", self._direction("rx", channel), channel), self._now_freq)
+    def set_rx_offset(self, hz, channel=0, flush=False):
+        """Centre the receive stream `hz` above (below, if negative) the frequency the hardware is tuned to, by the software
+        DDC: at once, with no retune of the radio, so no gap and no wait for its synthesizer. `get_rx_freq` follows (the
+        centre of what you receive), and `set_rx_freq(f)` goes on putting the stream's centre at `f`, tuning the radio
+        to `f - offset`. Tune with the radio for a far move, and with this for the rest of the band it captures:
+
+            sdr.set_rx_sample_rate(250e3)                  # a DDC makes it from the hardware's 2 MS/s or more
+            sdr.set_rx_freq(100e6)
+            sdr.set_rx_offset(300e3)                       # now at 100.3 MHz; the radio has not moved
+            sdr.set_rx_offset(sdr.get_rx_offset() - 50e3)  # a step down: 100.25 MHz
+
+        It needs a DDC making the rate, with the hardware's band to move in: the offset is at most 40% of the hardware's
+        rate less half the stream's (`get_rx_offset_range`); beyond it, or when a rate change leaves none, it is held to
+        that, with a warning. The same offset for every channel. A spectrum a converter mirrors (`get_rx_inverted`) is
+        shifted the right way over the air. Returns the offset set. `err.NotSupported`: no DDC (`ddc`, the RX-888's
+        own tunes digitally already)"""
+        self._ensure_open("set_rx_offset")
+        self._check_channel("rx", channel)
+        limit = self._rx_offset_limit()
+        if limit is None:
+            raise err.NotSupported(f"{type(self).NAME} has no software DDC to offset the stream with (see `ddc`)")
+        hz = float(hz)
+        if abs(hz) > limit + 1e-6:
+            held = math.copysign(limit, hz)
+            self._invalid(f"offset {hz:,.0f} Hz is more than the DDC at this rate allows, ±{limit:,.0f}: using {held:,.0f}")
+            hz = held
+        self._apply_rx_offset(hz, flush)
+        return hz
+    def get_rx_offset(self, channel=0):
+        """How far above the frequency the hardware is tuned to the receive stream is centred [Hz]: `set_rx_offset`'s"""
+        self._check_channel("rx", channel)
+        return self._rx_offset
+    def get_rx_offset_range(self, channel=0):
+        """The least and greatest `set_rx_offset` now allows [Hz] (0, 0 where the rate has no DDC), or None: not supported"""
+        self._check_channel("rx", channel)
+        limit = self._rx_offset_limit()
+        return None if limit is None else (-limit, limit)
+
+    def _rx_shift(self):
+        """The shift the DDC makes at the radio for the offset: the other way where a converter mirrors the spectrum"""
+        return -self._rx_offset if self.get_rx_inverted(0) else self._rx_offset
+
+    def _apply_rx_offset(self, hz, flush=False):
+        """Make `hz` the offset: the DDC's shift, and the frequency each channel reports (moving by what the offset did)"""
+        at = self._rx_mark()
+        before, self._rx_offset = self._rx_offset, hz
+        self._set_rx_shift(self._rx_shift())
+        for ch in range(self.caps.channels.get("rx") or 1):
+            freq = self._tuning.get(("freq", self._direction("rx", ch), ch), self._now_freq)
+            self._tuned("freq", freq + (hz - before), ("rx",), ch, flush, at)
+    def _rx_offset_limit(self):
+        """The most the offset may be [Hz], or None: no DDC to offset with"""
+        return None
+    def _set_rx_shift(self, hz):
+        """The DDC's shift [Hz]: what it moves to 0 Hz"""
+
     def get_tx_freq(self, channel=0):
         """Transmit center frequency [Hz] last set for this channel (None: never set)"""
         return self._tuning.get(("freq", self._direction("tx", channel), channel))
@@ -665,6 +723,8 @@ class Device:
         for d in self._hooked(direction, dirs, "freq"):
             link = chain if d == (direction or "rx") else self._chain(d, channel)
             hw = radio if link is chain else (freq if link is None else link.to_if(freq))
+            if d == "rx" and self._rx_offset:   # (the DDC moves it the rest of the way)
+                hw -= self._rx_shift()
             hw = hw / self._ppm_scale() if self._ppm else hw
             (self._set_rx_freq if d == "rx" else self._set_tx_freq)(hw, channel=channel)
         self._tuned("freq", freq, dirs, channel, flush, at)

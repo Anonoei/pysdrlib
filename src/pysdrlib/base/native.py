@@ -6,6 +6,7 @@ extension's queue. A driver subclasses it and implements only what is particular
 `pysdrlib.contributing`.
 """
 import contextlib
+import math
 
 import numpy as np
 
@@ -98,6 +99,8 @@ class NativeDevice(Device):
             self._ddc_logged = None
             self.device.set_rx_ddc(0.0, 0.0)
             rate = self._rx_rate if rate is None else rate
+        if self._rx_offset:
+            self._check_rx_offset()
         size = int(type(self).BUFFER_SECONDS * rate)
         if type(self).MAX_BUFFER_SAMPLES is not None:
             size = min(size, type(self).MAX_BUFFER_SAMPLES)
@@ -152,6 +155,27 @@ class NativeDevice(Device):
 
     def _rx_ddc_made(self):
         return self.device.set_rx_ddc(float(self._ddc_source), float(self._ddc_rate))
+
+    def _rx_offset_limit(self):
+        if not self._ddc_on or type(self).DDC_IN_DEVICE:
+            return None
+        if not self._ddc_rate:   # the hardware makes the rate: no DDC, and no band beyond it to move in
+            return 0.0
+        return max(0.0, settings.native.OFFSET_USABLE * self._ddc_source - self._ddc_rate / 2)
+
+    def _set_rx_shift(self, hz):
+        self.device.set_rx_shift(float(hz))
+
+    def _check_rx_offset(self):
+        """After a rate change: the offset the DDC has now is held to what it allows (or taken off), and given to it again"""
+        limit = self._rx_offset_limit() or 0.0
+        if abs(self._rx_offset) > limit + 1e-6:
+            held = math.copysign(limit, self._rx_offset)
+            warn.InvalidValue(f"{type(self).NAME}: the offset {self._rx_offset:,.0f} Hz is more than the DDC at this rate "
+                              f"allows, ±{limit:,.0f}: using {held:,.0f}")
+            self._apply_rx_offset(held)
+        elif self._rx_offset:
+            self._set_rx_shift(self._rx_shift())
 
     def set_rx_overload_level(self, level):
         set_level = getattr(self.device, "set_rx_overload_level", None)   # (a fake of an older extension has none)

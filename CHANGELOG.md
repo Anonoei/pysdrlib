@@ -7,6 +7,9 @@ PyPI.
 
 ### Added
 
+- `set_rx_offset` (`get_rx_offset`, `get_rx_offset_range`): the software DDC centres the stream above or below the frequency
+  the radio is tuned to, at once with no retune and no gap. `get_rx_freq` and `RxMeta` follow, and `set_rx_freq` keeps
+  putting the stream's centre where it is asked and tunes the radio to `f - offset`.
 - `RxMeta.overload`: with a software DDC (and on the RX-888), the share of the converter's samples at full scale since
   the previous read, which the DDC's output can't show. A stream logs a warning once when it passes 0.1%
   (`settings.native.OVERLOAD_WARN`).

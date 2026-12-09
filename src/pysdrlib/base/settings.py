@@ -6,6 +6,7 @@ class device:
 
 class native:
     OVERLOAD_WARN = 0.001    # the share of a DDC's input at full scale from which a stream warns of an overloaded converter
+    OFFSET_USABLE = 0.4      # the share of the hardware's rate either side of its centre `set_rx_offset` may move a stream's edge to
     DDC_MIN_RATE = 1000.0    # S/s: the lowest rate a DDC makes (below it a block of its output takes longer than a read waits)
 
 class lifetime:

@@ -253,3 +253,65 @@ class TestOverloadReadOut:
         with caplog.at_level("WARNING"):
             self._read([(30e3, -40), (400e3, 6)])
         assert len([r for r in caplog.records if "overloaded" in r.getMessage()]) == 1
+
+
+class TestOffset:
+    """`set_rx_offset`: the DDC moves the stream's centre, the radio stays"""
+
+    def _tone_at(self, sdr, n=20000):
+        y = sdr.read(n, timeout=5)
+        rate = sdr.get_rx_sample_rate()
+        return np.fft.fftfreq(len(y), 1 / rate)[np.argmax(np.abs(np.fft.fft(y * np.hanning(len(y)))))]
+
+    @pytest.fixture
+    def sdr(self):
+        sdr = NarrowSim(tones=[(200e3, -20)], block_samples=65536)   # (200 kHz above the centre of the hardware's stream)
+        sdr.open()
+        sdr.initialize(freq=100e6, rate=250e3)
+        yield sdr
+        sdr.close()
+
+    def test_the_stream_moves_and_the_radio_does_not(self, sdr):
+        sdr.start_rx()
+        sdr.read(20000, timeout=5)
+        assert sdr.set_rx_offset(200e3) == 200e3 and sdr.get_rx_offset() == 200e3
+        assert sdr.get_rx_freq() == 100.2e6 and sdr._sim_cf == 100e6   # (the radio's own tuning)
+        sdr.read(20000, timeout=5)   # (what was in the queue before)
+        sdr.read(40000, timeout=5)
+        assert abs(self._tone_at(sdr)) < 500
+
+    def test_meta_has_the_event(self, sdr):
+        sdr.start_rx()
+        sdr.read(1000, timeout=5)
+        sdr.set_rx_offset(100e3)
+        events = []
+        for _ in range(8):
+            _, m = sdr.read(20000, timeout=5, meta=True)
+            events += [e for e in m.events if e.kind == "freq"]
+        assert [e.value for e in events] == [100.1e6]
+
+    def test_set_freq_keeps_the_offset(self, sdr):
+        sdr.set_rx_offset(100e3)
+        assert sdr.set_rx_freq(101e6) == 101e6 and sdr.get_rx_offset() == 100e3
+        assert sdr._tuning[("freq", "rx", 0)] == 101e6 and sdr._sim_cf == 100.9e6
+
+    def test_beyond_the_band_is_held_to_it(self, sdr):
+        low, high = sdr.get_rx_offset_range()
+        assert high == pytest.approx(0.4 * 1e6 - 125e3) and low == -high
+        with pytest.warns(UserWarning):
+            assert sdr.set_rx_offset(500e3) == high
+
+    def test_a_rate_the_hardware_makes_takes_it_off(self, sdr):
+        sdr.set_rx_offset(100e3)
+        with pytest.warns(UserWarning):
+            sdr.set_rx_sample_rate(2e6)
+        assert sdr.get_rx_offset() == 0 and sdr.get_rx_freq() == 100e6
+
+    def test_not_without_a_ddc(self):
+        sdr = NarrowSim(realtime=False, block_samples=65536)
+        sdr.open(ddc=False)
+        try:
+            with pytest.raises(Exception, match="DDC"):
+                sdr.set_rx_offset(1e3)
+        finally:
+            sdr.close()
