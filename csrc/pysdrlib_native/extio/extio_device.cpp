@@ -2,28 +2,25 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <memory>
 #include <thread>
+#include <vector>
+
+#include "dsp/ddc.hpp"
+#include "r2iq.h"
 
 // In the library (usb_guard.cpp): Windows can't import its global variables as they are declared
 extern "C" void pysdrlib_adc_clock(uint32_t* adc_rate, uint32_t* bandswitch);
 
 namespace {
 
-// Supported sample rates are the ADC rate decimated by powers of two (the index Start() takes):
-// 0..4 -> 2, 4, 8, 16, 32 MHz at 64 MHz, plus one more octave when the ADC runs above the band switch.
-int rate_count() {
-    uint32_t adc, bandswitch;
-    pysdrlib_adc_clock(&adc, &bandswitch);
-    return adc > bandswitch ? 6 : 5;
-}
+constexpr double MIN_RATE = 10e3;   // (lower takes the DDC's second stage longer to fill than a read waits)
 
-double rate_at(int index) {
+double adc_rate() {
     uint32_t adc, bandswitch;
     pysdrlib_adc_clock(&adc, &bandswitch);
-    double base = adc / 64.0;
-    if (adc > bandswitch) base /= 2;
-    return base * 2.0 * (1 << index);
+    return adc;
 }
 
 using StepsFn = int (RadioHandlerClass::*)(const float**) const;
@@ -47,6 +44,146 @@ float step_value(const RadioHandlerClass& h, StepsFn steps_of, int index) {
 
 }  // namespace
 
+// pysdrlib's DDC for the handler: each block of ADC samples it takes off USB (`input`) -> float, with the ADC's randomizer
+// undone when it is on -> hw::dsp::Ddc -> the device's receive queue, on a thread of its own. Upstream's DDC wrote into
+// `output` for the handler's thread to pass on, through a mixer for what its bins left of the shift; this one passes it on
+// itself, and its tuning is exact, so the handler's thread waits on an `output` nothing fills (TurnOff releases it).
+class ExtIODdc : public r2iqControlClass {
+public:
+    explicit ExtIODdc(ExtIODevice* device) : device_(device) {}
+    ~ExtIODdc() override { TurnOff(); }
+
+    void Init(float, ringbuffer<int16_t>* input, ringbuffer<float>* output) override {
+        input_ = input;
+        output_ = output;
+    }
+
+    // The output rate, for the next TurnOn
+    void set_rate(double rate) { rate_ = rate; }
+
+    // The handler tunes with the input frequency to shift to 0 Hz, relative to half the ADC's rate. On VHF the tuner's
+    // IF arrives mirrored (the handler sets the sideband): the band at minus that frequency is the right way round
+    float setFreqOffset(float offset) override {
+        offset_ = offset;
+        return 0.0f;   // (nothing is left for the handler's mixer)
+    }
+
+    void TurnOn() override {
+        TurnOff();
+        ddc_ = std::make_unique<hw::dsp::Ddc>(adc_rate(), rate_, true);
+        input_->Start();
+        output_->Start();
+        r2iqOn = true;
+        thread_ = std::thread([this] { run(); });
+    }
+
+    // Stops, and lets go of the handler's rings: call before the handler is destroyed (they are its members)
+    void release() {
+        TurnOff();
+        input_ = nullptr;
+        output_ = nullptr;
+    }
+
+    void TurnOff() override {
+        r2iqOn = false;
+        if (input_) input_->Stop();
+        if (output_) output_->Stop();
+        if (thread_.joinable()) thread_.join();
+    }
+
+private:
+    void run() {
+        std::vector<float> adc;
+        std::vector<hw::dsp::cfloat> out;
+        const double half = ddc_->in_rate() / 2;
+        while (r2iqOn) {
+            const int16_t* block = input_->getReadPtr();
+            if (!r2iqOn) break;
+            const size_t n = static_cast<size_t>(input_->getBlockSize());
+            adc.resize(n);
+            constexpr float scale = 1.0f / 32768;
+            if (getRand()) {   // the randomizer XORs each sample's other bits with its lowest
+                for (size_t i = 0; i < n; i++) {
+                    const int16_t v = block[i];
+                    adc[i] = static_cast<float>((v & 1) ? static_cast<int16_t>(v ^ -2) : v) * scale;
+                }
+            } else {
+                for (size_t i = 0; i < n; i++) adc[i] = static_cast<float>(block[i]) * scale;
+            }
+            input_->ReadDone();
+            const double shift = double(offset_.load()) * half * (getSideband() ? -1 : 1);
+            if (shift != ddc_->shift()) ddc_->set_shift(shift);
+            out.clear();
+            ddc_->process(adc.data(), n, out);
+            if (!out.empty()) device_->deliver(reinterpret_cast<const float*>(out.data()), static_cast<uint32_t>(out.size()));
+        }
+    }
+
+    ExtIODevice* device_;
+    ringbuffer<int16_t>* input_ = nullptr;
+    ringbuffer<float>* output_ = nullptr;
+    std::unique_ptr<hw::dsp::Ddc> ddc_;
+    std::thread thread_;
+    double rate_ = 8e6;
+    std::atomic<float> offset_{0.0f};
+};
+
+namespace {
+// The handler's own delivery, of what its DDC writes to `output`: this one writes none
+void never_called(void*, const float*, uint32_t) {}
+
+// An RX888 mkII for tests (`open_simulated`): accepts every command, and streams a tone at `tone_hz` (as the ADC sees it:
+// the antenna's frequency on HF, the tuner's IF on VHF) of `amplitude` (1: the ADC's full scale), at the ADC's pace
+class SimulatedFx3 : public fx3class {
+public:
+    SimulatedFx3(double tone_hz, double amplitude) : tone_(tone_hz), amplitude_(amplitude) {}
+    ~SimulatedFx3() override { StopStream(); }
+    bool Open() override { return true; }
+    bool Control(FX3Command, uint8_t) override { return true; }
+    bool Control(FX3Command, uint32_t) override { return true; }
+    bool Control(FX3Command, uint64_t) override { return true; }
+    bool SetArgument(uint16_t, uint16_t) override { return true; }
+    bool GetHardwareInfo(uint32_t* data) override {
+        const uint8_t info[4] = {RX888r2, 0x02, 0x01, 0};   // the model, then the firmware's version
+        std::memcpy(data, info, sizeof(info));
+        return true;
+    }
+    bool ReadDebugTrace(uint8_t*, uint8_t) override { return true; }
+    bool Enumerate(unsigned char&, char*) override { return false; }
+    void StartStream(ringbuffer<int16_t>& input, int) override {
+        StopStream();
+        input.setBlockSize(transferSamples);
+        run_ = true;
+        thread_ = std::thread([this, &input] {
+            const double adc = adc_rate(), step = 2 * 3.14159265358979323846 * tone_ / adc;
+            const auto block = std::chrono::duration<double>(transferSamples / adc);
+            auto next = std::chrono::steady_clock::now();
+            while (run_) {
+                int16_t* out = input.getWritePtr();
+                if (!run_) break;
+                for (uint32_t i = 0; i < transferSamples; i++, n_++)
+                    out[i] = static_cast<int16_t>(std::lrint(amplitude_ * 32767 * std::cos(step * double(n_ % uint64_t(adc)))));
+                input.WriteDone();
+                next += std::chrono::duration_cast<std::chrono::steady_clock::duration>(block);
+                std::this_thread::sleep_until(next);
+            }
+        });
+    }
+    void StopStream() override {
+        run_ = false;
+        if (thread_.joinable()) thread_.join();
+    }
+
+private:
+    double tone_, amplitude_;
+    uint64_t n_ = 0;
+    std::atomic<bool> run_{false};
+    std::thread thread_;
+};
+}  // namespace
+
+ExtIODevice::ExtIODevice() = default;
+
 ExtIODevice::~ExtIODevice() {
     try { close(); } catch (...) {}
 }
@@ -56,22 +193,32 @@ HardwareError ExtIODevice::not_open_error() const {
 }
 
 void ExtIODevice::open() {
+    std::unique_ptr<fx3class> fx3(CreateUsbHandler());
+    if (!fx3 || !fx3->Open()) throw HardwareError(EXTIO_ERROR_NOT_FOUND, "No SDDC device found");
+    open_with(std::move(fx3));
+}
+
+void ExtIODevice::open_simulated(double tone_hz, double amplitude) {
+    open_with(std::make_unique<SimulatedFx3>(tone_hz, amplitude));
+}
+
+void ExtIODevice::open_with(std::unique_ptr<fx3class> fx3) {
     std::lock_guard<std::recursive_mutex> life(life_);
     close();
 
-    std::unique_ptr<fx3class> fx3(CreateUsbHandler());
-    if (!fx3 || !fx3->Open()) throw HardwareError(EXTIO_ERROR_NOT_FOUND, "No SDDC device found");
-
+    auto ddc = std::make_unique<ExtIODdc>(this);
     auto handler = std::make_unique<RadioHandlerClass>();
-    handler->Init(fx3.get(), &ExtIODevice::rx_trampoline, nullptr, this);
+    handler->Init(fx3.get(), &never_called, ddc.get(), this);
     if (handler->getModel() == NORADIO) {
         handler->Close();   // before fx3: the hardware powers itself down through it
+        ddc->release();     // (the handler goes first, and the rings with it)
         throw HardwareError(EXTIO_ERROR_NOT_FOUND, "Connected SDDC device is not a supported radio");
     }
 
     fx3_ = fx3.release();
+    ddc_ = std::move(ddc);
+    ddc_->set_rate(rate_);
     handle_ = handler.release();
-    rate_index_ = 0;
 }
 
 void ExtIODevice::close() {
@@ -81,7 +228,9 @@ void ExtIODevice::close() {
     handle_ = nullptr;
     handler->Stop();    // joins the streaming threads, so nothing can call dispatch_rx after this
     handler->Close();   // powers the hardware down; needs fx3_ still alive
+    ddc_->release();
     delete handler;
+    ddc_.reset();
     delete fx3_;
     fx3_ = nullptr;
     streaming_ = false;
@@ -91,18 +240,16 @@ void ExtIODevice::close() {
     if_gain_.reset();
 }
 
-void ExtIODevice::rx_trampoline(void* context, const float* data, uint32_t length) {
+void ExtIODevice::deliver(const float* data, uint32_t length) {
     const size_t bytes = static_cast<size_t>(length) * 2 * sizeof(float);   // `length` counts I/Q pairs
-    ExtIODevice* self = static_cast<ExtIODevice*>(context);
     const auto now = std::chrono::steady_clock::now();
-    if (self->rx_resuming_.load()) {   // after pause_rx: what went by, less what this transfer holds, is lost
-        const double rate = rate_at(self->rate_index_);
-        const double away = std::chrono::duration<double>(now - self->rx_last_delivery_).count() - length / rate;
-        self->skip_rx(static_cast<size_t>(std::max(1.0, away * rate + 0.5)));
-        self->rx_resuming_ = false;
+    if (rx_resuming_.load()) {   // after pause_rx: what went by, less what this transfer holds, is lost
+        const double away = std::chrono::duration<double>(now - rx_last_delivery_).count() - length / rate_;
+        skip_rx(static_cast<size_t>(std::max(1.0, away * rate_ + 0.5)));
+        rx_resuming_ = false;
     }
-    self->rx_last_delivery_ = now;
-    self->dispatch_rx(data, bytes);
+    rx_last_delivery_ = now;
+    dispatch_rx(data, bytes);
 }
 
 void ExtIODevice::start_rx() {
@@ -114,7 +261,7 @@ void ExtIODevice::start_rx() {
     rx_paused_ = false;
     rx_resuming_ = false;
     rx_last_delivery_ = std::chrono::steady_clock::now();
-    h->Start(rate_index_);
+    h->Start(0);   // (the index of a rate upstream's DDC would take: ExtIODdc has its own)
     streaming_ = true;
 }
 
@@ -141,7 +288,7 @@ void ExtIODevice::resume_rx() {
     if (!rx_paused_) return;
     rx_paused_ = false;
     rx_resuming_ = true;
-    h->Start(rate_index_);
+    h->Start(0);
     streaming_ = true;
     // Until the gap is in the queue, so that what the caller does next (a flush, say) comes after it
     const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(1);
@@ -163,22 +310,17 @@ void ExtIODevice::set_freq(uint64_t freq_hz) {
 double ExtIODevice::set_sample_rate(double rate_hz) {
     std::lock_guard<std::recursive_mutex> life(life_);
     RadioHandlerClass* h = require();
-    int best = 0;
-    for (int i = 1; i < rate_count(); i++) {
-        if (std::abs(rate_at(i) - rate_hz) < std::abs(rate_at(best) - rate_hz)) best = i;
-    }
-    const bool changed = best != rate_index_;
-    if (changed && streaming_) h->Stop();   // (the streaming thread reads rate_index_)
-    rate_index_ = best;
-    if (changed && streaming_) h->Start(rate_index_);
-    return rate_at(best);
+    const auto [lo, hi] = sample_rate_range();
+    const double rate = std::min(std::max(rate_hz, lo), hi);   // (the DDC makes any)
+    const bool changed = rate != rate_;
+    if (changed && streaming_) h->Stop();   // (the DDC is made for a rate when the stream starts)
+    rate_ = rate;
+    ddc_->set_rate(rate_);
+    if (changed && streaming_) h->Start(0);
+    return rate;
 }
 
-std::vector<double> ExtIODevice::sample_rates() const {
-    std::vector<double> rates;
-    for (int i = 0; i < rate_count(); i++) rates.push_back(rate_at(i));
-    return rates;
-}
+std::pair<double, double> ExtIODevice::sample_rate_range() { return {MIN_RATE, adc_rate() / 2}; }
 
 std::optional<double> ExtIODevice::set_rx_rf_gain(double gain_db) {
     RadioHandlerClass* h = require();

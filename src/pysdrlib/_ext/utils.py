@@ -5,6 +5,7 @@ import ctypes.util
 import hashlib
 import importlib
 import os
+import platform
 import shutil
 import subprocess
 import sys
@@ -437,12 +438,15 @@ FP_FLAGS = [] if sys.platform == "win32" else ["-ffp-contract=off", "-fno-trappi
 # The conversion's loops (include/convert/loops.inl), built once for any CPU and once with AVX2, into every extension
 CONVERT = NATIVE / "convert"
 CONVERT_DEPENDS = ("include/convert/loops.inl", "include/convert/table.hpp", "include/hardware_format.hpp")
+# PFFFT (tools/vendor/pffft), the FFT under the DDC (include/dsp/ddc.hpp): compiled once, as C, into every extension too
+PFFFT = NATIVE / "pffft"
+PFFFT_SOURCES = ("pffft.c", "pffft_common.c")
 
 
 def build_ext_command():
-    """setup.py's build_ext: the conversion's loops compiled once (convert_avx2.cpp alone with the AVX2 flag, on x86-64)
-    before the extensions, which all link them (a file per build: several extensions compiling the same object at
-    once, in parallel, would race)"""
+    """setup.py's build_ext: the conversion's loops compiled once (convert_avx2.cpp alone with the AVX2 flag, on x86-64),
+    and PFFFT, before the extensions, which all link them (a file per build: several extensions compiling the same object
+    at once, in parallel, would race)"""
     from setuptools.command.build_ext import build_ext
     try:
         from setuptools.modified import newer_group
@@ -451,7 +455,7 @@ def build_ext_command():
 
     class BuildExt(build_ext):
         def build_extensions(self):
-            objects = self._convert_objects(newer_group)
+            objects = [*self._convert_objects(newer_group), *self._pffft_objects(newer_group)]
             for ext in self.extensions:
                 ext.extra_objects = [*ext.extra_objects, *objects]
                 ext.depends = [*ext.depends, *objects]
@@ -473,6 +477,22 @@ def build_ext_command():
                 if self.force or newer([src, *_posix(*(NATIVE / d for d in CONVERT_DEPENDS))], obj):
                     self.compiler.compile([src], output_dir=self.build_temp, include_dirs=_posix(NATIVE / "include"),
                                           extra_postargs=flags)
+                objects.append(obj)
+            return objects
+
+        def _pffft_objects(self, newer):
+            # Its SIMD is the platform's baseline, nothing to choose at run time: SSE on x86-64, and NEON on 64-bit ARM, which
+            # it takes when told it may (a universal macOS build has both)
+            msvc = self.compiler.compiler_type == "msvc"
+            flags = ["/O2"] if msvc else ["-O3", "-fvisibility=hidden", "-fPIC"]
+            if not msvc and (platform.machine().lower() in ("aarch64", "arm64") or sys.platform == "darwin"):
+                flags.append("-DPFFFT_ENABLE_NEON")   # (32-bit ARM needs -mfpu: the scalar code there)
+            objects = []
+            for name in PFFFT_SOURCES:
+                src = (PFFFT / name).as_posix()
+                obj = self.compiler.object_filenames([src], output_dir=self.build_temp)[0]
+                if self.force or newer([src, *_posix(*PFFFT.rglob("*.h"))], obj):
+                    self.compiler.compile([src], output_dir=self.build_temp, extra_postargs=flags)
                 objects.append(obj)
             return objects
 
@@ -511,8 +531,9 @@ def pybind_extension(device: str, header_dir, header, extra_sources=(), include_
     return Pybind11Extension(
         name=f"pysdrlib.{device}.lib._{device}",
         sources=_posix(src / f"{device}_pybind.cpp", src / f"{device}_device.cpp", *(src / f for f in extra_sources)),
-        include_dirs=_posix(*headers, *include_dirs, shared, src),
+        include_dirs=_posix(*headers, *include_dirs, shared, src, PFFFT),
         depends=_posix(src / f"{device}_device.hpp", *(d / header for d in headers), shared / "rtl_tuners.hpp",
+                       shared / "dsp" / "ddc.hpp",
                        *(shared / f"hardware_{part}.hpp"
                          for part in ("wrapper", "threaded", "pybind", "format", "convert", "rx", "ring", "tx")),
                        *(shared / "convert" / f for f in ("cpu.hpp", "table.hpp"))),
@@ -539,8 +560,8 @@ def samples_extension():
     return Pybind11Extension(
         name="pysdrlib.base.lib._samples",
         sources=_posix(src / "samples_pybind.cpp"),
-        include_dirs=_posix(shared),
-        depends=_posix(*(shared / f"hardware_{part}.hpp"
+        include_dirs=_posix(shared, PFFFT),
+        depends=_posix(shared / "dsp" / "ddc.hpp", *(shared / f"hardware_{part}.hpp"
                          for part in ("format", "convert", "ring", "shm", "wrapper", "pybind", "rx", "tx")),
                        *(shared / "convert" / f for f in ("cpu.hpp", "table.hpp"))),
         extra_compile_args=list(FP_FLAGS),   # (its own: Pybind11Extension adds to it)

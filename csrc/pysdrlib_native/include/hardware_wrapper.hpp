@@ -58,12 +58,26 @@ public:
         std::lock_guard<std::mutex> gate(rx_gate_);
         const uint64_t reached = rx_[0].stats().total;
         for (size_t k = 0; k < MAX_RX_SLOTS; k++)
-            if (k < slots || rx_[k].enabled()) rx_[k].configure(rx_sample_format(), k < slots ? samples : 0);
+            if (k < slots || rx_[k].enabled()) rx_[k].configure(rx_sample_format(), k < slots ? samples : 0, rx_ddc_);
         rx_slots_ = slots;
         rx_begun_ = false;
         ++rx_generation_;
         return reached;
     }
+    // A DDC (dsp/ddc.hpp) between each queue and the stream, from the next set_rx_buffer: the stream's rate in, and the
+    // rate out (at most the one in). Returns the rate it makes: that one. out_rate 0: none
+    double set_rx_ddc(double in_rate, double out_rate) {
+        if (out_rate <= 0) {
+            rx_ddc_ = {};
+            return in_rate;
+        }
+        if (!(in_rate > 0) || out_rate > in_rate) throw std::invalid_argument("a DDC's rate out is at most its rate in");
+        rx_ddc_ = {in_rate, out_rate};
+        return out_rate;
+    }
+    // What the DDC moves to 0 Hz [Hz from the stream's centre], at once (from each queue's next transfer)
+    void set_rx_shift(double hz) { for (auto& r : rx_) r.set_shift(hz); }
+
     // How many times the queues have been (re)sized: a driver that stamps its stream (stamp_rx) stamps it again when
     // this changes, as a resize discards the stamps
     uint64_t rx_generation() const { return rx_generation_.load(); }
@@ -157,6 +171,7 @@ protected:
     mutable std::array<hw::RxPipeline, MAX_RX_SLOTS> rx_;
     std::array<hw::TxQueue, MAX_TX_SLOTS> tx_;
     size_t rx_slots_ = 1;
+    hw::RxDdcSpec rx_ddc_;   // (set_rx_ddc)
     // A driver holds this in start, stop and close (and in whatever else uses the handle that close() frees), as they can
     // come from different threads. Its streaming threads and callbacks must never take it: stop and close wait for them
     mutable std::recursive_mutex life_;

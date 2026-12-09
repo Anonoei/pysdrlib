@@ -49,8 +49,16 @@ class device:
         """
         Queue up to `samples` complex samples (the oldest are dropped past that) in each of `slots` queues (one per channel of a multi-channel stream); discards pending ones. Returns the `total` of the first queue as it was discarded.
         """
+    def set_rx_ddc(self, in_rate: typing.SupportsFloat | typing.SupportsIndex, out_rate: typing.SupportsFloat | typing.SupportsIndex) -> float:
+        """
+        A DDC between each receive queue and the stream from the next set_rx_buffer: rate in, rate wanted out (0: none). Returns the rate it makes
+        """
     def set_rx_rf_gain(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> float:
         ...
+    def set_rx_shift(self, hz: typing.SupportsFloat | typing.SupportsIndex) -> None:
+        """
+        What the DDC moves to 0 Hz, from the stream's centre: at once
+        """
     def set_sample_rate(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> float:
         ...
     def skip_rx(self, samples: typing.SupportsInt | typing.SupportsIndex, slot: typing.SupportsInt | typing.SupportsIndex = 0) -> None:

@@ -6,7 +6,7 @@
     python tools/bundle.py --work DIR      # where to download and build (kept, and reused)
 
 cibuildwheel runs it before building the wheels. Each library is built by the recipe `pysdrlib build` uses, from the
-vendored sources, with libusb, FFTW and Boost built here from the pinned sources below and linked in statically, their
+vendored sources, with libusb and Boost built here from the pinned sources below and linked in statically, their
 symbols hidden: a bundled library needs only what every Linux has (checked), and cannot clash with the host's libusb.
 
 Needs a C and C++ compiler, make, cmake >= 3.24, pkg-config and patch. libusb is built without libudev (it finds
@@ -22,7 +22,6 @@ import argparse
 import hashlib
 import os
 import platform
-import re
 import shutil
 import subprocess
 import sys
@@ -37,8 +36,6 @@ OUT = ROOT / "src" / "pysdrlib" / "_libs"
 SOURCES = {   # name: (URL, sha256, licence files in it)
     "libusb": ("https://github.com/libusb/libusb/releases/download/v1.0.27/libusb-1.0.27.tar.bz2",
                "ffaa41d741a8a3bee244ac8e54a72ea05bf2879663c098c82fc5757853441575", ("COPYING",)),
-    "fftw": ("https://www.fftw.org/fftw-3.3.10.tar.gz",
-             "56c932549852cddcfafdab3820b0200c7742675be92179e59e6215b340e26467", ("COPYING", "COPYRIGHT")),
     "boost": ("https://archives.boost.io/release/1.86.0/source/boost_1_86_0.tar.bz2",
               "1bed88e40401b2cb7a1f76d4bab499e352fa4d0c5f31c0dbae64e24d34d7513b", ("LICENSE_1_0.txt",)),
 }
@@ -46,7 +43,7 @@ BOOST_LIBRARIES = "chrono,filesystem,serialization,thread"
 # (what each library needs of these, and its other bundling needs, is its `LIB.bundle`: pysdrlib/_ext/<driver>.py)
 # The dependencies' archives, whose symbols a bundled library keeps to itself. Not ALL: the RX-888's own driver is a
 # static library inside its shared one, and the extension links against it
-HIDDEN = ("libusb-1.0.a", "libfftw3f.a", "libboost_chrono.a", "libboost_filesystem.a", "libboost_thread.a",
+HIDDEN = ("libusb-1.0.a", "libboost_chrono.a", "libboost_filesystem.a", "libboost_thread.a",
           "libboost_atomic.a", "libboost_system.a", "libboost_serialization.a")
 # What a bundled library may still ask of the host: glibc and the C++ runtime
 ALLOWED = ("libc.so", "libm.so", "libdl.so", "librt.so", "libpthread.so", "libstdc++.so", "libgcc_s.so", "ld-linux")
@@ -79,32 +76,9 @@ def source(name: str, work: Path) -> Path:
     return folder
 
 
-# The RX-888 driver does only power-of-two transforms: real to complex forward, and complex either way. FFTW's static
-# archive links what its codelet lists (codlist.c) register, so leaving the rest out of the lists leaves it out of the
-# library: about 40% smaller, the same speed and (to float rounding) the same results
-FFTW_RECIPE = "pow2-1"
-_CODELET = re.compile(r"(?:SOLVTAB\(X\(|XSIMD\()codelet_[a-z0-9]+_(\d+)")
-
-def prune_fftw(src: Path) -> int:
-    """Leave out of FFTW's codelet lists the sizes that aren't powers of two, and the inverse real and real-to-real
-    transforms. Returns how many were left out"""
-    removed = 0
-    for path in src.rglob("codlist.c"):
-        unused = path.relative_to(src).as_posix().startswith(("rdft/scalar/r2cb/", "rdft/scalar/r2r/"))
-        kept = []
-        for line in path.read_text().splitlines():
-            found = _CODELET.search(line)
-            if found and (unused or int(found[1]) & (int(found[1]) - 1)):
-                removed += 1
-                continue
-            kept.append(line)
-        path.write_text("\n".join(kept) + "\n")
-    return removed
-
-
 def build_dependency(name: str, work: Path, prefix: Path, jobs: int):
     done = prefix / f".{name}"
-    recipe = {"fftw": FFTW_RECIPE, "boost": BOOST_LIBRARIES}.get(name)
+    recipe = {"boost": BOOST_LIBRARIES}.get(name)
     stamp = SOURCES[name][1] + (f" {recipe}" if recipe else "")
     if done.is_file() and done.read_text() == stamp:
         return
@@ -113,18 +87,10 @@ def build_dependency(name: str, work: Path, prefix: Path, jobs: int):
         run("./bootstrap.sh", f"--prefix={prefix}", f"--with-libraries={BOOST_LIBRARIES}", cwd=src)
         run("./b2", f"-j{jobs}", "link=static", "variant=release", "threading=multi", "cxxflags=-fPIC", "cflags=-fPIC",
             "-d0", "install", cwd=src)
-    else:
-        flags = ["--disable-shared", "--enable-static", "--with-pic", f"--prefix={prefix}", f"--libdir={prefix / 'lib'}"]
-        if name == "libusb":
-            flags.append("--disable-udev")
-        else:
-            simd = {"x86_64": ["--enable-sse2", "--enable-avx", "--enable-avx2"], "aarch64": ["--enable-neon"]}
-            flags += ["--enable-float", "--disable-fortran", "--disable-doc", *simd.get(platform.machine(), [])]
-        with tempfile.TemporaryDirectory(dir=work) as build, tempfile.TemporaryDirectory(dir=work) as edited:
-            if name == "fftw":   # (a copy: the unpacked source stays as downloaded)
-                src = Path(shutil.copytree(src, Path(edited) / src.name))
-                if not prune_fftw(src):
-                    sys.exit("error: FFTW's codelet lists are not as expected: update prune_fftw")
+    else:   # libusb
+        flags = ["--disable-shared", "--enable-static", "--with-pic", f"--prefix={prefix}", f"--libdir={prefix / 'lib'}",
+                 "--disable-udev"]
+        with tempfile.TemporaryDirectory(dir=work) as build:
             run(src / "configure", *flags, cwd=build)
             run("make", f"-j{jobs}", cwd=build)
             run("make", "install", cwd=build)
@@ -249,8 +215,7 @@ def licences(drivers, work: Path, dependencies=()):
         folder = source(name, work)
         for file in SOURCES[name][2]:
             shutil.copy2(folder / file, target / name / file)
-        changed = "built with codelets left out of its codlist.c files (pysdrlib's tools/bundle.py, prune_fftw)\n"
-        (target / name / "SOURCE").write_text(f"{SOURCES[name][0]}\nsha256 {SOURCES[name][1]}\n" + (changed if name == "fftw" else ""))
+        (target / name / "SOURCE").write_text(f"{SOURCES[name][0]}\nsha256 {SOURCES[name][1]}\n")
 
 
 # ------------------------------------------------------------------ Windows

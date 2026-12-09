@@ -7,22 +7,23 @@ from . import lib
 
 class RX888(NativeDevice):
     TUNE_AT_OPEN = True
+    DDC = False   # (its rates are all made by the DDC in the extension)
     NAME = "RX-888"
     CLIENT_OPEN_ARGS = ()
-    # The ADC runs at 64 MHz and the DDC decimates by powers of two.
+    # The ADC runs at 64 MHz, and pysdrlib's DDC makes any rate from 10 kS/s to half that (all of its band).
     # Both gain stages are in dB and move in model- and input-dependent steps (HF: attenuator -31.5..0, VGA about
     # -25..33; VHF: tuner 0..49.6 and -4.7..40.8). These are the outer limits across inputs; the driver snaps to the
     # nearest step of the active one.
     CAPS = Capabilities(
         driver="",
         freq=[Range(10_000, 1_750_000_000)], default_freq=10_000_000,
-        rates=[Range(2_000_000, 32_000_000)], default_rate=8_000_000,
+        rates=[Range(10_000, 32_000_000)], default_rate=8_000_000,
         gains={"rx": {"RF": GainStage(0, -32, 50, 0), "IF": GainStage(0, -25, 41, 0)}, "tx": {}},
     )
     CAN_TRANSMIT = False
     DUPLEX = False
-    SAMPLE_FORMAT = convert.FLOAT32 # the driver's DDC delivers interleaved float32 I/Q
-    RETUNE_SETTLE = 0.01   # the DDC's NCO moves at once; the VHF tuner's PLL and the DDC's filters take a few ms
+    SAMPLE_FORMAT = convert.FLOAT32 # the DDC delivers interleaved float32 I/Q
+    RETUNE_SETTLE = 0.01   # the DDC moves with its next block (1 ms of ADC samples); the VHF tuner's PLL and the filters take a few ms
     ADC_RATE = 64e6        # the ADC's samples (real, 16-bit) are what crosses USB: the DDC is on the host
 
     def _usb_most(self, speed, channels):
@@ -49,17 +50,15 @@ class RX888(NativeDevice):
             raise err.NoDevice("No RX888 found, or no permission to access it (`pysdrlib udev` gives the rules)") from exc
 
     def _set_rx_sample_rate(self, rate, channel=0):
-        # A running stream is restarted for another rate, which takes some tenths of a second: paused around the change, so
-        # the queue is resized with nothing arriving and what went by is counted as lost (`RxMeta.gaps`)
-        nearest = min(self.device.sample_rates(), key=lambda r: abs(r - rate))
-        restart = self.state["rx"] and nearest != self.get_rx_sample_rate(channel)
+        # The DDC makes any rate. A running stream is restarted for another rate, which
+        # takes some tenths of a second: paused around the change, so the queue is resized with nothing arriving and what
+        # went by is counted as lost (`RxMeta.gaps`)
+        restart = self.state["rx"] and rate != self.get_rx_sample_rate(channel)
         with self._reconfiguring():
             if restart:
                 self.device.pause_rx()
             try:
                 actual = self.device.set_sample_rate(rate)
-                if actual != rate:
-                    self._invalid(f"Sample rate must be one of {self.device.sample_rates()}, using {actual:,}")
                 self._rate_changed(actual)
             finally:
                 if restart:
@@ -102,8 +101,8 @@ class RX888(NativeDevice):
         self.device.set_bias_t(bool(bias))
 
     def _capabilities(self, caps):
-        try:
-            caps.rates = [Range(r, r) for r in self.device.sample_rates()]
+        try:   # (the highest is half the ADC's rate, which a 128 MHz clock doubles)
+            caps.rates = [Range(*self.device.sample_rate_range())]
         except Exception:
             pass
         return caps

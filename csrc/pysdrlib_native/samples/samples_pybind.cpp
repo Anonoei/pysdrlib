@@ -10,6 +10,7 @@
 #include <shared_mutex>
 #include <string>
 
+#include "dsp/ddc.hpp"
 #include "hardware_convert.hpp"
 #include "hardware_pybind.hpp"
 #include "hardware_ring.hpp"
@@ -227,6 +228,40 @@ PYBIND11_MODULE(_samples, m) {
         .def_property_readonly("capacity", &Ring::capacity)
         .def_property_readonly("dropped", &Ring::dropped)
         .def("clear_dropped", &Ring::clear_dropped, "Return the dropped count and reset it to 0.");
+
+    using hw::dsp::Ddc;
+    py::class_<Ddc>(m, "Ddc", "pysdrlib's digital down-converter (csrc/pysdrlib_native/include/dsp/ddc.hpp): any rate out, exact.")
+        .def(py::init<double, double, bool>(), py::arg("in_rate"), py::arg("out_rate"), py::arg("real") = false)
+        .def_property_readonly("in_rate", &Ddc::in_rate)
+        .def_property_readonly("out_rate", &Ddc::out_rate)
+        .def_property_readonly("real", &Ddc::real)
+        .def_property_readonly("delay", &Ddc::delay)
+        .def_property_readonly("pending", &Ddc::pending)
+        .def_property_readonly("fft_sizes", [](const Ddc& d) {
+            py::list sizes;
+            for (size_t k = 0; k < d.stages(); k++) sizes.append(d.fft_size(k));
+            return sizes;
+        })
+        .def_property("shift", &Ddc::shift, &Ddc::set_shift)
+        .def("process", [](Ddc& d, py::array samples) {
+            std::vector<cfloat> out;
+            if (d.real()) {
+                auto in = py::array_t<float, py::array::c_style | py::array::forcecast>::ensure(samples);
+                if (!in) throw py::type_error("real input: float32 samples");
+                py::gil_scoped_release release;
+                d.process(in.data(), static_cast<size_t>(in.size()), out);
+            } else {
+                auto in = py::array_t<cfloat, py::array::c_style | py::array::forcecast>::ensure(samples);
+                if (!in) throw py::type_error("complex input: complex64 samples");
+                py::gil_scoped_release release;
+                d.process(reinterpret_cast<const float*>(in.data()), static_cast<size_t>(in.size()), out);
+            }
+            py::array_t<cfloat> result(out.size());
+            if (!out.empty()) std::memcpy(result.mutable_data(), out.data(), out.size() * sizeof(cfloat));
+            return result;
+        }, py::arg("samples"))
+        .def("skip", &Ddc::skip, py::arg("count"))
+        .def("reset", &Ddc::reset);
 
     m.def("shm_segment_size", [](uint64_t capacity) { return ShmRing::segment_size(capacity); }, py::arg("capacity"),
           "Bytes of memory a ShmRing of `capacity` samples needs.");

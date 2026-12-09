@@ -22,7 +22,7 @@ PYBIND11_MODULE(_extio, m) {
         // tuning
         .def("set_freq", &ExtIODevice::set_freq)
         .def("set_sample_rate", &ExtIODevice::set_sample_rate, py::call_guard<py::gil_scoped_release>())   // may restart the stream
-        .def("sample_rates", &ExtIODevice::sample_rates)
+        .def_static("sample_rate_range", &ExtIODevice::sample_rate_range)
         .def("pause_rx", &ExtIODevice::pause_rx, py::call_guard<py::gil_scoped_release>())
         .def("resume_rx", &ExtIODevice::resume_rx, py::call_guard<py::gil_scoped_release>())
 
@@ -47,4 +47,7 @@ PYBIND11_MODULE(_extio, m) {
     m.def("open", [] {   // uploads firmware: takes seconds
         return hw::open_device<ExtIODevice>([](ExtIODevice& d) { d.open(); });
     });
+    m.def("open_simulated", [](double tone_hz, double amplitude) {   // tests: see ExtIODevice::open_simulated
+        return hw::open_device<ExtIODevice>([=](ExtIODevice& d) { d.open_simulated(tone_hz, amplitude); });
+    }, py::arg("tone_hz"), py::arg("amplitude") = 0.5);
 }

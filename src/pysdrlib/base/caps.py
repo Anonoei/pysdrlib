@@ -6,6 +6,7 @@ driver refines it for the unit that is attached (a tuner's real gain steps, the 
     caps = sdr.caps
     caps.freq                 # [Range(lo, hi)]: tunable ranges
     caps.rates                # [Range]: a Range with lo == hi is one discrete rate
+    caps.rx_rates             # [Range]: the receive rates, where they are more (pysdrlib's DDC makes the rest); [] if not
     caps.gains["rx"]          # {stage name: GainStage}, names as the device calls them
     caps.settings             # {name: Setting}: the device's own controls (sdr.set_setting(name, value))
 """
@@ -301,6 +302,9 @@ class Capabilities:
                                                   "bandwidth": "channel", "antenna": "channel"})
     freq: list = field(default_factory=list)            # [Range] Hz
     rates: list = field(default_factory=list)           # [Range] samples/s
+    # [Range] the receive rates, where more than `rates` (empty: the same): a native device's DDC makes those the hardware
+    # doesn't (NativeDevice)
+    rx_rates: list = field(default_factory=list)
     default_freq: Optional[float] = None                # what set_rx_freq() with no value sets
     default_rate: Optional[float] = None
     bandwidths: dict = field(default_factory=lambda: {"rx": [], "tx": []})   # [Range] Hz of analog filter
@@ -336,6 +340,7 @@ class Capabilities:
             "shared": dict(self.shared),
             "freq": ranges(self.freq),
             "rates": ranges(self.rates),
+            "rx_rates": ranges(self.rx_rates),
             "default_freq": self.default_freq,
             "default_rate": self.default_rate,
             "bandwidths": {d: ranges(v) for d, v in self.bandwidths.items()},
@@ -367,6 +372,7 @@ def from_json(obj) -> Capabilities:
         shared=dict(obj.get("shared", {})) or Capabilities(driver="").shared,
         freq=ranges(obj["freq"]),
         rates=ranges(obj["rates"]),
+        rx_rates=ranges(obj.get("rx_rates", [])),
         default_freq=obj.get("default_freq"),
         default_rate=obj.get("default_rate"),
         bandwidths={d: ranges(v) for d, v in obj["bandwidths"].items()},

@@ -164,6 +164,10 @@ class device:
         ...
     def set_rx_dc_offset(self, enable: bool, channel: typing.SupportsInt | typing.SupportsIndex = 0) -> None:
         ...
+    def set_rx_ddc(self, in_rate: typing.SupportsFloat | typing.SupportsIndex, out_rate: typing.SupportsFloat | typing.SupportsIndex) -> float:
+        """
+        A DDC between each receive queue and the stream from the next set_rx_buffer: rate in, rate wanted out (0: none). Returns the rate it makes
+        """
     def set_rx_freq(self, freq: typing.SupportsFloat | typing.SupportsIndex, channel: typing.SupportsInt | typing.SupportsIndex = 0) -> None:
         ...
     def set_rx_gain(self, gain: typing.SupportsFloat | typing.SupportsIndex, channel: typing.SupportsInt | typing.SupportsIndex = 0) -> None:
@@ -172,6 +176,10 @@ class device:
         ...
     def set_rx_rate(self, rate: typing.SupportsFloat | typing.SupportsIndex, channel: typing.SupportsInt | typing.SupportsIndex = 0) -> None:
         ...
+    def set_rx_shift(self, hz: typing.SupportsFloat | typing.SupportsIndex) -> None:
+        """
+        What the DDC moves to 0 Hz, from the stream's centre: at once
+        """
     def set_sample_rate(self, rate: typing.SupportsFloat | typing.SupportsIndex) -> None:
         ...
     def set_time_next_pps(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:

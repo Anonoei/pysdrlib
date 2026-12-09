@@ -56,11 +56,11 @@ class TestSampleRate:
     def test_a_supported_rate_is_kept(self, sdr):
         assert sdr.set_rx_sample_rate(16e6) == 16e6
 
-    def test_an_unsupported_rate_snaps_to_the_nearest_with_a_warning(self, sdr):
-        with pytest.warns(Warning):
-            assert sdr.set_rx_sample_rate(5e6) == 4e6
-        assert sdr.get_rx_sample_rate() == 4e6
-        assert sdr.device.of("set_rx_buffer")[-1] == (int(type(sdr).BUFFER_SECONDS * 4e6),)   # sized for the rate it got
+    def test_the_rate_the_ddc_makes_is_reported(self, sdr):
+        sdr.device.set_sample_rate = lambda rate: sdr.device.calls.append(("set_sample_rate", rate)) or 2_499_999.999999
+        assert sdr.set_rx_sample_rate(2.5e6) == 2_499_999.999999
+        assert sdr.get_rx_sample_rate() == 2_499_999.999999
+        assert sdr.device.of("set_rx_buffer")[-1] == (int(type(sdr).BUFFER_SECONDS * 2_499_999.999999),)   # sized for it
 
 
 class TestRateChangeWhileStreaming:

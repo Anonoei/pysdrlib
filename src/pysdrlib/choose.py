@@ -168,9 +168,10 @@ def problems(caps, spec) -> list:
             out.append(f"cannot tune {wanted} (tunes {_reach_text(caps, 'rx')})")
         if spec.get("tx") and caps.channels.get("tx", 0) and not _freq_ok(caps, spec["freq"], "tx"):
             out.append(f"cannot transmit on {wanted} (transmits {_reach_text(caps, 'tx')})")
-    if "rate" in spec and caps.rates and _caps.at_least(caps.rates, spec["rate"]) is None:
+    rx_rates = caps.rx_rates or caps.rates
+    if "rate" in spec and rx_rates and _caps.at_least(rx_rates, spec["rate"]) is None:
         # a faster radio will do (the client decimates), a slower one is of no use
-        out.append(f"top sample rate is {units.format(_widest(caps.rates), 'Hz')}, not {units.format(spec['rate'], 'Hz')}")
+        out.append(f"top sample rate is {units.format(_widest(rx_rates), 'Hz')}, not {units.format(spec['rate'], 'Hz')}")
     if "bandwidth" in spec:
         top = _bandwidth_limit(caps)
         if top is not None and spec["bandwidth"] > top:
@@ -198,7 +199,8 @@ def granted(caps, spec) -> dict:
                 out["antenna"] = chain.antenna or chain.port
                 out["inverted"] = chain.invert
         elif key == "rate":
-            out[key] = (_caps.at_least(caps.rates, value) or _widest(caps.rates)) if caps.rates else value
+            rx_rates = caps.rx_rates or caps.rates
+            out[key] = (_caps.at_least(rx_rates, value) or _widest(rx_rates)) if rx_rates else value
         elif key == "bandwidth":
             top = _bandwidth_limit(caps)
             out[key] = min(value, top) if top is not None else value

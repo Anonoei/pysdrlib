@@ -2,15 +2,18 @@
 
 - Stand-alone implementation: [ExtIO_sddc](https://github.com/ik1xpv/ExtIO_sddc)
 - Wraps ExtIO_sddc's `Core` (`RadioHandlerClass`), which also drives the BBRF103, RX888 mkII/mkIII, RX999 and HF103.
-  Only the RX888 has been tested.
+  Only the RX888 has been tested. Its DDC is pysdrlib's own, in place of Core's (which needs FFTW)
 
 ## Specs
 - Frequency (10 kHz - 1.75 GHz)
   - Below half the ADC rate (32 MHz) the ADC samples the HF input directly; above it the VHF/UHF tuner is used
-- Sample rate (2, 4, 8, 16, 32 MHz): 64 MHz ADC, decimated by the driver's DDC. Other rates snap to the nearest
+- Sample rate (10 kHz - 32 MHz, any): the 64 MHz ADC's real samples cross USB, and pysdrlib's DDC (`pysdrlib.base.lib._samples.Ddc`)
+  makes I/Q of them at the rate set, centred on the frequency set: tuned exactly, 80% of the rate flat (100 dB down
+  outside it)
 - A rate change while streaming restarts the stream: what goes by meanwhile (a few tenths of a second) shows as lost
   samples (`RxMeta.gaps`)
-- Samples (complex float32, from the ADC's 16 bit samples)
+- Samples (complex float32, from the ADC's 16 bit samples): an ADC's full-scale tone comes out at amplitude 1, on every
+  model
 - Gain (dB, in model/input dependent steps; the driver snaps to the nearest, and the gain returned and reported is the
   one set, 0 for a stage the active input lacks)
   - RF: HF attenuator (-31.5 - 0) / tuner RF gain (0 - 49.6)
@@ -20,7 +23,7 @@
 
 ## Setup
 Build the library if the system has none: `pysdrlib build extio` (needs `cmake`, a C++17 compiler and the libusb-1.0
-and fftw3f development files).
+development files).
 
 The RX888 boots as a bare USB bootloader and the driver uploads its firmware.
 On Linux, add a udev rule (before `70-uaccess.rules`), and replug the device:

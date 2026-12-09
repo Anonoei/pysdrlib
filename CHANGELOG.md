@@ -3,6 +3,28 @@
 What changed in each release, newest first. Each release is tagged `vX.Y.Z` on GitHub, and the same version is on
 PyPI.
 
+## Unreleased
+
+### Breaking
+
+- RX-888: samples are full scale at 1 on every model (a full-scale ADC tone comes out at amplitude 1), where they
+  depended on the model and the rate before. Rescale any level thresholds set for it.
+
+### Changed
+
+- RX-888: pysdrlib converts the ADC's samples to I/Q itself (a DDC of its own, on pffft), in place of ExtIO_sddc's. It
+  makes any rate from 10 kHz to 32 MHz, not only the eight it had, and is tuned exactly. FFTW is no longer needed to
+  build it or bundled, and the library is a fraction of the size (no per-CPU builds).
+
+### Added
+
+- Every native radio receives at rates its hardware doesn't make: below its lowest (down to 1/4096 of it) and between
+  its discrete rates. The hardware runs at a whole multiple of the rate, and pysdrlib's DDC filters and decimates
+  (80% of the rate flat, 100 dB down beyond). Indices, gaps and timestamps are the stream's at the rate set.
+  `caps.rx_rates` lists the receive rates where they differ from `caps.rates` (the hardware's, still what transmit
+  uses).
+- `pysdrlib.base.lib._samples.Ddc`: the DDC on its own, for real or complex samples at any rate in and out.
+
 ## 0.9.0 (2026-12-08)
 
 ### Upgrading a deployment

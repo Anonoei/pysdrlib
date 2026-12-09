@@ -10,8 +10,15 @@ import contextlib
 import numpy as np
 
 from .. import err, warn
+from . import caps as _caps
 from .device import Device
+from . import settings
 from .watchdog import StreamStats, Watchdog
+
+# The decimations a DDC gets from the hardware's rate to one it doesn't make, as tried (the hardware at rate * k): whole,
+# and without prime factors but 2, 3 and 5, so the DDC's FFTs make the ratio alone (no resampler: pysdrlib.base.lib._samples.Ddc)
+DDC_FACTORS = sorted(a * b * c for a in (2 ** i for i in range(13)) for b in (3 ** i for i in range(8))
+                     for c in (5 ** i for i in range(6)) if 1 < a * b * c <= 4096)
 
 class NativeDevice(Device):
     """A Device driven by a compiled extension (pybind11, see `csrc/pysdrlib_native/include/hardware_pybind.hpp`).
@@ -33,7 +40,14 @@ class NativeDevice(Device):
     - samples were dropped, by the device or because they were not read in time: what `on_drop` says
       ("warn": `warn.Dropped`, "raise": `err.Dropped`, "ignore", or a function called with the count and a message)
     `stats` has the counts; `read(..., meta=True)` says where in the stream they were lost.
+
+    A receive rate the hardware can't make (below its lowest, or between its discrete rates; `caps.rx_rates`) is made by
+    pysdrlib's DDC (`pysdrlib.base.lib._samples.Ddc`) in the extension, on the streaming thread: the hardware runs at a whole multiple
+    of the rate (x2, 3, 4, 5, 6, 8...: the first it makes), and the DDC filters and decimates, 80% of the rate flat and
+    100 dB down beyond it. Everything else (`get_rx_sample_rate`, `read`'s indices, gaps, timestamps) is the stream's at
+    the rate set; a transmitter on the same clock runs at the hardware's. `DDC = False` turns it off for a driver.
     """
+    DDC = True             # receive rates the hardware doesn't make, through pysdrlib's DDC
     OWN_EXTENSION = True   # streams through an extension of its package's (False: pysdrlib's hardware-less NullDevice)
     BUFFER_SECONDS = 0.5   # how much stream `get_samples` may fall behind by before dropping the oldest
     MAX_BUFFER_SAMPLES = None   # caps that queue, for a device whose declared rate can be anything (None: no cap)
@@ -47,6 +61,8 @@ class NativeDevice(Device):
         self.on_drop = "warn"
         self._rx_base = 0          # stream index of the queue's sample 0 (the queue restarts when the rate changes)
         self._read_at = {}         # slot -> (`_rx_position`) as the last read of it left it, for its RxMeta
+        self._ddc_rate = None      # the receive rate the DDC makes (None: no DDC)...
+        self._ddc_source = None    # ... from the hardware's
 
     @property
     def stall_timeout(self):
@@ -66,7 +82,12 @@ class NativeDevice(Device):
     def _rate_changed(self, rate=None):
         """Size the queue, and judge the stream, for a new sample rate; call when it changes. rate: the one the hardware
         chose, where it isn't the one being set (`_rx_rate`)"""
-        rate = self._rx_rate if rate is None else rate
+        if self._ddc_rate:   # the queue holds, and the watchdog counts, what the DDC makes
+            self._ddc_source = self._ddc_source if rate is None else rate
+            rate = self.device.set_rx_ddc(float(self._ddc_source), float(self._ddc_rate))
+        else:
+            self.device.set_rx_ddc(0.0, 0.0)
+            rate = self._rx_rate if rate is None else rate
         size = int(type(self).BUFFER_SECONDS * rate)
         if type(self).MAX_BUFFER_SAMPLES is not None:
             size = min(size, type(self).MAX_BUFFER_SAMPLES)
@@ -79,6 +100,42 @@ class NativeDevice(Device):
             self._rxstate.forget_stamps()
         self._dropped_reported = 0
         self._watchdog.set_rate(rate)
+
+    # --- the DDC (see the class) --- #
+    def _rx_ddc_rates(self, caps):
+        if not type(self).DDC or not caps.rates or not caps.channels.get("rx"):
+            return None
+        lo, hi = min(r.lo for r in caps.rates), max(r.hi for r in caps.rates)
+        return [_caps.Range(max(settings.native.DDC_MIN_RATE, lo / DDC_FACTORS[-1]), hi)]
+
+    def _rx_ddc_for(self, rate):
+        rates = self.caps.rates
+        if not type(self).DDC or _caps.contains(rates, rate):
+            return None
+        for k in DDC_FACTORS:
+            if _caps.contains(rates, rate * k):
+                return rate * k
+        above = [r.lo for r in rates if r.lo >= rate]   # discrete rates none of which is a multiple: the DDC's ratio
+        return min(above) if above else None             # is the nearest it makes (within parts per trillion)
+
+    def _rx_ddc_wanted(self, rate, source):
+        before = (self._ddc_rate, self._ddc_source)
+        self._ddc_rate, self._ddc_source = rate, source
+        return before
+
+    def _rx_ddc_made(self):
+        return self.device.set_rx_ddc(float(self._ddc_source), float(self._ddc_rate))
+
+    @property
+    def _rx_rate(self):
+        """The hardware's receive rate now (in a rate hook, the one being set): with a DDC, what it makes the stream's
+        rate (`get_rx_sample_rate`) from"""
+        return self._ddc_source if self._ddc_rate else self._now_rate
+
+    @property
+    def _stream_rate(self):
+        """The receive stream's rate: what its queue holds and its watchdog counts"""
+        return self._rx_ddc_made() if self._ddc_rate else self._now_rate
 
     @contextlib.contextmanager
     def _reconfiguring(self):
@@ -104,7 +161,7 @@ class NativeDevice(Device):
         self._read_at.clear()
         self._rate_changed()
         self.device.reset_rx_stats()
-        self._watchdog.start(self._rx_rate)   # before the device starts, so its startup counts
+        self._watchdog.start(self._stream_rate)   # before the device starts, so its startup counts
         self.device.start_rx()
     def _stop_rx(self):
         self._watchdog.stop()
@@ -204,7 +261,7 @@ class NativeDevice(Device):
             self._report_drop(count, f"{type(self).NAME}: {count:,} samples dropped because they were not read "
                                      f"within {type(self).BUFFER_SECONDS}s")
         if report.shortfall_start:   # once per episode; stats.missing keeps the total
-            self._report_drop(report.missing, f"{type(self).NAME}: delivering fewer samples than {self._rx_rate:,.0f} "
+            self._report_drop(report.missing, f"{type(self).NAME}: delivering fewer samples than {self._stream_rate:,.0f} "
                                               f"samples/s requires (about {report.missing:,} missing in the last window)")
         if not have_samples:
             why = self._rx_lost()

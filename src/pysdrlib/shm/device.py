@@ -30,6 +30,7 @@ class ShmDevice(NativeDevice):
 
     When the publisher closes the stream (or its process ends), `read` raises `err.Lost` once what is there is read."""
     OWN_EXTENSION = False
+    DDC = False   # (no hardware to run at a multiple of a rate)
     NAME = "Shared-memory stream"
     CLIENT_OPEN_ARGS = ("serial", "serial_number")
     CAPS = Capabilities(

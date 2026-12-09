@@ -10,31 +10,49 @@
 //     rx.push(data, valid_bytes);            // driver thread, each transfer
 //     rx.read(dst, max_count);               // consumer
 //
-// The conversion is hardware_convert.hpp's and the ring is hardware_ring.hpp's.
+// The conversion is hardware_convert.hpp's and the ring is hardware_ring.hpp's. With a DDC (configure's `ddc`), each
+// transfer goes through pysdrlib's (dsp/ddc.hpp) between the two: the ring holds its output, and counts in its samples.
 
 #include <atomic>
+#include <memory>
 #include <stdexcept>
+#include <vector>
 
+#include "dsp/ddc.hpp"
 #include "hardware_convert.hpp"
 #include "hardware_format.hpp"
 #include "hardware_ring.hpp"
 
 namespace hw {
 
+// What a DDC between the conversion and the ring is made for: the stream's rate in and the rate out (0: none)
+struct RxDdcSpec {
+    double in_rate = 0, out_rate = 0;
+};
+
 class RxPipeline {
 public:
-    // Sets the capacity in samples (0 drops everything), discarding pending samples and `dropped`. The
-    // first call also fixes the layout, which a device never changes; it enables the pipeline.
-    void configure(const SampleFormat& format, size_t capacity) {
+    // Sets the capacity in samples (0 drops everything), discarding pending samples and `dropped`, and the DDC (made
+    // afresh: nothing pending). The first call also fixes the layout, which a device never changes; it enables the
+    // pipeline.
+    void configure(const SampleFormat& format, size_t capacity, RxDdcSpec ddc = RxDdcSpec()) {
         if (enabled_) {
             if (!(format == format_)) throw std::logic_error("the sample format of a receiving device cannot change");
         } else {
             check_format(format);
             format_ = format;
         }
+        ddc_.reset();
+        if (ddc.out_rate > 0 && capacity) {
+            ddc_ = std::make_unique<dsp::Ddc>(ddc.in_rate, ddc.out_rate, false);
+            ddc_->set_shift(shift_.load());
+        }
         ring_.reset(capacity);
         enabled_.store(true, std::memory_order_release);
     }
+
+    // The input frequency the DDC moves to 0 Hz [Hz, relative to the stream's centre]: from the next transfer
+    void set_shift(double hz) { shift_.store(hz); }
 
     bool enabled() const { return enabled_.load(std::memory_order_acquire); }
 
@@ -44,6 +62,19 @@ public:
     void push(const void* data, size_t valid_bytes) noexcept {
         const size_t bps = format_.bytes_per_sample();
         const unsigned char* src = static_cast<const unsigned char*>(data);
+        if (ddc_) {
+            const size_t n = valid_bytes / bps;
+            in_.resize(n);
+            decode_samples(format_, src, n, in_.data());
+            const double shift = shift_.load();
+            if (shift != ddc_->shift()) ddc_->set_shift(shift);
+            out_.clear();
+            ddc_->process(reinterpret_cast<const float*>(in_.data()), n, out_);
+            ring_.push(out_.size(), [&](cfloat* dst, size_t first, size_t count) {
+                std::copy_n(out_.data() + first, count, dst);
+            });
+            return;
+        }
         ring_.push(valid_bytes / bps, [&](cfloat* dst, size_t first, size_t count) {   // whole samples only
             decode_samples(format_, src + first * bps, count, dst);
         });
@@ -52,15 +83,21 @@ public:
     size_t available() const { return ring_.available(); }
     size_t read(cfloat* dst, size_t max_count, uint64_t* first = nullptr) { return ring_.read(dst, max_count, first); }
     size_t wait(size_t n, double timeout) { return ring_.wait(n, timeout); }
-    void skip(size_t n) { ring_.skip(n); }
+    // `n` samples of the stream lost (with a DDC: what it would have made of them, and of what it had pending)
+    void skip(size_t n) { ring_.skip(ddc_ ? static_cast<size_t>(ddc_->skip(n)) : n); }
     size_t discard() { return ring_.discard(); }
-    void stamp(double t) { ring_.stamp(t); }
+    // The next sample of the stream was taken at `t`. With a DDC the next one out is from earlier: what it has pending,
+    // and its filters' delay, come before it
+    void stamp(double t) { ring_.stamp(ddc_ ? t - (ddc_->pending() + ddc_->delay()) / ddc_->in_rate() : t); }
     std::vector<std::pair<uint64_t, double>> take_stamps() { return ring_.take_stamps(); }
     RingStats stats() const { return ring_.stats(); }
 
 private:
     Ring ring_;
     std::atomic<bool> enabled_{false};
+    std::unique_ptr<dsp::Ddc> ddc_;              // (the driver's thread's, between configures)
+    std::vector<cfloat> in_, out_;
+    std::atomic<double> shift_{0.0};
     SampleFormat format_{SampleKind::Float, 32, 32, false};   // fixed once enabled
 };
 

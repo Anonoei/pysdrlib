@@ -309,7 +309,7 @@ def test_rx888_rates_and_settings(monkeypatch):
     monkeypatch.setattr(spec.device_module, "lib", fake_lib(spec))
     d = spec.device_class()
     d.open()
-    assert [r.lo for r in d.caps.rates] == [2e6, 4e6, 8e6, 16e6, 32e6]
+    assert [(r.lo, r.hi) for r in d.caps.rates] == [(10e3, 32e6)]   # any rate: the DDC's
     assert {"dither", "random", "pga"} <= set(d.settings())
     d.set_setting("dither", True)
     assert d.device.of("set_dither")[-1] == (True,)

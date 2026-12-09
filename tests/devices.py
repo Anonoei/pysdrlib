@@ -137,6 +137,13 @@ class FakeDevice:
             ring.reset(samples)
         return reached
 
+    def set_rx_ddc(self, in_rate, out_rate):
+        """The DDC between the stream and the queues: recorded, and its rate given back (what it makes of the samples is
+        the real one's: test_ddc.py). Not in `calls` when off, as on every rate change"""
+        if out_rate > 0:
+            self.calls.append(("set_rx_ddc", in_rate, out_rate))
+        return out_rate if out_rate > 0 else in_rate
+
     def flush_rx(self, slot=0):
         return len(self._rings[slot].read(None))
 
@@ -261,7 +268,6 @@ BLADERF_FAKE = {
     "info": lambda: {"serial": "ABC123", "board": "bladerf2", "usb_speed": "super"},
 }
 
-RX888_RATES = [2e6, 4e6, 8e6, 16e6, 32e6]
 
 SPECS = [
     Spec("hackrf", "HackRF", "hackrf",
@@ -286,8 +292,7 @@ SPECS = [
     Spec("extio", "RX888", "rx888",
          encode=lambda iq: iq.view(np.float32),
          rate=8e6,
-         fake_returns={"sample_rates": lambda: RX888_RATES,
-                       "set_sample_rate": lambda v: min(RX888_RATES, key=lambda r: abs(r - v)),
+         fake_returns={"sample_rate_range": lambda: (10e3, 32e6), "set_sample_rate": lambda v: v,
                        "set_rx_rf_gain": lambda v: v, "set_rx_if_gain": lambda v: v},   # the gain the driver set
          closed_calls=(("start_rx",), ("stop_rx",), ("set_freq", 7_100_000),
                        ("set_sample_rate", 8e6), ("set_rx_rf_gain", 0.0), ("set_bias_t", False)),

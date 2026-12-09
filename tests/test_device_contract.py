@@ -3,6 +3,8 @@
 No hardware or driver library is needed. Device-specific behavior (gain stages, rates) is tested in
 test_<device>_api.py.
 """
+import warnings
+
 import numpy as np
 import pytest
 
@@ -150,9 +152,10 @@ class TestTuning:
         assert spec.rates(sdr)[-1] == spec.rate
 
     def test_sample_rate_is_clamped_with_a_warning(self, sdr, spec):
+        lowest = min(r.lo for r in sdr.caps.rx_rates or spec.caps.rates)   # (the DDC's, where the device has one)
         with pytest.warns(Warning):
-            sdr.set_rx_sample_rate(1)
-        assert sdr.get_rx_sample_rate() == spec.caps.rates[0].lo
+            sdr.set_rx_sample_rate(lowest / 2)
+        assert sdr.get_rx_sample_rate() == pytest.approx(lowest, rel=1e-12)
         with pytest.warns(Warning):
             sdr.set_rx_sample_rate(spec.caps.rates[-1].hi * 2)
         assert sdr.get_rx_sample_rate() == spec.caps.rates[-1].hi
@@ -160,6 +163,27 @@ class TestTuning:
     def test_sample_rate_resizes_the_buffer(self, sdr, spec):
         sdr.set_rx_sample_rate(spec.rate)
         assert sdr.device.of("set_rx_buffer")[-1] == (int(type(sdr).BUFFER_SECONDS * spec.rate),)
+
+    def test_a_rate_below_the_hardwares_is_made_by_the_ddc(self, sdr, spec):
+        """The hardware runs at the first whole multiple of it that it makes, the DDC decimates, and everything else is
+        the rate's: what is reported, the queue's size, a transmitter on the same clock aside"""
+        if not getattr(type(sdr), "DDC", False):
+            pytest.skip("no DDC")
+        lowest = min(r.lo for r in spec.caps.rates)
+        rate = lowest / 4.5
+        sdr.start_rx()
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")   # (made, not clamped)
+            assert sdr.set_rx_sample_rate(rate) == pytest.approx(rate, rel=1e-12)
+        assert sdr.get_rx_sample_rate() == pytest.approx(rate, rel=1e-12)
+        source = sdr.device.of("set_rx_ddc")[-1][0]
+        assert source >= lowest and (source / rate) == round(source / rate)
+        assert sdr.device.of("set_rx_buffer")[-1][0] == int(type(sdr).BUFFER_SECONDS * rate)
+        if sdr.caps.channels.get("tx") and sdr.caps.shared.get("rate") == "device":
+            assert sdr.get_tx_sample_rate() == pytest.approx(source, rel=1e-9)
+        sdr.set_rx_sample_rate(spec.rate)   # one the hardware makes: no DDC
+        assert sdr.get_rx_sample_rate() == spec.rate
+        assert sdr.device.of("set_rx_buffer")[-1][0] == int(type(sdr).BUFFER_SECONDS * spec.rate)
 
 
 class TestCaps:
