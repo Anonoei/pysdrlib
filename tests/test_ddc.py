@@ -195,3 +195,11 @@ class TestDevice:
             assert sdr.get_rx_sample_rate() == 1e6
         finally:
             sdr.close()
+
+    def test_open_takes_ddc(self):
+        sdr = NarrowSim(realtime=False, block_samples=65536)
+        sdr.open(ddc=False)
+        try:
+            assert sdr.ddc is False and not sdr.caps.rx_rates
+        finally:
+            sdr.close()

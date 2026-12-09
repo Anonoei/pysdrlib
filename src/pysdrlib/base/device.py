@@ -212,10 +212,16 @@ class Device:
         return []
 
     def open(self, *args, **kwargs):
-        """Connect to device. serial=...: the unit with this serial number (where the driver can choose)"""
+        """Connect to device. serial=...: the unit with this serial number (where the driver can choose). ddc=False: no
+        software DDC for receive rates the hardware can't make (`NativeDevice.ddc`)"""
         if self._state["open"]:
             self.log.warning("Device is already open!")
             return
+        ddc = kwargs.pop("ddc", None)
+        if ddc is not None:
+            if not isinstance(getattr(type(self), "ddc", None), property):
+                raise err.NotSupported(f"{type(self).NAME} has no software DDC to turn on or off")
+            self.ddc = ddc
         if "serial" in kwargs:
             kwargs["serial_number"] = kwargs.pop("serial")
         self.log.trace("open(args:%s, kwargs:%s)", args, kwargs)
