@@ -45,6 +45,11 @@ public:
     void start_rx() override;
     void stop_rx() override;
     bool is_streaming() const override { return streaming_; }
+    // The ADC's samples at full scale, which the DDC would hide (here the DDC is the radio's own, in this device)
+    // The DDC's filter: a stream running restarts (with a gap) to have it
+    void set_rx_filter(double pass, double atten_db) override;
+    void set_rx_overload_level(double level) override;
+    std::pair<uint64_t, uint64_t> rx_overload(size_t slot = 0) const override;
     // Around a change the stream is restarted for (the sample rate): pause_rx stops a running stream, resume_rx starts
     // it again. What went by in between is put into the queue (resized meanwhile, or not) as lost samples, so readers
     // see a gap. stop_rx in between ends it
@@ -84,6 +89,7 @@ private:
     void apply_gains();
 
     fx3class* fx3_ = nullptr;
+    double overload_level_ = 0.98;
     std::unique_ptr<ExtIODdc> ddc_;   // given to the handler, which outlives neither
     double rate_ = 8e6;
     bool streaming_ = false;

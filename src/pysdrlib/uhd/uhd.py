@@ -346,7 +346,13 @@ class B210(USRP):
         if not actual:
             return
         as_asked = abs(actual - hw) <= 1
-        rate = (hw if as_asked else actual) * self._ppm_scale()
+        if direction == "rx" and self._ddc_rate:   # the stream's rate is the DDC's: what moved is its source
+            self._ddc_source = actual
+            self._rate_changed()
+            as_asked = True   # (the DDC makes the rate asked for from whatever the clock gives)
+            rate = self._ddc_rate * self._ppm_scale()
+        else:
+            rate = (hw if as_asked else actual) * self._ppm_scale()
         recorded = self._tuned_value("rate", direction)
         if recorded is None or abs(recorded - rate) > 1:   # (also back to what was asked, after another clock)
             self._record_tuning("rate", direction, rate)
@@ -522,8 +528,11 @@ class B210(USRP):
             if rate:
                 self._change_master_clock(rate)
             if self.state["open"]:
-                self.set_rx_sample_rate(wanted["rx"] or self._rx_rate)
-                self._asked["rx"] = wanted["rx"] or self._asked.get("rx")
+                if self._ddc_rate:   # the stream's rate is the DDC's (what was asked of the hardware is its source)
+                    self.set_rx_sample_rate(self.get_rx_sample_rate())
+                else:
+                    self.set_rx_sample_rate(wanted["rx"] or self._rx_rate)
+                    self._asked["rx"] = wanted["rx"] or self._asked.get("rx")
                 tx = wanted["tx"] or self._tuned_value("rate", "tx")
                 if tx is not None:
                     self.set_tx_sample_rate(tx)

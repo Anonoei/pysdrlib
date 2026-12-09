@@ -7,6 +7,8 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <map>
+#include <memory>
 #include <cstdint>
 #include <mutex>
 #include <stdexcept>
@@ -72,11 +74,68 @@ public:
             return in_rate;
         }
         if (!(in_rate > 0) || out_rate > in_rate) throw std::invalid_argument("a DDC's rate out is at most its rate in");
-        rx_ddc_ = {in_rate, out_rate};
+        rx_ddc_ = {in_rate, out_rate, rx_filter_.pass, rx_filter_.atten_db};
         return out_rate;
     }
+    // The DDC's filter, from the next set_rx_buffer: the passband's edge (0.25-0.46 of the rate out) and the stopband's
+    // depth (40-140 dB)
+    virtual void set_rx_filter(double pass, double atten_db) {
+        if (!(pass >= 0.25 && pass <= 0.46)) throw std::invalid_argument("the passband is 0.25 to 0.46 of the rate out");
+        if (!(atten_db >= 40 && atten_db <= 140)) throw std::invalid_argument("the stopband is 40 to 140 dB down");
+        rx_filter_ = {0, 0, pass, atten_db};
+        if (rx_ddc_.out_rate > 0) rx_ddc_ = {rx_ddc_.in_rate, rx_ddc_.out_rate, pass, atten_db};
+    }
+    const hw::RxDdcSpec& rx_filter() const { return rx_filter_; }
     // What the DDC moves to 0 Hz [Hz from the stream's centre], at once (from each queue's next transfer)
     void set_rx_shift(double hz) { for (auto& r : rx_) r.set_shift(hz); }
+    // Taps (hardware_tap.hpp): another DDC on slot `slot`'s stream, with its own centre (`offset` from the stream's) and rate,
+    // into a queue of its own (`capacity` samples). `in_rate` is the rate the stream has as the pipeline gets it. Returns
+    // the tap's number. A tap stays until it is removed; `retarget_rx_tap` makes it again for a new `in_rate` (the stream's
+    // rate changed), discarding what it had queued
+    size_t add_rx_tap(size_t slot, double in_rate, double out_rate, double offset, double pass, double atten_db, size_t capacity) {
+        if (slot >= MAX_RX_SLOTS) throw std::invalid_argument("no such receive slot");
+        auto tap = std::make_shared<hw::RxTap>(in_rate, out_rate, offset, pass, atten_db, capacity);
+        std::lock_guard<std::mutex> lock(taps_m_);
+        const size_t id = ++tap_ids_;
+        taps_[id] = {slot, tap, pass, atten_db, capacity};
+        rx_[slot].add_tap(tap);
+        return id;
+    }
+    void retarget_rx_tap(size_t id, double in_rate, double out_rate, double pass, double atten_db) {
+        std::lock_guard<std::mutex> lock(taps_m_);
+        auto& t = tap_at(id);
+        auto fresh = std::make_shared<hw::RxTap>(in_rate, out_rate, t.tap->offset(), pass, atten_db, t.capacity);
+        rx_[t.slot].remove_tap(t.tap);
+        rx_[t.slot].add_tap(fresh);
+        t.tap = fresh;
+        t.pass = pass;
+        t.atten_db = atten_db;
+    }
+    void remove_rx_tap(size_t id) {
+        std::lock_guard<std::mutex> lock(taps_m_);
+        auto it = taps_.find(id);
+        if (it == taps_.end()) return;
+        rx_[it->second.slot].remove_tap(it->second.tap);
+        taps_.erase(it);
+    }
+    std::shared_ptr<hw::RxTap> rx_tap(size_t id) {
+        std::lock_guard<std::mutex> lock(taps_m_);
+        return tap_at(id).tap;
+    }
+
+    // Notches (dsp/notch.hpp) on the stream as the driver gives it: each (offset from its centre [Hz], width [Hz]), for a
+    // stream at `rate`; replaces the last. And a gain (linear) on what each queue gets
+    void set_rx_notches(const std::vector<std::pair<double, double>>& notches, double rate) {
+        std::vector<hw::dsp::NotchBank::Spec> specs;
+        for (const auto& [offset, width] : notches) specs.push_back({offset, width});
+        for (auto& r : rx_) r.set_notches(specs, rate);
+    }
+    void set_rx_gain_linear(double gain) { for (auto& r : rx_) r.set_gain(gain); }
+
+    // The input at full scale before a DDC: the level counting as full scale (a fraction of it), and each slot's
+    // (over, total) counted so far. Only with a DDC counts (without, the samples read are the input)
+    virtual void set_rx_overload_level(double level) { for (auto& r : rx_) r.set_overload_level(level); }
+    virtual std::pair<uint64_t, uint64_t> rx_overload(size_t slot = 0) const { return rx_.at(slot).overload(); }
 
     // How many times the queues have been (re)sized: a driver that stamps its stream (stamp_rx) stamps it again when
     // this changes, as a resize discards the stamps
@@ -171,7 +230,22 @@ protected:
     mutable std::array<hw::RxPipeline, MAX_RX_SLOTS> rx_;
     std::array<hw::TxQueue, MAX_TX_SLOTS> tx_;
     size_t rx_slots_ = 1;
+    struct TapEntry {
+        size_t slot;
+        std::shared_ptr<hw::RxTap> tap;
+        double pass, atten_db;
+        size_t capacity;
+    };
+    TapEntry& tap_at(size_t id) {
+        auto it = taps_.find(id);
+        if (it == taps_.end()) throw std::invalid_argument("no such tap (removed?)");
+        return it->second;
+    }
+    std::mutex taps_m_;
+    std::map<size_t, TapEntry> taps_;
+    size_t tap_ids_ = 0;
     hw::RxDdcSpec rx_ddc_;   // (set_rx_ddc)
+    hw::RxDdcSpec rx_filter_;   // (set_rx_filter: only its filter)
     // A driver holds this in start, stop and close (and in whatever else uses the handle that close() frees), as they can
     // come from different threads. Its streaming threads and callbacks must never take it: stop and close wait for them
     mutable std::recursive_mutex life_;

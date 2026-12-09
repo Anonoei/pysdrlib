@@ -5,6 +5,10 @@ class device:
     ALIGNED_BLOCK = 1 << 16  # the most samples a read of several channels takes of one before turning to the next
 
 class native:
+    OVERLOAD_WARN = 0.001    # the share of a DDC's input at full scale from which a stream warns of an overloaded converter
+    DDC_BANDWIDTH = 0.8      # the share of a DDC's rate out that is passband (flat): its default
+    DDC_REJECTION = 100.0    # dB: how far down its stopband is, by default
+    OFFSET_USABLE = 0.4      # the share of the hardware's rate either side of its centre `set_rx_offset` may move a stream's edge to
     DDC_MIN_RATE = 1000.0    # S/s: the lowest rate a DDC makes (below it a block of its output takes longer than a read waits)
 
 class lifetime:

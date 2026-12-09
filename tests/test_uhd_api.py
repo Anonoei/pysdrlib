@@ -293,6 +293,24 @@ class TestSharedMasterClock:
         assert radio["mcr"] <= 30.72e6 and radio["rx"] == sdr.get_rx_sample_rate() == pytest.approx(30.72e6)
         assert sdr.read_available()[1] == 0 and sdr.stream_start()["rate"] == [[0, 30.72e6], [1, 30.72e6]]
 
+    def test_a_rate_made_by_the_ddc_stays_when_a_new_clock_moves_the_hardwares(self, sdr, radio):
+        assert sdr.set_rx_sample_rate(100e3) == 100e3   # (200 kS/s from the hardware, decimated by 2)
+        radio["mcr"] = 32.5e6                           # another transmit rate's clock: 200 kS/s is now 200,617
+        sdr._reapply_rate("rx", 200e3, radio["mcr"])
+        assert sdr.get_rx_sample_rate() == 100e3
+        assert sdr._ddc_source == pytest.approx(200_617, abs=1) and sdr._ddc_rate == 100e3
+
+    def test_a_rate_made_by_the_ddc_stays_when_the_clock_is_pinned(self, sdr, radio):
+        sdr.set_rx_sample_rate(44.1e3)
+        sdr.set_setting("master_clock_rate", 61.44e6)
+        assert sdr.get_rx_sample_rate() == 44.1e3 and sdr._ddc_source == pytest.approx(radio["rx"], abs=1)
+        sdr.set_setting("master_clock_rate", 0)
+        assert sdr.get_rx_sample_rate() == 44.1e3 and sdr._ddc_source == pytest.approx(radio["rx"], abs=1)
+
+    def test_initialize_at_a_ddc_rate_does_not_warn_of_the_transmit_rate(self, sdr, radio, recwarn):
+        sdr.initialize(freq=100e6, rate=44.1e3)   # (the transmitter has no DDC: it runs at its lowest)
+        assert sdr.get_rx_sample_rate() == 44.1e3 and not [w for w in recwarn if "greater than" in str(w.message)]
+
     def test_a_clock_that_gives_both_rates_is_chosen(self, sdr, radio):
         sdr.set_rx_sample_rate(7.68e6)
         sdr.set_tx_sample_rate(10.24e6 / 2)   # 30.72 MHz gives both: 30.72 / 7.68 = 4, / 5.12 = 6

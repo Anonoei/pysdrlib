@@ -231,7 +231,8 @@ PYBIND11_MODULE(_samples, m) {
 
     using hw::dsp::Ddc;
     py::class_<Ddc>(m, "Ddc", "pysdrlib's digital down-converter (csrc/pysdrlib_native/include/dsp/ddc.hpp): any rate out, exact.")
-        .def(py::init<double, double, bool>(), py::arg("in_rate"), py::arg("out_rate"), py::arg("real") = false)
+        .def(py::init<double, double, bool, double, double>(), py::arg("in_rate"), py::arg("out_rate"), py::arg("real") = false,
+             py::arg("pass_") = 0.4, py::arg("atten_db") = 100.0)
         .def_property_readonly("in_rate", &Ddc::in_rate)
         .def_property_readonly("out_rate", &Ddc::out_rate)
         .def_property_readonly("real", &Ddc::real)

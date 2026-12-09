@@ -100,11 +100,23 @@ def find_gain(dev, channel, count, max_clip, clip_level, headroom_db, confirm, t
             got[ch] = dev.get_rx_gain_db(channel=ch)
         return got
 
+    dev.set_rx_overload_level(clip_level)
+    seen = {}   # the input's share at full scale, for the last look (what a DDC hides: see Device.take_rx_overload)
+
     def look(n):
         """`n` samples of every channel, (channels, n), after `skip`"""
         if skip:
             dev.read(int(skip), timeout=timeout, channel=target)
-        return np.atleast_2d(dev.read(int(n), timeout=timeout, channel=target))
+        dev.take_rx_overload(channels)   # (counting from here)
+        x = np.atleast_2d(dev.read(int(n), timeout=timeout, channel=target))
+        seen["input"] = dev.take_rx_overload(channels)
+        return x
+
+    def over_of(x):
+        """Each channel's share of `x` clipping: or its input's, where a DDC hid it"""
+        over = gains.clip_fraction(x, clip_level)
+        return over if seen.get("input") is None else np.maximum(over, seen["input"])
+    look.over_of = over_of
 
     def clipping(want, n, cache=True):
         """Set each channel's gain (dB), and the share of `n` samples clipping, by channel. With cache, a gain a
@@ -113,7 +125,7 @@ def find_gain(dev, channel, count, max_clip, clip_level, headroom_db, confirm, t
         if cache and all(got[ch] in measured[ch] for ch in channels):
             return {ch: measured[ch][got[ch]] for ch in channels}
         x = look(n)
-        over = gains.clip_fraction(x, clip_level).tolist()
+        over = over_of(x).tolist()
         share = dict(zip(channels, [max(over)] * len(over) if joint else over))
         if cache:
             for ch in channels:
@@ -432,7 +444,7 @@ def best_split(dev, channels, chosen, look, count, max_clip, clip_level, reports
             for stage, db in (candidates[ch][want[ch]] if ch in want else own[ch]).items():
                 dev.set_rx_gain_db(db, stage, channel=ch, flush=True)
         x = np.atleast_2d(look(count))
-        over = gains.clip_fraction(x, clip_level)
+        over = getattr(look, "over_of", lambda x: gains.clip_fraction(x, clip_level))(x)   # (the input's too, with a DDC)
         p, floor = gains.quiet_psd(x), np.atleast_1d(gains.quiet_floor(x))
         for i, ch in enumerate(channels):
             if ch in want:
@@ -485,11 +497,15 @@ def checked_capture(dev, found, count, max_clip, clip_level, timeout, skip, mult
     channels = tuple(found)
     joint = multi and dev.caps.shared.get("gain", "channel") != "channel"
     steps = {ch: gains.settings_of(dev.rx_gain_stages(ch)) for ch in channels}
+    dev.set_rx_overload_level(clip_level)
     while True:
         if skip:
             dev.read(int(skip), timeout=timeout, channel=channels if multi else channels[0])
+        dev.take_rx_overload(channels)
         x = dev.read(count, timeout=timeout, channel=channels if multi else channels[0])
-        over = gains.clip_fraction(np.atleast_2d(x), clip_level).tolist()
+        over = gains.clip_fraction(np.atleast_2d(x), clip_level)
+        seen = dev.take_rx_overload(channels)
+        over = (over if seen is None else np.maximum(over, seen)).tolist()
         if joint:
             over = [max(over)] * len(over)
         lowered = False

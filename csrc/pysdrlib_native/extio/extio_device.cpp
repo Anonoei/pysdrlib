@@ -61,6 +61,9 @@ public:
     // The output rate, for the next TurnOn
     void set_rate(double rate) { rate_ = rate; }
 
+    // The ADC's samples at full scale, before the DDC (see hw::dsp::Overload)
+    hw::dsp::Overload overload;
+
     // The handler tunes with the input frequency to shift to 0 Hz, relative to half the ADC's rate. On VHF the tuner's
     // IF arrives mirrored (the handler sets the sideband): the band at minus that frequency is the right way round
     float setFreqOffset(float offset) override {
@@ -70,7 +73,8 @@ public:
 
     void TurnOn() override {
         TurnOff();
-        ddc_ = std::make_unique<hw::dsp::Ddc>(adc_rate(), rate_, true);
+        const hw::RxDdcSpec& filter = device_->rx_filter();
+        ddc_ = std::make_unique<hw::dsp::Ddc>(adc_rate(), rate_, true, filter.pass, filter.atten_db);
         input_->Start();
         output_->Start();
         r2iqOn = true;
@@ -111,6 +115,7 @@ private:
                 for (size_t i = 0; i < n; i++) adc[i] = static_cast<float>(block[i]) * scale;
             }
             input_->ReadDone();
+            overload.count_real(adc.data(), n);
             const double shift = double(offset_.load()) * half * (getSideband() ? -1 : 1);
             if (shift != ddc_->shift()) ddc_->set_shift(shift);
             out.clear();
@@ -218,6 +223,7 @@ void ExtIODevice::open_with(std::unique_ptr<fx3class> fx3) {
     fx3_ = fx3.release();
     ddc_ = std::move(ddc);
     ddc_->set_rate(rate_);
+    ddc_->overload.set_level(overload_level_);
     handle_ = handler.release();
 }
 
@@ -321,6 +327,21 @@ double ExtIODevice::set_sample_rate(double rate_hz) {
 }
 
 std::pair<double, double> ExtIODevice::sample_rate_range() { return {MIN_RATE, adc_rate() / 2}; }
+
+void ExtIODevice::set_rx_filter(double pass, double atten_db) {
+    HardwareDevice<RadioHandlerClass*>::set_rx_filter(pass, atten_db);
+    if (streaming_) {
+        pause_rx();
+        resume_rx();
+    }
+}
+void ExtIODevice::set_rx_overload_level(double level) {
+    if (ddc_) ddc_->overload.set_level(level);
+    overload_level_ = level;
+}
+std::pair<uint64_t, uint64_t> ExtIODevice::rx_overload(size_t) const {
+    return ddc_ ? ddc_->overload.counts() : std::pair<uint64_t, uint64_t>{0, 0};
+}
 
 std::optional<double> ExtIODevice::set_rx_rf_gain(double gain_db) {
     RadioHandlerClass* h = require();

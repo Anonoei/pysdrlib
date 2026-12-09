@@ -83,6 +83,13 @@ class TestSimulated:
         freq, level = tone(iq, 2e6)
         assert abs(freq - 100e3) < 10 and abs(level - 0.5) < 1e-3
 
+    def test_the_adc_at_full_scale_shows_though_the_ddc_removes_what_overloads_it(self, stream):
+        dev, iq = stream(7.9e6, 1.0, HF, 250e3)   # (800 kHz from the tuning: far outside the band kept)
+        over, total = dev.rx_overload()
+        assert total > 1e6 and over / total > 0.01 and np.sqrt(np.mean(np.abs(iq) ** 2)) < 1e-3   # (the 16 bits' noise)
+        dev, _ = stream(7.9e6, 0.5, HF, 250e3)
+        assert dev.rx_overload()[0] == 0
+
     def test_any_rate(self, stream):
         _, iq = stream(7.13e6, 0.25, HF, 250e3)
         freq, level = tone(iq, 250e3)

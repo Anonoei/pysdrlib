@@ -66,7 +66,33 @@ sdr = pysdrlib.open("hackrf", ddc=False)      # or sdr.ddc = False before the ra
 sdr.initialize(freq=100e6, rate=100e3)        # clamped to the hardware's lowest, with a warning
 ```
 
-The RX-888 has no hardware rates: its DDC makes every one (10 kHz to 32 MHz), and `ddc` doesn't apply.
+The RX-888 has no hardware rates: its DDC makes every one (10 kHz to 32 MHz), and `ddc` doesn't apply. Its DDC takes `ddc_bandwidth`, `ddc_rejection`, notches and the digital gain, but not `set_rx_offset` or taps (`err.NotSupported`).
+
+### Controls the DDC gives you
+
+```python
+# Move the stream inside the radio's band, with no retune of the radio (no gap, no synthesizer wait)
+sdr.set_rx_offset(300e3)                 # centred 300 kHz above the radio's tuning; get_rx_freq() follows
+low, high = sdr.get_rx_offset_range()    # as far as the DDC's band allows at this rate
+
+# More channels from the one radio: a DDC of its own each, with its own centre and rate
+with sdr.open_rx_tap(offset=-1.2e6, rate=200e3) as fm:
+    sdr.start_rx()
+    x = fm.read(200_000, timeout=2)
+
+# A strong signal at a known frequency, taken out before anything decimates it; and a software gain
+sdr.add_rx_notch(162.55e6, width=10e3)
+sdr.set_rx_digital_gain(6.0)
+
+# The filter's shape: the share of the rate that is passband, and how far down the stopband is
+sdr.ddc_bandwidth = 0.9                  # default 0.8 (0.5 to 0.92): wider is a longer, sharper filter
+sdr.ddc_rejection = 80                   # default 100 dB (40 to 140): less is a shorter one
+```
+
+All of these work over a server too (`ddc`, `ddc_bandwidth` and `ddc_rejection` as properties of the remote device that set the radio's settings, the rest as calls). A tap there
+is hosted as a device of its own, which other clients can attach to and read. What the DDC can't show, the converter's overload (a strong signal
+outside the band it keeps), is counted before it: `RxMeta.overload` is its share of samples at full scale, and
+`find_gain` stops at the gain where it clips.
 
 ## The newest samples
 

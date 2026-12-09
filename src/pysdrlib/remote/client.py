@@ -67,7 +67,8 @@ class RemoteDevice(Device):
     NAME = "pysdrlib Remote Device"
 
     def __init__(self, address: str, device=None, *, id=None, timeout=None, init_args=(), init_kwargs=None, wire=None, tx_wire="native",
-                 rx_wire=None, transport="auto", program=None, serial=None, label=None, need=None, want=None, pick=None, reconnect=False):
+                 rx_wire=None, transport="auto", program=None, serial=None, label=None, need=None, want=None, pick=None, reconnect=False,
+                 ddc=None):
         """
         address: the server, as "host", "host:port" or its C2 endpoint ("tcp://host:5555")
         device: device type to open on the server (this client becomes its controller)
@@ -81,6 +82,7 @@ class RemoteDevice(Device):
               (or takes over a free hosted one); `granted` says what it can do nearest to `want` and `need`.
         pick: the `key` of one of `Client.candidates`: open that radio and no other (`err.Busy` if it has been taken since).
         init_args/init_kwargs: passed to the device type's constructor on the server
+        ddc: False to open it without the software DDC (`NativeDevice.ddc`); a device already hosted has its own (`set_setting`)
         wire: RX wire format to request when opening a device type (default: the server's, normally the
               device's native layout). See `set_wire`.
         tx_wire: wire format the TX stream is sent in: "native" (the device's own layout, lossless: the device
@@ -120,6 +122,7 @@ class RemoteDevice(Device):
         self.capabilities = None
         self.server_version = None  # the server's pysdrlib (its hello)
         self._old_find_gain = False  # its find_gain takes no near= (older than it)
+        self._ddc = ddc
         self._init = (list(init_args), dict(init_kwargs or {}))
         self._wire = wire
         protocol.wire_format(tx_wire) if tx_wire != "native" else None    # validate now
@@ -194,8 +197,12 @@ class RemoteDevice(Device):
         if self.state["open"]:
             self.log.warning("Device is already open!")
             return
-        self._open_args = (args, kwargs)
         self.type, self.id = self._target
+        if self._ddc is not None:
+            if self.id is not None:
+                raise ValueError("ddc= is for a device this client opens: an attached one has its own (set_setting('ddc', ...))")
+            kwargs = {**kwargs, "ddc": self._ddc}
+        self._open_args = (args, kwargs)
         self.capabilities = None
         self._added = False
         self._gen, self._closing = None, False
@@ -239,6 +246,35 @@ class RemoteDevice(Device):
             raise
         if self.token:
             self._start_heartbeat(lease)
+
+    def open_rx_tap(self, offset=0.0, rate=None, channel=0, buffer=None):
+        """Another receive channel from this radio, made on the server: a DDC of its own `offset` Hz from the frequency the
+        radio is tuned to, at `rate`, hosted as a device of its own (`RxTap`'s `read`, `offset`, `freq`, ...; `.device` is
+        the `RemoteDevice` behind it: `RxMeta`, `read_into`, shared memory on this machine). Needs control of this radio,
+        and one with a software DDC. Start the radio's stream too: the tap carries what it receives. `buffer` is ignored
+        (the server sizes the tap's queue)"""
+        self._ensure_open("open_rx_tap")
+        if not self.token:
+            raise err.NotController("open_rx_tap needs control of the device: claim() it first")
+        res = self._c2.request(protocol.Op.OPEN_TAP, wait=max(self._c2.timeout, settings.client.OPEN_TIMEOUT), device=self.id,
+                               token=self.token, offset=float(offset), rate=None if rate is None else float(rate),
+                               channel=int(channel), program=self.program)
+        dev = RemoteDevice(self.address, id=res["device"], timeout=self.timeout, transport=self.transport, program=self.program)
+        try:
+            dev.open()   # (attached: the controller's token is the one the server made for this client)
+            dev.token, dev._claimed, dev._added = res["token"], True, True   # (so closing it closes the tap there)
+            dev._connect_tx()
+            dev._start_heartbeat(res["lease"])
+            dev.start_rx()
+        except BaseException:
+            try:
+                self._c2.request(protocol.Op.CLOSE, device=res["device"], token=res["token"])
+            except Exception as e:
+                self.log.warning("could not close %s after failing to connect to it: %s", res["device"], e)
+            if dev.state["open"]:
+                dev.detach()
+            raise
+        return RemoteTap(dev)
 
     def _connect(self, endpoints):
         self._ctrl = Channel(self._endpoint(endpoints["ctrl"]), self.timeout)
@@ -297,7 +333,9 @@ class RemoteDevice(Device):
             if token:
                 try:
                     self._c2.request(protocol.Op.CLOSE, device=self.id, token=token)
-                except (err.NotController, err.NoDevice) as e:   # it isn't ours to close any more
+                except err.NoDevice as e:   # gone already (a tap goes with its radio)
+                    self.log.debug("%s was not closed on the server: %s", self.id, e)
+                except err.NotController as e:   # it isn't ours to close any more
                     self.log.warning("%s was not closed on the server: %s", self.id, e)
         finally:
             self._teardown()
@@ -668,6 +706,30 @@ class RemoteDevice(Device):
         except ValueError:   # no capabilities yet, or a layout with no wire name: complex64 always works
             return convert.FLOAT32
 
+    @property
+    def ddc(self) -> bool:
+        """The `ddc` setting of the hosted radio (see `Device.ddc`)"""
+        return self.get_setting("ddc")
+    @ddc.setter
+    def ddc(self, on):
+        self.set_setting("ddc", bool(on))
+
+    @property
+    def ddc_bandwidth(self) -> float:
+        """The `ddc_bandwidth` setting of the hosted radio (see `NativeDevice.ddc_bandwidth`)"""
+        return self.get_setting("ddc_bandwidth")
+    @ddc_bandwidth.setter
+    def ddc_bandwidth(self, share):
+        self.set_setting("ddc_bandwidth", share)
+
+    @property
+    def ddc_rejection(self) -> float:
+        """The `ddc_rejection` setting of the hosted radio (see `NativeDevice.ddc_rejection`)"""
+        return self.get_setting("ddc_rejection")
+    @ddc_rejection.setter
+    def ddc_rejection(self, db):
+        self.set_setting("ddc_rejection", db)
+
     def __getattr__(self, name):
         # Only reached when normal lookup fails: device-specific methods of the hosted device
         caps = self.__dict__.get("capabilities")
@@ -1028,3 +1090,64 @@ _LOCAL = frozenset({"get_tx_stats", "get_caps", "settings", "clock_sources",
 for _name in sorted(protocol.REMOTE_METHODS - _LOCAL - set(vars(RemoteDevice))):
     setattr(RemoteDevice, _name, _forwarder(_name))
 del _name
+
+
+class RemoteTap:
+    """A tap hosted by a server (`RemoteDevice.open_rx_tap`), with the surface of `pysdrlib.base.tap.RxTap`. `device` is the
+    `RemoteDevice` that receives it"""
+
+    def __init__(self, device):
+        self.device = device
+
+    @property
+    def rate(self) -> float:
+        """The tap's sample rate [Hz]"""
+        return self.device.get_rx_sample_rate()
+
+    @property
+    def offset(self) -> float:
+        """Where the tap is centred, from the frequency the radio is tuned to [Hz]. Settable, at once"""
+        return self.device.get_rx_offset()
+    @offset.setter
+    def offset(self, hz):
+        limit = self.offset_limit
+        if abs(float(hz)) > limit + 1e-6:   # (as `RxTap`: the server would clamp it, and the warning stays there)
+            raise err.InvalidValue(f"offset {float(hz):,.0f} Hz is more than this tap can be from the radio's centre, ±{limit:,.0f}")
+        self.device.set_rx_offset(hz)
+
+    @property
+    def offset_limit(self) -> float:
+        """The most the offset may be [Hz]"""
+        return self.device.get_rx_offset_range()[1]
+
+    @property
+    def freq(self) -> float:
+        """The tap's centre frequency [Hz]: the radio's plus the offset (as of the last change heard)"""
+        return self.device.get_rx_freq()
+
+    def read(self, count, timeout=None):
+        """Exactly `count` samples (complex64); `err.Timeout` if they don't come in `timeout` seconds"""
+        return self.device.read(int(count), timeout=timeout)
+
+    def get_samples(self):
+        """Whatever has arrived (complex64)"""
+        return self.device.get_samples()
+
+    def flush(self):
+        """Discard what is queued"""
+        return self.device.flush()
+
+    @property
+    def stats(self):
+        """What this client has received of the tap (`StreamStats`)"""
+        return self.device.stats
+
+    def close(self):
+        """End the tap, on the server too (the radio goes on)"""
+        if self.device.state["open"]:
+            self.device.close()
+
+    def __enter__(self):
+        return self
+    def __exit__(self, *exc):
+        self.close()

@@ -44,7 +44,8 @@ using cfloat = std::complex<float>;
 constexpr double PI = 3.14159265358979323846;
 constexpr double PASS = 0.4;      // passband edge, as a fraction of the output rate (each side of 0 Hz)
 constexpr double STOP = 0.5;      // stopband edge: the output's Nyquist frequency, so nothing aliases into it
-constexpr double ATTEN_DB = 100.0;
+constexpr double ATTEN_DB = 100.0;   // the stopband's depth (the default; `Ddc` takes another)
+constexpr double MIN_PASS = 0.25, MAX_PASS = 0.46, MIN_ATTEN_DB = 40.0, MAX_ATTEN_DB = 140.0;
 constexpr double MIN_RATIO = 1.0 / 64;    // below it, a first stage decimates by a power of two
 constexpr int MAX_FFT = 1 << 22;
 constexpr long MAX_DENOMINATOR = 1L << 16;   // (a stage's FFT is a multiple of it)
@@ -146,9 +147,9 @@ inline std::vector<double> kaiser_lowpass(double pass, double stop, double atten
 class Stage {
 public:
     // in_rate: its input's; p/q: output rate / input rate; pass, stop: the filter's edges [Hz]
-    Stage(double in_rate, long p, long q, double pass, double stop, bool real, double gain)
+    Stage(double in_rate, long p, long q, double pass, double stop, bool real, double gain, double atten = ATTEN_DB)
         : real_(real), in_rate_(in_rate) {
-        const std::vector<double> h = kaiser_lowpass(pass / in_rate, stop / in_rate, ATTEN_DB);
+        const std::vector<double> h = kaiser_lowpass(pass / in_rate, stop / in_rate, atten);
         const long taps = static_cast<long>(h.size());
         // The smallest FFT that fits 4 filter lengths (so at least 3/4 of each block is new input), with whole numbers of
         // output samples for the block and for its new input
@@ -338,11 +339,11 @@ class Resampler {
 public:
     static constexpr int PHASES = 512;
 
-    Resampler(double in_rate, double out_rate, double pass, double stop)
+    Resampler(double in_rate, double out_rate, double pass, double stop, double atten = ATTEN_DB)
         : in_rate_(in_rate), out_rate_(out_rate), step_(in_rate / out_rate) {
         const double width = (stop - pass) / in_rate;
-        taps_ = 4 * std::max(2, static_cast<int>(std::ceil((ATTEN_DB - 7.95) / (14.36 * width) / 4)));   // (a multiple of 4)
-        const double cutoff = (pass + stop) / 2 / in_rate, beta = 0.1102 * (ATTEN_DB - 8.7), i0 = bessel_i0(beta);
+        taps_ = 4 * std::max(2, static_cast<int>(std::ceil((atten - 7.95) / (14.36 * width) / 4)));   // (a multiple of 4)
+        const double cutoff = (pass + stop) / 2 / in_rate, beta = 0.1102 * (atten - 8.7), i0 = bessel_i0(beta);
         const double reach = taps_ / 2.0;
         table_.resize(size_t(PHASES + 1) * size_t(taps_) * 2);   // (each tap twice: for I and for Q)
         for (int i = 0; i <= PHASES; i++) {
@@ -406,8 +407,13 @@ class Ddc {
 public:
     // in_rate, out_rate [S/s]; out_rate at most in_rate, or half of it for real input (all of a real input's band).
     // real: the input is real samples, not I/Q
-    Ddc(double in_rate, double out_rate, bool real) : real_(real), in_rate_(in_rate) {
+    // pass: the passband's edge, as a fraction of the output rate either side of 0 Hz (0.25-0.46: 0.4 is 80% of it flat);
+    // atten_db: how far down the stopband is (40-140): a shallower one and a wider passband are shorter filters
+    Ddc(double in_rate, double out_rate, bool real, double pass = PASS, double atten_db = ATTEN_DB)
+        : real_(real), in_rate_(in_rate), pass_(pass), atten_(atten_db) {
         if (!(in_rate > 0) || !(out_rate > 0)) throw std::invalid_argument("rates must be positive");
+        if (!(pass >= MIN_PASS && pass <= MAX_PASS)) throw std::invalid_argument("the passband is 0.25 to 0.46 of the rate out");
+        if (!(atten_db >= MIN_ATTEN_DB && atten_db <= MAX_ATTEN_DB)) throw std::invalid_argument("the stopband is 40 to 140 dB down");
         const double most = real ? 0.5 : 1.0;
         const double ratio = std::min(out_rate / in_rate, most);
         out_rate_ = in_rate * ratio;
@@ -416,11 +422,11 @@ public:
         if (std::abs(double(p) / double(q) - ratio) <= ratio * 1e-12) {   // the FFTs make it exactly
             out_rate_ = in_rate * double(p) / double(q);
             if (!real && p == q) return;   // no decimation: the mixer alone
-            build(p, q, PASS * out_rate_, gain);
+            build(p, q, pass_ * out_rate_, gain);
         } else {
             // The FFTs to a rate they make, a quarter above it at least, and a resampler from there: with no FFT at all
             // where there is none (complex input wanted at above 80% of its rate)
-            const double pass = PASS * out_rate_, stop = std::min(0.6 * out_rate_, 0.5 * in_rate * most);
+            const double pass = pass_ * out_rate_, stop = std::min((1 - pass_) * out_rate_, 0.5 * in_rate * most);   // (what folds into the passband is the stopband)
             auto [mp, mq] = ratio_at_least(1.25 * ratio, most);
             if (mp == 0) {
                 if (real) std::tie(mp, mq) = std::pair<long, long>{1, 2};
@@ -431,7 +437,7 @@ public:
                 build(mp, mq, pass, gain);
                 mid = stages_.back()->out_rate();
             }
-            resampler_.reset(new Resampler(mid, out_rate_, pass, std::min(stop, 0.5 * mid)));
+            resampler_.reset(new Resampler(mid, out_rate_, pass, std::min(stop, 0.5 * mid), atten_));
         }
         set_shift(0);
     }
@@ -529,11 +535,11 @@ private:
         while (double(p) / double(q) * double(first) < MIN_RATIO) first *= 2;
         if (first > 1) {
             const double between = in_rate_ / double(first);
-            stages_.emplace_back(new Stage(in_rate_, 1, first, STOP * to, STOP * between, real_, gain));
+            stages_.emplace_back(new Stage(in_rate_, 1, first, STOP * to, STOP * between, real_, gain, atten_));
             const long g = std::gcd(p * first, q);
-            stages_.emplace_back(new Stage(between, p * first / g, q / g, pass, STOP * to, false, 1.0));
+            stages_.emplace_back(new Stage(between, p * first / g, q / g, pass, STOP * to, false, 1.0, atten_));
         } else {
-            stages_.emplace_back(new Stage(in_rate_, p, q, pass, STOP * to, real_, gain));
+            stages_.emplace_back(new Stage(in_rate_, p, q, pass, STOP * to, real_, gain, atten_));
         }
     }
 
@@ -560,6 +566,7 @@ private:
 
     bool real_;
     double in_rate_, out_rate_ = 0;
+    double pass_ = PASS, atten_ = ATTEN_DB;
     double shift_ = 0;
     std::vector<std::unique_ptr<Stage>> stages_;
     std::unique_ptr<Resampler> resampler_;

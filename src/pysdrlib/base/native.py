@@ -6,6 +6,8 @@ extension's queue. A driver subclasses it and implements only what is particular
 `pysdrlib.contributing`.
 """
 import contextlib
+import math
+import types
 
 import numpy as np
 
@@ -47,6 +49,7 @@ class NativeDevice(Device):
     100 dB down beyond it. Everything else (`get_rx_sample_rate`, `read`'s indices, gaps, timestamps) is the stream's at
     the rate set; a transmitter on the same clock runs at the hardware's. `DDC = False` turns it off for a driver, `ddc = False` for one device.
     """
+    DDC_IN_DEVICE = False  # the extension has a DDC of its own always (the RX-888's): it counts the input's overload
     DDC = True             # receive rates the hardware doesn't make, through pysdrlib's DDC
     OWN_EXTENSION = True   # streams through an extension of its package's (False: pysdrlib's hardware-less NullDevice)
     BUFFER_SECONDS = 0.5   # how much stream `get_samples` may fall behind by before dropping the oldest
@@ -65,6 +68,11 @@ class NativeDevice(Device):
         self._ddc_source = None    # ... from the hardware's
         self._ddc_logged = None    # (source, rate) of the DDC last logged
         self._ddc_on = bool(type(self).DDC)
+        self._ddc_bandwidth = settings.native.DDC_BANDWIDTH   # (`ddc_bandwidth`)
+        self._ddc_rejection = settings.native.DDC_REJECTION   # (`ddc_rejection`)
+        self._taps = []            # the `RxTap`s open
+        self._overload_seen = {}   # (who, slot) -> the input counted at full scale when `take_rx_overload` last looked
+        self._overload_warned = False
 
     @property
     def stall_timeout(self):
@@ -84,6 +92,8 @@ class NativeDevice(Device):
     def _rate_changed(self, rate=None):
         """Size the queue, and judge the stream, for a new sample rate; call when it changes. rate: the one the hardware
         chose, where it isn't the one being set (`_rx_rate`)"""
+        if self._ddc_rate or type(self).DDC_IN_DEVICE:
+            self._apply_ddc_filter()
         if self._ddc_rate:   # the queue holds, and the watchdog counts, what the DDC makes
             self._ddc_source = self._ddc_source if rate is None else rate
             rate = self.device.set_rx_ddc(float(self._ddc_source), float(self._ddc_rate))
@@ -95,6 +105,14 @@ class NativeDevice(Device):
             self._ddc_logged = None
             self.device.set_rx_ddc(0.0, 0.0)
             rate = self._rx_rate if rate is None else rate
+        if self._rx_offset:
+            self._check_rx_offset()
+        if self._notches:
+            self._refresh_notches()   # (and again for the new rate)
+        if self._digital_db:
+            self._set_rx_digital_gain(10 ** (self._digital_db / 20))   # (a radio opened again)
+        for tap in self._taps:
+            tap.retarget()
         size = int(type(self).BUFFER_SECONDS * rate)
         if type(self).MAX_BUFFER_SAMPLES is not None:
             size = min(size, type(self).MAX_BUFFER_SAMPLES)
@@ -150,6 +168,131 @@ class NativeDevice(Device):
     def _rx_ddc_made(self):
         return self.device.set_rx_ddc(float(self._ddc_source), float(self._ddc_rate))
 
+    def _set_ddc_bandwidth(self, share):
+        self.ddc_bandwidth = share
+    def _get_ddc_bandwidth(self):
+        return self._ddc_bandwidth
+    def _set_ddc_rejection(self, db):
+        self.ddc_rejection = db
+    def _get_ddc_rejection(self):
+        return self._ddc_rejection
+    def _set_ddc(self, on):   # (the `ddc` setting: the same, where `set_setting` reaches it, over a server too)
+        self.ddc = on
+    def _get_ddc(self):
+        return self.ddc
+
+    @property
+    def ddc_bandwidth(self) -> float:
+        """The share of the DDC's rate out that is passband, flat to a few thousandths of a dB (default 0.8: 80%; 0.5 to
+        0.92). The rest, to the edge, is where its filter falls away: a wider passband is a sharper, longer (costlier,
+        later) filter, a narrower one more margin at the edges. What lies beyond the rate out's edge never aliases in"""
+        return self._ddc_bandwidth
+    @ddc_bandwidth.setter
+    def ddc_bandwidth(self, share):
+        self._set_ddc_filter(self._checked(share, 0.5, 0.92, "ddc_bandwidth"), self._ddc_rejection)
+
+    @property
+    def ddc_rejection(self) -> float:
+        """How far down the DDC's stopband is [dB] (default 100; 40 to 140): what is beyond its edge, which would alias,
+        comes in this much quieter. Less is a shorter filter (cheaper, with less delay), and enough for a front end whose
+        converter has no more range than that"""
+        return self._ddc_rejection
+    @ddc_rejection.setter
+    def ddc_rejection(self, db):
+        self._set_ddc_filter(self._ddc_bandwidth, self._checked(db, 40.0, 140.0, "ddc_rejection"))
+
+    def _checked(self, value, low, high, name):
+        value = float(value)
+        if not low <= value <= high:
+            raise err.InvalidValue(f"{name} is {low:g} to {high:g}, not {value:g}")
+        return value
+
+    def _set_ddc_filter(self, bandwidth, rejection):
+        changed = (bandwidth, rejection) != (self._ddc_bandwidth, self._ddc_rejection)
+        self._ddc_bandwidth, self._ddc_rejection = bandwidth, rejection
+        if changed and self._state["open"]:
+            self._apply_ddc_filter()
+            if self._ddc_rate:
+                self._rate_changed()   # (the DDC made again, with it: the stream goes on, as for a new rate)
+            else:
+                for tap in self._taps:   # (the taps have the filter too)
+                    tap.retarget()
+
+    def _apply_ddc_filter(self):
+        set_filter = getattr(self.device, "set_rx_filter", None)   # (a fake of an older extension has none)
+        if set_filter is not None:
+            set_filter(self._ddc_bandwidth / 2, self._ddc_rejection)
+
+    def open_rx_tap(self, offset=0.0, rate=None, channel=0, buffer=None):
+        """Another receive channel from this radio: a DDC of its own on the stream, `offset` Hz from the frequency the radio
+        is tuned to, at `rate` (default: the stream's), read apart from it (`RxTap`, and the module's page). Before or
+        while receiving. buffer: seconds queued (default as the stream's). `err.NotSupported` where there is no software
+        DDC to make it (`ddc`, the RX-888's own)"""
+        from .tap import RxTap
+        self._ensure_open("open_rx_tap")
+        self._check_channel("rx", channel)
+        if not self._ddc_on or type(self).DDC_IN_DEVICE:
+            raise err.NotSupported(f"{type(self).NAME} has no software DDC to make a tap with")
+        rate = float(self.get_rx_sample_rate(channel) if rate is None else rate)
+        if not math.isfinite(float(offset)):
+            raise err.InvalidValue(f"a tap's offset is a frequency in Hz, not {float(offset):g}")
+        if not rate >= settings.native.DDC_MIN_RATE:   # (and not nan)
+            raise err.InvalidValue(f"a tap's rate is at least {settings.native.DDC_MIN_RATE:,.0f} S/s")
+        host = types.SimpleNamespace(
+            in_rate=lambda: self._rx_rate,   # (the stream as the hardware delivers it, before any DDC of the radio's)
+            slot=lambda ch: self._rx_channels.index(ch) if ch in self._rx_channels else 0,
+            forget=lambda tap: self._taps.remove(tap) if tap in self._taps else None)
+        tap = RxTap(self, host, channel, offset, rate, type(self).BUFFER_SECONDS if buffer is None else float(buffer))
+        self._taps.append(tap)
+        return tap
+
+    def _set_rx_digital_gain(self, linear):
+        self.device.set_rx_gain_linear(float(linear))
+
+    def _set_rx_notches(self, notches, rate):
+        self.device.set_rx_notches([(float(o), float(w)) for o, w in notches], float(rate))
+
+    def _rx_offset_limit(self):
+        if not self._ddc_on or type(self).DDC_IN_DEVICE:
+            return None
+        if not self._ddc_rate:   # the hardware makes the rate: no DDC, and no band beyond it to move in
+            return 0.0
+        return max(0.0, settings.native.OFFSET_USABLE * self._ddc_source - self._ddc_rate / 2)
+
+    def _set_rx_shift(self, hz):
+        self.device.set_rx_shift(float(hz))
+
+    def _check_rx_offset(self):
+        """After a rate change: the offset the DDC has now is held to what it allows (or taken off), and given to it again"""
+        limit = self._rx_offset_limit() or 0.0
+        if abs(self._rx_offset) > limit + 1e-6:
+            held = math.copysign(limit, self._rx_offset)
+            warn.InvalidValue(f"{type(self).NAME}: the offset {self._rx_offset:,.0f} Hz is more than the DDC at this rate "
+                              f"allows, ±{limit:,.0f}: using {held:,.0f}")
+            self._apply_rx_offset(held)
+        elif self._rx_offset:
+            self._set_rx_shift(self._rx_shift())
+
+    def set_rx_overload_level(self, level):
+        set_level = getattr(self.device, "set_rx_overload_level", None)   # (a fake of an older extension has none)
+        if set_level is not None:
+            set_level(float(level))
+
+    def take_rx_overload(self, channels, who="find_gain"):
+        counts = getattr(self.device, "rx_overload", None)
+        if counts is None or not (self._ddc_rate or type(self).DDC_IN_DEVICE):
+            return None
+        shares = []
+        for ch in channels:
+            slot = self._rx_channels.index(ch)
+            now = counts(slot)
+            if now is None:   # (a fake of the extension)
+                return None
+            over, total = (a - b for a, b in zip(now, self._overload_seen.get((who, slot), (0, 0))))
+            self._overload_seen[(who, slot)] = tuple(now)
+            shares.append(over / total if total > 0 else 0.0)
+        return shares
+
     @property
     def _rx_rate(self):
         """The hardware's receive rate now (in a rate hook, the one being set): with a DDC, what it makes the stream's
@@ -172,6 +315,8 @@ class NativeDevice(Device):
             self._watchdog.release()
 
     def _close(self):
+        for tap in list(self._taps):
+            tap.close()
         self.device.close()
 
     def _rx_failed(self):
@@ -181,6 +326,7 @@ class NativeDevice(Device):
         return None
 
     def _start_rx(self):
+        self._overload_warned = False
         self._rx_base = 0
         self._read_at.clear()
         self._rate_changed()

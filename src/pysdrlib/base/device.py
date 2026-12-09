@@ -25,6 +25,7 @@ A device that lacks a control raises `err.NotSupported`. Values out of range are
 """
 import contextlib
 import dataclasses
+import math
 import inspect
 import time
 from types import MappingProxyType
@@ -159,6 +160,10 @@ class Device:
         self._bandwidth = {}        # (direction, channel) -> Hz
         self._antenna = {}          # (direction, channel) -> name
         self._antenna_chosen = set()   # (direction, channel) whose port the program chose: not picked by frequency
+        self._notched = False       # notches are in the driver
+        self._digital_db = 0.0      # [dB] the gain after the radio, in software (`set_rx_digital_gain`)
+        self._notches = []          # [(frequency over the air, width)] taken out of the stream (`add_rx_notch`)
+        self._rx_offset = 0.0       # [Hz] the receive stream is centred above the frequency the hardware is tuned to (`set_rx_offset`)
         self._tuning = {}           # (kind "freq"/"rate", direction, channel) -> value set (nominal)
         self._clock_source = None
         self._settings = {}         # (name, channel) -> value
@@ -281,7 +286,9 @@ class Device:
         if can_tx and self.caps.shared.get("freq") != "device":   # a transmitter of its own
             self.set_tx_freq(freq)
         if can_tx and self.caps.shared.get("rate") != "device":
-            self.set_tx_sample_rate(rate)
+            # (a receive rate made by a DDC may be below any the transmitter has, which has no DDC: it runs at the lowest)
+            low = min((r.lo for r in self.caps.rates), default=rate) if self.caps.rx_rates else rate
+            self.set_tx_sample_rate(max(rate, low))
         auto = isinstance(rx_gain, str) and rx_gain in _capture.AUTO   # measured once the radio is set up
         self._initial_gain("rx", None if auto else rx_gain)
         if can_tx:
@@ -511,10 +518,127 @@ class Device:
     def _level_gains(self, channel):
         """The receive gain state a level calibration is made at: each stage's dB, and the gain mode"""
         return {"db": {str(k): float(v) for k, v in self.get_rx_gains_db(channel).items()},
-                "mode": self.get_rx_gain_mode(channel)}
+                "mode": self.get_rx_gain_mode(channel), "digital": self._digital_db}
     def get_rx_freq(self, channel=0):
         """Receive center frequency [Hz] last set for this channel (over the air, whatever converter is on the radio)"""
         return self._tuning.get(("freq", self._direction("rx", channel), channel), self._now_freq)
+    def set_rx_digital_gain(self, db, channel=0):
+        """A gain in software, after the radio (and its DDC): the samples `read` returns are `db` louder (negative: quieter).
+        Free, and in float: it adds no noise, but the radio's own gain is what sets its noise figure and overload
+        (`find_gain` is about that), and samples scaled past 1 are no longer full scale. A level calibration is for the
+        digital gain it was made at. Takes effect from the next transfer. Returns it"""
+        self._ensure_open("set_rx_digital_gain")
+        self._check_channel("rx", channel)
+        db = float(db)
+        if not -120 <= db <= 120:
+            raise err.InvalidValue(f"the digital gain is -120 to 120 dB, not {db:g}")
+        self._set_rx_digital_gain(10 ** (db / 20))
+        self._digital_db = db
+        return db
+    def get_rx_digital_gain(self, channel=0):
+        """The software gain after the radio [dB] (`set_rx_digital_gain`; default 0)"""
+        self._check_channel("rx", channel)
+        return self._digital_db
+    def _set_rx_digital_gain(self, linear):
+        raise err.NotSupported(f"{type(self).NAME} has no software gain")
+
+    def add_rx_notch(self, freq, width=10e3):
+        """Take a signal out of the receive stream, before anything decimates it: a notch `width` Hz wide (-3 dB) at `freq` [Hz,
+        over the air]. For a strong one at a known frequency (a pager, a broadcast carrier) that would otherwise take the
+        converter's range or leak into the band. It stays at that frequency when the radio is retuned (and is off while it
+        is outside the stream's band). About 6 ns of the driver's thread for each sample of each notch (a third of a core at 60 MS/s), so keep
+        them few; the stream's own `overload` (`RxMeta`) still counts what the converter had. Returns the notches
+        (`get_rx_notches`). `err.NotSupported`: a radio whose samples are not made here"""
+        self._ensure_open("add_rx_notch")
+        freq, width = float(freq), float(width)
+        if not (math.isfinite(freq) and math.isfinite(width) and width > 0):
+            raise err.InvalidValue(f"a notch's frequency and width are finite, the width more than 0 Hz, not {freq:g} and {width:g}")
+        before = list(self._notches)
+        self._notches = [n for n in self._notches if n[0] != freq] + [(freq, width)]
+        try:
+            self._refresh_notches()
+        except BaseException:
+            self._notches = before
+            raise
+        return self.get_rx_notches()
+    def remove_rx_notch(self, freq):
+        """Take the notch at `freq` [Hz] away (none there: nothing happens). Returns the notches"""
+        self._ensure_open("remove_rx_notch")
+        self._notches = [n for n in self._notches if n[0] != float(freq)]
+        self._refresh_notches()
+        return self.get_rx_notches()
+    def get_rx_notches(self):
+        """The notches: [(frequency over the air [Hz], width [Hz])]"""
+        return list(self._notches)
+    def _refresh_notches(self):
+        """The notches as offsets from the stream's centre, for the driver: after they, the radio's tuning or its rate change"""
+        if not self._state["open"] or (not self._notches and not self._notched):
+            return
+        centre = self.get_rx_freq(0) - self._rx_offset   # (over the air: what the radio is tuned to)
+        sign = -1.0 if self.get_rx_inverted(0) else 1.0
+        self._set_rx_notches([(sign * (f - centre), w) for f, w in self._notches], float(self._rx_rate))
+        self._notched = bool(self._notches)
+    def _set_rx_notches(self, notches, rate):
+        raise err.NotSupported(f"{type(self).NAME} has no notches")
+
+    def set_rx_offset(self, hz, channel=0, flush=False):
+        """Centre the receive stream `hz` above (below, if negative) the frequency the hardware is tuned to, by the software
+        DDC: at once, with no retune of the radio, so no gap and no wait for its synthesizer. `get_rx_freq` follows (the
+        centre of what you receive), and `set_rx_freq(f)` goes on putting the stream's centre at `f`, tuning the radio
+        to `f - offset`. Tune with the radio for a far move, and with this for the rest of the band it captures:
+
+            sdr.set_rx_sample_rate(250e3)                  # a DDC makes it from the hardware's 2 MS/s or more
+            sdr.set_rx_freq(100e6)
+            sdr.set_rx_offset(300e3)                       # now at 100.3 MHz; the radio has not moved
+            sdr.set_rx_offset(sdr.get_rx_offset() - 50e3)  # a step down: 100.25 MHz
+
+        It needs a DDC making the rate, with the hardware's band to move in: the offset is at most 40% of the hardware's
+        rate less half the stream's (`get_rx_offset_range`); beyond it, or when a rate change leaves none, it is held to
+        that, with a warning. The same offset for every channel. A spectrum a converter mirrors (`get_rx_inverted`) is
+        shifted the right way over the air. Returns the offset set. `err.NotSupported`: no DDC (`ddc`, the RX-888's
+        own tunes digitally already)"""
+        self._ensure_open("set_rx_offset")
+        self._check_channel("rx", channel)
+        limit = self._rx_offset_limit()
+        if limit is None:
+            raise err.NotSupported(f"{type(self).NAME} has no software DDC to offset the stream with (see `ddc`)")
+        hz = float(hz)
+        if not math.isfinite(hz):
+            raise err.InvalidValue(f"the offset is a frequency in Hz, not {hz:g}")
+        if abs(hz) > limit + 1e-6:
+            held = math.copysign(limit, hz)
+            self._invalid(f"offset {hz:,.0f} Hz is more than the DDC at this rate allows, ±{limit:,.0f}: using {held:,.0f}")
+            hz = held
+        self._apply_rx_offset(hz, flush)
+        return hz
+    def get_rx_offset(self, channel=0):
+        """How far above the frequency the hardware is tuned to the receive stream is centred [Hz]: `set_rx_offset`'s"""
+        self._check_channel("rx", channel)
+        return self._rx_offset
+    def get_rx_offset_range(self, channel=0):
+        """The least and greatest `set_rx_offset` now allows [Hz] (0, 0 where the rate has no DDC), or None: not supported"""
+        self._check_channel("rx", channel)
+        limit = self._rx_offset_limit()
+        return None if limit is None else (-limit, limit)
+
+    def _rx_shift(self):
+        """The shift the DDC makes at the radio for the offset: the other way where a converter mirrors the spectrum"""
+        return -self._rx_offset if self.get_rx_inverted(0) else self._rx_offset
+
+    def _apply_rx_offset(self, hz, flush=False):
+        """Make `hz` the offset: the DDC's shift, and the frequency each channel reports (moving by what the offset did)"""
+        at = self._rx_mark()
+        before, self._rx_offset = self._rx_offset, hz
+        self._set_rx_shift(self._rx_shift())
+        for ch in range(self.caps.channels.get("rx") or 1):
+            freq = self._tuning.get(("freq", self._direction("rx", ch), ch), self._now_freq)
+            self._tuned("freq", freq + (hz - before), ("rx",), ch, flush, at)
+    def _rx_offset_limit(self):
+        """The most the offset may be [Hz], or None: no DDC to offset with"""
+        return None
+    def _set_rx_shift(self, hz):
+        """The DDC's shift [Hz]: what it moves to 0 Hz"""
+
     def get_tx_freq(self, channel=0):
         """Transmit center frequency [Hz] last set for this channel (None: never set)"""
         return self._tuning.get(("freq", self._direction("tx", channel), channel))
@@ -663,9 +787,13 @@ class Device:
         for d in self._hooked(direction, dirs, "freq"):
             link = chain if d == (direction or "rx") else self._chain(d, channel)
             hw = radio if link is chain else (freq if link is None else link.to_if(freq))
+            if d == "rx" and self._rx_offset:   # (the DDC moves it the rest of the way)
+                hw -= self._rx_shift()
             hw = hw / self._ppm_scale() if self._ppm else hw
             (self._set_rx_freq if d == "rx" else self._set_tx_freq)(hw, channel=channel)
         self._tuned("freq", freq, dirs, channel, flush, at)
+        if "rx" in dirs and self._notches:   # (they stay where they are over the air)
+            self._refresh_notches()
         return freq
 
     def _chain(self, direction, channel=0):
@@ -1115,6 +1243,15 @@ class Device:
         if self._caps is None or self._caps_open != is_open:
             c = _caps.for_class(type(self))
             c.settings.update(type(self).SETTINGS)
+            if isinstance(getattr(type(self), "ddc", None), property) and type(self).DDC and "ddc" not in c.settings:
+                c.settings["ddc"] = _caps.Setting(bool, "Software DDC for receive rates the hardware can't make", "_set_ddc",
+                                                  getter="_get_ddc", default=True)
+                c.settings["ddc_bandwidth"] = _caps.Setting(float, "Share of the DDC's rate out that is passband (0.5 to 0.92)",
+                                                            "_set_ddc_bandwidth", getter="_get_ddc_bandwidth",
+                                                            default=settings.native.DDC_BANDWIDTH)
+                c.settings["ddc_rejection"] = _caps.Setting(float, "How far down the DDC's stopband is [dB] (40 to 140)",
+                                                            "_set_ddc_rejection", getter="_get_ddc_rejection",
+                                                            default=settings.native.DDC_REJECTION)
             if type(self)._set_bias_t is not Device._set_bias_t and "bias_t" not in c.settings:
                 c.settings["bias_t"] = _caps.Setting(bool, "Power on the antenna port (bias tee)", "set_bias_t", default=False)
             if is_open:
@@ -1577,7 +1714,9 @@ class Device:
 
         At each step the gain is set (skipping its settling, `flush=True`), `skip` more samples are discarded, and
         `count` are read; a block clips when more than `max_clip` of its samples have I or Q at `clip_level` of full
-        scale or beyond (`clip_fraction`). For a bursty signal (TDMA, WiFi, BLE...) `count` must span a burst: a window that misses
+        scale or beyond (`clip_fraction`). Where a DDC makes the rate (`ddc`), it counts the
+        samples at full scale going into it too: a strong signal outside the band it keeps still overloads the converter, and
+        its distortion lands inside. For a bursty signal (TDMA, WiFi, BLE...) `count` must span a burst: a window that misses
         them reads as clean. confirm: then read this many samples (default 4 * count) at the gain found, and step down
         while that clips. headroom_db: back off this much below the gain found.
         Channels whose gain is one setting (`caps.shared["gain"]`) get the gain at which none clips.
@@ -1748,8 +1887,16 @@ class Device:
             np.conjugate(out, out=out)
 
     def _meta(self, first, count, channel, gaps, discarded):
-        return self._rxstate.meta(first, count, channel, gaps, discarded, rate=self._now_rate, freq=self._now_freq,
+        meta = self._rxstate.meta(first, count, channel, gaps, discarded, rate=self._now_rate, freq=self._now_freq,
                                   position=lambda: self._read_position(self._slot(channel)))
+        seen = self.take_rx_overload((channel,), "read")
+        if seen is None:
+            return meta
+        if seen[0] > settings.native.OVERLOAD_WARN and not self._overload_warned:
+            self._overload_warned = True
+            self.log.warning("the converter is overloaded: %.2g%% of its samples are at full scale (a strong signal, maybe "
+                             "outside the band you receive): lower the gain (`find_gain`)", 100 * seen[0])
+        return dataclasses.replace(meta, overload=seen[0])
 
     def _read_position(self, slot):
         """`_rx_position` for the RxMeta of a block just read (a driver whose read gave it already keeps it)"""
@@ -1899,7 +2046,7 @@ class Device:
     def _invalid(self, msg):
         """An out-of-range value: a warning (it is clamped), or with `strict` an error"""
         if self.strict:
-            raise err.InvalidValue(msg)
+            raise err.InvalidValue(msg.split(": using ")[0])   # (nothing is used: it isn't clamped)
         warn.InvalidValue(msg)
 
     def _within(self, value, ranges, label):
@@ -2082,6 +2229,13 @@ class Device:
     def _rx_ddc_made(self):
         """The rate the DDC makes (once the hardware's rate is set)"""
         return self._now_rate
+    def set_rx_overload_level(self, level):
+        """What counts as full scale in the input of a DDC: `level` of it (`find_gain`'s clip_level)"""
+    def take_rx_overload(self, channels, who="find_gain"):
+        """The share of each of `channels`' input at full scale since `who` last asked, as a DDC took it (what its output
+        can't show: a strong signal outside its band still overloads the converter), or None: the samples read are the
+        input. `find_gain` counts that as clipping, and `read` reports it (`RxMeta.overload`)"""
+        return None
 
     def _set_bias_t(self, bias):
         raise err.NotSupported(f"{type(self).NAME} has no bias tee")

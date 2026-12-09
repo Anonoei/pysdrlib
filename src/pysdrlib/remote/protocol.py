@@ -74,6 +74,7 @@ class Op:
     # on the C2 socket
     HELLO, LIST, CAPS, CHOOSE, METRICS = "hello", "list", "caps", "choose", "metrics"   # (METRICS: on a control socket too)
     OPEN, ATTACH, CLAIM, RELEASE, PING, CLOSE = "open", "attach", "claim", "release", "ping", "close"
+    OPEN_TAP = "open_tap"   # a tap of a hosted device, hosted too (the device's controller makes it)
     # on a device's control socket
     CAPABILITIES, STATUS, CALL, SET_WIRE = "capabilities", "status", "call", "set_wire"
 
@@ -133,7 +134,8 @@ MAX_BLOCK_SAMPLES = 131072
 REMOTE_METHODS = frozenset("""
     initialize start_rx stop_rx start_tx stop_tx get_tx_stats get_caps get_rx_context
     set_rx_sample_rate set_tx_sample_rate get_rx_sample_rate get_tx_sample_rate
-    set_rx_freq set_tx_freq get_rx_freq get_tx_freq get_rx_inverted
+    set_rx_freq set_tx_freq get_rx_freq get_tx_freq get_rx_inverted set_rx_offset get_rx_offset get_rx_offset_range set_rx_digital_gain get_rx_digital_gain
+    add_rx_notch remove_rx_notch get_rx_notches
     set_freq_correction get_freq_correction get_freq_correction_accuracy set_level_calibration get_level_calibration
     set_rx_gain set_tx_gain get_rx_gain get_tx_gain set_rx_gain_db set_tx_gain_db get_rx_gain_db get_tx_gain_db
     get_rx_gains_db get_tx_gains_db rx_gain_stages tx_gain_stages split_rx_gain_db split_tx_gain_db find_gain
@@ -148,7 +150,7 @@ REMOTE_METHODS = frozenset("""
 # `sweep` is a generator (run client side), and what is between the radio and the air is the operator's (its frontends file)
 LOCAL_METHODS = frozenset("""
     find open close get_samples read read_into read_available wait_available stream flush write sweep
-    set_description set_station disable_tx set_level_table set_chains set_rx_chain set_tx_chain set_ports set_rx_order stream_start take_stream_changes
+    set_description set_station disable_tx set_level_table set_chains set_rx_chain set_tx_chain set_ports set_rx_order stream_start take_stream_changes set_rx_overload_level take_rx_overload open_rx_tap
 """.split())
 
 # Errors are re-raised on the client as the same type if it is one of these: pysdrlib's own, and some builtins

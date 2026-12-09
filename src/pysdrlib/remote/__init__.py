@@ -249,6 +249,7 @@ thread while it opens.
 | `remote/worker.py` | `DeviceWorker`: one hosted device, its controller, control and TX sockets, streams starting and stopping |
 | `remote/publisher.py` | `Publisher`: the pump thread, stream changes, subscriptions, shared-memory rings |
 | `remote/relay.py` | `RelayWorker`, a device of another server hosted here (`Server.relay`) |
+| `remote/taps.py` | `TapWorker`, a tap of a hosted device (`Op.OPEN_TAP`) hosted as a device of its own |
 | `remote/inventory.py` | Attached radios, which are hosted, which fit a request |
 | `remote/client.py` | `RemoteDevice` (a `Device` backed by a server) |
 | `remote/receive.py` | How it holds samples: `SocketReceiver` (blocks), `RingReceiver` (shared memory) |
