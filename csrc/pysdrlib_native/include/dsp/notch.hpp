@@ -4,11 +4,14 @@
 // anything decimates it. Each is a one-pole DC blocker at the notch's frequency: the stream mixed down to put it at
 // 0 Hz, the DC removed, and mixed back. Cost: a few nanoseconds a sample for each.
 
+#include <algorithm>
 #include <cmath>
 #include <complex>
 #include <vector>
 
 namespace hw::dsp {
+
+constexpr double kPi = 3.14159265358979323846;   // (M_PI is not in MSVC's <cmath>)
 
 class NotchBank {
 public:
@@ -25,8 +28,8 @@ public:
         for (const Spec& s : specs) {
             if (!(rate > 0) || !(s.width > 0) || std::abs(s.offset) >= rate / 2) continue;   // (outside the band: nothing there)
             Notch n;
-            n.step = 2 * M_PI * s.offset / rate;
-            n.r = std::clamp(1.0 - M_PI * s.width / rate, 0.0, 0.999999999);
+            n.step = 2 * kPi * s.offset / rate;
+            n.r = std::clamp(1.0 - kPi * s.width / rate, 0.0, 0.999999999);
             notches_.push_back(n);
         }
     }
@@ -48,7 +51,7 @@ public:
                     x[i] = std::conj(p) * (y * norm);        // and back
                     p *= step;
                 }
-                k.phase = std::fmod(k.phase + k.step * static_cast<double>(run), 2 * M_PI);
+                k.phase = std::fmod(k.phase + k.step * static_cast<double>(run), 2 * kPi);
             }
         }
     }
