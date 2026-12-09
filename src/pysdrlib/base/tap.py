@@ -14,12 +14,17 @@ The radio's rate must hold both, with room at the edges (`sdr.get_rx_sample_rate
 it). A tap follows the radio's tuning (`tap.freq` is the radio's plus its offset), and a change of the radio's rate
 makes it again, discarding what it had queued.
 """
-import math
+import threading
+import time
 
 import numpy as np
 
 from .. import err, warn
+from ..base import convert
 from . import settings
+from .caps import Capabilities, Range
+from .lib import samples as _samples
+from .native import NativeDevice
 
 
 class RxTap:
@@ -76,13 +81,18 @@ class RxTap:
         return self._rate
 
     @property
+    def offset_limit(self) -> float:
+        """The most the tap's offset may be [Hz]: what fits the radio's stream beside the tap's own band"""
+        return max(settings.native.OFFSET_USABLE * self._in_rate - self._rate / 2, 0.0)
+
+    @property
     def offset(self) -> float:
         """Where the tap is centred, from the frequency the radio is tuned to [Hz]. Settable: at once, with no gap"""
         return self._offset
     @offset.setter
     def offset(self, hz):
         hz = float(hz)
-        limit = max(settings.native.OFFSET_USABLE * self._in_rate - self._rate / 2, 0.0)
+        limit = self.offset_limit
         if abs(hz) > limit + 1e-6:
             raise err.InvalidValue(f"offset {hz:,.0f} Hz is more than this tap can be from the radio's centre, ±{limit:,.0f}")
         self._live()
@@ -110,7 +120,7 @@ class RxTap:
         end = None if timeout is None else time.monotonic() + timeout
         while got < len(out):
             left = -1.0 if end is None else max(end - time.monotonic(), 0.0)
-            part = self._sdr.device.read_rx_tap(self._id, len(out) - got, min(left, 0.25) if left >= 0 else 0.25)
+            part, _ = self._sdr.device.read_rx_tap(self._id, len(out) - got, min(left, 0.25) if left >= 0 else 0.25)
             out[got:got + len(part)] = part
             got += len(part)
             if got < len(out) and end is not None and time.monotonic() >= end:
@@ -118,10 +128,16 @@ class RxTap:
             self._live()
         return out
 
+    def read_block(self, count, timeout):
+        """(samples, index): up to `count` samples, waiting up to `timeout` seconds for that many, and the tap's stream index
+        of the first; an index past the end of the last block is samples lost in between. A server's bridge reads this way"""
+        self._live()
+        return self._sdr.device.read_rx_tap(self._id, int(count), float(timeout))
+
     def get_samples(self):
         """Whatever has arrived (complex64)"""
         self._live()
-        return self._sdr.device.read_rx_tap(self._id, 1 << 30, 0.0)
+        return self._sdr.device.read_rx_tap(self._id, 1 << 30, 0.0)[0]
 
     def flush(self):
         """Discard what is queued; returns how many samples"""
@@ -146,3 +162,111 @@ class RxTap:
         return self
     def __exit__(self, *exc):
         self.close()
+
+
+class TapDevice(NativeDevice):
+    """A tap as a device of its own, for a server to host (`pysdrlib.remote`): reads and `RxMeta`, a `set_rx_offset` that moves
+    the tap, and clients that attach to it like any radio. Its rate is the tap's; its frequency is the radio's plus the
+    tap's offset, and follows the radio's tuning, with an `Event`. It carries the samples when the radio streams"""
+    OWN_EXTENSION = False
+    DDC = False   # (the tap has it: this device's own rates are the tap's)
+    NAME = "Tap"
+    CLIENT_OPEN_ARGS = ()
+    CAPS = Capabilities(
+        driver="",
+        freq=[Range(0, 1e12)], default_freq=100_000_000,
+        rates=[Range(1, 1e10)], default_rate=200_000,
+        gains={"rx": {}, "tx": {}},
+    )
+    CAN_TRANSMIT = False
+    STALL_TIMEOUT = None          # the radio's stream may not be running: that isn't a stalled tap
+    SAMPLE_FORMAT = convert.FLOAT32
+    POLL_SECONDS = 0.05           # how long the tap is waited on for samples, and how often its frequency is looked at
+    BLOCK_SAMPLES = 65536
+
+    def __init__(self, tap):
+        super().__init__()
+        self._tap = tap
+        self._thread = None
+        self._stop = threading.Event()
+        self._ended = None
+
+    def _open(self):
+        self._assume(freq=float(self._tap.freq), rate=float(self._tap.rate))
+        self._rx_offset = float(self._tap.offset)   # (the tap's: `get_rx_freq` is the radio's and this)
+        dev = _samples.NullDevice()
+        fmt = self.SAMPLE_FORMAT
+        dev.set_format(fmt.kind, fmt.bits, fmt.storage, fmt.packed)
+        self.device = dev
+        self._rate_changed()
+        return dev
+
+    def _capabilities(self, caps):
+        caps.rates, caps.default_rate = [Range(self._tap.rate, self._tap.rate)], self._tap.rate
+        caps.channels = {"rx": 1, "tx": 0}
+        return caps
+
+    def _close(self):
+        if self.state["rx"]:
+            self.stop_rx()
+        self._tap.close()
+        self.device.close()
+
+    def _rx_lost(self):
+        return self._ended
+
+    def _rx_offset_limit(self):
+        return self._tap.offset_limit
+
+    def _set_rx_shift(self, hz):
+        self._tap.offset = hz   # (the radio's tuning is the radio's: the offset is the tap's own)
+
+    def _set_rx_freq(self, freq, channel=0):
+        pass   # the radio's, and the offset's
+
+    def _set_rx_sample_rate(self, rate, channel=0):
+        self._watchdog.set_rate(self._rx_rate)
+
+    def _set_rx_gain(self, gain, channel=0):
+        pass
+
+    def _set_rx_channels(self, channels):
+        pass
+
+    def _run(self):
+        expect = None   # the tap's index the next sample should have
+        checked = time.monotonic()
+        buf_size = self.BLOCK_SAMPLES
+        while not self._stop.is_set():
+            try:
+                block, first = self._tap.read_block(buf_size, self.POLL_SECONDS)
+            except (err.Error, ValueError) as exc:   # closed, or no longer fits the radio's rate
+                self._ended = f"the tap ended: {exc}"
+                return
+            if len(block):
+                if expect is not None and first > expect:
+                    self.device.skip_rx(first - expect, 0)
+                self.device.dispatch_rx(np.ascontiguousarray(block).view(np.float32), None, 0)
+                expect = first + len(block)
+                continue
+            now = time.monotonic()
+            if now - checked >= self.POLL_SECONDS:   # (the radio retuned: the tap is centred elsewhere over the air)
+                checked = now
+                freq = float(self._tap.freq)
+                if abs(freq - self._now_freq) > 0.5:
+                    self._tune_freq(freq, "rx", 0, False)
+
+    def _start_rx(self):
+        super()._start_rx()
+        self._stream_starts_at(0, freq=self._rx_freq, rate=self._rx_rate)
+        self._ended = None
+        self._stop.clear()
+        self._thread = threading.Thread(target=self._run, name="pysdrlib-tap", daemon=True)
+        self._thread.start()
+
+    def _stop_rx(self):
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join()
+            self._thread = None
+        super()._stop_rx()

@@ -34,6 +34,7 @@ from . import protocol
 from . import relay as relay_mod
 from . import settings
 from .relay import RelayWorker
+from .taps import TapWorker, host as host_tap
 from .worker import DeviceWorker, Sockets
 
 
@@ -337,6 +338,9 @@ class Server:
         runs on the C2 thread, so don't let it stop the server answering anyone: return after settings.server.CLOSE_WAIT regardless."""
         self.workers.pop(worker.id, None)
         self._closing.add(worker.id)
+        for child in [w for w in self.workers.values() if isinstance(w, TapWorker) and w.parent == worker.id]:
+            self.log.info("%s: closed with %s, which it taps", child.id, worker.id)
+            self._close_worker(child)
 
         def close():
             try:
@@ -441,6 +445,19 @@ class Server:
         token = worker.claim(program, need, want) if controlled else None
         return worker, token
 
+    def open_tap(self, parent, offset=0.0, rate=None, channel=0, program=None):
+        """Host a tap of `parent` (a hosted device with a software DDC) and give its client control. -> (worker, token)"""
+        if len(self.workers) >= self.max_devices:
+            raise err.Busy(f"this server hosts {len(self.workers)} devices, the most it allows (max_devices)")
+        n = 1
+        while f"{parent.id}-tap{n}" in self.workers or f"{parent.id}-tap{n}" in self._closing:
+            n += 1
+        worker = host_tap(self._net, f"{parent.id}-tap{n}", parent, offset, rate, channel, self.wire, self.shm, self.shm_samples)
+        self.workers[worker.id] = worker
+        self.log.info("hosting %s, a tap of %s, with %s in control: ctrl %s, rx %s", worker.id, parent.id, self._client(program),
+                      worker.endpoints["ctrl"], worker.endpoints["rx"])
+        return worker, worker.claim(program)
+
     def _open_member(self, family, init_args, init_kwargs, args, kwargs, client, **how):
         """`open_device` for a family name: the first unit those arguments could open that does open, as its driver.
         What a client passed has been vetted for the family, and is again for the driver"""
@@ -485,7 +502,7 @@ class Server:
                 error = e
         # Open already, with nobody in control (hosted by the operator, or someone is still watching)
         for w in self.workers.values():
-            if devices.is_a(w.type, dtype) and w.token is None and not isinstance(w, RelayWorker) and not (args or kwargs or init_kwargs):
+            if devices.is_a(w.type, dtype) and w.token is None and not isinstance(w, (RelayWorker, TapWorker)) and not (args or kwargs or init_kwargs):
                 self.log.info("%s: taken over by %s", w.id, self._client(program))
                 return w, w.claim(program)
         # The driver can only say "busy" or "not found": say it when this server is what has every such radio
@@ -500,7 +517,7 @@ class Server:
     def _hosts(self) -> list:
         """For each attached radio (as of the last scan): (its `DeviceInfo`, the id of the worker that has it, or None)"""
         attached = self.attached.radios()
-        hosted = [(w.id, w.type, w.serial()) for w in self.workers.values() if not isinstance(w, RelayWorker)]
+        hosted = [(w.id, w.type, w.serial()) for w in self.workers.values() if not isinstance(w, (RelayWorker, TapWorker))]
         return list(zip(attached, inventory.match_hosted(attached, hosted)))
 
     def available(self):
@@ -562,7 +579,7 @@ class Server:
         self.scan()     # what is attached now
         offers = [inventory.Offer("hosted", w, w.type, type(w.device).NAME, w.serial(), w.current_caps())
                   for w in self.workers.values()
-                  if w.token is None and not isinstance(w, RelayWorker)]   # (not one controlled, or another server's)
+                  if w.token is None and not isinstance(w, (RelayWorker, TapWorker))]   # (not one controlled, or another server's)
         by_driver = {}
         for info, hosted in self._hosts():
             if hosted is not None:
@@ -767,6 +784,16 @@ class Server:
                 worker.transient = True
             return {"device": worker.id, "added": added, "token": token, "lease": self.lease, "endpoints": worker.endpoints,
                     "type": worker.type, "granted": granted}
+        if op == protocol.Op.OPEN_TAP:
+            program = self._named(msg)
+            parent = self._controller(msg)   # (the controller of the radio makes taps of it)
+            if not isinstance(msg.get("channel", 0), int) or not all(isinstance(msg.get(k), (int, float, type(None)))
+                                                                      for k in ("offset", "rate")):
+                raise err.InvalidValue("a tap's offset and rate are numbers, its channel a whole number")
+            worker, token = self.open_tap(parent, msg.get("offset"), msg.get("rate"), msg.get("channel", 0), program)
+            worker.controller_peer = self._request.peer
+            return {"device": worker.id, "added": True, "token": token, "lease": self.lease, "endpoints": worker.endpoints,
+                    "type": worker.type, "granted": None}
         if op == protocol.Op.ATTACH:
             program = self._named(msg)
             worker = self._worker(msg)

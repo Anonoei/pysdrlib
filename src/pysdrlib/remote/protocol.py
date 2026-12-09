@@ -74,6 +74,7 @@ class Op:
     # on the C2 socket
     HELLO, LIST, CAPS, CHOOSE, METRICS = "hello", "list", "caps", "choose", "metrics"   # (METRICS: on a control socket too)
     OPEN, ATTACH, CLAIM, RELEASE, PING, CLOSE = "open", "attach", "claim", "release", "ping", "close"
+    OPEN_TAP = "open_tap"   # a tap of a hosted device, hosted too (the device's controller makes it)
     # on a device's control socket
     CAPABILITIES, STATUS, CALL, SET_WIRE = "capabilities", "status", "call", "set_wire"
 

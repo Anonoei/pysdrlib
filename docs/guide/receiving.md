@@ -89,8 +89,8 @@ sdr.ddc_bandwidth = 0.9                  # default 0.8 (0.5 to 0.92): wider is a
 sdr.ddc_rejection = 80                   # default 100 dB (40 to 140): less is a shorter one
 ```
 
-All of these are settings over a server too (`ddc`, `ddc_bandwidth`, `ddc_rejection`, `set_rx_offset`, the notches and the
-gain); `open_rx_tap` is for a radio opened here. What the DDC can't show, the converter's overload (a strong signal
+All of these work over a server too (`ddc`, `ddc_bandwidth` and `ddc_rejection` as settings, the rest as calls). A tap there
+is hosted as a device of its own, which other clients can attach to and read. What the DDC can't show, the converter's overload (a strong signal
 outside the band it keeps), is counted before it: `RxMeta.overload` is its share of samples at full scale, and
 `find_gain` stops at the gain where it clips.
 

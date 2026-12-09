@@ -212,19 +212,22 @@ py::class_<Device> bind_device(py::module_& m, const char* name) {
         .def("remove_rx_tap", &Device::remove_rx_tap, py::arg("id"))
         .def("set_rx_tap_offset", [](Device& d, size_t id, double hz) { d.rx_tap(id)->set_offset(hz); }, py::arg("id"), py::arg("hz"))
         .def("read_rx_tap", [](Device& d, size_t id, size_t count, double timeout) {
-            // Up to `count` samples, waiting up to `timeout` seconds for that many (negative: no limit); a read never spans a gap
+            // (samples, the index of the first in the tap's stream): up to `count` samples, waiting up to `timeout` seconds for
+            // that many (negative: no limit); a read never spans a gap, and an index that isn't the last read's end says
+            // how many were lost between
             auto tap = d.rx_tap(id);
             size_t got = 0;
+            uint64_t first = 0;
             py::array_t<cfloat> out(count);
             {
                 py::gil_scoped_release release;
                 tap->wait(count, timeout);
-                got = tap->read(out.mutable_data(), count, nullptr);
+                got = tap->read(out.mutable_data(), count, &first);
             }
-            if (got == count) return out;
+            if (got == count) return py::make_tuple(out, first);
             py::array_t<cfloat> trimmed(got);
             if (got) std::memcpy(trimmed.mutable_data(), out.data(), got * sizeof(cfloat));
-            return trimmed;
+            return py::make_tuple(trimmed, first);
         }, py::arg("id"), py::arg("count"), py::arg("timeout"))
         .def("flush_rx_tap", [](Device& d, size_t id) { return d.rx_tap(id)->discard(); }, py::arg("id"))
         .def("rx_tap_stats", [](Device& d, size_t id) {

@@ -18,8 +18,9 @@ Controls the software DDC gives (see the receiving guide):
   tuned to, at once, with no retune and no gap. `get_rx_freq` and `RxMeta` follow, and `set_rx_freq` still puts the
   stream's centre where it is asked, tuning the radio to `f - offset`.
 - `open_rx_tap(offset, rate)`: another receive channel from the same radio, a DDC of its own into a queue of its own
-  (`RxTap`: `read`, `offset`, `freq`, `stats`), such as an FM band and an airband channel from one RTL-SDR. For local
-  radios with the software DDC.
+  (`RxTap`: `read`, `offset`, `freq`, `stats`), such as an FM band and an airband channel from one RTL-SDR. Over a server
+  too: the tap is hosted as a device of its own (`Op.OPEN_TAP`), so any number of clients read it, over the socket or
+  shared memory, and it goes with its client or its radio. For radios with the software DDC.
 - `add_rx_notch(freq, width)` (`remove_rx_notch`, `get_rx_notches`) takes a strong signal at a known frequency out of
   the stream before anything decimates it, and it stays put over the air when the radio retunes. `set_rx_digital_gain(db)`
   is a gain in software after the radio, in float; a level calibration is for the one it was made at.
