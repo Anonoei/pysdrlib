@@ -66,7 +66,7 @@ sdr = pysdrlib.open("hackrf", ddc=False)      # or sdr.ddc = False before the ra
 sdr.initialize(freq=100e6, rate=100e3)        # clamped to the hardware's lowest, with a warning
 ```
 
-The RX-888 has no hardware rates: its DDC makes every one (10 kHz to 32 MHz), and `ddc` doesn't apply.
+The RX-888 has no hardware rates: its DDC makes every one (10 kHz to 32 MHz), and `ddc` doesn't apply. Its DDC takes `ddc_bandwidth`, `ddc_rejection`, notches and the digital gain, but not `set_rx_offset` or taps (`err.NotSupported`).
 
 ### Controls the DDC gives you
 

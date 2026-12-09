@@ -551,8 +551,8 @@ class Device:
         (`get_rx_notches`). `err.NotSupported`: a radio whose samples are not made here"""
         self._ensure_open("add_rx_notch")
         freq, width = float(freq), float(width)
-        if not width > 0:
-            raise err.InvalidValue(f"a notch's width is more than 0 Hz, not {width:g}")
+        if not (math.isfinite(freq) and math.isfinite(width) and width > 0):
+            raise err.InvalidValue(f"a notch's frequency and width are finite, the width more than 0 Hz, not {freq:g} and {width:g}")
         before = list(self._notches)
         self._notches = [n for n in self._notches if n[0] != freq] + [(freq, width)]
         try:
@@ -603,6 +603,8 @@ class Device:
         if limit is None:
             raise err.NotSupported(f"{type(self).NAME} has no software DDC to offset the stream with (see `ddc`)")
         hz = float(hz)
+        if not math.isfinite(hz):
+            raise err.InvalidValue(f"the offset is a frequency in Hz, not {hz:g}")
         if abs(hz) > limit + 1e-6:
             held = math.copysign(limit, hz)
             self._invalid(f"offset {hz:,.0f} Hz is more than the DDC at this rate allows, ±{limit:,.0f}: using {held:,.0f}")

@@ -41,7 +41,8 @@ Controls the software DDC gives (see the receiving guide):
   `ddc_rejection` reach taps of a radio the hardware makes the rate of. On a remote device `ddc`, `ddc_bandwidth` and
   `ddc_rejection` assigned to were set on the client only: they set the radio's settings now. A remote tap's `offset`
   beyond what fits raises as a local one does, `strict` errors don't say the value was clamped, and a tap that went with
-  its radio isn't warned about at close.
+  its radio isn't warned about at close. An offset, notch or tap that isn't a finite number is refused (a NaN offset
+  poisoned the radio's frequency), and a simulated radio's taps end when it closes.
 - `find_gain` through a software DDC (and on the RX-888) judged clipping by the DDC's output, which hides what overloads
   the converter: a strong signal outside the band it keeps (an AM broadcast station on HF) clipped the ADC, and the
   search went on to the radio's most gain, with the distortion landing in the band. It counts the input's samples at

@@ -5,6 +5,7 @@ import dataclasses
 import numpy as np
 import pytest
 
+from pysdrlib import err
 from pysdrlib.base.caps import Range
 from pysdrlib.base.lib import _samples
 from pysdrlib.sim import Sim
@@ -517,3 +518,40 @@ def test_strict_offset_error_does_not_claim_a_clamp():
         assert "using" not in str(e.value)
     finally:
         sdr.close()
+
+
+class TestBadValues:
+    @pytest.fixture
+    def sdr(self):
+        sdr = NarrowSim(block_samples=65536)
+        sdr.open()
+        sdr.initialize(freq=100e6, rate=250e3)
+        yield sdr
+        sdr.close()
+
+    def test_nothing_not_finite_is_taken(self, sdr):
+        nan, inf = float("nan"), float("inf")
+        with pytest.raises(err.InvalidValue):
+            sdr.set_rx_offset(nan)
+        assert sdr.get_rx_offset() == 0 and sdr.get_rx_freq() == 100e6
+        for freq, width in ((100e6, inf), (100e6, nan), (nan, 1e3)):
+            with pytest.raises(err.InvalidValue):
+                sdr.add_rx_notch(freq, width)
+        with pytest.raises(err.InvalidValue):
+            sdr.open_rx_tap(offset=nan, rate=100e3)
+        with pytest.raises(err.InvalidValue):
+            sdr.open_rx_tap(rate=nan)
+        with sdr.open_rx_tap(offset=0.0, rate=100e3) as tap:
+            with pytest.raises(err.InvalidValue):
+                tap.offset = nan
+            with pytest.raises(err.InvalidValue):
+                tap.read(-1)
+
+    def test_taps_do_not_outlive_the_radio(self, sdr):
+        tap = sdr.open_rx_tap(offset=0.0, rate=100e3)
+        sdr.close()
+        sdr.open()
+        sdr.initialize(freq=100e6, rate=250e3)   # (a tap left behind would warn that it can't follow)
+        assert not sdr._taps
+        with pytest.raises(err.InvalidValue, match="closed"):
+            tap.read(10, timeout=0.1)

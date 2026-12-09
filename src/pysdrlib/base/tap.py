@@ -2,7 +2,7 @@
 
 One radio, several signals at once: each tap is a DDC of its own on the stream the hardware delivers (before the
 stream's own rate is made), into a queue of its own. It needs `NativeDevice`'s software DDC (not a radio whose DDC is
-its own, as the RX-888's, nor a remote one).
+its own, as the RX-888's). Over a server a tap is hosted as a device of its own (`RemoteDevice.open_rx_tap`).
 
     with sdr.open_rx_tap(offset=-1.2e6, rate=200e3) as fm:     # 1.2 MHz below the radio's tuned frequency
         air = sdr.open_rx_tap(offset=+2.5e6, rate=25e3)
@@ -12,8 +12,10 @@ its own, as the RX-888's, nor a remote one).
 
 The radio's rate must hold both, with room at the edges (`sdr.get_rx_sample_rate()`, and the DDC's source when it makes
 it). A tap follows the radio's tuning (`tap.freq` is the radio's plus its offset), and a change of the radio's rate
-makes it again, discarding what it had queued.
+makes it again, discarding what it had queued. A rate that leaves it no room (its centre beyond what the stream holds) ends
+its stream for now: it reads nothing (`waiting`) and is made again by a rate that fits it; `close` ends it for good.
 """
+import math
 import threading
 import time
 
@@ -98,6 +100,8 @@ class RxTap:
     @offset.setter
     def offset(self, hz):
         hz = float(hz)
+        if not math.isfinite(hz):
+            raise err.InvalidValue(f"the offset is a frequency in Hz, not {hz:g}")
         limit = self.offset_limit
         if abs(hz) > limit + 1e-6:
             raise err.InvalidValue(f"offset {hz:,.0f} Hz is more than this tap can be from the radio's centre, ±{limit:,.0f}")
@@ -121,6 +125,8 @@ class RxTap:
         if they don't come. Samples the radio's stream lost are not marked (see `stats`): the tap runs on"""
         import time
         self._live()
+        if int(count) < 0:
+            raise err.InvalidValue(f"can't read {int(count)} samples")
         out = np.empty(int(count), np.complex64)
         got = 0
         end = None if timeout is None else time.monotonic() + timeout

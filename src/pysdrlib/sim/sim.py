@@ -489,6 +489,8 @@ class Sim(NativeDevice):
         if self._air_rx is not None:
             self._air_rx.close()
             self._air_rx = None
+        for tap in list(self._taps):   # (as `NativeDevice._close`: they don't outlive the radio)
+            tap.close()
         self.device.close()
 
     def _start_rx(self):

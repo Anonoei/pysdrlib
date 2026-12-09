@@ -234,7 +234,9 @@ class NativeDevice(Device):
         if not self._ddc_on or type(self).DDC_IN_DEVICE:
             raise err.NotSupported(f"{type(self).NAME} has no software DDC to make a tap with")
         rate = float(self.get_rx_sample_rate(channel) if rate is None else rate)
-        if rate < settings.native.DDC_MIN_RATE:
+        if not math.isfinite(float(offset)):
+            raise err.InvalidValue(f"a tap's offset is a frequency in Hz, not {float(offset):g}")
+        if not rate >= settings.native.DDC_MIN_RATE:   # (and not nan)
             raise err.InvalidValue(f"a tap's rate is at least {settings.native.DDC_MIN_RATE:,.0f} S/s")
         host = types.SimpleNamespace(
             in_rate=lambda: self._rx_rate,   # (the stream as the hardware delivers it, before any DDC of the radio's)
