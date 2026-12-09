@@ -204,11 +204,6 @@ class TestDevice:
         finally:
             sdr.close()
 
-def test_a_server_radios_ddc_is_not_open_argument():
-    import pysdrlib
-    from pysdrlib import err
-    with pytest.raises(err.NotSupported, match="ddc"):
-        pysdrlib.open("radiohost:5555/sim", ddc=False)
 
 
 class TestFindGainThroughTheDdc:
@@ -315,3 +310,21 @@ class TestOffset:
                 sdr.set_rx_offset(1e3)
         finally:
             sdr.close()
+
+
+class TestOverAServer:
+    zmq = pytest.importorskip("zmq")
+
+    def test_a_client_opens_without_the_ddc_and_turns_it_on_and_off(self):
+        import pysdrlib
+        from pysdrlib.remote import Server
+        with Server("tcp://127.0.0.1:0", devices=["sim"], lease=0) as server:
+            host = server.endpoint.removeprefix("tcp://")
+            sdr = pysdrlib.open(f"{host}/sim", ddc=False)
+            try:
+                assert sdr.get_setting("ddc") is False
+                sdr.set_setting("ddc", True)
+                assert sdr.get_setting("ddc") is True
+                assert "ddc" in sdr.caps.settings
+            finally:
+                sdr.close()

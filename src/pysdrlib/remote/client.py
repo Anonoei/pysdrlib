@@ -67,7 +67,8 @@ class RemoteDevice(Device):
     NAME = "pysdrlib Remote Device"
 
     def __init__(self, address: str, device=None, *, id=None, timeout=None, init_args=(), init_kwargs=None, wire=None, tx_wire="native",
-                 rx_wire=None, transport="auto", program=None, serial=None, label=None, need=None, want=None, pick=None, reconnect=False):
+                 rx_wire=None, transport="auto", program=None, serial=None, label=None, need=None, want=None, pick=None, reconnect=False,
+                 ddc=None):
         """
         address: the server, as "host", "host:port" or its C2 endpoint ("tcp://host:5555")
         device: device type to open on the server (this client becomes its controller)
@@ -81,6 +82,7 @@ class RemoteDevice(Device):
               (or takes over a free hosted one); `granted` says what it can do nearest to `want` and `need`.
         pick: the `key` of one of `Client.candidates`: open that radio and no other (`err.Busy` if it has been taken since).
         init_args/init_kwargs: passed to the device type's constructor on the server
+        ddc: False to open it without the software DDC (`NativeDevice.ddc`); a device already hosted has its own (`set_setting`)
         wire: RX wire format to request when opening a device type (default: the server's, normally the
               device's native layout). See `set_wire`.
         tx_wire: wire format the TX stream is sent in: "native" (the device's own layout, lossless: the device
@@ -120,6 +122,7 @@ class RemoteDevice(Device):
         self.capabilities = None
         self.server_version = None  # the server's pysdrlib (its hello)
         self._old_find_gain = False  # its find_gain takes no near= (older than it)
+        self._ddc = ddc
         self._init = (list(init_args), dict(init_kwargs or {}))
         self._wire = wire
         protocol.wire_format(tx_wire) if tx_wire != "native" else None    # validate now
@@ -194,8 +197,12 @@ class RemoteDevice(Device):
         if self.state["open"]:
             self.log.warning("Device is already open!")
             return
-        self._open_args = (args, kwargs)
         self.type, self.id = self._target
+        if self._ddc is not None:
+            if self.id is not None:
+                raise ValueError("ddc= is for a device this client opens: an attached one has its own (set_setting('ddc', ...))")
+            kwargs = {**kwargs, "ddc": self._ddc}
+        self._open_args = (args, kwargs)
         self.capabilities = None
         self._added = False
         self._gen, self._closing = None, False

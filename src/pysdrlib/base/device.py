@@ -1177,6 +1177,9 @@ class Device:
         if self._caps is None or self._caps_open != is_open:
             c = _caps.for_class(type(self))
             c.settings.update(type(self).SETTINGS)
+            if isinstance(getattr(type(self), "ddc", None), property) and type(self).DDC and "ddc" not in c.settings:
+                c.settings["ddc"] = _caps.Setting(bool, "Software DDC for receive rates the hardware can't make", "_set_ddc",
+                                                  getter="_get_ddc", default=True)
             if type(self)._set_bias_t is not Device._set_bias_t and "bias_t" not in c.settings:
                 c.settings["bias_t"] = _caps.Setting(bool, "Power on the antenna port (bias tee)", "set_bias_t", default=False)
             if is_open:

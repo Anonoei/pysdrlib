@@ -7,6 +7,8 @@ PyPI.
 
 ### Added
 
+- The software DDC over a server: `open("host/driver", ddc=False)` opens a radio there without it, and `ddc` is a setting
+  (`set_setting("ddc", False)`, listed in `caps.settings`) for any radio with a DDC, local or remote.
 - `set_rx_offset` (`get_rx_offset`, `get_rx_offset_range`): the software DDC centres the stream above or below the frequency
   the radio is tuned to, at once with no retune and no gap. `get_rx_freq` and `RxMeta` follow, and `set_rx_freq` keeps
   putting the stream's centre where it is asked and tunes the radio to `f - offset`.
@@ -27,7 +29,7 @@ PyPI.
 - Pinning a UHD radio's `master_clock_rate` at a DDC rate set the hardware's rate as the stream's and dropped the DDC.
 - `initialize(rate=...)` at a DDC rate below a UHD radio's lowest transmit rate warned about the transmit rate. The
   transmitter runs at its lowest, as it has no DDC.
-- `open("host/driver", ddc=False)` raised a `TypeError`: it raises `err.NotSupported` (a server's radio keeps its DDC on).
+- `open("host/driver", ddc=False)` raised a `TypeError` (see Added).
 
 ## 0.9.1 (2026-12-08)
 

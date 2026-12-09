@@ -361,9 +361,13 @@ class Server:
         if dtype in devices.families():
             each = [self.client_args(driver) for driver in devices.members(dtype)]
             return {kind: tuple(n for n in each[0][kind] if all(n in other[kind] for other in each[1:])) for kind in ("init", "open")}
-        declared = vars(devices.get(dtype).Device)
+        cls = devices.get(dtype).Device
+        declared = vars(cls)
         extra = self._allowed_args.get(dtype, ())
-        return {kind: (*declared.get(f"CLIENT_{kind.upper()}_ARGS", ()), *extra) for kind in ("init", "open")}
+        # (a bool, the software DDC: of pysdrlib's own drivers, as the rest, and not those that inherit from them)
+        safe = ("ddc",) if isinstance(getattr(cls, "ddc", None), property) and cls.DDC and cls.__module__.startswith("pysdrlib.") else ()
+        return {kind: (*declared.get(f"CLIENT_{kind.upper()}_ARGS", ()), *extra, *(safe if kind == "open" else ()))
+                for kind in ("init", "open")}
 
     def _check_type(self, dtype):
         """`err.NoDevice` unless clients may open this type"""

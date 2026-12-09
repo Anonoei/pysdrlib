@@ -696,8 +696,6 @@ def open(what=None, serial=None, *, label=None, need=None, want=None, program=No
     return open_here(what, serial, label=label, need=need, want=want, open_args=kwargs)
 
 def _open_remote(address, name, serial, chosen, program, claim, kwargs) -> Device:
-    if "ddc" in kwargs:
-        raise err.NotSupported("ddc= is for a radio opened here: a server's radio keeps its DDC on")
     given = {k: v for k, v in (("serial", serial), ("program", program)) if v is not None}
     return _connect(address, name, claim=claim, **given, **chosen, **kwargs)
 

@@ -156,6 +156,11 @@ class NativeDevice(Device):
     def _rx_ddc_made(self):
         return self.device.set_rx_ddc(float(self._ddc_source), float(self._ddc_rate))
 
+    def _set_ddc(self, on):   # (the `ddc` setting: the same, where `set_setting` reaches it, over a server too)
+        self.ddc = on
+    def _get_ddc(self):
+        return self.ddc
+
     def _rx_offset_limit(self):
         if not self._ddc_on or type(self).DDC_IN_DEVICE:
             return None

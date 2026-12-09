@@ -104,11 +104,12 @@ def test_what_clients_may_pass_each_shipped_driver(server, dtype):
         pytest.skip(str(e))
     serial = ("serial", "serial_number")
     if dtype == "sim":
-        assert set(got["open"]) == {*serial, "index"} | set(got["init"]) and "air" in got["init"] and len(got["init"]) == 19
+        assert set(got["open"]) == {*serial, "index", "ddc"} | set(got["init"]) and "air" in got["init"] and len(got["init"]) == 19
     else:
         takes = {"rtl_sdr": serial + ("index",), "hackrf": serial, "bladerf": serial, "shm": serial,
                  **{usrp: serial + ("addr",) for usrp in ("uhd", "b210", "x310", "x410")}}
-        assert got == {"init": (), "open": takes.get(dtype, ())}   # (only what its `_open` takes)
+        ddc = ("ddc",) if all(devices.get(d).Device.DDC for d in (devices.members(dtype) if dtype in devices.families() else [dtype])) else ()   # (the software DDC, a bool, where it has one)
+        assert got == {"init": (), "open": takes.get(dtype, ()) + ddc}   # (only what its `_open` takes)
 
 
 def test_another_driver_takes_nothing_unless_the_operator_says(monkeypatch):
