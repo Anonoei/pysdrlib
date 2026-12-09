@@ -5,41 +5,45 @@ PyPI.
 
 ## Unreleased
 
+### Upgrading a deployment
+
+- Rebuild an extension built before this release (`pysdrlib build`): without the new calls, `find_gain` judges
+  clipping by the DDC's output as before, and the controls below raise `AttributeError`.
+
 ### Added
 
-- `add_rx_notch(freq, width)` (`remove_rx_notch`, `get_rx_notches`): a strong signal at a known frequency taken out of the stream
-  before anything decimates it, staying put over the air when the radio retunes. `set_rx_digital_gain(db)`: a gain in
-  software after the radio, in float (a level calibration is for the one it was made at).
-- `open_rx_tap(offset, rate)`: another receive channel from the same radio. A DDC of its own on the stream, centred where
-  you say and at the rate you say, into a queue of its own (`RxTap`: `read`, `offset`, `freq`, `stats`): an FM band and
-  an airband channel from one RTL-SDR. Local radios with the software DDC.
-- The DDC's filter is yours to shape: `ddc_bandwidth` (the share of the rate out that is passband: 0.5 to 0.92, default 0.8) and
-  `ddc_rejection` (how far down the stopband is: 40 to 140 dB, default 100), as properties and settings (`set_setting`,
-  over a server too), and `Ddc(..., pass_, atten_db)`. A wider passband is a sharper filter, and a shallower stopband a
-  shorter one, with less delay and cost. What is beyond the output's edge never aliases in, to the depth chosen.
-- The software DDC over a server: `open("host/driver", ddc=False)` opens a radio there without it, and `ddc` is a setting
-  (`set_setting("ddc", False)`, listed in `caps.settings`) for any radio with a DDC, local or remote.
-- `set_rx_offset` (`get_rx_offset`, `get_rx_offset_range`): the software DDC centres the stream above or below the frequency
-  the radio is tuned to, at once with no retune and no gap. `get_rx_freq` and `RxMeta` follow, and `set_rx_freq` keeps
-  putting the stream's centre where it is asked and tunes the radio to `f - offset`.
+Controls the software DDC gives (see the receiving guide):
+
+- `set_rx_offset` (`get_rx_offset`, `get_rx_offset_range`) centres the stream above or below the frequency the radio is
+  tuned to, at once, with no retune and no gap. `get_rx_freq` and `RxMeta` follow, and `set_rx_freq` still puts the
+  stream's centre where it is asked, tuning the radio to `f - offset`.
+- `open_rx_tap(offset, rate)`: another receive channel from the same radio, a DDC of its own into a queue of its own
+  (`RxTap`: `read`, `offset`, `freq`, `stats`), such as an FM band and an airband channel from one RTL-SDR. For local
+  radios with the software DDC.
+- `add_rx_notch(freq, width)` (`remove_rx_notch`, `get_rx_notches`) takes a strong signal at a known frequency out of
+  the stream before anything decimates it, and it stays put over the air when the radio retunes. `set_rx_digital_gain(db)`
+  is a gain in software after the radio, in float; a level calibration is for the one it was made at.
+- `ddc_bandwidth` (the share of the rate out that is passband: 0.5 to 0.92, default 0.8) and `ddc_rejection` (how far
+  down the stopband is: 40 to 140 dB, default 100) shape the filter, and `Ddc` takes `pass_` and `atten_db`. A wider
+  passband is a sharper filter, a shallower stopband a shorter one. What lies beyond the output's edge never aliases in,
+  to the depth chosen.
 - `RxMeta.overload`: with a software DDC (and on the RX-888), the share of the converter's samples at full scale since
   the previous read, which the DDC's output can't show. A stream logs a warning once when it passes 0.1%
   (`settings.native.OVERLOAD_WARN`).
+- `ddc` is a setting (`set_setting("ddc", False)`, in `caps.settings`) for any radio with a DDC, and
+  `open("host/driver", ddc=False)` opens a radio on a server without it. It was a `TypeError`.
 
 ### Fixed
 
 - `find_gain` through a software DDC (and on the RX-888) judged clipping by the DDC's output, which hides what overloads
   the converter: a strong signal outside the band it keeps (an AM broadcast station on HF) clipped the ADC, and the
-  search went on to the radio's most gain, with the distortion landing in the band. The DDC counts the input's samples
-  at full scale, and the search stops at the gain where they clip, as it does at a rate the hardware makes. Rebuild an
-  extension built before this release (a driver without the counter is judged by its output, as before).
+  search went on to the radio's most gain, with the distortion landing in the band. It counts the input's samples at
+  full scale too, and stops at the gain where they clip, as it does at a rate the hardware makes.
 - A UHD radio (B210, X3xx) at a receive rate made by the DDC reported the hardware's rate (`get_rx_sample_rate` 220,690
-  for 44,100) after `initialize` or a two-channel `start_rx` moved its master clock, and the DDC kept decimating from
-  the clock's old rate. It follows the clock now.
-- Pinning a UHD radio's `master_clock_rate` at a DDC rate set the hardware's rate as the stream's and dropped the DDC.
+  for 44,100) after `initialize` or a two-channel `start_rx` moved its master clock, and pinning `master_clock_rate`
+  dropped the DDC. The rate stays, and the DDC follows the clock.
 - `initialize(rate=...)` at a DDC rate below a UHD radio's lowest transmit rate warned about the transmit rate. The
   transmitter runs at its lowest, as it has no DDC.
-- `open("host/driver", ddc=False)` raised a `TypeError` (see Added).
 
 ## 0.9.1 (2026-12-08)
 
