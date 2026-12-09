@@ -3,6 +3,13 @@
 What changed in each release, newest first. Each release is tagged `vX.Y.Z` on GitHub, and the same version is on
 PyPI.
 
+## Unreleased
+
+### Fixed
+
+- A call to a server whose connection was lost (it restarted while the client ran) no longer blocks forever in the
+  send: it raises `TimeoutError` within the call's timeout, as a missing reply does.
+
 ## 0.9.2 (2026-12-09)
 
 ### Upgrading a deployment

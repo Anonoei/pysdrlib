@@ -32,9 +32,14 @@ class Channel:
                 raise err.NotOpen(f"the connection to {self.endpoint} is closed")
             self._id += 1
             req_id = self._id
-            self.sock.send(protocol.pack({"id": req_id, "op": op, **fields}))
             wait = self.timeout if wait is None else wait
             deadline = time.monotonic() + wait
+            try:   # (a send with no peer to take it blocks without limit: it waits for one, within `wait`, like the reply)
+                if not self.sock.poll(int(wait * 1000) + 1, zmq.POLLOUT):
+                    raise zmq.Again()
+                self.sock.send(protocol.pack({"id": req_id, "op": op, **fields}), zmq.NOBLOCK)
+            except zmq.Again:
+                raise TimeoutError(f"no connection to {self.endpoint} to send `{op}` within {wait}s") from None
             while True:
                 left = deadline - time.monotonic()
                 if left <= 0 or not self.sock.poll(int(left * 1000) + 1):

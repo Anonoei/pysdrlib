@@ -229,6 +229,23 @@ class TestVersions:
         with Client(server.endpoint) as c:
             assert c.info["version"] == protocol.VERSION and c.info["pysdrlib"] == pysdrlib.__version__
 
+    def test_a_send_with_no_peer_times_out(self):
+        import zmq
+        from pysdrlib.remote.control import Channel as _Channel
+        c2 = _Channel("tcp://127.0.0.1:1", 0.3)   # (immediate: no queue before a peer, so a send blocks, as one does after a server restarts)
+        try:
+            c2.sock.close(0)
+            c2.sock = zmq.Context.instance().socket(zmq.DEALER)
+            c2.sock.setsockopt(zmq.LINGER, 0)
+            c2.sock.setsockopt(zmq.IMMEDIATE, 1)
+            c2.sock.connect(c2.endpoint)
+            t = time.monotonic()
+            with pytest.raises(TimeoutError, match="no connection"):
+                c2.request("hello")
+            assert time.monotonic() - t < 2
+        finally:
+            c2.close()
+
     def test_server_refuses_another_version(self, server):
         from pysdrlib.remote.control import Channel as _Channel
         c2 = _Channel(server.endpoint, 5.0)
