@@ -53,6 +53,13 @@ class TestControls:
         assert sdr.get_setting("ddc_bandwidth") == 0.9
         assert sdr.remove_rx_notch(100.2e6) == []
 
+    def test_assigning_the_filter_sets_the_radio(self, sdr):
+        sdr.ddc_bandwidth = 0.6
+        sdr.ddc_rejection = 70
+        assert sdr.get_setting("ddc_bandwidth") == 0.6 and sdr.ddc_rejection == 70
+        with pytest.raises(err.InvalidValue):
+            sdr.ddc_bandwidth = 2
+
 
 class TestTaps:
     def test_a_tap_is_a_device_of_its_own(self, server, sdr):
@@ -69,6 +76,11 @@ class TestTaps:
             assert abs(peak(tap.read(40000, timeout=5)[4000:], 100e3)) < 100
         time.sleep(0.3)
         assert not any("-tap" in w for w in server.workers)
+
+    def test_a_tap_offset_beyond_the_stream_raises(self, sdr):
+        with sdr.open_rx_tap(offset=0.0, rate=100e3) as tap:
+            with pytest.raises(err.InvalidValue):
+                tap.offset = 5e6
 
     def test_two_taps_and_the_radios_own_stream(self, sdr):
         with sdr.open_rx_tap(offset=200e3, rate=100e3) as a, sdr.open_rx_tap(offset=-300e3, rate=50e3) as b:

@@ -214,6 +214,9 @@ class NativeDevice(Device):
             self._apply_ddc_filter()
             if self._ddc_rate:
                 self._rate_changed()   # (the DDC made again, with it: the stream goes on, as for a new rate)
+            else:
+                for tap in self._taps:   # (the taps have the filter too)
+                    tap.retarget()
 
     def _apply_ddc_filter(self):
         set_filter = getattr(self.device, "set_rx_filter", None)   # (a fake of an older extension has none)

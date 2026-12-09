@@ -60,10 +60,16 @@ class RxTap:
         else:
             sdr.device.retarget_rx_tap(self._id, in_rate, self._rate, pass_, atten)
         self._in_rate = in_rate
+        self._lost = 0
+
+    @property
+    def waiting(self) -> bool:
+        """True while the tap doesn't fit the radio's rate (it gives nothing, and is made again when a rate fits it)"""
+        return self._id is None and self._lost is None
 
     def retarget(self):
         """The radio's rate changed (it calls this)"""
-        if self._id is None:
+        if self._id is None and self._lost is not None:   # (closed: a tap that no longer fit, `_lost` None, is made again)
             return
         try:
             self._make()
@@ -238,6 +244,9 @@ class TapDevice(NativeDevice):
         checked = time.monotonic()
         buf_size = self.BLOCK_SAMPLES
         while not self._stop.is_set():
+            if self._tap.waiting:   # not fitting the radio's rate for now: it comes back with a rate that does
+                self._stop.wait(self.POLL_SECONDS)
+                continue
             try:
                 block, first = self._tap.read_block(buf_size, self.POLL_SECONDS)
             except (err.Error, ValueError) as exc:   # closed, or no longer fits the radio's rate

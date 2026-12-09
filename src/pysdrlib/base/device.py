@@ -2044,7 +2044,7 @@ class Device:
     def _invalid(self, msg):
         """An out-of-range value: a warning (it is clamped), or with `strict` an error"""
         if self.strict:
-            raise err.InvalidValue(msg)
+            raise err.InvalidValue(msg.split(": using ")[0])   # (nothing is used: it isn't clamped)
         warn.InvalidValue(msg)
 
     def _within(self, value, ranges, label):

@@ -413,6 +413,31 @@ class TestTaps:
         with pytest.raises(Exception, match="at most the radio's"):
             sdr.open_rx_tap(rate=5e6)
 
+    def test_a_tap_that_stopped_fitting_comes_back_with_a_rate_that_fits(self, sdr):
+        sdr.set_rx_sample_rate(4e6)   # (the hardware's own: a tap far from the centre fits)
+        tap = sdr.open_rx_tap(offset=1.2e6, rate=100e3)
+        with pytest.warns(Warning, match="can't follow"):
+            sdr.set_rx_sample_rate(1e6)
+        assert tap.waiting
+        with pytest.raises(Exception, match="doesn't fit"):
+            tap.read(10, timeout=0.1)
+        sdr.set_rx_sample_rate(4e6)
+        assert not tap.waiting
+        sdr.start_rx()
+        assert len(tap.read(10000, timeout=5)) == 10000
+        tap.close()
+        assert not tap.waiting
+
+    def test_the_filter_reaches_a_tap_where_the_radio_has_no_ddc_of_its_own(self, sdr):
+        sdr.set_rx_sample_rate(4e6)
+        tap = sdr.open_rx_tap(offset=0.0, rate=100e3)
+        calls = []
+        retarget = tap.retarget
+        tap.retarget = lambda: (calls.append(1), retarget())
+        sdr.ddc_bandwidth = 0.6
+        assert calls
+        tap.close()
+
     def test_a_new_rate_makes_it_again(self, sdr):
         tap = sdr.open_rx_tap(offset=200e3, rate=100e3)
         sdr.start_rx()
@@ -479,3 +504,16 @@ class TestNotchAndDigitalGain:
         assert sdr.get_level_calibration()["holds"]
         sdr.set_rx_digital_gain(3.0)
         assert not sdr.get_level_calibration()["holds"]
+
+
+def test_strict_offset_error_does_not_claim_a_clamp():
+    sdr = NarrowSim(block_samples=65536)
+    sdr.open()
+    try:
+        sdr.initialize(freq=100e6, rate=100e3)
+        sdr.strict = True
+        with pytest.raises(Exception) as e:
+            sdr.set_rx_offset(5e6)
+        assert "using" not in str(e.value)
+    finally:
+        sdr.close()

@@ -333,7 +333,9 @@ class RemoteDevice(Device):
             if token:
                 try:
                     self._c2.request(protocol.Op.CLOSE, device=self.id, token=token)
-                except (err.NotController, err.NoDevice) as e:   # it isn't ours to close any more
+                except err.NoDevice as e:   # gone already (a tap goes with its radio)
+                    self.log.debug("%s was not closed on the server: %s", self.id, e)
+                except err.NotController as e:   # it isn't ours to close any more
                     self.log.warning("%s was not closed on the server: %s", self.id, e)
         finally:
             self._teardown()
@@ -703,6 +705,30 @@ class RemoteDevice(Device):
             return protocol.wire_format((self.capabilities or {}).get("native_wire"))
         except ValueError:   # no capabilities yet, or a layout with no wire name: complex64 always works
             return convert.FLOAT32
+
+    @property
+    def ddc(self) -> bool:
+        """The `ddc` setting of the hosted radio (see `Device.ddc`)"""
+        return self.get_setting("ddc")
+    @ddc.setter
+    def ddc(self, on):
+        self.set_setting("ddc", bool(on))
+
+    @property
+    def ddc_bandwidth(self) -> float:
+        """The `ddc_bandwidth` setting of the hosted radio (see `NativeDevice.ddc_bandwidth`)"""
+        return self.get_setting("ddc_bandwidth")
+    @ddc_bandwidth.setter
+    def ddc_bandwidth(self, share):
+        self.set_setting("ddc_bandwidth", share)
+
+    @property
+    def ddc_rejection(self) -> float:
+        """The `ddc_rejection` setting of the hosted radio (see `NativeDevice.ddc_rejection`)"""
+        return self.get_setting("ddc_rejection")
+    @ddc_rejection.setter
+    def ddc_rejection(self, db):
+        self.set_setting("ddc_rejection", db)
 
     def __getattr__(self, name):
         # Only reached when normal lookup fails: device-specific methods of the hosted device
@@ -1084,6 +1110,9 @@ class RemoteTap:
         return self.device.get_rx_offset()
     @offset.setter
     def offset(self, hz):
+        limit = self.offset_limit
+        if abs(float(hz)) > limit + 1e-6:   # (as `RxTap`: the server would clamp it, and the warning stays there)
+            raise err.InvalidValue(f"offset {float(hz):,.0f} Hz is more than this tap can be from the radio's centre, ±{limit:,.0f}")
         self.device.set_rx_offset(hz)
 
     @property
