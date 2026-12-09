@@ -3,6 +3,18 @@
 What changed in each release, newest first. Each release is tagged `vX.Y.Z` on GitHub, and the same version is on
 PyPI.
 
+## Unreleased
+
+### Fixed
+
+- A UHD radio (B210, X3xx) at a receive rate made by the DDC reported the hardware's rate (`get_rx_sample_rate` 220,690
+  for 44,100) after `initialize` or a two-channel `start_rx` moved its master clock, and the DDC kept decimating from
+  the clock's old rate. It follows the clock now.
+- Pinning a UHD radio's `master_clock_rate` at a DDC rate set the hardware's rate as the stream's and dropped the DDC.
+- `initialize(rate=...)` at a DDC rate below a UHD radio's lowest transmit rate warned about the transmit rate. The
+  transmitter runs at its lowest, as it has no DDC.
+- `open("host/driver", ddc=False)` raised a `TypeError`: it raises `err.NotSupported` (a server's radio keeps its DDC on).
+
 ## 0.9.1 (2026-12-08)
 
 ### Upgrading a deployment

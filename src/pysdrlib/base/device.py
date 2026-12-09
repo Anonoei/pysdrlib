@@ -281,7 +281,9 @@ class Device:
         if can_tx and self.caps.shared.get("freq") != "device":   # a transmitter of its own
             self.set_tx_freq(freq)
         if can_tx and self.caps.shared.get("rate") != "device":
-            self.set_tx_sample_rate(rate)
+            # (a receive rate made by a DDC may be below any the transmitter has, which has no DDC: it runs at the lowest)
+            low = min((r.lo for r in self.caps.rates), default=rate) if self.caps.rx_rates else rate
+            self.set_tx_sample_rate(max(rate, low))
         auto = isinstance(rx_gain, str) and rx_gain in _capture.AUTO   # measured once the radio is set up
         self._initial_gain("rx", None if auto else rx_gain)
         if can_tx:

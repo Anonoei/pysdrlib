@@ -203,3 +203,9 @@ class TestDevice:
             assert sdr.ddc is False and not sdr.caps.rx_rates
         finally:
             sdr.close()
+
+def test_a_server_radios_ddc_is_not_open_argument():
+    import pysdrlib
+    from pysdrlib import err
+    with pytest.raises(err.NotSupported, match="ddc"):
+        pysdrlib.open("radiohost:5555/sim", ddc=False)
