@@ -4,6 +4,9 @@ class device:
     READ_SLICE = 0.1         # seconds a read or write waits at a time, between checks on the stream (stalls, stop_rx, stop_tx)
     ALIGNED_BLOCK = 1 << 16  # the most samples a read of several channels takes of one before turning to the next
 
+class native:
+    DDC_MIN_RATE = 1000.0    # S/s: the lowest rate a DDC makes (below it a block of its output takes longer than a read waits)
+
 class lifetime:
     CLOSE_ON_SIGNAL = 10.0   # seconds closing may take after a signal, before the process ends anyway
 

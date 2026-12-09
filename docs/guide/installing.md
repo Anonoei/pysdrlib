@@ -45,17 +45,17 @@ building them.
 
 ## Build dependencies
 
-Building needs `cmake`, a C++17 compiler, `pkg-config` and `libusb`, plus **fftw** for the RX-888, **boost** for UHD or
+Building needs `cmake`, a C++17 compiler, `pkg-config` and `libusb`, plus **boost** for UHD or
 `patch` for the bladeRF (part of the compiler packages below on most systems; install `patch` where it isn't):
 
 | System | Command |
 | --- | --- |
-| Debian/Ubuntu | `sudo apt install build-essential pkg-config cmake libusb-1.0-0-dev` + `libfftw3-dev` (RX-888) / `libboost-all-dev` (UHD) |
-| Fedora/RHEL | `sudo dnf install gcc-c++ cmake pkgconf-pkg-config libusb1-devel` + `fftw-devel` / `boost-devel` |
-| Arch | `sudo pacman -S base-devel cmake libusb` + `fftw` / `boost` |
-| openSUSE | `sudo zypper install gcc-c++ cmake pkg-config libusb-1_0-devel` + `fftw3-devel` / `boost-devel` |
-| Alpine | `apk add build-base cmake pkgconf libusb-dev` + `fftw-dev` / `boost-dev` |
-| macOS (Homebrew) | `brew install cmake pkg-config libusb` + `fftw` / `boost` |
+| Debian/Ubuntu | `sudo apt install build-essential pkg-config cmake libusb-1.0-0-dev` + `libboost-all-dev` (UHD) |
+| Fedora/RHEL | `sudo dnf install gcc-c++ cmake pkgconf-pkg-config libusb1-devel` + `boost-devel` |
+| Arch | `sudo pacman -S base-devel cmake libusb` + `boost` |
+| openSUSE | `sudo zypper install gcc-c++ cmake pkg-config libusb-1_0-devel` + `boost-devel` |
+| Alpine | `apk add build-base cmake pkgconf libusb-dev` + `boost-dev` |
+| macOS (Homebrew) | `brew install cmake pkg-config libusb` + `boost` |
 
 ## Per radio
 

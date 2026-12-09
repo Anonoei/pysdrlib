@@ -212,10 +212,16 @@ class Device:
         return []
 
     def open(self, *args, **kwargs):
-        """Connect to device. serial=...: the unit with this serial number (where the driver can choose)"""
+        """Connect to device. serial=...: the unit with this serial number (where the driver can choose). ddc=False: no
+        software DDC for receive rates the hardware can't make (`NativeDevice.ddc`)"""
         if self._state["open"]:
             self.log.warning("Device is already open!")
             return
+        ddc = kwargs.pop("ddc", None)
+        if ddc is not None:
+            if not isinstance(getattr(type(self), "ddc", None), property):
+                raise err.NotSupported(f"{type(self).NAME} has no software DDC to turn on or off")
+            self.ddc = ddc
         if "serial" in kwargs:
             kwargs["serial_number"] = kwargs.pop("serial")
         self.log.trace("open(args:%s, kwargs:%s)", args, kwargs)
@@ -598,11 +604,16 @@ class Device:
         dirs = self._tuned_directions(direction, channel, "rate")
         if rate is None:
             rate = self.caps.default_rate
-        rate = self._within(rate, self.caps.rates, "Sample rate")
+        receive = "rx" in dirs and direction != "tx"
+        rate = self._within(rate, (self.caps.rx_rates or self.caps.rates) if receive else self.caps.rates, "Sample rate")
+        # A rate the receiver can't make: the hardware's rate from which a DDC makes it (NativeDevice), else None
+        source = self._rx_ddc_for(rate) if receive else None
+        nominal = source or rate
         scale = self._ppm_scale()
-        hw = rate / scale if self._ppm else rate
-        if hw != rate and not _caps.contains(self.caps.rates, hw):
-            hw, scale = rate, 1.0    # discrete rates: the hardware can't be asked for a corrected one
+        hw = nominal / scale if self._ppm else nominal
+        if hw != nominal and not _caps.contains(self.caps.rates, hw):
+            hw, scale = nominal, 1.0    # discrete rates: the hardware can't be asked for a corrected one
+        ddc_before = self._rx_ddc_wanted(rate / scale if source else None, hw) if "rx" in dirs else None
         rx_before = self._now_rate
         at = self._rx_mark()
         self._now_rate = hw     # (`_rx_rate` in a hook: the rate being set)
@@ -616,15 +627,21 @@ class Device:
         except BaseException:
             if not rx_set:   # refused: the receiver is at the rate it was
                 self._now_rate = rx_before
+                if ddc_before is not None:
+                    self._rx_ddc_wanted(*ddc_before)
             raise
         actual = next((a for a in done if a is not None), hw)   # (nothing said: as asked)
-        rate = rate if actual == hw else actual * scale
+        hardware = nominal if actual == hw else actual * scale
+        rate = hardware if not source else self._rx_ddc_made() * scale   # (what the DDC makes of what the hardware chose)
         if "rx" in dirs:
             self._now_rate = rate
         else:   # the receiver's is as it was, unless the transmit hook moved it with it (and said so)
             self._now_rate = rx_before if self._rate_moved is None else self._rate_moved
         self._tuned("rate", rate, dirs, channel, flush, at)
-        self._usb_check(rate, len(self._rx_channels) if "rx" in dirs else 1)
+        if source and "tx" in dirs:   # a transmitter on the same clock runs at the hardware's rate: it has no DDC
+            for ch in range(self.caps.channels.get("tx", 1) or 1):
+                self._tuning[("rate", "tx", ch)] = hardware
+        self._usb_check(hardware, len(self._rx_channels) if "rx" in dirs else 1)
         return rate
     def _tune_freq(self, freq, direction, channel, flush):
         """The work of `set_*_freq`; `direction` None: both (what a correction re-applies)"""
@@ -1103,6 +1120,7 @@ class Device:
             if is_open:
                 c = self._capabilities(c) or c
                 self._usb_info(c)
+            c.rx_rates = self._rx_ddc_rates(c) or c.rx_rates
             if self._chains is not None:
                 c.chains = list(self._chains)
             if self._ports is not None:
@@ -2050,6 +2068,20 @@ class Device:
         stages = self.caps.gains[d]
         reserve = frozenset(n for n in type(self).GAIN_RESERVE.get(d, ()) if n in stages)
         return dict(_gain.split(tuple(stages.items()), reserve, type(self).GAIN_BALANCE == "db", total, type(self).NAME))
+
+    # --- a DDC on the receive stream (NativeDevice's): none here --- #
+    def _rx_ddc_rates(self, caps):
+        """The receive rates with a DDC's ([Range]), or None: `caps.rx_rates`"""
+        return None
+    def _rx_ddc_for(self, rate):
+        """The hardware rate a DDC makes receive rate `rate` from, or None (the hardware makes it, or nothing can)"""
+        return None
+    def _rx_ddc_wanted(self, rate, source):
+        """Before the hardware's rate is set: a DDC from `source` to `rate` from now on (rate None: none). Returns what it
+        was, as the arguments to give it back if the hardware refuses the rate (None: nothing to give back)"""
+    def _rx_ddc_made(self):
+        """The rate the DDC makes (once the hardware's rate is set)"""
+        return self._now_rate
 
     def _set_bias_t(self, bias):
         raise err.NotSupported(f"{type(self).NAME} has no bias tee")

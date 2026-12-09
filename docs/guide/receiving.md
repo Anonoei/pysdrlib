@@ -50,6 +50,24 @@ samples (`gaps`), retunes (`events`), and the radio's own timestamp where it has
 `flush=True` discards what was received before the change and the radio's settling time. Without it, a block can
 straddle the retune: `m.events` says where.
 
+## Rates the hardware can't make
+
+Ask for any receive rate. Where the hardware can't make it (below its lowest, or between its discrete rates), the radio
+runs at a whole multiple of it and pysdrlib's software DDC filters and decimates: 80% of the rate is flat, and 100 dB
+down beyond it. The log says `software DDC from 20 MHz to 100 kHz`, `get_rx_sample_rate()` and `RxMeta` are at the rate
+you set, and `sdr.caps.rx_rates` lists what can be asked (`caps.rates` is still what the hardware makes, and what
+transmit uses). The USB link carries the hardware's rate, and the DDC takes a fraction of one core at it.
+
+```python
+sdr = pysdrlib.open("hackrf")
+sdr.initialize(freq=100e6, rate=100e3)        # the HackRF at 2 MS/s or more, decimated to 100 kS/s
+
+sdr = pysdrlib.open("hackrf", ddc=False)      # or sdr.ddc = False before the rate is set:
+sdr.initialize(freq=100e6, rate=100e3)        # clamped to the hardware's lowest, with a warning
+```
+
+The RX-888 has no hardware rates: its DDC makes every one (10 kHz to 32 MHz), and `ddc` doesn't apply.
+
 ## The newest samples
 
 `read(n, latest=True)` skips what is queued and returns the newest block at the current settings (for a display).

@@ -52,6 +52,7 @@ class Replay(NativeDevice):
         sdr = pysdrlib.open("file", tx_path="sent.sigmf", rate=2e6)
         sdr.initialize(freq=915e6, rate=2e6); sdr.start_tx(); sdr.write(samples)"""
     OWN_EXTENSION = False
+    DDC = False   # (no hardware to run at a multiple of a rate)
     NAME = "File replay"
     CLIENT_OPEN_ARGS = ()
     REMOTE_METHODS = ("seek",)

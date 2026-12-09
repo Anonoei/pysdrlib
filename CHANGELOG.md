@@ -3,6 +3,35 @@
 What changed in each release, newest first. Each release is tagged `vX.Y.Z` on GitHub, and the same version is on
 PyPI.
 
+## 0.9.1 (2026-12-08)
+
+### Upgrading a deployment
+
+- An extension built before this release (an out-of-tree driver, or an old in-place build) lacks `set_rx_ddc`: rebuild
+  it (`pysdrlib build`), or `AttributeError` is raised on the first rate change.
+
+### Breaking
+
+- RX-888: samples are full scale at 1 on every model (a full-scale ADC tone comes out at amplitude 1), where they
+  depended on the model and the rate before. Rescale any level thresholds set for it.
+
+### Changed
+
+- RX-888: pysdrlib converts the ADC's samples to I/Q itself, with a DDC of its own on pffft, in place of ExtIO_sddc's.
+  It makes any rate from 10 kHz to 32 MHz, not only the eight it had, and tunes to within a hertz or two. FFTW is no
+  longer needed to build it or bundled, and its library is a fraction of the size (no per-CPU builds).
+
+### Added
+
+- Every native radio receives at rates its hardware doesn't make, below its lowest (down to 1 kS/s) and between its
+  discrete rates: it runs at a whole multiple, and pysdrlib's DDC filters and decimates (80% of the rate flat, 100 dB
+  down beyond). Indices, gaps and timestamps are the stream's at the rate set, and the log says `software DDC from
+  20 MHz to 100 kHz`. `caps.rx_rates` lists the receive rates where they differ from `caps.rates` (still the hardware's,
+  and what transmit uses). `open(ddc=False)`, or `sdr.ddc = False`, turns it off: such a rate is then clamped to the
+  hardware's, with a warning, as before.
+- `pysdrlib.base.lib._samples.Ddc`: the DDC on its own, for real or complex samples at any rate in and out.
+- `choose` (`need`/`want`, and a server's) counts the receive rates a DDC makes.
+
 ## 0.9.0 (2026-12-08)
 
 ### Upgrading a deployment

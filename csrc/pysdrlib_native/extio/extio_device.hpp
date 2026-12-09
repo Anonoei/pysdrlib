@@ -3,6 +3,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -20,17 +21,24 @@ enum ExtIOErrorCode {
 // Needs no permissions to the device.
 extern "C" int usb_device_count_devices();
 
-// Wraps ExtIO_sddc's RadioHandlerClass (BBRF103, RX888 and its mkII/mkIII, RX999, HF103...).
-// The handler does the USB streaming and the real->IQ DDC itself, and delivers float I/Q.
+class ExtIODdc;
+
+// Wraps ExtIO_sddc's RadioHandlerClass (BBRF103, RX888 and its mkII/mkIII, RX999, HF103...). The handler streams the ADC's
+// real samples off USB and controls the radio; the DDC that makes I/Q of them is pysdrlib's (ExtIODdc, on
+// include/dsp/ddc.hpp), which the handler is given in place of upstream's.
 class ExtIODevice : public HardwareDevice<RadioHandlerClass*> {
 public:
+    ExtIODevice();   // (both in the .cpp, where ExtIODdc is complete)
     ~ExtIODevice() override;
 
     // Finds the device, uploads its firmware and initializes the radio
     void open();
+    // An RX888 mkII that isn't there, for tests: the handler and the DDC as with one, given a tone at `tone_hz` as the
+    // ADC sees it (the antenna's frequency on HF, the tuner's IF, 4.57 MHz mirrored, on VHF) of `amplitude` (1: full scale)
+    void open_simulated(double tone_hz, double amplitude);
     void close() override;
 
-    // The DDC delivers interleaved float32 I/Q, already scaled
+    // The DDC delivers interleaved float32 I/Q, full scale (an ADC's full-scale tone) at 1
     SampleFormat rx_sample_format() const override { return {SampleKind::Float, 32, 32, false}; }
 
     // Streaming. The callback runs on the handler's thread; its return value is ignored (stop with stop_rx()).
@@ -46,9 +54,10 @@ public:
     // Tuning. Frequencies are for the active input, chosen from the frequency: HF direct sampling below
     // half the ADC rate, otherwise the VHF/UHF tuner.
     void set_freq(uint64_t freq_hz);
-    // Selects the supported rate nearest `rate_hz` (restarting the stream if running); returns it.
+    // Sets the output rate (any, within sample_rate_range: restarting the stream if running); returns it.
     double set_sample_rate(double rate_hz);
-    std::vector<double> sample_rates() const;
+    // The lowest and highest output rates (the highest: half the ADC's rate, all of its band). Needs no device
+    static std::pair<double, double> sample_rate_range();
 
     // Gain stages, in dB, snapped to the nearest step of the active input. nullopt: the stage doesn't
     // exist on this model/input. Re-applied when a frequency change switches inputs.
@@ -68,11 +77,15 @@ protected:
     HardwareError not_open_error() const override;
 
 private:
-    static void rx_trampoline(void* context, const float* data, uint32_t length);
+    friend class ExtIODdc;
+    void open_with(std::unique_ptr<fx3class> fx3);
+    // The DDC's thread, with `length` I/Q pairs
+    void deliver(const float* data, uint32_t length);
     void apply_gains();
 
     fx3class* fx3_ = nullptr;
-    int rate_index_ = 0;
+    std::unique_ptr<ExtIODdc> ddc_;   // given to the handler, which outlives neither
+    double rate_ = 8e6;
     bool streaming_ = false;
     bool rx_paused_ = false;                  // (under life_)
     std::atomic<bool> rx_resuming_{false};    // the next transfer follows a pause: count what went by

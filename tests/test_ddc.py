@@ -1,0 +1,205 @@
+"""pysdrlib's DDC (csrc/pysdrlib_native/include/dsp/ddc.hpp): the engine, the receive queue it sits in front of, and a
+device's rates through it (on the simulator)"""
+import dataclasses
+
+import numpy as np
+import pytest
+
+from pysdrlib.base.caps import Range
+from pysdrlib.base.lib import _samples
+from pysdrlib.sim import Sim
+
+Ddc = _samples.Ddc
+
+
+def run(ddc, x, chunk=10_007):
+    return np.concatenate([ddc.process(x[i:i + chunk]) for i in range(0, len(x), chunk)])
+
+
+def fit(y, rate, freq, skip):
+    """(amplitude, worst error) of `y` against a tone at `freq`, from sample `skip` on"""
+    k = np.arange(skip, len(y))
+    ref = np.exp(2j * np.pi * freq / rate * k)
+    a = np.vdot(ref, y[skip:]) / len(k)
+    return abs(a), float(np.max(np.abs(y[skip:] - a * ref)))
+
+
+def settled(ddc):
+    """Output samples from which the filters have filled"""
+    return int(ddc.delay * ddc.out_rate / ddc.in_rate) + 64
+
+
+class TestEngine:
+    @pytest.mark.parametrize("real, fin, fout, shift, tone", [
+        (True, 64e6, 2e6, 7.1e6, 7.3e6),           # the RX-888's
+        (True, 64e6, 2e6, 7.1e6, 7.123456e6),      # tuned between bins: the mixer's part
+        (True, 64e6, 48e3, 7.074e6, 7.075e6),      # two stages
+        (True, 64e6, 2.4e6, 3e6, 3.5e6),           # a ratio of 3/80
+        (False, 10e6, 1e6, -1.234e6, -1e6),        # complex, below 0 Hz
+        (False, 10e6, 10e6, 1e6, 2e6),             # no decimation: the mixer alone
+    ])
+    def test_a_tone_comes_out_where_it_should_full_scale_at_1(self, real, fin, fout, shift, tone):
+        ddc = Ddc(fin, fout, real)
+        ddc.shift = shift
+        n = np.arange(1 << 20)
+        x = np.cos(2 * np.pi * tone / fin * n) if real else np.exp(2j * np.pi * tone / fin * n)
+        y = run(ddc, x.astype(np.float32 if real else np.complex64))
+        assert ddc.out_rate == fout
+        amplitude, error = fit(y, fout, tone - shift, settled(ddc))
+        assert abs(amplitude - 1) < 1e-4 and error < 1e-5
+
+    @pytest.mark.parametrize("away", [-1.2e6, 1.05e6, 2.5e6])
+    def test_outside_the_band_is_100_db_down(self, away):
+        ddc = Ddc(64e6, 2e6, True)
+        ddc.shift = 7.1e6
+        y = run(ddc, np.cos(2 * np.pi * (7.1e6 + away) / 64e6 * np.arange(1 << 20)).astype(np.float32))
+        assert np.sqrt(np.mean(np.abs(y[settled(ddc):]) ** 2)) < 1e-5
+
+    def test_the_passband_is_flat_to_80_percent(self):
+        ddc = Ddc(10e6, 1e6, False)
+        for offset in (-0.4e6, -0.2e6, 0.0, 0.39e6):
+            ddc.reset()
+            y = run(ddc, np.exp(2j * np.pi * offset / 10e6 * np.arange(1 << 19)).astype(np.complex64))
+            assert abs(fit(y, 1e6, offset, settled(ddc))[0] - 1) < 1e-3
+
+    def test_the_output_does_not_depend_on_how_the_input_is_cut(self):
+        x = np.random.default_rng(1).standard_normal(300_000).astype(np.float32)
+        out = []
+        for chunk in (1, 997, 65536):
+            ddc = Ddc(64e6, 2e6, True)
+            ddc.shift = 5e6
+            out.append(run(ddc, x, chunk))
+        assert np.array_equal(out[0], out[1]) and np.array_equal(out[1], out[2])
+
+    def test_rates_are_made_exactly(self):
+        assert Ddc(64e6, 2.048e6, True).out_rate == 2.048e6
+        assert Ddc(64e6, 33e6, True).out_rate == 32e6            # (a real input's band: half its rate)
+        for fin, fout in ((10e6, 1e6 * np.pi), (20e6, 44.1e3)):  # not p/q with p and q smooth: resampled
+            assert Ddc(fin, fout, False).out_rate == fout
+
+    @pytest.mark.parametrize("real, fin, fout, shift, tone", [
+        (False, 20e6, 44.1e3, 1e6, 1.01e6),        # FFTs to a rate they make, then the resampler
+        (False, 10e6, 7.3e6, 0.0, 2.5e6),          # the resampler alone (no FFT: complex, 73% of its rate)
+        (True, 64e6, 1e6 * np.pi, 7e6, 7.4e6),
+    ])
+    def test_a_resampled_tone_comes_out_where_it_should(self, real, fin, fout, shift, tone):
+        ddc = Ddc(fin, fout, real)
+        ddc.shift = shift
+        n = np.arange(1 << 20)
+        x = np.cos(2 * np.pi * tone / fin * n) if real else np.exp(2j * np.pi * tone / fin * n)
+        y = run(ddc, x.astype(np.float32 if real else np.complex64))
+        amplitude, error = fit(y, fout, tone - shift, settled(ddc) + 200)
+        assert abs(amplitude - 1) < 1e-4 and error < 3e-5
+
+    def test_a_skip_counts_what_the_lost_input_would_have_made(self):
+        ddc = Ddc(10e6, 1e6, False)
+        made = len(run(ddc, np.zeros(123_456, np.complex64)))
+        lost = ddc.skip(1_000_000)
+        made += len(run(ddc, np.zeros(500_000, np.complex64)))
+        # output keeps time with input: what was made and lost is the input's tenth, less what is pending
+        assert made + lost == (123_456 + 1_000_000 + 500_000) // 10 - round(ddc.pending / 10)
+
+
+@pytest.fixture
+def null():
+    dev = _samples.NullDevice()
+    dev.set_format("float", 32, 32, False)
+    return dev
+
+
+class TestReceiveQueue:
+    """The DDC between a device's stream and its queue (hardware_rx.hpp), on the hardware-less device"""
+
+    def test_the_queue_holds_what_the_ddc_makes(self, null):
+        assert null.set_rx_ddc(10e6, 1e6) == 1e6
+        null.set_rx_buffer(1 << 20)
+        null.set_rx_shift(2e6)
+        x = np.exp(2j * np.pi * 2.1e6 / 10e6 * np.arange(1 << 20)).astype(np.complex64)
+        for i in range(0, len(x), 65536):
+            null.dispatch_rx(x[i:i + 65536].tobytes())
+        y = null.read_rx()
+        assert 0.9 * len(x) / 10 < len(y) <= len(x) / 10
+        amplitude, error = fit(y, 1e6, 100e3, 2000)
+        assert abs(amplitude - 1) < 1e-4 and error < 1e-5
+
+    def test_a_gap_is_counted_at_the_rate_out(self, null):
+        null.set_rx_ddc(10e6, 1e6)
+        null.set_rx_buffer(1 << 20)
+        null.dispatch_rx(np.zeros(100_000, np.complex64).tobytes())
+        made = null.rx_stats()["total"]
+        null.skip_rx(1_000_000)
+        # what the lost input would have made, and what the input still pending would have: the output keeps time
+        assert null.rx_stats()["skipped"] == (100_000 + 1_000_000) // 10 - made
+
+    def test_none_once_it_is_off(self, null):
+        null.set_rx_ddc(10e6, 1e6)
+        null.set_rx_buffer(1 << 20)
+        null.set_rx_ddc(10e6, 0.0)
+        null.set_rx_buffer(1 << 20)
+        null.dispatch_rx(np.ones(1000, np.complex64).tobytes())
+        assert np.array_equal(null.read_rx(), np.ones(1000, np.complex64))
+
+
+class NarrowSim(Sim):
+    """The simulator as a radio that makes 1-10 MS/s"""
+    CAPS = dataclasses.replace(Sim.CAPS, rates=[Range(1e6, 10e6)], default_rate=2e6)
+
+
+class TestDevice:
+    def test_a_rate_below_the_hardwares(self):
+        sdr = NarrowSim(realtime=False, block_samples=65536, tones=[(30e3, -6)])
+        sdr.open()
+        try:
+            assert min(r.lo for r in sdr.caps.rx_rates) < 1e6   # (and the transmit rates are the hardware's)
+            sdr.initialize(freq=100e6, rate=250e3)
+            assert sdr.get_rx_sample_rate() == 250e3
+            sdr.pump(12)   # (the hardware at 1 MS/s: 0.79 s, of which the queue keeps the last 0.5 s)
+            y = sdr.get_samples()
+        finally:
+            sdr.close()
+        assert len(y) == int(NarrowSim.BUFFER_SECONDS * 250e3)
+        y = y[len(y) // 2:]
+        freq = np.fft.fftfreq(len(y), 1 / 250e3)[np.argmax(np.abs(np.fft.fft(y * np.hanning(len(y)))))]
+        assert abs(freq - 30e3) < 2 * 250e3 / len(y)
+        assert np.sqrt(np.mean(np.abs(y) ** 2)) == pytest.approx(10 ** (-6 / 20), rel=0.02)
+
+    def test_the_log_says_where_the_ddc_goes_from_and_to(self, caplog):
+        sdr = NarrowSim(realtime=False, block_samples=65536)
+        sdr.open()
+        try:
+            with caplog.at_level("INFO"):
+                sdr.initialize(freq=100e6, rate=250e3)
+                sdr.set_rx_freq(101e6)   # (a retune says nothing more)
+                sdr.start_rx()
+                sdr.set_rx_sample_rate(2e6)   # (the hardware's own: no DDC)
+        finally:
+            sdr.close()
+        said = [r.getMessage() for r in caplog.records if "software DDC" in r.getMessage()]
+        assert len(said) == 1 and "250" in said[0] and "kHz" in said[0] and "MHz" in said[0]
+
+    def test_off_a_rate_the_hardware_cant_make_is_clamped(self):
+        sdr = NarrowSim(realtime=False, block_samples=65536)
+        sdr.ddc = False
+        assert sdr.ddc is False
+        sdr.open()
+        try:
+            assert not sdr.caps.rx_rates   # (empty: the same as `rates`)
+            with pytest.warns(UserWarning):
+                sdr.initialize(freq=100e6, rate=250e3)
+            assert sdr.get_rx_sample_rate() == 1e6
+            sdr.ddc = True   # (and on again)
+            assert min(r.lo for r in sdr.caps.rx_rates) < 1e6
+            sdr.set_rx_sample_rate(250e3)
+            assert sdr.get_rx_sample_rate() == 250e3
+            sdr.ddc = False  # (a rate in use is clamped)
+            assert sdr.get_rx_sample_rate() == 1e6
+        finally:
+            sdr.close()
+
+    def test_open_takes_ddc(self):
+        sdr = NarrowSim(realtime=False, block_samples=65536)
+        sdr.open(ddc=False)
+        try:
+            assert sdr.ddc is False and not sdr.caps.rx_rates
+        finally:
+            sdr.close()

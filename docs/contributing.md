@@ -38,7 +38,7 @@ the dev extras come with `python tools/builder.py -s`.
 `python tools/bundle.py` builds the vendor libraries a Linux wheel carries (CI runs it under cibuildwheel). What each
 library needs is declared with its recipe (`LIB.bundle` in `pysdrlib/_ext/<driver>.py`). It needs a C
 and C++ compiler, `make`, `cmake` 3.24 or newer, `pkg-config` and `patch`, and no vendor `-dev` packages: it downloads
-libusb, FFTW and Boost itself, pinned by checksum.
+libusb and Boost itself, pinned by checksum.
 
 With `PYSDRLIB_BUNDLE_REUSE=1` it keeps a library it built before in its work folder (`--work`) while nothing that
 goes into it has changed: the driver's vendored files, `bundle.py`, `pysdrlib/_ext/`, the compilers, and the flags
@@ -67,7 +67,7 @@ are left out. An install from source with `pysdrlib build` is not supported on W
 | [vcpkg](https://github.com/microsoft/vcpkg) | a recent clone | `bootstrap-vcpkg.bat`; set `VCPKG_ROOT` to it |
 
 `bundle.py` has vcpkg build what it needs, statically (`x64-windows-static-md`): libusb 1.0.30, PThreads4W 3.0.0 (bladeRF),
-FFTW (RX-888), Boost 1.92 (UHD) and pkgconf. With Ninja instead of Visual Studio's generator, run from a developer prompt
+Boost 1.92 (UHD) and pkgconf. With Ninja instead of Visual Studio's generator, run from a developer prompt
 (`vcvars64.bat`) and set `CMAKE_GENERATOR=Ninja`.
 
 The RX-888's library is built from upstream's Linux (libusb) code, not the Cypress CyUSB3 code upstream uses on MSVC:

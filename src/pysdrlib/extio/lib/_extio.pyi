@@ -7,8 +7,11 @@ import numpy
 import numpy.typing
 from pysdrlib.extio.lib import err
 import typing
-__all__: list[str] = ['device', 'device_count', 'err', 'open']
+__all__: list[str] = ['device', 'device_count', 'err', 'open', 'open_simulated']
 class device:
+    @staticmethod
+    def sample_rate_range() -> tuple[float, float]:
+        ...
     def __init__(self) -> None:
         """
         A closed device; use the module's open() to get an open one.
@@ -39,8 +42,6 @@ class device:
         ...
     def rx_stats(self, slot: typing.SupportsInt | typing.SupportsIndex = 0) -> dict:
         ...
-    def sample_rates(self) -> list[float]:
-        ...
     def set_bias_t(self, arg0: bool) -> None:
         ...
     def set_dither(self, arg0: bool) -> None:
@@ -55,10 +56,18 @@ class device:
         """
         Queue up to `samples` complex samples (the oldest are dropped past that) in each of `slots` queues (one per channel of a multi-channel stream); discards pending ones. Returns the `total` of the first queue as it was discarded.
         """
+    def set_rx_ddc(self, in_rate: typing.SupportsFloat | typing.SupportsIndex, out_rate: typing.SupportsFloat | typing.SupportsIndex) -> float:
+        """
+        A DDC between each receive queue and the stream from the next set_rx_buffer: rate in, rate wanted out (0: none). Returns the rate it makes
+        """
     def set_rx_if_gain(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> float | None:
         ...
     def set_rx_rf_gain(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> float | None:
         ...
+    def set_rx_shift(self, hz: typing.SupportsFloat | typing.SupportsIndex) -> None:
+        """
+        What the DDC moves to 0 Hz, from the stream's centre: at once
+        """
     def set_sample_rate(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> float:
         ...
     def skip_rx(self, samples: typing.SupportsInt | typing.SupportsIndex, slot: typing.SupportsInt | typing.SupportsIndex = 0) -> None:
@@ -93,4 +102,6 @@ class device:
 def device_count() -> int:
     ...
 def open() -> device:
+    ...
+def open_simulated(tone_hz: typing.SupportsFloat | typing.SupportsIndex, amplitude: typing.SupportsFloat | typing.SupportsIndex = 0.5) -> device:
     ...

@@ -6,7 +6,7 @@ import collections.abc
 import numpy
 import numpy.typing
 import typing
-__all__: list[str] = ['MAX_RX_SLOTS', 'MAX_TX_SLOTS', 'NullDevice', 'Ring', 'ShmRing', 'cpu', 'decode', 'decode_into', 'encode', 'outside', 'shm_segment_size', 'simd']
+__all__: list[str] = ['Ddc', 'MAX_RX_SLOTS', 'MAX_TX_SLOTS', 'NullDevice', 'Ring', 'ShmRing', 'cpu', 'decode', 'decode_into', 'encode', 'outside', 'shm_segment_size', 'simd']
 class NullDevice:
     def __init__(self) -> None:
         """
@@ -41,6 +41,14 @@ class NullDevice:
     def set_rx_buffer(self, samples: typing.SupportsInt | typing.SupportsIndex, slots: typing.SupportsInt | typing.SupportsIndex = 1) -> int:
         """
         Queue up to `samples` complex samples (the oldest are dropped past that) in each of `slots` queues (one per channel of a multi-channel stream); discards pending ones. Returns the `total` of the first queue as it was discarded.
+        """
+    def set_rx_ddc(self, in_rate: typing.SupportsFloat | typing.SupportsIndex, out_rate: typing.SupportsFloat | typing.SupportsIndex) -> float:
+        """
+        A DDC between each receive queue and the stream from the next set_rx_buffer: rate in, rate wanted out (0: none). Returns the rate it makes
+        """
+    def set_rx_shift(self, hz: typing.SupportsFloat | typing.SupportsIndex) -> None:
+        """
+        What the DDC moves to 0 Hz, from the stream's centre: at once
         """
     def skip_rx(self, samples: typing.SupportsInt | typing.SupportsIndex, slot: typing.SupportsInt | typing.SupportsIndex = 0) -> None:
         ...
@@ -115,6 +123,42 @@ class Ring:
         """
         Samples written since reset(): the index the next one gets.
         """
+class Ddc:
+    """
+    pysdrlib's digital down-converter (csrc/pysdrlib_native/include/dsp/ddc.hpp): any rate out, exact.
+    """
+    def __init__(self, in_rate: typing.SupportsFloat | typing.SupportsIndex, out_rate: typing.SupportsFloat | typing.SupportsIndex, real: bool = False) -> None:
+        ...
+    def process(self, samples: numpy.ndarray) -> numpy.typing.NDArray[numpy.complex64]:
+        ...
+    def reset(self) -> None:
+        ...
+    def skip(self, count: typing.SupportsInt | typing.SupportsIndex) -> int:
+        ...
+    @property
+    def delay(self) -> float:
+        ...
+    @property
+    def fft_sizes(self) -> list:
+        ...
+    @property
+    def in_rate(self) -> float:
+        ...
+    @property
+    def out_rate(self) -> float:
+        ...
+    @property
+    def pending(self) -> float:
+        ...
+    @property
+    def real(self) -> bool:
+        ...
+    @property
+    def shift(self) -> float:
+        ...
+    @shift.setter
+    def shift(self, arg1: typing.SupportsFloat | typing.SupportsIndex) -> None:
+        ...
 class ShmRing:
     """
     Complex64 samples in memory that several processes map: one writer, any number of readers with a cursor each (see hardware_shm.hpp).

@@ -23,15 +23,12 @@ def calls(sdr, name):
 
 
 class TestSampleRate:
-    def test_rates_in_the_gap_snap_to_the_nearest_edge_with_a_warning(self, sdr):
-        low, high = RTLSDR.SAMPLE_RATE_GAP
+    def test_rates_in_the_gap_are_made_by_the_ddc_from_a_multiple(self, sdr):
         sdr.device.calls.clear()   # (what `open` asked for)
-        with pytest.warns(Warning):
-            assert sdr.set_rx_sample_rate(400_000) == low
-        with pytest.warns(Warning):
-            assert sdr.set_rx_sample_rate(800_000) == high
-        assert calls(sdr, "set_sample_rate") == [(low,), (high,)]
-        assert sdr.device.of("set_rx_buffer")[-1] == (int(type(sdr).BUFFER_SECONDS * high),)
+        assert sdr.set_rx_sample_rate(400_000) == 400_000
+        assert sdr.set_rx_sample_rate(800_000) == 800_000
+        assert calls(sdr, "set_sample_rate") == [(1_200_000,), (1_600_000,)]   # x3, x2: the first the tuner makes
+        assert sdr.device.of("set_rx_buffer")[-1] == (int(type(sdr).BUFFER_SECONDS * 800_000),)
 
     def test_the_edges_are_valid(self, sdr):
         low, high = RTLSDR.SAMPLE_RATE_GAP
