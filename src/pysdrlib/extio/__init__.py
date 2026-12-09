@@ -8,7 +8,7 @@
 - Frequency (10 kHz - 1.75 GHz)
   - Below half the ADC rate (32 MHz) the ADC samples the HF input directly; above it the VHF/UHF tuner is used
 - Sample rate (10 kHz - 32 MHz, any): the 64 MHz ADC's real samples cross USB, and pysdrlib's DDC (`pysdrlib.base.lib._samples.Ddc`)
-  makes I/Q of them at the rate set, centred on the frequency set: tuned exactly, 80% of the rate flat (100 dB down
+  makes I/Q of them at the rate set, centred on the frequency set: tuned to within a hertz or two, 80% of the rate flat (100 dB down
   outside it)
 - A rate change while streaming restarts the stream: what goes by meanwhile (a few tenths of a second) shows as lost
   samples (`RxMeta.gaps`)

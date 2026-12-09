@@ -13,7 +13,7 @@ PyPI.
 ### Changed
 
 - RX-888: pysdrlib converts the ADC's samples to I/Q itself (a DDC of its own, on pffft), in place of ExtIO_sddc's. It
-  makes any rate from 10 kHz to 32 MHz, not only the eight it had, and is tuned exactly. FFTW is no longer needed to
+  makes any rate from 10 kHz to 32 MHz, not only the eight it had, and tunes to within a hertz or two. FFTW is no longer needed to
   build it or bundled, and the library is a fraction of the size (no per-CPU builds).
 
 ### Added
@@ -21,7 +21,7 @@ PyPI.
 - Every native radio receives at rates its hardware doesn't make: below its lowest (down to 1/4096 of it) and between
   its discrete rates. The hardware runs at a whole multiple of the rate, and pysdrlib's DDC filters and decimates
   (80% of the rate flat, 100 dB down beyond). Indices, gaps and timestamps are the stream's at the rate set.
-  `caps.rx_rates` lists the receive rates where they differ from `caps.rates` (the hardware's, still what transmit
+  The log says so (`software DDC from 20 MHz to 100 kHz`), and `sdr.ddc = False` turns it off (rates then clamp to the hardware's, with a warning). `caps.rx_rates` lists the receive rates where they differ from `caps.rates` (the hardware's, still what transmit
   uses).
 - `pysdrlib.base.lib._samples.Ddc`: the DDC on its own, for real or complex samples at any rate in and out.
 

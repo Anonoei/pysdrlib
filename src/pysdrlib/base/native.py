@@ -9,7 +9,7 @@ import contextlib
 
 import numpy as np
 
-from .. import err, warn
+from .. import err, units, warn
 from . import caps as _caps
 from .device import Device
 from . import settings
@@ -45,7 +45,7 @@ class NativeDevice(Device):
     pysdrlib's DDC (`pysdrlib.base.lib._samples.Ddc`) in the extension, on the streaming thread: the hardware runs at a whole multiple
     of the rate (x2, 3, 4, 5, 6, 8...: the first it makes), and the DDC filters and decimates, 80% of the rate flat and
     100 dB down beyond it. Everything else (`get_rx_sample_rate`, `read`'s indices, gaps, timestamps) is the stream's at
-    the rate set; a transmitter on the same clock runs at the hardware's. `DDC = False` turns it off for a driver.
+    the rate set; a transmitter on the same clock runs at the hardware's. `DDC = False` turns it off for a driver, `ddc = False` for one device.
     """
     DDC = True             # receive rates the hardware doesn't make, through pysdrlib's DDC
     OWN_EXTENSION = True   # streams through an extension of its package's (False: pysdrlib's hardware-less NullDevice)
@@ -63,6 +63,8 @@ class NativeDevice(Device):
         self._read_at = {}         # slot -> (`_rx_position`) as the last read of it left it, for its RxMeta
         self._ddc_rate = None      # the receive rate the DDC makes (None: no DDC)...
         self._ddc_source = None    # ... from the hardware's
+        self._ddc_logged = None    # (source, rate) of the DDC last logged
+        self._ddc_on = bool(type(self).DDC)
 
     @property
     def stall_timeout(self):
@@ -85,7 +87,12 @@ class NativeDevice(Device):
         if self._ddc_rate:   # the queue holds, and the watchdog counts, what the DDC makes
             self._ddc_source = self._ddc_source if rate is None else rate
             rate = self.device.set_rx_ddc(float(self._ddc_source), float(self._ddc_rate))
+            if self._ddc_logged != (self._ddc_source, rate):   # (once for each rate: not for a retune or a restart)
+                self._ddc_logged = (self._ddc_source, rate)
+                self.log.info("software DDC from %s to %s (the hardware can't make it)",
+                              units.format(self._ddc_source, "Hz"), units.format(rate, "Hz"))
         else:
+            self._ddc_logged = None
             self.device.set_rx_ddc(0.0, 0.0)
             rate = self._rx_rate if rate is None else rate
         size = int(type(self).BUFFER_SECONDS * rate)
@@ -102,15 +109,32 @@ class NativeDevice(Device):
         self._watchdog.set_rate(rate)
 
     # --- the DDC (see the class) --- #
+    @property
+    def ddc(self) -> bool:
+        """Whether a receive rate the hardware can't make is made by the software DDC (default: True). False: such a rate
+        is clamped to the hardware's, with a warning (`caps.rx_rates` is then empty: the same as `caps.rates`). Set it before the rate is;
+        turning it off with a rate in use through the DDC sets the hardware's nearest. A radio with no DDC to turn off
+        (its own, as the RX-888's, makes every rate it has) ignores it"""
+        return self._ddc_on
+    @ddc.setter
+    def ddc(self, on):
+        on = bool(on) and bool(type(self).DDC)
+        if on == self._ddc_on:
+            return
+        self._ddc_on = on
+        self._caps = None   # (`caps.rx_rates` follows)
+        if not on and self._ddc_rate and self._state["open"]:
+            self.set_rx_sample_rate(self._ddc_rate)   # clamped now, and the DDC taken off
+
     def _rx_ddc_rates(self, caps):
-        if not type(self).DDC or not caps.rates or not caps.channels.get("rx"):
+        if not self._ddc_on or not caps.rates or not caps.channels.get("rx"):
             return None
         lo, hi = min(r.lo for r in caps.rates), max(r.hi for r in caps.rates)
         return [_caps.Range(max(settings.native.DDC_MIN_RATE, lo / DDC_FACTORS[-1]), hi)]
 
     def _rx_ddc_for(self, rate):
         rates = self.caps.rates
-        if not type(self).DDC or _caps.contains(rates, rate):
+        if not self._ddc_on or _caps.contains(rates, rate):
             return None
         for k in DDC_FACTORS:
             if _caps.contains(rates, rate * k):

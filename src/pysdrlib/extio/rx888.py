@@ -1,7 +1,7 @@
 from ..base.native import NativeDevice
 from ..base import convert, usb
 from ..base.caps import Capabilities, GainStage, Range, Setting
-from .. import err
+from .. import err, units
 
 from . import lib
 
@@ -59,6 +59,8 @@ class RX888(NativeDevice):
                 self.device.pause_rx()
             try:
                 actual = self.device.set_sample_rate(rate)
+                self.log.info("software DDC from the ADC's %s (real) to %s",
+                              units.format(self.ADC_RATE, "Hz"), units.format(actual, "Hz"))
                 self._rate_changed(actual)
             finally:
                 if restart:

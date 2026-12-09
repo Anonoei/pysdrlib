@@ -533,7 +533,7 @@ def pybind_extension(device: str, header_dir, header, extra_sources=(), include_
         sources=_posix(src / f"{device}_pybind.cpp", src / f"{device}_device.cpp", *(src / f for f in extra_sources)),
         include_dirs=_posix(*headers, *include_dirs, shared, src, PFFFT),
         depends=_posix(src / f"{device}_device.hpp", *(d / header for d in headers), shared / "rtl_tuners.hpp",
-                       shared / "dsp" / "ddc.hpp",
+                       shared / "dsp" / "ddc.hpp", shared / "dsp" / "vec.hpp",
                        *(shared / f"hardware_{part}.hpp"
                          for part in ("wrapper", "threaded", "pybind", "format", "convert", "rx", "ring", "tx")),
                        *(shared / "convert" / f for f in ("cpu.hpp", "table.hpp"))),
@@ -561,7 +561,7 @@ def samples_extension():
         name="pysdrlib.base.lib._samples",
         sources=_posix(src / "samples_pybind.cpp"),
         include_dirs=_posix(shared, PFFFT),
-        depends=_posix(shared / "dsp" / "ddc.hpp", *(shared / f"hardware_{part}.hpp"
+        depends=_posix(shared / "dsp" / "ddc.hpp", shared / "dsp" / "vec.hpp", *(shared / f"hardware_{part}.hpp"
                          for part in ("format", "convert", "ring", "shm", "wrapper", "pybind", "rx", "tx")),
                        *(shared / "convert" / f for f in ("cpu.hpp", "table.hpp"))),
         extra_compile_args=list(FP_FLAGS),   # (its own: Pybind11Extension adds to it)

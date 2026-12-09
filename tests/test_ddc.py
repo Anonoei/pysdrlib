@@ -162,3 +162,36 @@ class TestDevice:
         freq = np.fft.fftfreq(len(y), 1 / 250e3)[np.argmax(np.abs(np.fft.fft(y * np.hanning(len(y)))))]
         assert abs(freq - 30e3) < 2 * 250e3 / len(y)
         assert np.sqrt(np.mean(np.abs(y) ** 2)) == pytest.approx(10 ** (-6 / 20), rel=0.02)
+
+    def test_the_log_says_where_the_ddc_goes_from_and_to(self, caplog):
+        sdr = NarrowSim(realtime=False, block_samples=65536)
+        sdr.open()
+        try:
+            with caplog.at_level("INFO"):
+                sdr.initialize(freq=100e6, rate=250e3)
+                sdr.set_rx_freq(101e6)   # (a retune says nothing more)
+                sdr.start_rx()
+                sdr.set_rx_sample_rate(2e6)   # (the hardware's own: no DDC)
+        finally:
+            sdr.close()
+        said = [r.getMessage() for r in caplog.records if "software DDC" in r.getMessage()]
+        assert len(said) == 1 and "250" in said[0] and "kHz" in said[0] and "MHz" in said[0]
+
+    def test_off_a_rate_the_hardware_cant_make_is_clamped(self):
+        sdr = NarrowSim(realtime=False, block_samples=65536)
+        sdr.ddc = False
+        assert sdr.ddc is False
+        sdr.open()
+        try:
+            assert not sdr.caps.rx_rates   # (empty: the same as `rates`)
+            with pytest.warns(UserWarning):
+                sdr.initialize(freq=100e6, rate=250e3)
+            assert sdr.get_rx_sample_rate() == 1e6
+            sdr.ddc = True   # (and on again)
+            assert min(r.lo for r in sdr.caps.rx_rates) < 1e6
+            sdr.set_rx_sample_rate(250e3)
+            assert sdr.get_rx_sample_rate() == 250e3
+            sdr.ddc = False  # (a rate in use is clamped)
+            assert sdr.get_rx_sample_rate() == 1e6
+        finally:
+            sdr.close()

@@ -22,6 +22,7 @@
 // Otherwise they make such a rate a quarter or more above it, and a polyphase resampler the rest (44.1 kS/s...). Below 1/64 of the input rate a first stage
 // decimates by a power of two, so the second's filter stays short.
 
+#include "vec.hpp"
 #include <algorithm>
 #include <cmath>
 #include <complex>
@@ -174,6 +175,7 @@ public:
         buf_ = aligned_floats(size_t(n_) * comps);
         spec_ = aligned_floats(size_t(n_) * 2);
         bins_ = aligned_floats(size_t(m_) * 2);
+        gather_ = aligned_floats(size_t(m_) * 2);
         work_ = aligned_floats(size_t(std::max(n_, m_)) * 2);
 
         // The filter's spectrum at the m bins kept (m/2 each side of 0), with the FFTs' scaling and the gain folded in
@@ -231,26 +233,52 @@ public:
     }
 
 private:
+    // `count` bins of the input's spectrum from bin `k` on (wrapping at n) into gather_ at `j`: a real input's has only the
+    // first half, the rest mirrors it (conjugated). Whole runs are copied
+    void fetch(int j, int count, long k) {
+        const float* sp = spec_.get();
+        float* g = gather_.get();
+        while (count > 0) {
+            int run;
+            if (!real_) {
+                run = static_cast<int>(std::min<long>(count, n_ - k));
+                std::copy_n(sp + 2 * k, 2 * run, g + 2 * j);
+            } else if (k == 0) {   // (DC and Nyquist are packed in the first two floats)
+                run = 1;
+                g[2 * j] = sp[0];
+                g[2 * j + 1] = 0;
+            } else if (2 * k == n_) {
+                run = 1;
+                g[2 * j] = sp[1];
+                g[2 * j + 1] = 0;
+            } else if (2 * k < n_) {
+                run = static_cast<int>(std::min<long>(count, (n_ - 1) / 2 - k + 1));
+                std::copy_n(sp + 2 * k, 2 * run, g + 2 * j);
+            } else {
+                run = static_cast<int>(std::min<long>(count, n_ - k));
+                for (int i = 0; i < run; i++) {
+                    g[2 * (j + i)] = sp[2 * (n_ - k - i)];
+                    g[2 * (j + i) + 1] = -sp[2 * (n_ - k - i) + 1];
+                }
+            }
+            j += run;
+            count -= run;
+            k += run;
+            if (k >= n_) k -= n_;
+        }
+    }
+
     // A whole block in buf_: its new input's outputs, then the last `overlap_` samples move to the front. (The complex
     // arithmetic is written out: std::complex's operator* is a library call that checks for infinities)
     void block(std::vector<cfloat>& out) {
         pffft_transform_ordered(fwd_.get(), buf_.get(), spec_.get(), work_.get(), PFFFT_FORWARD);
-        const float* sp = spec_.get();
-        const float* f = filter_.data();
         float* b = bins_.get();
         const int half = m_ / 2;
-        long k = ((bin_ - half) % n_ + n_) % n_;   // the input bin of output bin -m/2 (stored at m/2)
-        for (int i = 0; i < m_; i++, k = k + 1 == n_ ? 0 : k + 1) {
-            const int j = i < half ? i + half : i - half;
-            float xr, xi;
-            if (!real_) { xr = sp[2 * k]; xi = sp[2 * k + 1]; }
-            else if (k == 0) { xr = sp[0]; xi = 0; }
-            else if (2 * k == n_) { xr = sp[1]; xi = 0; }
-            else if (2 * k < n_) { xr = sp[2 * k]; xi = sp[2 * k + 1]; }
-            else { xr = sp[2 * (n_ - k)]; xi = -sp[2 * (n_ - k) + 1]; }   // a real input's spectrum mirrors around 0
-            b[2 * j] = xr * f[2 * j] - xi * f[2 * j + 1];
-            b[2 * j + 1] = xr * f[2 * j + 1] + xi * f[2 * j];
-        }
+        // The input's bins around the tuned one, bin 0 of the output (DC) first: from bin_ for half of them, and the half
+        // before it after
+        fetch(0, half, ((bin_ % n_) + n_) % n_);
+        fetch(half, m_ - half, (((bin_ - (m_ - half)) % n_) + n_) % n_);
+        vec::cmul(b, gather_.get(), filter_.data(), size_t(m_));
         pffft_transform_ordered(inv_.get(), b, b, work_.get(), PFFFT_BACKWARD);
 
         // The bins moved whole mixed the block as if it began at sample 0: turn it to where it is in the stream, and the
@@ -264,13 +292,8 @@ private:
         const size_t at = out.size();
         out.resize(at + size_t(kept));
         float* o = reinterpret_cast<float*>(out.data() + at);
-        const float* src = b + 2 * keep_from_;
-        const float* r = rot_.data();
-        for (int j = 0; j < kept; j++) {
-            const float tr = cr * r[2 * j] - ci * r[2 * j + 1], ti = cr * r[2 * j + 1] + ci * r[2 * j];
-            o[2 * j] = src[2 * j] * tr - src[2 * j + 1] * ti;
-            o[2 * j + 1] = src[2 * j] * ti + src[2 * j + 1] * tr;
-        }
+        vec::cmul(o, b + 2 * keep_from_, rot_.data(), size_t(kept));
+        vec::cmul_const(o, o, cr, ci, size_t(kept));
 
         const int comps = real_ ? 1 : 2;
         std::copy_n(buf_.get() + size_t(step_) * comps, size_t(overlap_) * comps, buf_.get());
@@ -282,7 +305,7 @@ private:
     int n_ = 0, m_ = 0, step_ = 0, overlap_ = 0, keep_from_ = 0, fill_ = 0;
     double delay_ = 0;
     Setup fwd_, inv_;
-    Floats buf_, spec_, bins_, work_;
+    Floats buf_, spec_, bins_, work_, gather_;
     std::vector<float> filter_, rot_;   // (interleaved I/Q) the filter at the bins kept; the mixer's turn at each output
     long bin_ = 0;
     long long block_phase_ = 0;
@@ -318,22 +341,22 @@ public:
     Resampler(double in_rate, double out_rate, double pass, double stop)
         : in_rate_(in_rate), out_rate_(out_rate), step_(in_rate / out_rate) {
         const double width = (stop - pass) / in_rate;
-        taps_ = 2 * std::max(4, static_cast<int>(std::ceil((ATTEN_DB - 7.95) / (14.36 * width) / 2)));   // (even)
+        taps_ = 4 * std::max(2, static_cast<int>(std::ceil((ATTEN_DB - 7.95) / (14.36 * width) / 4)));   // (a multiple of 4)
         const double cutoff = (pass + stop) / 2 / in_rate, beta = 0.1102 * (ATTEN_DB - 8.7), i0 = bessel_i0(beta);
         const double reach = taps_ / 2.0;
-        table_.resize(size_t(PHASES + 1) * size_t(taps_));
+        table_.resize(size_t(PHASES + 1) * size_t(taps_) * 2);   // (each tap twice: for I and for Q)
         for (int i = 0; i <= PHASES; i++) {
             double sum = 0;
-            float* row = &table_[size_t(i) * size_t(taps_)];
+            float* row = &table_[size_t(i) * size_t(taps_) * 2];
             for (int j = 0; j < taps_; j++) {
                 const double t = double(i) / PHASES + (reach - 1) - j;   // from input sample j of the window to the instant
                 const double r = t / reach;
                 const double sinc = t == 0 ? 2 * cutoff : std::sin(2 * PI * cutoff * t) / (PI * t);
                 const double h = std::abs(r) >= 1 ? 0.0 : sinc * bessel_i0(beta * std::sqrt(1 - r * r)) / i0;
-                row[j] = static_cast<float>(h);
+                row[2 * j] = static_cast<float>(h);
                 sum += h;
             }
-            for (int j = 0; j < taps_; j++) row[j] = static_cast<float>(row[j] / sum);   // unity gain at 0 Hz
+            for (int j = 0; j < taps_; j++) row[2 * j] = row[2 * j + 1] = static_cast<float>(row[2 * j] / sum);   // unity gain at 0 Hz
         }
         reset();
     }
@@ -349,22 +372,18 @@ public:
         buf_.insert(buf_.end(), in, in + count);
         const float* x = reinterpret_cast<const float*>(buf_.data());
         const long have = static_cast<long>(buf_.size());
+        out.reserve(out.size() + static_cast<size_t>(double(count) / step_) + 2);
+        const long lead = taps_ / 2 - 1;
         for (;;) {
-            const long n = static_cast<long>(std::floor(at_));
-            const long first = n - (taps_ / 2 - 1);
+            const long n = static_cast<long>(at_);   // (at_ is never negative)
+            const long first = n - lead;
             if (first + taps_ > have) break;
             const double pos = (at_ - double(n)) * PHASES;
             const int i = std::min(static_cast<int>(pos), PHASES - 1);
             const float mu = static_cast<float>(pos - i);
-            const float* a = &table_[size_t(i) * size_t(taps_)];
-            const float* b = a + taps_;
-            float re = 0, im = 0;
-            const float* w = x + 2 * first;
-            for (int j = 0; j < taps_; j++) {
-                const float c = a[j] + mu * (b[j] - a[j]);
-                re += c * w[2 * j];
-                im += c * w[2 * j + 1];
-            }
+            const float* a = &table_[size_t(i) * size_t(taps_) * 2];
+            float re, im;
+            vec::interp_dot(a, a + 2 * taps_, mu, x + 2 * first, size_t(taps_) * 2, re, im);
             out.emplace_back(re, im);
             at_ += step_;
         }
@@ -532,14 +551,9 @@ private:
         for (size_t from = 0; from < count; from += MIX_RUN) {
             const size_t n = std::min(MIX_RUN, count - from);
             const float cr = static_cast<float>(std::cos(mix_angle_)), ci = static_cast<float>(std::sin(mix_angle_));
-            const float* r = mix_rot_.data();
-            const float* src = in + 2 * from;
             float* dst = o + 2 * from;
-            for (size_t i = 0; i < n; i++) {
-                const float tr = cr * r[2 * i] - ci * r[2 * i + 1], ti = cr * r[2 * i + 1] + ci * r[2 * i];
-                dst[2 * i] = src[2 * i] * tr - src[2 * i + 1] * ti;
-                dst[2 * i + 1] = src[2 * i] * ti + src[2 * i + 1] * tr;
-            }
+            vec::cmul(dst, in + 2 * from, mix_rot_.data(), n);
+            vec::cmul_const(dst, dst, cr, ci, n);
             mix_angle_ = std::remainder(mix_angle_ + mix_step_ * double(n), 2 * PI);
         }
     }
