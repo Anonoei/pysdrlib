@@ -34,15 +34,18 @@ def stub_path(module: str) -> Path:
 
 def error_stub(module: str):
     """The text of `lib/err.pyi` for a driver module, from the classes it registered at import; None if it has none"""
+    from .. import err as pysdr_err
     package = module.rsplit(".", 1)[0]
     err = getattr(importlib.import_module(package), "err", None)
     classes = [c for c in vars(err).values() if isinstance(c, type) and issubclass(c, Exception)] if err else []
     if not classes:
         return None
-    root = next(c for c in classes if c.__bases__ == (Exception,))
-    lines = ['"""Errors of the compiled extension, made when it is imported (see hardware_pybind.hpp)"""', ""]
+    root = next(c for c in classes if c.__bases__ == (pysdr_err.Error,))
+    lines = ['"""Errors of the compiled extension, made when it is imported (see hardware_pybind.hpp)"""',
+             "from pysdrlib import err", ""]
     for cls in [root, *sorted((c for c in classes if c is not root), key=lambda c: c.__name__)]:
-        base = "Exception" if cls is root else root.__name__
+        base = "err.Error" if cls is root else ", ".join(
+            root.__name__ if b is root else f"err.{b.__name__}" for b in cls.__bases__)
         doc = (cls.__doc__ or "").strip()
         lines += [f"class {cls.__name__}({base}):", f'    """{doc}"""' if doc else "    ...", ""]
     return "\n".join(lines)

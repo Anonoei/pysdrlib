@@ -55,7 +55,7 @@ class RxTap:
         if abs(self._offset) > max(limit, 0.0) + 1e-6:
             raise err.InvalidValue(f"a tap at {self._offset:,.0f} Hz and {self._rate:,.0f} S/s doesn't fit the {in_rate:,.0f} S/s "
                                    f"stream: its centre is at most {max(limit, 0.0):,.0f} Hz from the radio's")
-        capacity = max(int(self._buffer * self._rate), 1)
+        capacity = max(int(self._buffer * self._rate), self._host.queue_floor(self._rate), 1)
         slot = self._host.slot(self._channel)
         if self._id is None:
             self._id = sdr.device.add_rx_tap(slot, in_rate, self._rate, self._offset, pass_, atten, capacity)

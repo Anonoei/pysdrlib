@@ -53,7 +53,7 @@ HackRFDevice::~HackRFDevice() {
 }
 
 HardwareError HackRFDevice::not_open_error() const {
-    return HardwareError(HACKRF_ERROR_INVALID_PARAM, "HackRF device is not open");
+    return HardwareError(HACKRF_PY_NOT_OPEN, "HackRF device is not open");
 }
 
 void HackRFDevice::open() {

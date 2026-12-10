@@ -563,3 +563,32 @@ def test_a_sweep_sets_its_gain_once_tuned(monkeypatch):
     monkeypatch.setattr(s, "set_rx_gain", lambda *a, **k: tuned.append(s.get_rx_freq()) or real(*a, **k))
     list(s.sweep([200e6, 300e6], count=100, gain=1.0, timeout=2))
     assert tuned == [200e6]
+
+
+def test_gain_limits_that_are_not_round_numbers(recwarn):
+    low, high = -4.699999809265137, 90.39999771118164   # (an RX-888's, as float32)
+    s = sim()
+    top = gain_mod.settings_of({"A": GainStage(0, low, high, 0, values=(low, high))})
+    for g in (*top, -4.7, 90.4):
+        assert low <= s._clamp_gain(g, "RX", None, low, high) <= high
+    assert not [str(w.message) for w in recwarn if "gain must" in str(w.message)]
+    with pytest.warns(UserWarning, match="must be greater than"):
+        assert s._clamp_gain(-5, "RX", None, low, high) == low
+    s.close()
+
+
+@pytest.mark.parametrize("rate", [0, -1, -2.4e6])
+def test_a_rate_of_nothing_or_less_is_refused_not_clamped(rate):
+    s = sim()
+    before = s.get_rx_sample_rate()
+    with pytest.raises(err.InvalidValue, match="above 0"):
+        s.set_rx_sample_rate(rate)
+    assert s.get_rx_sample_rate() == before
+    s.close()
+
+
+def test_leaving_a_with_whose_device_was_closed_in_it():
+    with pytest.raises(KeyError):
+        with sim() as s:
+            s.close()
+            raise KeyError("the block's own")

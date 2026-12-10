@@ -333,7 +333,8 @@ class Device:
             self.open()
         return self
     def __exit__(self, exc_type, exc_val, exc_tb):
-        self.close()
+        if self._state["open"]:   # (closed inside the block: raising here would replace what the block raised)
+            self.close()
 
     def start_rx(self, channels=None, ports=None, at=None):
         """Start receiving. channels: which to stream together (default: the last ones, at first channel 0);
@@ -657,8 +658,12 @@ class Device:
         at = self._rx_mark()
         before, self._rx_offset = self._rx_offset, hz
         self._set_rx_shift(self._rx_shift())
-        for ch in range(self.caps.channels.get("rx") or 1):
-            freq = self._tuning.get(("freq", self._direction("rx", ch), ch), self._now_freq)
+        # Every channel's frequency is read before any is set: one never tuned reads as channel 0's, and channels sharing
+        # an oscillator are all set by the first
+        alone = self.caps.shared.get("freq", "channel") == "channel"
+        freqs = [self._tuning.get(("freq", self._direction("rx", ch), ch), self._now_freq)
+                 for ch in range(self.caps.channels.get("rx") or 1)]
+        for ch, freq in enumerate(freqs if alone else freqs[:1]):
             self._tuned("freq", freq + (hz - before), ("rx",), ch, flush, at)
     def _rx_offset_limit(self):
         """The most the offset may be [Hz], or None: no DDC to offset with"""
@@ -756,6 +761,10 @@ class Device:
         dirs = self._tuned_directions(direction, channel, "rate")
         if rate is None:
             rate, refuse = self.caps.default_rate, False
+        else:
+            self._finite(rate, "Sample rate")
+            if rate <= 0:   # (not a rate to hold to the range: a mistake)
+                raise err.InvalidValue(f"Sample rate must be above 0, not {rate:,}")
         receive = "rx" in dirs and direction != "tx"
         rate = self._within(rate, (self.caps.rx_rates or self.caps.rates) if receive else self.caps.rates, "Sample rate",
                             refuse)
@@ -2228,11 +2237,14 @@ class Device:
                 if not _gain.rounding_is_quiet():   # (find_gain sets totals a split may round)
                     self._invalid(f"{label} gain must be a multiple of {step}")
                 gain -= gain % step # default to lowering gain to next valid value
+        # (a hair outside is the limit, not a mistake: a radio's float32 limits, -4.699999809265137, written as -4.7)
         if gain < lo:
-            self._invalid(f"{label} gain must greater than {lo}")
+            if lo - gain > 1e-5:
+                self._invalid(f"{label} gain must be greater than {lo}")
             gain = lo
         elif gain > hi:
-            self._invalid(f"{label} gain must be less than {hi}")
+            if gain - hi > 1e-5:
+                self._invalid(f"{label} gain must be less than {hi}")
             gain = hi
         return gain
 

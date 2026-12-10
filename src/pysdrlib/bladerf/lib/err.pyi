@@ -1,6 +1,7 @@
 """Errors of the compiled extension, made when it is imported (see hardware_pybind.hpp)"""
+from pysdrlib import err
 
-class BladeRFError(Exception):
+class BladeRFError(err.Error):
     ...
 
 class CHECKSUM(BladeRFError):
@@ -30,7 +31,7 @@ class NOT_FOUND(BladeRFError):
 class NOT_INIT(BladeRFError):
     ...
 
-class NOT_OPEN(BladeRFError):
+class NOT_OPEN(BladeRFError, err.NotOpen):
     ...
 
 class NO_FILE(BladeRFError):

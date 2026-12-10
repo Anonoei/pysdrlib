@@ -55,6 +55,8 @@ class NativeDevice(Device):
     OWN_EXTENSION = True   # streams through an extension of its package's (False: pysdrlib's hardware-less NullDevice)
     BUFFER_SECONDS = 0.5   # how much stream `get_samples` may fall behind by before dropping the oldest
     MAX_BUFFER_SAMPLES = None   # caps that queue, for a device whose declared rate can be anything (None: no cap)
+    TRANSFER_SAMPLES = 0   # the most one delivery of the vendor library's holds, where that can be long in time: the
+    #                        receive queue holds two at least, whatever BUFFER_SECONDS comes to at a low rate
     STALL_TIMEOUT = 1.0    # seconds without samples before the stream is considered stalled; None: never
     TX_BUFFER_SECONDS = 0.25   # how much stream `write` may queue ahead of the radio before it blocks
 
@@ -115,7 +117,8 @@ class NativeDevice(Device):
             self._set_rx_digital_gain(10 ** (self._digital_db / 20))   # (a radio opened again)
         for tap in self._taps:
             tap.retarget()
-        size = int(type(self).BUFFER_SECONDS * rate)
+        size = max(int(type(self).BUFFER_SECONDS * rate),
+                   self._queue_floor(rate, self._ddc_source if self._ddc_rate else rate))
         if type(self).MAX_BUFFER_SAMPLES is not None:
             size = min(size, type(self).MAX_BUFFER_SAMPLES)
         reached = self.device.set_rx_buffer(size, len(self._rx_channels))   # a queue per channel
@@ -127,6 +130,10 @@ class NativeDevice(Device):
             self._rxstate.forget_stamps()
         self._dropped_reported = 0
         self._watchdog.set_rate(rate)
+
+    def _queue_floor(self, rate, source):
+        """The samples a queue at `rate` needs to hold two of the deliveries that arrive at the hardware's rate `source`"""
+        return math.ceil(2 * type(self).TRANSFER_SAMPLES * rate / source) if type(self).TRANSFER_SAMPLES else 0
 
     # --- the DDC (see the class) --- #
     @property
@@ -243,6 +250,7 @@ class NativeDevice(Device):
         host = types.SimpleNamespace(
             in_rate=lambda: self._rx_rate,   # (the stream as the hardware delivers it, before any DDC of the radio's)
             slot=lambda ch: self._rx_channels.index(ch) if ch in self._rx_channels else 0,
+            queue_floor=lambda out_rate: self._queue_floor(out_rate, self._rx_rate),
             forget=lambda tap: self._taps.remove(tap) if tap in self._taps else None)
         tap = RxTap(self, host, channel, offset, rate, type(self).BUFFER_SECONDS if buffer is None else float(buffer))
         self._taps.append(tap)

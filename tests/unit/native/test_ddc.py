@@ -286,6 +286,20 @@ class TestOffset:
             events += [e for e in m.events if e.kind == "freq"]
         assert [e.value for e in events] == [100.1e6]
 
+    @pytest.mark.parametrize("shared", ["channel", "direction", "device"])
+    def test_moves_each_channel_once(self, shared):
+        class Two(NarrowSim):
+            def _capabilities(self, caps):
+                caps = super()._capabilities(caps)
+                caps.shared["freq"] = shared
+                return caps
+        with Two(channels=2) as sdr:
+            sdr.initialize(freq=100e6, rate=250e3)
+            sdr.set_rx_offset(100e3)
+            assert [sdr.get_rx_freq(0), sdr.get_rx_freq(1)] == [100.1e6, 100.1e6]
+            sdr.set_rx_offset(-50e3)
+            assert [sdr.get_rx_freq(0), sdr.get_rx_freq(1)] == [99.95e6, 99.95e6]
+
     def test_set_freq_keeps_the_offset(self, sdr):
         sdr.set_rx_offset(100e3)
         assert sdr.set_rx_freq(101e6) == 101e6 and sdr.get_rx_offset() == 100e3

@@ -32,6 +32,7 @@ class RTLSDR(NativeDevice):
     CAN_TRANSMIT = False
     DUPLEX = False
     SAMPLE_FORMAT = convert.UINT8 # the RTL2832U delivers interleaved unsigned 8-bit I/Q, offset binary
+    TRANSFER_SAMPLES = 131072   # librtlsdr's transfers, 256 KiB: over half a second at the lowest rates
     # After a retune: up to two of librtlsdr's 256 KiB transfers (131072 samples each) were filled before it,
     # and the tuner's PLL takes a few milliseconds
     RETUNE_SAMPLES = 2 * 131072

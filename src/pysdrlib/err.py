@@ -1,5 +1,5 @@
 """The exceptions pysdrlib raises, the same for every driver. All are subclasses of `Error`, so `except err.Error` takes any
-of them. (Not under it: `ValueError` for a bad argument or file, `OSError` and the built-in `TimeoutError` from the
+of them, and a driver's vendor library errors (`pysdrlib.<driver>.lib.err`) with them. (Not under it: `ValueError` for a bad argument or file, `OSError` and the built-in `TimeoutError` from the
 system or the network.)
 
 The ones code usually handles: `NotSupported` (a control this radio doesn't have; also a `NotImplementedError`),

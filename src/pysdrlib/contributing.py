@@ -124,7 +124,7 @@ A vendor library that is polled rather than calls back, with several channels, b
 closes in order, and has `gather_tx`, the transmit thread's wait for every channel's samples (silence when there are
 none). The driver supplies the vendor calls and the two loops.
 
-The error codes you throw are listed once, in `<name>_pybind.cpp`'s `hw::register_errors(m, "MyRadioError", {{code, "NAME", "doc"}, ...})`: it makes the Python classes (`lib.err.NAME`, all subclasses of `MyRadioError`) and raises the right one for each code. `csrc/pysdrlib_native/rtl_sdr/` (a vendor callback) and
+The error codes you throw are listed once, in `<name>_pybind.cpp`'s `hw::register_errors(m, "MyRadioError", {{code, "NAME", "doc"}, ...})`: it makes the Python classes (`lib.err.NAME`, all subclasses of `MyRadioError`, which is a `pysdrlib.err.Error`; `NOT_OPEN` is a `pysdrlib.err.NotOpen` too) and raises the right one for each code. `csrc/pysdrlib_native/rtl_sdr/` (a vendor callback) and
 `csrc/pysdrlib_native/uhd/` (a `ThreadedDevice`: several channels, transmit) are complete examples.
 
 The extension is built **without linking** the vendor library: its symbols resolve when `_ext/<name>.py`'s `LIB` loads

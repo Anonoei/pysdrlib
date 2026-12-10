@@ -104,6 +104,14 @@ Antennas, the simulator and the air:
 
 ### Fixed
 
+- `set_rx_offset` on a radio with two receive channels moved the reported frequency twice (B210, bladeRF 2.0).
+- An RTL-SDR no longer drops samples at its lowest rates (250 kS/s and below): the queue holds two of its transfers.
+- A driver's own library errors are `pysdrlib.err.Error`s, and a closed device's are `err.NotOpen` (a HackRF's was
+  `INVALID_PARAM`, now `NOT_OPEN`): they can be caught without knowing the radio.
+- `find_gain` on an RX-888 no longer warns that its own gain steps are out of range.
+- Leaving a `with` block after closing the device in it no longer raises `err.NotOpen` (which replaced the block's own
+  exception).
+- A sample rate of 0 or less raises `err.InvalidValue` (a receive rate was clamped to the radio's lowest).
 - HackRF, RTL-SDR and RX-888 controls called while another thread closes the device no longer use freed memory.
 - NaN and infinite frequencies, rates, gains, bandwidths, corrections and times raise `err.InvalidValue` (a NaN rate
   wedged the RX-888's stream).

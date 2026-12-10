@@ -3,6 +3,7 @@
 No hardware or driver library is needed. Device-specific behavior (gain stages, rates) is tested in
 test_<device>_api.py.
 """
+import math
 import warnings
 
 import numpy as np
@@ -189,7 +190,9 @@ class TestTuning:
         assert sdr.get_rx_sample_rate() == pytest.approx(rate, rel=1e-12)
         source = sdr.device.of("set_rx_ddc")[-1][0]
         assert source >= lowest and (source / rate) == round(source / rate)
-        assert sdr.device.of("set_rx_buffer")[-1][0] == int(type(sdr).BUFFER_SECONDS * rate)
+        # (BUFFER_SECONDS of it, or two of the vendor library's deliveries where those are longer: the RTL-SDR's)
+        deliveries = math.ceil(2 * type(sdr).TRANSFER_SAMPLES * rate / source)
+        assert sdr.device.of("set_rx_buffer")[-1][0] == max(int(type(sdr).BUFFER_SECONDS * rate), deliveries)
         if sdr.caps.channels.get("tx") and sdr.caps.shared.get("rate") == "device":
             assert sdr.get_tx_sample_rate() == pytest.approx(source, rel=1e-9)
         sdr.set_rx_sample_rate(spec.rate)   # one the hardware makes: no DDC

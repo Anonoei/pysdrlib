@@ -72,7 +72,8 @@ struct ErrorSpec {
     const char* doc;
 };
 
-// Raised C++ HardwareErrors become instances of the classes this makes, all subclasses of `base` (an Exception), in a
+// Raised C++ HardwareErrors become instances of the classes this makes, all subclasses of `base` (a
+// `pysdrlib.err.Error`, so a program catches any radio's; NOT_OPEN is a `pysdrlib.err.NotOpen` too), in a
 // module `pysdrlib.<device>.lib.err` the extension registers (so `except lib.err.NOT_FOUND` works). A code not in the
 // table becomes the table's "OTHER" class if it has one, else `base`. Local to the binding module: every device throws
 // the same C++ type, and a global translator would catch the other devices' errors.
@@ -95,7 +96,8 @@ inline void register_errors(py::module_& m, const char* base, std::vector<ErrorS
         err.attr(cls.c_str()) = py::reinterpret_borrow<py::object>(e);
         return py::reinterpret_steal<py::object>(e);
     };
-    py::object root = make(base, "", PyExc_Exception);
+    py::module_ common = py::module_::import("pysdrlib.err");
+    py::object root = make(base, "", py::object(common.attr("Error")).ptr());
     std::map<std::string, py::object> classes;
     // A translator is a plain function, so the table lives in storage of this module (every extension is built with
     // hidden visibility, so each has its own copy of these); kept for the life of the process
@@ -103,7 +105,11 @@ inline void register_errors(py::module_& m, const char* base, std::vector<ErrorS
     static PyObject* fallback;
     for (const auto& row : table) {
         auto it = classes.find(row.name);
-        if (it == classes.end()) it = classes.emplace(row.name, make(row.name, row.doc, root.ptr())).first;
+        if (it == classes.end()) {
+            py::object parent = std::string(row.name) == "NOT_OPEN"
+                ? py::object(py::make_tuple(root, py::object(common.attr("NotOpen")))) : root;
+            it = classes.emplace(row.name, make(row.name, row.doc, parent.ptr())).first;
+        }
         by_code[row.code] = it->second.inc_ref().ptr();
     }
     auto other = classes.find("OTHER");

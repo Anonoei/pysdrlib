@@ -25,6 +25,7 @@ PYBIND11_MODULE(_hackrf, m) {
         {HACKRF_ERROR_USB_API_VERSION, "USB_API_VERSION", ""},
         {HACKRF_ERROR_NOT_LAST_DEVICE, "NOT_LAST_DEVICE", ""},
         {HACKRF_ERROR_OTHER, "OTHER", ""},
+        {HACKRF_PY_NOT_OPEN, "NOT_OPEN", ""},
     });
 
     py::enum_<rf_path_filter>(m, "RF_PATH_FILTER")
