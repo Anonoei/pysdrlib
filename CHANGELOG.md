@@ -35,7 +35,6 @@ put. The simulated radios and the air model much more.
   (`mboard.rfic_temperature`, `mboard.pll_locked`).
 - A `Sim` given a `seed` makes different (equally random) noise than before. The air and `Sim` need the `_samples`
   extension: there is no numpy fallback.
-
 - A server no longer offers `tcpiq`, `udpiq` or `shm` to clients unless the operator names them: they reach sockets of
   the server's machine and other programs' streams.
 - A udpiq port already in use is refused (only receivers of a multicast group share one).
@@ -44,12 +43,6 @@ put. The simulated radios and the air model much more.
   `TypeError` rather than being silently left unchanged.
 
 ### Added
-
-- A `Dockerfile` and `compose.yaml` that run a server in Docker, from the release or built from the checkout (the Docker guide).
-
-- `stop_tx(drain=True)` waits until everything written has been transmitted, then stops, on a local radio and over a
-  server. Without it `stop_tx` and `close` stop at once and drop what is still queued, as before: a program that writes a
-  burst and stops right away has to ask. `pysdrlib client ... transmit` does.
 
 Knowing less about the radio:
 
@@ -86,6 +79,13 @@ Antennas, the simulator and the air:
 - `pysdrlib air NAME`: the air in a process of its own, mixing once for wall-clock receivers, off their GIL and CPU.
   `Air(process=)` chooses; without one, receivers mix for themselves.
 
+Running a server and transmitting:
+
+- A `Dockerfile` and `compose.yaml` that run a server in Docker, from the release or built from the checkout (the Docker guide).
+- `stop_tx(drain=True)` waits until everything written has been transmitted, then stops, on a local radio and over a
+  server. Without it `stop_tx` and `close` stop at once and drop what is still queued, as before: a program that writes a
+  burst and stops right away has to ask. `pysdrlib client ... transmit` does.
+
 ### Security
 
 - Another user of a machine could make a server (or any receiver of an `Air`) run their code, by creating the shared
@@ -102,26 +102,23 @@ Antennas, the simulator and the air:
 
 ### Changed
 
-- The bundled libhackrf is HackRF's 2026.01.3 release (was a commit from late 2025).
-- The bundled libbladeRF is bladeRF's 2025.10 release (was 2024.05).
-- The bundled UHD is 4.10.0.0 (was 4.9.0.0), with its fix for a rounding bug when a B2xx tunes its RF PLL.
 - In a source checkout `pysdrlib build` also compiles pysdrlib's own extensions in place, those whose sources changed.
 - The air's mixing, and the simulated radios' noise, tones and receiver flaws, are C++ with the GIL released, vectorized
   (AVX2, AVX-512: the CPU picks, and `PYSDRLIB_SIMD` caps it), all giving the same bits for any block size: about 5x
   faster per transmitter and receiver pair for the mixing, 5-40x for the noise and tones.
 - `PYSDRLIB_HW=1 pytest` no longer transmits: the hardware tests that do are marked `transmit` and also need
   `PYSDRLIB_TX=1`.
-
 - Faster: `File` reading cf32, cu8, cu16, cf16 and the other complex formats (4x and more), playing a recording with
   many captures, receive notches (about 2x), and gain mode `"track"`, which lost samples from 10 MS/s up.
 - `sweep(gain=)` sets the gain after the first retune.
+- Newer bundled libraries: UHD 4.10.0.0 (was 4.9.0.0, and fixes a rounding bug when a B2xx tunes its RF PLL), libbladeRF
+  from bladeRF 2025.10 (was 2024.05) and libhackrf from HackRF 2026.01.3 (was a commit from late 2025).
 
 ### Fixed
 
 - A server that could not start (its port taken, say) could hang the program later, in Python's garbage collector.
 - A USRP B210 cut the first 8 ms off anything sent after `start_tx`, or after its transmitter ran dry: the driver now
   sends 12 ms of silence ahead.
-
 - `set_rx_offset` on a radio with two receive channels moved the reported frequency twice (B210, bladeRF 2.0).
 - An RTL-SDR no longer drops samples at its lowest rates (250 kS/s and below): the queue holds two of its transfers.
 - A driver's own library errors are `pysdrlib.err.Error`s, and a closed device's are `err.NotOpen` (a HackRF's was
@@ -149,7 +146,6 @@ Antennas, the simulator and the air:
 - Crashes in the extensions on a corrupt shared memory ring, absurd queue sizes and one DDC used from several threads.
 - A tcpiq or udpiq port outside 0-65535 raises `err.InvalidValue`.
 - `options.apply_settings` raises `ValueError` for a value the radio refuses.
-
 - An RTL-SDR Blog V4 or V4L tunes HF (from 500 kHz): it was held to 24 MHz.
 - The RX-888's gain fraction spanned both inputs' ranges at once (on HF everything above 0.6 was the same gain), and a
   bladeRF's reported gain could be one the radio had clamped.
@@ -157,8 +153,8 @@ Antennas, the simulator and the air:
   to the one type it was given: a server of `sim` and `hackrf` now opens the `sim`.
 - `discover` listed every driver a server could name as "openable", attached or not ("a new bladerf" on a host with
   none). A server now says which of its types open with no radio (`Server.openable`: `sim`, and what it was told to
-  serve), and
-  `discover` and `client list` offer only those unless a unit is attached.
+  serve), and `discover` and
+  `client list` offer only those unless a unit is attached.
 - A call to a server whose connection was lost (it restarted while the client ran) no longer blocks forever in the send:
   it raises `TimeoutError` within the call's timeout, as a missing reply does.
 
