@@ -1,4 +1,6 @@
 """UHD (B210)'s own Python behaviour over a fake driver. What every device does is in test_device_contract.py."""
+import time
+
 import numpy as np
 import pytest
 
@@ -449,3 +451,18 @@ class TestRefusedRate:
         with pytest.raises(RuntimeError):
             getattr(sdr, f"set_{direction}_sample_rate")(5e6)
         assert sdr._hw_rate(direction) == pytest.approx(2e6)
+
+
+def test_a_change_that_restarts_the_stream_waits_for_a_timed_start(make_sdr):
+    sdr = make_sdr()
+    sdr.open()
+    sdr.device._returns.update(time_now=lambda: 10.0, is_streaming=lambda: sdr.state["rx"], is_transmitting=lambda: False)
+    sdr.start_rx(at=10.3)
+    with pytest.raises(err.Busy, match="timed start"):
+        sdr.set_setting("master_clock_rate", 32e6)
+    assert not calls(sdr, "pause_rx") and not calls(sdr, "set_master_clock_rate")
+    time.sleep(0.35)
+    sdr.set_setting("master_clock_rate", 32e6)     # started: paused around it, as any stream
+    assert calls(sdr, "pause_rx") and calls(sdr, "resume_rx")
+    sdr.stop_rx()
+    sdr.close()

@@ -354,6 +354,7 @@ class Device:
             if not self.caps.timed_start:
                 raise err.NotSupported(f"{type(self).NAME} can't start receiving at a time")
             at, now = float(at), self.get_time()
+            self._finite(at, "start_rx: at")
             if not at > now:
                 raise err.InvalidValue(f"start_rx: at={at:.3f} is not after the device's time now, {now:.3f}")
         found = []
@@ -803,22 +804,27 @@ class Device:
         self._need_tx(direction)
         dirs = self._tuned_directions(direction, channel, "freq")
         ports = {d: self._antenna.get((d, channel)) for d in dirs}
+        were = {}   # where none was selected: the port the radio was on before one was picked
         if freq is None:
             refuse = False
         else:
             for d in dirs:
-                self._auto_port(d, channel, freq)
+                self._auto_port(d, channel, freq, were)
         chain = self._chain(direction or "rx", channel)    # hardware between the radio and the air (None: none)
         if freq is None:
             freq = self.caps.default_freq if chain is None else chain.to_rf(self.caps.default_freq)
         radio = freq if chain is None else chain.to_if(freq)    # what the radio itself tunes
+        reach = self.caps.freq
+        if (direction or "rx") == "rx" and self._rx_offset:   # (the radio is tuned that far from the stream's centre)
+            shift = self._rx_shift()
+            reach = [_caps.Range(r.lo + shift, r.hi + shift, r.step) for r in reach]
         try:
-            held = self._within(radio, self.caps.freq, "Frequency", refuse)
+            held = self._within(radio, reach, "Frequency", refuse)
         except err.InvalidValue as exc:
-            self._restore_ports(ports, channel)
-            if chain is None:
+            self._restore_ports(ports, were, channel)
+            if chain is None or not math.isfinite(radio):
                 raise
-            lo, hi = chain.span_to_rf(min(r.lo for r in self.caps.freq), max(r.hi for r in self.caps.freq))
+            lo, hi = chain.span_to_rf(min(r.lo for r in reach), max(r.hi for r in reach))
             raise err.InvalidValue(f"{freq:,.0f} Hz is not between {lo:,.0f} and {hi:,.0f}, what the radio reaches "
                                    f"through {chain.name or 'its converter'}") from exc
         if held != radio:
@@ -855,11 +861,12 @@ class Device:
             return None   # another port's chain: not this one's
         return best
 
-    def _auto_port(self, d, channel, freq):
+    def _auto_port(self, d, channel, freq, were=None):
         """Select the antenna port of `d` on `channel` best at `freq` Hz over the air (and the band the rate spans around
         it), by the chains that say what is on each port (`caps.chains`: an antenna's `optimal`/`usable` ranges, a
         converter's reach). Not where the program chose the port itself, the radio has one port, or no chain names a port
-        (nothing to tell them apart). Ties keep the port selected, else the first listed"""
+        (nothing to tell them apart). Ties keep the port selected, else the first listed. were: where none was selected
+        and one is now, {d: the port the radio was on} is put in it"""
         if (d, channel) in self._antenna_chosen:
             return
         ports = list(self.caps.antennas.get(d) or ())
@@ -874,24 +881,30 @@ class Device:
         best = min(enumerate(ports), key=score)[1]
         if best == current:
             return
+        if current is None and were is not None:
+            were[d] = self._get_antenna(d, channel)
         self._set_antenna(d, best, channel=channel)
         self._antenna[(d, channel)] = best
         self.log.debug("%s antenna port %s on channel %s: the best at %.6g Hz", d, best, channel, freq)
         if d == "rx":
             self._note("antenna", best, channel, False)
 
-    def _restore_ports(self, ports, channel):
-        """Put back the antenna ports {direction: name} that a tuning refused had picked others over"""
+    def _restore_ports(self, ports, were, channel):
+        """Put back the antenna ports that a tuning refused had picked others over. ports: {direction: the one selected
+        (None: none was)}; were: {direction: the one the radio was on}"""
         for d, name in ports.items():
             if self._antenna.get((d, channel)) == name:
                 continue
-            if name is None:
-                self._antenna.pop((d, channel), None)
+            back = were.get(d) if name is None else name
+            if back is None:   # (the radio can't say what it was on: what is selected is where it is)
                 continue
-            self._set_antenna(d, name, channel=channel)
-            self._antenna[(d, channel)] = name
+            self._set_antenna(d, back, channel=channel)
+            if name is None:
+                del self._antenna[(d, channel)]
+            else:
+                self._antenna[(d, channel)] = name
             if d == "rx":
-                self._note("antenna", name, channel, False)
+                self._note("antenna", back, channel, False)
 
     def _need_tx(self, direction):
         if direction == "tx" and not self.caps.channels.get("tx"):
@@ -906,6 +919,7 @@ class Device:
         self._check_channel("rx", channel)
         if accuracy is not None and not accuracy >= 0:
             raise ValueError(f"accuracy is a standard error in ppm (>= 0), not {accuracy!r}")
+        self._finite(float(ppm), "Frequency correction")
         self._ppm = float(ppm)
         self._ppm_accuracy = None if accuracy is None else float(accuracy)
         for kind, setter in (("freq", self._tune_freq), ("rate", self._tune_rate)):
@@ -1158,6 +1172,7 @@ class Device:
         if not ranges:
             raise err.NotSupported(f"{type(self).NAME} has no adjustable {d.upper()} filter")
         want = self._now_rate if bandwidth is None else bandwidth
+        self._finite(want, "Bandwidth")
         fits = [r for r in ranges if r.hi >= want]
         if fits:
             bw = min(max(want, r.lo) for r in fits)
@@ -1289,6 +1304,7 @@ class Device:
         """Set the device's time; at_pps: on the next PPS edge (to align several radios: see the clock and time sources).
         Raises `err.NotSupported` for a radio without a clock"""
         self._need_clock("set_time")
+        self._finite(float(seconds), "Time")
         self._set_time(float(seconds), bool(at_pps))
     def _need_clock(self, what):
         self._ensure_open(what)
@@ -1791,7 +1807,8 @@ class Device:
         meta: yield (frequency, samples, RxMeta). on_drop: "raise" (as `read`'s), or "retry": capture a step again
         when samples were lost inside it, up to `retries` times, then raise err.Dropped. Starts receiving if it wasn't,
         and stops it again when the sweep ends (or the loop breaks).
-        gain: what `set_rx_gain` takes, set before the sweep; "auto" (or "auto-snr"): `find_gain` at each step. With `meta`, each step's
+        gain: what `set_rx_gain` takes, set once, after the first retune (a fraction is of the range there, where it
+        follows the frequency: `caps.gain_follows_freq`); "auto" (or "auto-snr"): `find_gain` at each step. With `meta`, each step's
         `RxMeta.gain_db` is the total gain it was received at"""
         return _capture.sweep(self, start, stop, step, count, timeout, meta, channel, repeat, offset, skip, on_drop,
                               retries, gain)
@@ -2143,7 +2160,8 @@ class Device:
 
     def _within(self, value, ranges, label, refuse=False):
         """`value` held to the outer limits of `ranges` (a warning, or with `strict` an error, when it is moved).
-        refuse: an error whatever `strict` says"""
+        refuse: an error whatever `strict` says. Not a finite number: always an error"""
+        self._finite(value, label)
         lo, hi = min(r.lo for r in ranges), max(r.hi for r in ranges)
         if refuse and not lo <= value <= hi:
             raise err.InvalidValue(f"{label} {value:,.0f} is out of {type(self).NAME}'s range, {lo:,.0f} to {hi:,.0f}")
@@ -2154,6 +2172,11 @@ class Device:
             self._invalid(f"{label} must be less than {hi:,}")
             return hi
         return value
+
+    def _finite(self, value, label):
+        """`err.InvalidValue` for nan or infinity, which no range check catches and no radio can be given"""
+        if not math.isfinite(value):
+            raise err.InvalidValue(f"{label} must be a finite number, not {value}")
 
     def _ppm_scale(self):
         return 1.0 + self._ppm * 1e-6
@@ -2174,6 +2197,7 @@ class Device:
 
     def _clamp_gain(self, gain, label, step, lo, hi):
         """Round `gain` down to a multiple of `step` and clamp it to [lo, hi], warning if changed"""
+        self._finite(gain, f"{label} gain")
         if step:
             if gain % step:
                 if not _gain.rounding_is_quiet():   # (find_gain sets totals a split may round)

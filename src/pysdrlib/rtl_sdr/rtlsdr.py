@@ -100,6 +100,7 @@ class RTLSDR(NativeDevice):
         """Correct for the crystal's frequency error, in parts per million: whole ppm in the hardware (tuner and
         resampler), the fraction left over in what it is asked for. accuracy: as `Device.set_freq_correction`"""
         self._ensure_open("set_freq_correction")
+        self._finite(float(ppm), "Frequency correction")
         whole = int(round(ppm))
         self.device.set_freq_correction(whole)
         self._ppm_hw = whole

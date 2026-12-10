@@ -30,9 +30,8 @@ def sweep(dev, start, stop, step, count, timeout, meta, channel, repeat, offset,
     shift, shift_of = None, None
     auto = isinstance(gain, str) and gain in AUTO
     near = None   # (auto: the last step's gain, where the next step's search starts)
+    to_set = None if auto else gain   # (set once tuned: a range may follow the frequency)
     try:
-        if gain is not None and not auto:
-            dev.set_rx_gain(gain, channel=channel, flush=True)
         while True:
             for f in freqs:
                 # at the end of the radio's range the offset goes the other way, or not at all: `f` itself is what's asked
@@ -43,6 +42,9 @@ def sweep(dev, start, stop, step, count, timeout, meta, channel, repeat, offset,
                     except err.InvalidValue:
                         if not off:
                             raise
+                if to_set is not None:
+                    dev.set_rx_gain(to_set, channel=channel, flush=True)
+                    to_set = None
                 if auto:
                     dev.find_gain(channel=channel, timeout=timeout, skip=skip, goal=AUTO[gain], near=near)
                     near = dev.get_rx_gain_db(channel=channel)

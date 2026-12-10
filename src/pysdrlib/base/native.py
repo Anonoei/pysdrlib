@@ -65,6 +65,7 @@ class NativeDevice(Device):
         self.on_drop = "warn"
         self._rx_base = 0          # stream index of the queue's sample 0 (the queue restarts when the rate changes)
         self._read_at = {}         # slot -> (`_rx_position`) as the last read of it left it, for its RxMeta
+        self._timed_until = 0.0    # (monotonic) when the stream's timed start is due (`start_rx(at=)`; 0: not timed)
         self._ddc_rate = None      # the receive rate the DDC makes (None: no DDC)...
         self._ddc_source = None    # ... from the hardware's
         self._ddc_logged = None    # (source, rate) of the DDC last logged
@@ -341,8 +342,12 @@ class NativeDevice(Device):
         # before the device starts, so its startup counts (a timed start: from the time it is for)
         self._watchdog.start(self._stream_rate, delay=max(wait, queued))
         self._start_stream(at)
+        self._timed_until = 0.0 if at is None else now + wait
         if at is not None and type(self).START_STAYS_QUEUED:
             self._queued_start = now + wait
+    def _start_pending(self):
+        """Whether the receive stream's timed start is still to come: restarting the stream would lose its time"""
+        return self._state["rx"] and time.monotonic() < self._timed_until
     def _start_stream(self, at):
         """Start the extension's receive stream, at device time `at` (None: now; only with `caps.timed_start`)"""
         if at is None:

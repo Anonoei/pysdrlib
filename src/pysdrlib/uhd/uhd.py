@@ -190,7 +190,8 @@ class B210(USRP):
     the streams need one rate per direction (caps.shared). Gain, filter and antenna are per channel.
 
     A change of the master clock, and of the sample rate while two channels stream, starts the receive stream again:
-    what goes by meanwhile (about half a second, up to one) shows as lost samples (`RxMeta.gaps`).
+    what goes by meanwhile (about half a second, up to one) shows as lost samples (`RxMeta.gaps`). Before a timed
+    start (`start_rx(at=)`) is due, such a change raises `err.Busy`.
 
     The gain is the AD9361's single programmable gain (PGA): `set_rx_pga_gain`/`set_tx_pga_gain`, or the generic
     `set_rx_gain`/`set_tx_gain` (a fraction of the range, or `units.dB`).
@@ -244,10 +245,14 @@ class B210(USRP):
     @contextlib.contextmanager
     def _rx_paused(self):
         """Around a change the receive stream can't run through: paused, if it is running, and resumed after. What went
-        by in between shows as a gap (`RxMeta.gaps`). Nested, the outermost does it"""
+        by in between shows as a gap (`RxMeta.gaps`). Nested, the outermost does it. Not before a timed start is due
+        (`err.Busy`): resumed, the stream would start at once, not at its time"""
         if self._paused or not self.device.is_streaming():
             yield
             return
+        if self._start_pending():
+            raise err.Busy(f"{type(self).NAME}: this change restarts the receive stream, which would lose its timed start: "
+                           "make it before start_rx(at=), or after the start time")
         with self._reconfiguring():
             self.device.pause_rx()
             self._paused = True

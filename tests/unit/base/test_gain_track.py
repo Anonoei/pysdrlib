@@ -58,6 +58,7 @@ def test_a_retune_is_searched_again(monkeypatch):
 def test_a_floor_that_moves_and_stays_is_searched_again(monkeypatch):
     monkeypatch.setattr(settings.track, "HOLD", 0.0)
     monkeypatch.setattr(settings.track, "MIN_INTERVAL", 0.0)
+    monkeypatch.setattr(settings.track, "FLOOR_EVERY", 0.0)   # (reads here are faster than the radio's)
     with pysdrlib.open("sim", **SIM) as sdr:
         sdr.initialize(freq=100e6, rate=1e6)
         sdr.set_rx_gain_mode("track-snr")
@@ -132,3 +133,21 @@ def test_a_stream_is_tracked_as_reads_are():
             next(iter(s))
         assert sdr.get_rx_gain_db() > 20
         sdr.stop_rx()
+
+
+def test_the_tracker_looks_at_the_floor_only_so_often(monkeypatch):
+    monkeypatch.setattr(settings.track, "FLOOR_EVERY", 0.1)
+    looks = []
+    monkeypatch.setattr(track._gain, "quiet_floor", lambda x: looks.append(1) or -80.0)
+    quiet = np.zeros(65536, np.complex64)
+    t = track.Tracker("clip")
+    t.searched(0.0)
+    for k in range(50):
+        assert t.observe(k * 0.01, quiet, False) is None
+    assert 4 <= len(looks) <= 6
+    assert t.observe(0.491, np.full(65536, 1 + 1j, np.complex64), False) is None   # (CLIP_HOLD, not the floor's wait)
+    assert t.observe(0.6, np.full(65536, 1 + 1j, np.complex64), False) == "clipping"
+    n = len(looks)
+    t.searched(0.6)
+    t.observe(0.601, quiet, False)
+    assert len(looks) == n + 1                    # at once after a search

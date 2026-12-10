@@ -243,3 +243,9 @@ def test_ls_lists_a_servers_radios(server, capsys):
     assert f"{targets.short(server.endpoint)}/sim-0" in out and "sim-0 sim on" in out and "(idle, free)" in out
     with pytest.raises(SystemExit, match="without a radio"):
         main(["ls", "--servers", "radiohost/sim"])
+
+
+def test_a_setting_the_radio_refuses_is_a_value_error():
+    with pysdrlib.open("sim") as sdr:
+        with pytest.raises(ValueError, match="set_rx_freq"):
+            options.apply_settings(sdr, [("rx_freq", 1e12)])
