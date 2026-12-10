@@ -585,7 +585,7 @@ def _connect(address: Optional[str] = None, device: Optional[str] = None, *, cla
     if address is None:
         return _connect_anywhere(device, claim, reuse, **kwargs)
     with Client(address, kwargs.get("timeout", 5.0)) as client:
-        hosted, types = client.list(), client.types()
+        hosted, types, openable = client.list(), client.types(), client.openable()
     ids = {d["id"]: d for d in hosted}
     choosing = any(kwargs.get(k) is not None for k in ("serial", "label", "need", "want", "pick"))
     if device is None or (choosing and device not in ids):
@@ -596,10 +596,10 @@ def _connect(address: Optional[str] = None, device: Optional[str] = None, *, cla
         try:
             dev.open()
         except err.NoDevice as e:
-            # Nothing attached for it to pick: a server of one type that needs no hardware (`--devices sim`) opens that
-            if not (device is None and not choosing and e.reason == "none_attached" and len(types) == 1):
+            # Nothing attached for it to pick: a server that opens one type with no hardware (`--devices sim`) opens that
+            if not (device is None and not choosing and e.reason == "none_attached" and len(openable) == 1):
                 raise
-            return _connect(address, types[0], claim=claim, reuse=reuse, **kwargs)
+            return _connect(address, openable[0], claim=claim, reuse=reuse, **kwargs)
         return dev
     if device in ids:
         dev = RemoteDevice(address, id=device, **kwargs)

@@ -167,6 +167,10 @@ def openable(reply: dict) -> list:
     """The types a `hello` or `list` reply offers as a choice (`Server.openable`); an older server: all its types"""
     return reply["openable"] if "openable" in reply else reply.get("types") or []
 
+def free_units(reply: dict) -> list:
+    """The radios a `list` reply says are attached and not open on the server (it hosts none of them)"""
+    return [a for a in reply.get("available", []) if not a.get("hosted")]
+
 def mismatch(version, package, peer_version, peer_package, peer):
     """Why this side (protocol `version`, pysdrlib `package`) and `peer` ("server" or "client", running protocol
     `peer_version` and pysdrlib `peer_package`) can't talk, naming the one to update; None when they can"""

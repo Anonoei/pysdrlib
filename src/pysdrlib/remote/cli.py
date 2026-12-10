@@ -390,7 +390,6 @@ def list_rows(res) -> tuple:
     """`list`'s table: (header, rows, details) from the server's LIST reply. One row a radio: those it has open first
     (with who has it and where it is tuned), then the rest attached, then those on its USB bus that didn't answer"""
     rows, details = [], []
-    hosted = {d["id"]: d for d in res["devices"]}
     by_worker = {a["hosted"]: a for a in res.get("available", []) if a["hosted"]}
     for d in res["devices"]:
         unit = by_worker.get(d["id"], {})
@@ -404,9 +403,7 @@ def list_rows(res) -> tuple:
         lines = [f"{key}: {d[key]}" for key in ("need", "want") if d.get(key)]
         lines += [format_chain(chain) for chain in d.get("chains", [])]
         details.append(lines)
-    for a in res.get("available", []):
-        if a["hosted"] in hosted:
-            continue
+    for a in protocol.free_units(res):
         rows.append(("-", a["driver"], a["serial"] or "-", _radio_name(a["label"], a["serial"], a.get("description", "")), "free"))
         details.append([])
     for u in res.get("unanswered", []):

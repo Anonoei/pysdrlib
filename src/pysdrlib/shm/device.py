@@ -76,21 +76,22 @@ class ShmDevice(NativeDevice):
         serial = serial_number
         live = stream.streams(directory)
         names = [m["name"] for m in live]
+        why = "none_attached" if not names else "unmet"   # (no stream at all, or none that fits)
         if name is None and serial is not None:
             matches = [n for n in names if n == serial] or [n for n in names if n.endswith(serial)]
             if len(matches) != 1:
                 raise err.NoDevice(f"{'no' if not matches else 'more than one'} stream is named {serial!r} "
-                                   f"(streams: {', '.join(names) or 'none'})", reason="none_attached" if not names else "unmet")
+                                   f"(streams: {', '.join(names) or 'none'})", reason=why)
             name = matches[0]
         if name is None:
             if len(names) != 1:
                 raise err.NoDevice(f"open('shm', name=...): which stream? ({', '.join(names)})" if names else
-                                   f"no stream is published in {stream.stream_dir(directory)}", reason="none_attached" if not names else "unmet")
+                                   f"no stream is published in {stream.stream_dir(directory)}", reason=why)
             name = names[0]
         m = next((m for m in live if m["name"] == name), None)
         if m is None:
             raise err.NoDevice(f"no stream {name!r} is published (streams: {', '.join(names) or 'none'})",
-                               reason="none_attached" if not names else "unmet")
+                               reason=why)
         self.manifest, self.directory, self._ended = m, directory, None
         self._assume(freq=float(m["freq"]), rate=float(m["rate"]))
         dev = _samples.NullDevice()
