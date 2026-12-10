@@ -17,7 +17,7 @@ sdr.start_tx(); sdr.write(tone)               # complex64, full scale is +-1; sd
 | Sample rate | 520.834 kS/s - 61.44 MS/s, full duplex |
 | Samples | complex int 12 (SC16 Q11) |
 | Channels | 2 RX, 2 TX (`start_rx(channels=(0, 1))`, `start_tx(channels=(0, 1))`) |
-| Gain | one stage per direction. RX `full` (whole dB; 1 to 77 below 1.3 GHz, -4 to 71 up to 4 GHz, -10 to 62 above: libbladeRF clamps to the band), TX `dsa` (-89 to 0 dB: 0 is full power). `set_rx_gain_mode("auto")` for the AD9361's AGC |
+| Gain | one stage per direction. RX `full` (whole dB; 1 to 77 below 1.3 GHz, -4 to 71 up to 4 GHz, -10 to 62 above: libbladeRF clamps to the band), TX `dsa` (-89 to 0 dB: 0 is full power). `set_rx_gain_mode("agc")` for the AD9361's AGC |
 | Bandwidth | 200 kHz - 56 MHz analog filter, per channel |
 | Bias tee | `set_bias_t` |
 | Settings | `clock_output` |

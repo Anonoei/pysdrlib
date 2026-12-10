@@ -11,7 +11,7 @@ is named here, and the same for a radio on a server (its caps are the hosted rad
 | --- | --- | --- |
 | `gain` | `set_rx_gain` | a fraction of the range, `30dB`, `auto` or `auto-snr` (`units.parse_gain`) |
 | `gain:<STAGE>` | `set_rx_gain_db(value, STAGE)` | dB |
-| `gain_mode` | `set_rx_gain_mode` | one of `rx_gain_modes()` ("auto": the radio's AGC) |
+| `gain_mode` | `set_rx_gain_mode` | one of `rx_gain_modes()` ("agc": the radio's own) |
 | `bandwidth` | `set_rx_bandwidth` | Hz (`1.5M`); empty or `auto`: the radio's choice for the rate |
 | `ppm` | `set_freq_correction` | the reference's error, ppm |
 | `antenna` | `set_rx_antenna` | one of `rx_antennas()`, or `auto`: the port best at the frequency (the default) |
@@ -112,7 +112,7 @@ def controls(dev, channel: int = 0) -> list:
     modes = dev.rx_gain_modes(ch)
     if len(modes) > 1:
         add("gain_mode", "Gain mode", "choice", _read(lambda: dev.get_rx_gain_mode(ch), modes[0]), choices=tuple(modes),
-            doc="manual (the gain set), auto (the radio's own AGC), track (pysdrlib's, see Device.set_rx_gain_mode)")
+            doc="manual (the gain set), agc (the radio's own), track (pysdrlib's, see Device.set_rx_gain_mode)")
     ranges = caps.bandwidths["rx"]
     if ranges:
         add("bandwidth", "Filter", "number", _read(lambda: dev.get_rx_bandwidth(ch)), min=min(r.lo for r in ranges),

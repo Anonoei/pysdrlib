@@ -257,7 +257,7 @@ class TestCapabilities:
                 driver.set_clock_source("external")
         if driver.caps.gain_modes["rx"] == ["manual"]:
             with pytest.raises(err.NotSupported):
-                driver.set_rx_gain_mode("auto")
+                driver.set_rx_gain_mode("agc")
 
     def test_settings_reach_the_driver(self, driver):
         for name, s in driver.settings().items():
@@ -299,9 +299,9 @@ def test_rtl_sdr_gain_table_and_agc(monkeypatch):
     d._caps = None
     assert d.caps.gains["rx"]["RF"].values[-1] == 49.6
     assert d.set_rx_gain(units.dB(30)) is not None and d.get_rx_gain_db() == 29.7 and d.device.of("set_rx_rf_gain")[-1] == (29.7,)
-    assert d.rx_gain_modes() == ["manual", "auto", "track", "track-snr"]
-    d.set_rx_gain_mode("auto")
-    assert d.device.of("set_agc")[-1] == (True,) and d.get_rx_gain_mode() == "auto"
+    assert d.rx_gain_modes() == ["manual", "agc", "track", "track-snr"]
+    d.set_rx_gain_mode("agc")
+    assert d.device.of("set_agc")[-1] == (True,) and d.get_rx_gain_mode() == "agc"
     assert len(d.caps.rates) == 2   # the RTL2832U has no rates between them
 
 def test_rx888_rates_and_settings(monkeypatch):

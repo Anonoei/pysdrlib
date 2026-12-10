@@ -144,7 +144,7 @@ class BladeRF(MultiChannelNativeDevice):
         # one synthesizer per direction; one sample clock for everything; the rest is per channel
         caps.shared = {"freq": "direction", "rate": "device", "gain": "channel", "bandwidth": "channel", "antenna": "channel"}
         caps.bandwidths = {"rx": [Range(*d.rx_bandwidth_range(0)[:2])], "tx": [Range(*d.tx_bandwidth_range(0)[:2])]}
-        caps.gain_modes = {"rx": ["manual", "auto"], "tx": ["manual"]}
+        caps.gain_modes = {"rx": ["manual", "agc"], "tx": ["manual"]}
         caps.gain_follows_freq = True
         caps.gains["rx"]["FULL"] = self._rx_gain_stage()
         caps.clock_sources = list(CLOCK_SOURCES)
@@ -157,8 +157,8 @@ class BladeRF(MultiChannelNativeDevice):
     def _set_gain_mode(self, direction, mode, channel=0):
         if direction == "tx":
             raise err.NotSupported(f"{type(self).NAME} has no TX gain modes")
-        # "auto" is libbladeRF's default mode: the AD9361's slow-attack AGC
-        self.device.set_rx_gain_mode(GAIN_MODE.DEFAULT if mode == "auto" else GAIN_MODE.MGC, channel)
+        # "agc" is libbladeRF's default mode: the AD9361's slow-attack AGC
+        self.device.set_rx_gain_mode(GAIN_MODE.DEFAULT if mode == "agc" else GAIN_MODE.MGC, channel)
     def _set_clock_source(self, name):
         self.device.set_clock_select(name)
 

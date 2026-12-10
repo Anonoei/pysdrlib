@@ -13,7 +13,7 @@
   RTL2832U's limit, not the port's (it is a USB 2.0 device, and a USB 3 port is no faster for it)
 - Samples (complex uint8, offset binary, converted to complex64)
 - Gain (dB): one tuner gain, `set_rx_rf_gain` (same as `set_rx_gain`), 0 - 49.6 in uneven steps; the driver snaps to the nearest.
-  `set_agc(True)` (or `set_rx_gain_mode("auto")`) lets the tuner choose instead, until a gain is set
+  `set_agc(True)` (or `set_rx_gain_mode("agc")`) lets the tuner choose instead, until a gain is set
 - Bias-T (RTL-SDR Blog V3 and V4 only), frequency correction in ppm (`set_freq_correction`)
 - `open(serial_number=None, index=0)` picks a dongle when several are attached
 - On some hosts USB stalls the first control transfer after a pause while samples stream (`LIBUSB_ERROR_PIPE`, -9;

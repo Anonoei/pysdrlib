@@ -89,8 +89,8 @@ class RTLSDR(NativeDevice):
         self._record_gain_mode("rx", "manual", channel)   # setting a gain turns the tuner's automatic gain off
 
     def set_agc(self, enable):
-        """Let the tuner choose its gain, or (False) return to the gain last set: `set_rx_gain_mode("auto" / "manual")`"""
-        self.set_rx_gain_mode("auto" if enable else "manual")
+        """Let the tuner choose its gain, or (False) return to the gain last set: `set_rx_gain_mode("agc" / "manual")`"""
+        self.set_rx_gain_mode("agc" if enable else "manual")
 
     def _set_bias_t(self, bias):
         """Bias tee on the antenna port (RTL-SDR Blog V3 and V4 only; no effect on other dongles)"""
@@ -113,7 +113,7 @@ class RTLSDR(NativeDevice):
         low, high = self.SAMPLE_RATE_GAP
         lo, hi = caps.rates[0].lo, caps.rates[-1].hi
         caps.rates = [Range(lo, low), Range(high, hi)]
-        caps.gain_modes["rx"] = ["manual", "auto"]
+        caps.gain_modes["rx"] = ["manual", "agc"]
         try:
             tuner = self.device.tuner
             if isinstance(tuner, str):
@@ -133,4 +133,4 @@ class RTLSDR(NativeDevice):
         return caps
 
     def _set_gain_mode(self, direction, mode, channel=0):
-        self.device.set_agc(mode == "auto")
+        self.device.set_agc(mode == "agc")

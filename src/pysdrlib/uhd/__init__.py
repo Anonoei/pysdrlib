@@ -28,7 +28,7 @@ sdr.start_tx(); sdr.write(tone)            # complex64, full scale is +-1; sdr.g
 | Frequency | 50 MHz - 6 GHz |
 | Sample rate | 200 kS/s - 61.44 MS/s (about 32 MS/s sustained over USB 3 with Python in the loop) |
 | Channels | B210: 2 RX, 2 TX (`start_rx(channels=(0, 1))`, `start_tx(channels=(0, 1))`); B200: 1 |
-| Gain | one stage per direction, the AD9361 PGA: RX 0-76 dB (1 dB), TX 0-89.75 dB (0.25 dB); `set_rx_gain_mode("auto")` for RX AGC |
+| Gain | one stage per direction, the AD9361 PGA: RX 0-76 dB (1 dB), TX 0-89.75 dB (0.25 dB); `set_rx_gain_mode("agc")` for RX AGC |
 | Antennas | RX: `TX/RX`, `RX2`. TX: `TX/RX` |
 | Bandwidth | 200 kHz - 56 MHz analog filter, per direction |
 | Settings | `dc_offset_auto`, `iq_balance_auto`, `time_source`, `master_clock_rate` |

@@ -100,13 +100,13 @@ class TestGainMode:
     """`get_rx_gain_mode` says what the tuner is doing, however it was told"""
 
     def test_setting_a_gain_ends_automatic_gain(self, sdr):
-        sdr.set_rx_gain_mode("auto")
+        sdr.set_rx_gain_mode("agc")
         sdr.set_rx_gain(units.dB(20))
         assert sdr.get_rx_gain_mode() == "manual"
 
     def test_set_agc_is_the_gain_mode(self, sdr):
         sdr.set_agc(True)
-        assert sdr.get_rx_gain_mode() == "auto"
+        assert sdr.get_rx_gain_mode() == "agc"
         sdr.set_agc(False)
         assert sdr.get_rx_gain_mode() == "manual" and calls(sdr, "set_agc") == [(True,), (False,)]
 

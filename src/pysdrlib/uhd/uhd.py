@@ -485,13 +485,13 @@ class B210(USRP):
         caps.shared = {"freq": "direction", "rate": "direction", "gain": "channel", "bandwidth": "channel", "antenna": "channel"}
         # Frequency and rates stay CAPS': UHD's own ranges include the DSP's reach beyond the frontend, and the
         # rates it lists are only those the current master clock gives
-        caps.gain_modes = {"rx": ["manual", "auto"], "tx": ["manual"]}
+        caps.gain_modes = {"rx": ["manual", "agc"], "tx": ["manual"]}
         return caps
 
     def _set_gain_mode(self, direction, mode, channel=0):
         if direction == "tx":
             raise err.NotSupported(f"{type(self).NAME} has no TX gain modes")
-        self.device.set_rx_agc(mode == "auto", channel)
+        self.device.set_rx_agc(mode == "agc", channel)
     # --- which channels stream --- #
     def _set_rx_channels(self, channels):
         tx = len(self.tx_channels) if self.device.is_transmitting() else 1

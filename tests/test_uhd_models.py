@@ -212,7 +212,7 @@ class TestSeries:
     def test_no_gain_mode_no_bias_tee(self, cls, opened):
         sdr = opened(cls, addr="a")
         with pytest.raises(err.NotSupported):
-            sdr.set_rx_gain_mode("auto")
+            sdr.set_rx_gain_mode("agc")
         with pytest.raises(err.NotSupported):
             sdr.set_bias_t(True)
 

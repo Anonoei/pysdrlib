@@ -22,7 +22,7 @@ print(sdr.get_rx_gain(), sdr.get_rx_gain_db(), sdr.get_rx_gains_db())   # fracti
 # --8<-- [start:other]
 print(sdr.rx_gain_modes(), sdr.settings())   # automatic gain modes, everything else the device has
 for call in (lambda: sdr.set_rx_bandwidth(1.5e6),     # analog filter (caps.bandwidths)
-             lambda: sdr.set_rx_gain_mode("auto")):   # automatic gain where the device has it
+             lambda: sdr.set_rx_gain_mode("agc")):   # the radio's own AGC, where it has one
     try:
         call()
     except pysdrlib.err.NotSupported as e:            # the simulator has neither

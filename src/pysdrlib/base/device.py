@@ -1041,13 +1041,14 @@ class Device:
         return spec.min, spec.max
 
     def rx_gain_modes(self, channel=0):
-        """["manual"] and, when the receiver can set its own gain, "auto\""""
+        """["manual"] and, when the receiver can set its own gain, "agc"; and pysdrlib's "track" and "track-snr\""""
         return list(self.caps.gain_modes[self._direction("rx", channel)])
     def tx_gain_modes(self, channel=0):
         """The transmitter's gain modes (["manual"])"""
         return list(self.caps.gain_modes[self._direction("tx", channel)])
     def set_rx_gain_mode(self, mode, channel=0):
-        """"auto": the receiver sets its own gain (AGC), "manual": the gain last set. "track" and "track-snr" (every
+        """"agc": the radio sets its own gain as it receives, "manual": the gain last set (`set_rx_gain("auto")` is another
+        thing: pysdrlib measures and sets a gain once, on any radio). "track" and "track-snr" (every
         receiver with gain stages): `find_gain` (goal "clip" or "snr") searched again between reads when receiving
         starts, the channel is retuned, a read clips, or the noise floor moves and stays moved (`pysdrlib.base.track`).
         Raises `err.NotSupported` for a mode the device lacks"""
