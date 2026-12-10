@@ -99,11 +99,11 @@ class TestHardware:
     def test_info(self):
         dev = hackrf.open()
         try:
-            assert hackrf.board_id_read(dev) in (0, 1, 2, 3, 4, 5)
-            assert hackrf.version_string_read(dev)
-            part, serial = hackrf.board_partid_serialno_read(dev)
+            assert dev.board_id_read() in (0, 1, 2, 3, 4, 5)
+            assert dev.version_string_read()
+            part, serial = dev.board_partid_serialno_read()
             assert serial in hackrf.device_list().serial_numbers
-            assert hackrf.usb_api_version_read(dev).count(".") == 1
+            assert dev.usb_api_version_read().count(".") == 1
         finally:
             dev.close()
 
