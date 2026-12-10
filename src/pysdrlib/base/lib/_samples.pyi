@@ -30,7 +30,7 @@ class NullDevice:
         ...
     def read_rx(self, count: typing.Any = None, slot: typing.SupportsInt | typing.SupportsIndex = 0) -> numpy.typing.NDArray[numpy.complex64]:
         ...
-    def read_rx_into(self, out: typing.Annotated[numpy.typing.ArrayLike, numpy.complex64], timeout: typing.SupportsFloat | typing.SupportsIndex, slot: typing.SupportsInt | typing.SupportsIndex = 0) -> tuple[int, int, int, int, int, int, int, float]:
+    def read_rx_into(self, out: numpy.typing.NDArray[numpy.complex64], timeout: typing.SupportsFloat | typing.SupportsIndex, slot: typing.SupportsInt | typing.SupportsIndex = 0) -> tuple[int, int, int, int, int, int, int, float]:
         ...
     def read_rx_tap(self, id: typing.SupportsInt | typing.SupportsIndex, count: typing.SupportsInt | typing.SupportsIndex, timeout: typing.SupportsFloat | typing.SupportsIndex) -> tuple[numpy.typing.NDArray[numpy.complex64], int]:
         ...
@@ -213,7 +213,7 @@ class ShmRing:
         """
         Writer: append samples whose first has stream index `first` (at or after head; later records a gap).
         """
-    def read(self, out: typing.Annotated[numpy.typing.ArrayLike, numpy.complex64], pos: typing.SupportsInt | typing.SupportsIndex) -> tuple[int, int]:
+    def read(self, out: numpy.typing.NDArray[numpy.complex64], pos: typing.SupportsInt | typing.SupportsIndex) -> tuple[int, int]:
         """
         Reader: fill `out` with up to len(out) samples from stream index `pos`; returns (count, index of the first). The index is past `pos` when the reader was lapped or was in a gap; with count 0 it is where to continue.
         """
@@ -239,7 +239,7 @@ def air_levels() -> list[str]:
     """
     The builds of the air's mixing loops this CPU can run, narrowest first
     """
-def air_mix(out: typing.Annotated[numpy.typing.ArrayLike, numpy.complex64], buf: typing.Annotated[numpy.typing.ArrayLike, numpy.complex64], k0: typing.SupportsInt | typing.SupportsIndex, params: typing.Annotated[numpy.typing.ArrayLike, numpy.float64], nearest: bool = False, level: typing.Any = None) -> None:
+def air_mix(out: numpy.typing.NDArray[numpy.complex64], buf: typing.Annotated[numpy.typing.ArrayLike, numpy.complex64], k0: typing.SupportsInt | typing.SupportsIndex, params: typing.Annotated[numpy.typing.ArrayLike, numpy.float64], nearest: bool = False, level: typing.Any = None) -> None:
     """
     out += what a receiver hears of a transmitter's stream `buf` (its first sample is stream index k0); `level`: a build to run ("generic", "avx2", "avx512"; default: the widest this CPU has, PYSDRLIB_SIMD caps it)
     """
@@ -247,7 +247,7 @@ def air_range(params: typing.Annotated[numpy.typing.ArrayLike, numpy.float64], n
     """
     (least, greatest stream index, whether any is delayed) of n samples of what a receiver hears of a transmitter
     """
-def air_rotate(out: typing.Annotated[numpy.typing.ArrayLike, numpy.complex64], cyc0: typing.SupportsFloat | typing.SupportsIndex, freq: typing.SupportsFloat | typing.SupportsIndex, rate: typing.SupportsFloat | typing.SupportsIndex, fs: typing.SupportsFloat | typing.SupportsIndex, level: typing.Any = None) -> None:
+def air_rotate(out: numpy.typing.NDArray[numpy.complex64], cyc0: typing.SupportsFloat | typing.SupportsIndex, freq: typing.SupportsFloat | typing.SupportsIndex, rate: typing.SupportsFloat | typing.SupportsIndex, fs: typing.SupportsFloat | typing.SupportsIndex, level: typing.Any = None) -> None:
     """
     out *= exp(2 pi i (cyc0 + freq s + rate s^2 / 2)), s = k / fs, in place
     """
@@ -255,7 +255,7 @@ def air_simd() -> str:
     """
     The build of the air's mixing loops this process runs: "avx512", "avx2" or "generic"
     """
-def clip_unit(out: typing.Annotated[numpy.typing.ArrayLike, numpy.complex64], level: typing.Any = None) -> None:
+def clip_unit(out: numpy.typing.NDArray[numpy.complex64], level: typing.Any = None) -> None:
     """
     I and Q limited to +-1 in place (an ADC's range)
     """
@@ -265,11 +265,11 @@ def cpu() -> dict:
     """
 def decode(raw: collections.abc.Buffer, kind: str, bits: typing.SupportsInt | typing.SupportsIndex, storage: typing.SupportsInt | typing.SupportsIndex, packed: bool = False, big_endian: bool = False, valid: typing.Any = None) -> numpy.typing.NDArray[numpy.complex64]:
     ...
-def decode_into(raw: collections.abc.Buffer, out: typing.Annotated[numpy.typing.ArrayLike, numpy.complex64], kind: str, bits: typing.SupportsInt | typing.SupportsIndex, storage: typing.SupportsInt | typing.SupportsIndex, packed: bool = False, big_endian: bool = False) -> int:
+def decode_into(raw: collections.abc.Buffer, out: numpy.typing.NDArray[numpy.complex64], kind: str, bits: typing.SupportsInt | typing.SupportsIndex, storage: typing.SupportsInt | typing.SupportsIndex, packed: bool = False, big_endian: bool = False) -> int:
     ...
 def encode(iq: typing.Annotated[numpy.typing.ArrayLike, numpy.complex64], kind: str, bits: typing.SupportsInt | typing.SupportsIndex, storage: typing.SupportsInt | typing.SupportsIndex, packed: bool = False, big_endian: bool = False) -> numpy.typing.NDArray[numpy.uint8]:
     ...
-def noise_add(out: typing.Annotated[numpy.typing.ArrayLike, numpy.complex64], key: typing.Annotated[collections.abc.Sequence[typing.SupportsInt | typing.SupportsIndex], "FixedSize(4)"], counter: typing.SupportsInt | typing.SupportsIndex, sigma: typing.SupportsFloat | typing.SupportsIndex, level: typing.Any = None) -> None:
+def noise_add(out: numpy.typing.NDArray[numpy.complex64], key: typing.Annotated[collections.abc.Sequence[typing.SupportsInt | typing.SupportsIndex], "FixedSize(4)"], counter: typing.SupportsInt | typing.SupportsIndex, sigma: typing.SupportsFloat | typing.SupportsIndex, level: typing.Any = None) -> None:
     """
     out[k] += sigma (a + ib), a and b standard normal and a function of (key, counter + k) alone: any block size, build or thread gives the same noise. key: four 32-bit words
     """
@@ -277,11 +277,11 @@ def outside(iq: typing.Annotated[numpy.typing.ArrayLike, numpy.complex64], kind:
     """
     How many components (I or Q) of `iq` `encode` would saturate to this format's range: outside it before rounding, or NaN. Integer formats of 8 or 16 bits, not packed (ValueError for another).
     """
-def phase_walk(out: typing.Annotated[numpy.typing.ArrayLike, numpy.complex64], theta0: typing.SupportsFloat | typing.SupportsIndex, step: typing.SupportsFloat | typing.SupportsIndex, key: typing.Annotated[collections.abc.Sequence[typing.SupportsInt | typing.SupportsIndex], "FixedSize(4)"], counter: typing.SupportsInt | typing.SupportsIndex, level: typing.Any = None) -> float:
+def phase_walk(out: numpy.typing.NDArray[numpy.complex64], theta0: typing.SupportsFloat | typing.SupportsIndex, step: typing.SupportsFloat | typing.SupportsIndex, key: typing.Annotated[collections.abc.Sequence[typing.SupportsInt | typing.SupportsIndex], "FixedSize(4)"], counter: typing.SupportsInt | typing.SupportsIndex, level: typing.Any = None) -> float:
     """
     out *= exp(i theta), theta a running sum of step * standard normals from theta0 (noise as noise_add's); returns the phase at the end, in [0, 2 pi)
     """
-def receiver_flaws(out: typing.Annotated[numpy.typing.ArrayLike, numpy.complex64], x: typing.Annotated[numpy.typing.ArrayLike, numpy.complex64], scale: complex | typing.SupportsComplex | typing.SupportsFloat | typing.SupportsIndex, leak: typing.Any = None, a2: typing.SupportsFloat | typing.SupportsIndex = 0.0, oip3: typing.SupportsFloat | typing.SupportsIndex = 0.0, dc: typing.Any = None, level: typing.Any = None) -> None:
+def receiver_flaws(out: numpy.typing.NDArray[numpy.complex64], x: typing.Annotated[numpy.typing.ArrayLike, numpy.complex64], scale: complex | typing.SupportsComplex | typing.SupportsFloat | typing.SupportsIndex, leak: typing.Any = None, a2: typing.SupportsFloat | typing.SupportsIndex = 0.0, oip3: typing.SupportsFloat | typing.SupportsIndex = 0.0, dc: typing.Any = None, level: typing.Any = None) -> None:
     """
     out = x scale, + leak (real), compressed (a2 = a^2 of the 1 dB point, 0: not), minus its third order (oip3 as a power ratio, 0: not), + dc: a receiver's flaws in one pass
     """
@@ -293,7 +293,7 @@ def simd() -> str:
     """
     The build of the conversion's loops this process runs: "avx2" or "generic" (PYSDRLIB_SIMD caps it)
     """
-def tone_add(out: typing.Annotated[numpy.typing.ArrayLike, numpy.complex64], first: typing.SupportsFloat | typing.SupportsIndex, cycles: typing.SupportsFloat | typing.SupportsIndex, amp: typing.SupportsFloat | typing.SupportsIndex = 1.0, level: typing.Any = None) -> None:
+def tone_add(out: numpy.typing.NDArray[numpy.complex64], first: typing.SupportsFloat | typing.SupportsIndex, cycles: typing.SupportsFloat | typing.SupportsIndex, amp: typing.SupportsFloat | typing.SupportsIndex = 1.0, level: typing.Any = None) -> None:
     """
     out[k] += amp exp(2 pi i cycles (first + k)), the phase wrapped to a cycle in float64
     """

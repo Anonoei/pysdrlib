@@ -41,6 +41,16 @@ inline SampleFormat make_format(const std::string& kind, int bits, int storage, 
     return f;
 }
 
+// The bytes of a C-contiguous buffer (any dtype), as the memory a driver would hand over
+inline std::pair<unsigned char*, size_t> contiguous_bytes(const py::buffer_info& info) {
+    py::ssize_t expected = info.itemsize;
+    for (py::ssize_t d = info.ndim - 1; d >= 0; --d) {
+        if (info.shape[d] > 1 && info.strides[d] != expected) throw py::value_error("the buffer must be C-contiguous");
+        expected *= info.shape[d];
+    }
+    return {static_cast<unsigned char*>(info.ptr), static_cast<size_t>(info.size * info.itemsize)};
+}
+
 // A device garbage-collected while open closes it, which joins the driver's threads and can take seconds (a USRP):
 // without the GIL, so the rest of the program carries on meanwhile.
 template <typename Device>
@@ -182,7 +192,7 @@ py::class_<Device> bind_device(py::module_& m, const char* name) {
                 s = d.rx_stats(slot);
             }
             return py::make_tuple(got, first, s.stamps, s.samples, s.total, s.dropped, s.max_chunk, s.seen ? s.age : -1.0);
-        }, py::arg("out"), py::arg("timeout"), py::arg("slot") = 0)
+        }, py::arg("out").noconvert(), py::arg("timeout"), py::arg("slot") = 0)   // (written to: never a converted copy)
         .def("rx_counters", [](const Device& d, size_t slot) {
             // (samples, total, dropped, max_chunk, age): what the stream watchdog needs, without rx_stats()'s dict.
             // age is -1 until something has been delivered.
@@ -198,7 +208,7 @@ py::class_<Device> bind_device(py::module_& m, const char* name) {
         .def("set_rx_ddc", &Device::set_rx_ddc, py::arg("in_rate"), py::arg("out_rate"),
              "A DDC between each receive queue and the stream from the next set_rx_buffer: rate in, rate wanted out (0: "
              "none). Returns the rate it makes")
-        .def("set_rx_filter", &Device::set_rx_filter, py::arg("pass_"), py::arg("atten_db"),
+        .def("set_rx_filter", &Device::set_rx_filter, py::arg("pass_"), py::arg("atten_db"), nogil,
              "The DDC's filter, from the next set_rx_buffer: its passband's edge (0.25-0.46 of the rate out) and the "
              "stopband's depth (40-140 dB)")
         .def("set_rx_shift", &Device::set_rx_shift, py::arg("hz"),
@@ -244,9 +254,9 @@ py::class_<Device> bind_device(py::module_& m, const char* name) {
              "Notches on the stream: (offset from its centre, width) in Hz each, for a stream at `rate`; replaces the last")
         .def("set_rx_gain_linear", &Device::set_rx_gain_linear, py::arg("gain"),
              "A gain (linear) on what each receive queue gets, from the next transfer")
-        .def("set_rx_overload_level", &Device::set_rx_overload_level, py::arg("level"),
+        .def("set_rx_overload_level", &Device::set_rx_overload_level, py::arg("level"), nogil,
              "What counts as full scale in the input of a DDC, for take_rx_overload (a fraction of it)")
-        .def("rx_overload", &Device::rx_overload, py::arg("slot") = 0,
+        .def("rx_overload", &Device::rx_overload, py::arg("slot") = 0, nogil,
              "(over, total): the samples of the input of a DDC at full scale, and all, counted so far")
         .def("rx_stats", [](const Device& d, size_t slot) {
             RingStats s = d.rx_stats(slot);
@@ -269,11 +279,11 @@ py::class_<Device> bind_device(py::module_& m, const char* name) {
         // stop streaming)
         .def("dispatch_rx", [](Device& d, py::buffer data, py::object valid, size_t slot) {
             py::buffer_info info = data.request();
-            const size_t bytes = static_cast<size_t>(info.size * info.itemsize);
+            const auto [ptr, bytes] = contiguous_bytes(info);
             const size_t n = valid.is_none() ? bytes : valid.cast<size_t>();
             if (n > bytes) throw py::value_error("valid is longer than data");
             py::gil_scoped_release release;
-            return d.dispatch_rx(info.ptr, n, slot);
+            return d.dispatch_rx(ptr, n, slot);
         }, py::arg("data"), py::arg("valid") = py::none(), py::arg("slot") = 0)
         // Test hook: `samples` lost before the queue, as a driver reports a hardware overflow (readers see the gap)
         .def("skip_rx", [](Device& d, size_t samples, size_t slot) { d.skip_rx(samples, slot); },

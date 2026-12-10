@@ -2,6 +2,7 @@
 test_native_contract.py. Needs the extension and libsddc_core (built on first use) but no device,
 except for the `hardware` tests, which need PYSDRLIB_HW=1 and an RX888 with an antenna on the V port.
 """
+import threading
 import time
 
 import numpy as np
@@ -123,6 +124,51 @@ class TestSimulated:
         dev.stop_rx()
         assert dev.rx_stats()["skipped"] > 0   # what went by while paused is counted as lost
         assert abs(tone(dev.read_rx(), 4e6)[0] - 100e3) < 20
+
+
+@pytest.mark.parametrize("rate", [float("nan"), float("inf"), float("-inf")])
+def test_a_rate_that_is_not_a_number_is_refused_and_the_stream_runs_on(rate):
+    dev = extio.open_simulated(7.2e6, 0.5)
+    try:
+        dev.set_freq(HF)
+        dev.set_sample_rate(2e6)
+        dev.set_rx_buffer(1 << 20)
+        dev.start_rx()
+        with pytest.raises(lib_err.INVALID_PARAM):
+            dev.set_sample_rate(rate)
+        dev.flush_rx()
+        assert dev.wait_rx(1000, 2.0) >= 1000
+        dev.stop_rx()
+    finally:
+        dev.close()
+
+
+def test_controls_while_another_thread_closes():
+    """A control uses the handle `close` frees: each ends, with its answer or NOT_OPEN"""
+    calls = (lambda d: d.set_freq(HF), lambda d: d.rx_gain_steps("RF"), lambda d: (d.name, d.firmware, d.is_vhf),
+             lambda d: (d.set_rx_rf_gain(0.0), d.set_dither(True), d.set_bias_t(False)), lambda d: d.rx_overload())
+    for _ in range(5):
+        dev = extio.open_simulated(7.2e6, 0.5)
+        dev.set_freq(HF)
+        closed, failed = threading.Event(), []
+
+        def use(call):
+            try:
+                while not closed.is_set():
+                    call(dev)
+            except lib_err.NOT_OPEN:
+                pass
+            except Exception as exc:
+                failed.append(exc)
+        threads = [threading.Thread(target=use, args=(call,)) for call in calls]
+        for thread in threads:
+            thread.start()
+        time.sleep(0.01)
+        dev.close()
+        closed.set()
+        for thread in threads:
+            thread.join(5.0)
+        assert not failed and not any(thread.is_alive() for thread in threads)
 
 
 @pytest.mark.hardware

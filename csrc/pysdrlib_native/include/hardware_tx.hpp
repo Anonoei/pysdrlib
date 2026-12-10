@@ -27,7 +27,7 @@ class TxQueue {
 public:
     // Capacity in samples; discards pending samples and the counts
     void configure(size_t capacity) {
-        std::unique_ptr<float[]> storage(capacity ? new float[2 * capacity] : nullptr);
+        std::unique_ptr<float[]> storage = sample_storage(capacity);
         std::lock_guard<std::mutex> lock(m_);
         buf_ = std::move(storage);
         cap_ = capacity;

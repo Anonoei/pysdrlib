@@ -66,6 +66,7 @@ namespace {
 constexpr size_t CHUNK_BYTES = 1 << 18;     // one read
 constexpr int RCVBUF_BYTES = 4 << 20;       // the kernel's buffer: room for a burst while the thread converts
 constexpr int POLL_MS = 100;                // how soon the thread notices a stop
+constexpr int ACCEPT_RETRY_MS = 10;         // after an accept that failed: the listener stays readable
 // The arrival rate: measured over windows of RATE_WINDOW, after RATE_WARMUP of a stream (or after a pause longer than
 // RATE_GAP) is skipped; reported as unknown once nothing has arrived for RATE_STALE
 constexpr auto RATE_WINDOW = std::chrono::milliseconds(1000);
@@ -451,7 +452,8 @@ void TcpIqDevice::io_loop() {
             pollfd p{};
             p.fd = c->listener;
             p.events = POLLIN;
-            if (sock_poll(&p, 1, POLL_MS) > 0) accept_client(c);
+            if (sock_poll(&p, 1, POLL_MS) > 0 && !accept_client(c))
+                std::this_thread::sleep_for(std::chrono::milliseconds(ACCEPT_RETRY_MS));
             continue;
         }
         pollfd p[2]{};
@@ -467,8 +469,10 @@ void TcpIqDevice::io_loop() {
         if (r == 0) continue;
         if (r < 0 && interrupted(sock_errno())) continue;
         if (r > 0 && listening_ && (p[1].revents & POLLIN)) {
-            accept_client(c);
-            continue;
+            if (accept_client(c)) continue;
+            // It failed (no descriptors left): read the client there is meanwhile, without spinning
+            if (!(p[0].revents & (POLLIN | POLLHUP | POLLERR)))
+                std::this_thread::sleep_for(std::chrono::milliseconds(ACCEPT_RETRY_MS));
         }
         if (r > 0 && !(p[0].revents & (POLLIN | POLLHUP | POLLERR))) continue;   // only the listener had an event
         long n = -1;

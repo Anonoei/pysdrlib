@@ -139,7 +139,10 @@ void mix(cfloat* out, int64_t n, const cfloat* buf, int64_t len, int64_t k0, con
                 int64_t i = (int64_t)fl + PAD - (TAPS / 2 - 1);
                 i = i < 0 ? 0 : (i > hi ? hi : i);
                 at[k] = (int32_t)i;
-                ph[k] = (int32_t)((x - fl) * PHASES + 0.5);
+                // (held to the table: x - fl is NaN for a path that isn't finite)
+                double f = (x - fl) * PHASES + 0.5;
+                f = f > 0.0 ? f : 0.0;
+                ph[k] = (int32_t)(f < PHASES ? f : PHASES);
             }
             for (int k = 0; k < m; ++k) {
                 const float* w = tab.w[ph[k]];

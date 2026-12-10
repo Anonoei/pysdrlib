@@ -4,6 +4,8 @@ No hardware: everything talks over the loopback. The socket is read by the exten
 need the built extension.
 """
 import socket
+import subprocess
+import sys
 import threading
 import time
 
@@ -424,3 +426,34 @@ def test_what_happens_to_the_connection_is_logged(listening, caplog):
         assert wait_for(lambda: any("dropped" in r.getMessage() for r in caplog.records))
     said = [r.getMessage() for r in caplog.records]
     assert any("connected" in m for m in said) and any("waiting for one to connect" in m for m in said)
+
+
+NO_DESCRIPTORS = """
+import os, resource, socket, time
+from pysdrlib.tcpiq.lib import tcpiq
+dev = tcpiq.listen("127.0.0.1", 0, "float", 32, 32)
+dev.set_rx_buffer(100_000)
+dev.start_rx()
+first, second = socket.create_connection(("127.0.0.1", dev.port)), socket.socket()
+while not dev.connections:
+    time.sleep(0.01)
+top = max(int(fd) for fd in os.listdir("/proc/self/fd"))
+resource.setrlimit(resource.RLIMIT_NOFILE, (top + 1, resource.getrlimit(resource.RLIMIT_NOFILE)[1]))
+held = []
+try:
+    while True:
+        held.append(os.dup(0))
+except OSError:
+    pass
+second.connect(("127.0.0.1", dev.port))   # waits in the backlog: there is no descriptor to accept it with
+time.sleep(0.2)
+first.sendall(bytes(8000))
+assert dev.wait_rx(1000, 5.0) == 1000, dev.rx_stats()
+dev.close()
+"""
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="uses /proc and RLIMIT_NOFILE")
+def test_a_client_that_cannot_be_accepted_does_not_hold_up_the_one_connected():
+    done = subprocess.run([sys.executable, "-c", NO_DESCRIPTORS], capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0, done.stderr

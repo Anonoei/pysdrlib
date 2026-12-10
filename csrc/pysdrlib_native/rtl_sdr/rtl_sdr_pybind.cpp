@@ -21,21 +21,24 @@ PYBIND11_MODULE(_rtl_sdr, m) {
         {RTLSDR_ERROR_BUSY, "BUSY", ""},
     });
 
+    // (the controls wait for a start, stop or close on another thread: without the GIL)
+    const auto nogil = py::call_guard<py::gil_scoped_release>();
+
     hw::bind_device<RTLSDRDevice>(m, "device")
         // tuning
-        .def("set_freq", &RTLSDRDevice::set_freq)
-        .def("set_sample_rate", &RTLSDRDevice::set_sample_rate)
-        .def("set_freq_correction", &RTLSDRDevice::set_freq_correction)
+        .def("set_freq", &RTLSDRDevice::set_freq, nogil)
+        .def("set_sample_rate", &RTLSDRDevice::set_sample_rate, nogil)
+        .def("set_freq_correction", &RTLSDRDevice::set_freq_correction, nogil)
 
         // device-specific controls
-        .def("set_rx_rf_gain", &RTLSDRDevice::set_rx_rf_gain)
-        .def("set_agc", &RTLSDRDevice::set_agc)
-        .def("set_bias_t", &RTLSDRDevice::set_bias_t)
+        .def("set_rx_rf_gain", &RTLSDRDevice::set_rx_rf_gain, nogil)
+        .def("set_agc", &RTLSDRDevice::set_agc, nogil)
+        .def("set_bias_t", &RTLSDRDevice::set_bias_t, nogil)
 
         // queries
-        .def("gains", &RTLSDRDevice::gains)
-        .def_property_readonly("tuner", &RTLSDRDevice::tuner)
-        .def("usb_strings", &RTLSDRDevice::usb_strings);
+        .def("gains", &RTLSDRDevice::gains, nogil)
+        .def_property_readonly("tuner", py::cpp_function(&RTLSDRDevice::tuner, nogil))
+        .def("usb_strings", &RTLSDRDevice::usb_strings, nogil);
 
     m.def("device_count", [] { return rtlsdr_device_count(); });
     m.def("device_info", &rtlsdr_device_info);   // (name, manufacturer, product, serial)

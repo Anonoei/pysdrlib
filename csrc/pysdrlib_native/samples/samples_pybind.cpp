@@ -24,16 +24,6 @@ using namespace hw;
 
 namespace {
 
-// The bytes of a C-contiguous buffer (any dtype), as the memory a driver would hand over
-std::pair<const unsigned char*, size_t> contiguous_bytes(const py::buffer_info& info) {
-    py::ssize_t expected = info.itemsize;
-    for (py::ssize_t d = info.ndim - 1; d >= 0; --d) {
-        if (info.shape[d] > 1 && info.strides[d] != expected) throw py::value_error("raw samples must be C-contiguous");
-        expected *= info.shape[d];
-    }
-    return {static_cast<const unsigned char*>(info.ptr), static_cast<size_t>(info.size * info.itemsize)};
-}
-
 // A ShmRing over a buffer the caller maps (a multiprocessing.shared_memory segment): it keeps the buffer exported until
 // release(), so the owner must release() before it closes the segment. release() may come while other threads are in a
 // call (a device closed while one is being read): it waits for them, and later calls raise ValueError.
@@ -41,7 +31,7 @@ class PyShmRing {
 public:
     PyShmRing(py::buffer buf, py::object capacity, uint64_t stream_id)
         : info_(std::make_unique<py::buffer_info>(buf.request(true))) {
-        const size_t size = static_cast<size_t>(info_->size * info_->itemsize);
+        const size_t size = contiguous_bytes(*info_).second;
         if (capacity.is_none()) ring_ = std::make_unique<ShmRing>(info_->ptr, size);
         else ring_ = std::make_unique<ShmRing>(info_->ptr, size, capacity.cast<uint64_t>(), stream_id);
     }
@@ -138,7 +128,7 @@ PYBIND11_MODULE(_samples, m) {
         const double* p = params.data();
         py::gil_scoped_release release;
         k.mix(o, n, b, len, k0, p, nearest);
-    }, py::arg("out"), py::arg("buf"), py::arg("k0"), py::arg("params"), py::arg("nearest") = false, py::arg("level") = py::none(),
+    }, py::arg("out").noconvert(), py::arg("buf"), py::arg("k0"), py::arg("params"), py::arg("nearest") = false, py::arg("level") = py::none(),
        "out += what a receiver hears of a transmitter's stream `buf` (its first sample is stream index k0); `level`: a build to "
        "run (\"generic\", \"avx2\", \"avx512\"; default: the widest this CPU has, PYSDRLIB_SIMD caps it)");
     m.def("air_rotate", [](py::array_t<cfloat, py::array::c_style> out, double cyc0, double freq, double rate, double fs, py::object level) {
@@ -147,7 +137,7 @@ PYBIND11_MODULE(_samples, m) {
         cfloat* o = out.mutable_data();
         py::gil_scoped_release release;
         k.rotate(o, n, cyc0, freq, rate, fs);
-    }, py::arg("out"), py::arg("cyc0"), py::arg("freq"), py::arg("rate"), py::arg("fs"), py::arg("level") = py::none(),
+    }, py::arg("out").noconvert(), py::arg("cyc0"), py::arg("freq"), py::arg("rate"), py::arg("fs"), py::arg("level") = py::none(),
        "out *= exp(2 pi i (cyc0 + freq s + rate s^2 / 2)), s = k / fs, in place");
     m.def("tone_add", [](py::array_t<cfloat, py::array::c_style> out, double first, double cycles, float amp, py::object level) {
         const air::Kernels& k = air_kernels(level);
@@ -155,7 +145,7 @@ PYBIND11_MODULE(_samples, m) {
         cfloat* o = out.mutable_data();
         py::gil_scoped_release release;
         k.tone_add(o, n, first, cycles, amp);
-    }, py::arg("out"), py::arg("first"), py::arg("cycles"), py::arg("amp") = 1.0f, py::arg("level") = py::none(),
+    }, py::arg("out").noconvert(), py::arg("first"), py::arg("cycles"), py::arg("amp") = 1.0f, py::arg("level") = py::none(),
        "out[k] += amp exp(2 pi i cycles (first + k)), the phase wrapped to a cycle in float64");
     m.def("noise_add", [](py::array_t<cfloat, py::array::c_style> out, std::array<uint32_t, 4> key, uint64_t counter, float sigma,
                           py::object level) {
@@ -164,7 +154,7 @@ PYBIND11_MODULE(_samples, m) {
         cfloat* o = out.mutable_data();
         py::gil_scoped_release release;
         k.noise_add(o, n, key.data(), counter, sigma);
-    }, py::arg("out"), py::arg("key"), py::arg("counter"), py::arg("sigma"), py::arg("level") = py::none(),
+    }, py::arg("out").noconvert(), py::arg("key"), py::arg("counter"), py::arg("sigma"), py::arg("level") = py::none(),
        "out[k] += sigma (a + ib), a and b standard normal and a function of (key, counter + k) alone: any block size, "
        "build or thread gives the same noise. key: four 32-bit words");
     m.def("phase_walk", [](py::array_t<cfloat, py::array::c_style> out, double theta0, double step, std::array<uint32_t, 4> key,
@@ -174,7 +164,7 @@ PYBIND11_MODULE(_samples, m) {
         cfloat* o = out.mutable_data();
         py::gil_scoped_release release;
         return k.phase_walk(o, n, theta0, step, key.data(), counter);
-    }, py::arg("out"), py::arg("theta0"), py::arg("step"), py::arg("key"), py::arg("counter"), py::arg("level") = py::none(),
+    }, py::arg("out").noconvert(), py::arg("theta0"), py::arg("step"), py::arg("key"), py::arg("counter"), py::arg("level") = py::none(),
        "out *= exp(i theta), theta a running sum of step * standard normals from theta0 (noise as noise_add's); "
        "returns the phase at the end, in [0, 2 pi)");
     m.def("receiver_flaws", [](py::array_t<cfloat, py::array::c_style> out, py::array_t<cfloat, py::array::c_style | py::array::forcecast> x,
@@ -189,7 +179,7 @@ PYBIND11_MODULE(_samples, m) {
         const cfloat d = has_dc ? dc.cast<cfloat>() : cfloat(0.0f, 0.0f);
         py::gil_scoped_release release;
         k.flaws(o, in, n, scale, has_leak, lk, a2, oip3, has_dc, d);
-    }, py::arg("out"), py::arg("x"), py::arg("scale"), py::arg("leak") = py::none(), py::arg("a2") = 0.0f, py::arg("oip3") = 0.0f,
+    }, py::arg("out").noconvert(), py::arg("x"), py::arg("scale"), py::arg("leak") = py::none(), py::arg("a2") = 0.0f, py::arg("oip3") = 0.0f,
        py::arg("dc") = py::none(), py::arg("level") = py::none(),
        "out = x scale, + leak (real), compressed (a2 = a^2 of the 1 dB point, 0: not), minus its third order (oip3 as a power "
        "ratio, 0: not), + dc: a receiver's flaws in one pass");
@@ -199,7 +189,7 @@ PYBIND11_MODULE(_samples, m) {
         cfloat* o = out.mutable_data();
         py::gil_scoped_release release;
         k.clip(o, n);
-    }, py::arg("out"), py::arg("level") = py::none(), "I and Q limited to +-1 in place (an ADC's range)");
+    }, py::arg("out").noconvert(), py::arg("level") = py::none(), "I and Q limited to +-1 in place (an ADC's range)");
     m.def("air_simd", [] { return std::string(air::kernel_name(air::kernels())); },
           "The build of the air's mixing loops this process runs: \"avx512\", \"avx2\" or \"generic\"");
     m.def("air_levels", [] {
@@ -249,7 +239,7 @@ PYBIND11_MODULE(_samples, m) {
             decode_samples(f, ptr, count, static_cast<cfloat*>(dst.ptr));
         }
         return count;
-    }, py::arg("raw"), py::arg("out"), py::arg("kind"), py::arg("bits"), py::arg("storage"), py::arg("packed") = false,
+    }, py::arg("raw"), py::arg("out").noconvert(), py::arg("kind"), py::arg("bits"), py::arg("storage"), py::arg("packed") = false,
        py::arg("big_endian") = false);
 
     // complex64 -> raw bytes (uint8) in that layout, rounded to the nearest value and clamped to its range
@@ -333,39 +323,55 @@ PYBIND11_MODULE(_samples, m) {
         .def("clear_dropped", &Ring::clear_dropped, "Return the dropped count and reset it to 0.");
 
     using hw::dsp::Ddc;
-    py::class_<Ddc>(m, "Ddc", "pysdrlib's digital down-converter (csrc/pysdrlib_native/include/dsp/ddc.hpp): any rate out, exact.")
+    // The calls release the GIL for the work, so each takes the object's lock (without the GIL: never both waited for)
+    struct PyDdc {
+        PyDdc(double in_rate, double out_rate, bool real, double pass, double atten_db)
+            : ddc(in_rate, out_rate, real, pass, atten_db) {}
+        Ddc ddc;
+        std::mutex m;
+    };
+    const auto locked = [](PyDdc& d, auto&& f) {
+        py::gil_scoped_release release;
+        std::lock_guard<std::mutex> lock(d.m);
+        return f(d.ddc);
+    };
+    py::class_<PyDdc>(m, "Ddc", "pysdrlib's digital down-converter (csrc/pysdrlib_native/include/dsp/ddc.hpp): any rate out, exact.")
         .def(py::init<double, double, bool, double, double>(), py::arg("in_rate"), py::arg("out_rate"), py::arg("real") = false,
              py::arg("pass_") = 0.4, py::arg("atten_db") = 100.0)
-        .def_property_readonly("in_rate", &Ddc::in_rate)
-        .def_property_readonly("out_rate", &Ddc::out_rate)
-        .def_property_readonly("real", &Ddc::real)
-        .def_property_readonly("delay", &Ddc::delay)
-        .def_property_readonly("pending", &Ddc::pending)
-        .def_property_readonly("fft_sizes", [](const Ddc& d) {
+        .def_property_readonly("in_rate", [](const PyDdc& d) { return d.ddc.in_rate(); })   // (these three never change)
+        .def_property_readonly("out_rate", [](const PyDdc& d) { return d.ddc.out_rate(); })
+        .def_property_readonly("real", [](const PyDdc& d) { return d.ddc.real(); })
+        .def_property_readonly("delay", [](const PyDdc& d) { return d.ddc.delay(); })
+        .def_property_readonly("pending", [locked](PyDdc& d) { return locked(d, [](Ddc& x) { return x.pending(); }); })
+        .def_property_readonly("fft_sizes", [](const PyDdc& d) {
             py::list sizes;
-            for (size_t k = 0; k < d.stages(); k++) sizes.append(d.fft_size(k));
+            for (size_t k = 0; k < d.ddc.stages(); k++) sizes.append(d.ddc.fft_size(k));
             return sizes;
         })
-        .def_property("shift", &Ddc::shift, &Ddc::set_shift)
-        .def("process", [](Ddc& d, py::array samples) {
+        .def_property("shift", [locked](PyDdc& d) { return locked(d, [](Ddc& x) { return x.shift(); }); },
+                      [locked](PyDdc& d, double hz) { locked(d, [hz](Ddc& x) { x.set_shift(hz); }); })
+        .def("process", [locked](PyDdc& d, py::array samples) {
             std::vector<cfloat> out;
-            if (d.real()) {
+            if (d.ddc.real()) {
                 auto in = py::array_t<float, py::array::c_style | py::array::forcecast>::ensure(samples);
                 if (!in) throw py::type_error("real input: float32 samples");
-                py::gil_scoped_release release;
-                d.process(in.data(), static_cast<size_t>(in.size()), out);
+                const float* src = in.data();
+                const size_t n = static_cast<size_t>(in.size());
+                locked(d, [&](Ddc& x) { x.process(src, n, out); });
             } else {
                 auto in = py::array_t<cfloat, py::array::c_style | py::array::forcecast>::ensure(samples);
                 if (!in) throw py::type_error("complex input: complex64 samples");
-                py::gil_scoped_release release;
-                d.process(reinterpret_cast<const float*>(in.data()), static_cast<size_t>(in.size()), out);
+                const float* src = reinterpret_cast<const float*>(in.data());
+                const size_t n = static_cast<size_t>(in.size());
+                locked(d, [&](Ddc& x) { x.process(src, n, out); });
             }
             py::array_t<cfloat> result(out.size());
             if (!out.empty()) std::memcpy(result.mutable_data(), out.data(), out.size() * sizeof(cfloat));
             return result;
         }, py::arg("samples"))
-        .def("skip", &Ddc::skip, py::arg("count"))
-        .def("reset", &Ddc::reset);
+        .def("skip", [locked](PyDdc& d, uint64_t count) { return locked(d, [count](Ddc& x) { return x.skip(count); }); },
+             py::arg("count"))
+        .def("reset", [locked](PyDdc& d) { locked(d, [](Ddc& x) { x.reset(); }); });
 
     m.def("shm_segment_size", [](uint64_t capacity) { return ShmRing::segment_size(capacity); }, py::arg("capacity"),
           "Bytes of memory a ShmRing of `capacity` samples needs.");
@@ -401,7 +407,7 @@ PYBIND11_MODULE(_samples, m) {
                 got = r.use([&](ShmRing& ring) { return ring.read(dst, want, pos, &first); });
             }
             return py::make_tuple(got, first);
-        }, py::arg("out"), py::arg("pos"),
+        }, py::arg("out").noconvert(), py::arg("pos"),
            "Reader: fill `out` with up to len(out) samples from stream index `pos`; returns (count, index of the first). "
            "The index is past `pos` when the reader was lapped or was in a gap; with count 0 it is where to continue.")
         .def("release", &PyShmRing::release, "Let go of the buffer (before the segment is closed).");

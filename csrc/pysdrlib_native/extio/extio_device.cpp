@@ -303,6 +303,7 @@ void ExtIODevice::resume_rx() {
 }
 
 void ExtIODevice::set_freq(uint64_t freq_hz) {
+    std::lock_guard<std::recursive_mutex> life(life_);
     RadioHandlerClass* h = require();
     const rf_mode mode = h->PrepareLo(freq_hz);
     if (mode == NOMODE) throw HardwareError(EXTIO_ERROR_INVALID_PARAM, "Frequency is outside the device's range");
@@ -316,6 +317,8 @@ void ExtIODevice::set_freq(uint64_t freq_hz) {
 double ExtIODevice::set_sample_rate(double rate_hz) {
     std::lock_guard<std::recursive_mutex> life(life_);
     RadioHandlerClass* h = require();
+    // (NaN gets through the clamp below, and a DDC that won't be made for it leaves the handler half started)
+    if (!std::isfinite(rate_hz)) throw HardwareError(EXTIO_ERROR_INVALID_PARAM, "the sample rate must be a number");
     const auto [lo, hi] = sample_rate_range();
     const double rate = std::min(std::max(rate_hz, lo), hi);   // (the DDC makes any)
     const bool changed = rate != rate_;
@@ -329,6 +332,7 @@ double ExtIODevice::set_sample_rate(double rate_hz) {
 std::pair<double, double> ExtIODevice::sample_rate_range() { return {MIN_RATE, adc_rate() / 2}; }
 
 void ExtIODevice::set_rx_filter(double pass, double atten_db) {
+    std::lock_guard<std::recursive_mutex> life(life_);
     HardwareDevice<RadioHandlerClass*>::set_rx_filter(pass, atten_db);
     if (streaming_) {
         pause_rx();
@@ -336,14 +340,17 @@ void ExtIODevice::set_rx_filter(double pass, double atten_db) {
     }
 }
 void ExtIODevice::set_rx_overload_level(double level) {
+    std::lock_guard<std::recursive_mutex> life(life_);
     if (ddc_) ddc_->overload.set_level(level);
     overload_level_ = level;
 }
 std::pair<uint64_t, uint64_t> ExtIODevice::rx_overload(size_t) const {
+    std::lock_guard<std::recursive_mutex> life(life_);
     return ddc_ ? ddc_->overload.counts() : std::pair<uint64_t, uint64_t>{0, 0};
 }
 
 std::optional<double> ExtIODevice::set_rx_rf_gain(double gain_db) {
+    std::lock_guard<std::recursive_mutex> life(life_);
     RadioHandlerClass* h = require();
     rf_gain_ = gain_db;
     const int index = nearest_step(*h, &RadioHandlerClass::GetRFAttSteps, gain_db);
@@ -353,6 +360,7 @@ std::optional<double> ExtIODevice::set_rx_rf_gain(double gain_db) {
 }
 
 std::optional<double> ExtIODevice::set_rx_if_gain(double gain_db) {
+    std::lock_guard<std::recursive_mutex> life(life_);
     RadioHandlerClass* h = require();
     if_gain_ = gain_db;
     const int index = nearest_step(*h, &RadioHandlerClass::GetIFGainSteps, gain_db);
@@ -362,6 +370,7 @@ std::optional<double> ExtIODevice::set_rx_if_gain(double gain_db) {
 }
 
 std::vector<double> ExtIODevice::rx_gain_steps(const std::string& stage) const {
+    std::lock_guard<std::recursive_mutex> life(life_);
     RadioHandlerClass* h = require();
     const float* steps = nullptr;
     const int count = stage == "RF" ? h->GetRFAttSteps(&steps) : h->GetIFGainSteps(&steps);
@@ -375,15 +384,34 @@ void ExtIODevice::apply_gains() {
 }
 
 void ExtIODevice::set_bias_t(bool enable) {
+    std::lock_guard<std::recursive_mutex> life(life_);
     RadioHandlerClass* h = require();
     if (h->GetmodeRF() == VHFMODE) h->UpdBiasT_VHF(enable);
     else h->UpdBiasT_HF(enable);
 }
 
-void ExtIODevice::set_dither(bool enable) { require()->UptDither(enable); }
-void ExtIODevice::set_random(bool enable) { require()->UptRand(enable); }
-void ExtIODevice::set_pga(bool enable) { require()->UptPga(enable); }
+void ExtIODevice::set_dither(bool enable) {
+    std::lock_guard<std::recursive_mutex> life(life_);
+    require()->UptDither(enable);
+}
+void ExtIODevice::set_random(bool enable) {
+    std::lock_guard<std::recursive_mutex> life(life_);
+    require()->UptRand(enable);
+}
+void ExtIODevice::set_pga(bool enable) {
+    std::lock_guard<std::recursive_mutex> life(life_);
+    require()->UptPga(enable);
+}
 
-std::string ExtIODevice::name() const { return require()->getName(); }
-uint16_t ExtIODevice::firmware() const { return require()->GetFirmware(); }
-bool ExtIODevice::is_vhf() const { return require()->GetmodeRF() == VHFMODE; }
+std::string ExtIODevice::name() const {
+    std::lock_guard<std::recursive_mutex> life(life_);
+    return require()->getName();
+}
+uint16_t ExtIODevice::firmware() const {
+    std::lock_guard<std::recursive_mutex> life(life_);
+    return require()->GetFirmware();
+}
+bool ExtIODevice::is_vhf() const {
+    std::lock_guard<std::recursive_mutex> life(life_);
+    return require()->GetmodeRF() == VHFMODE;
+}

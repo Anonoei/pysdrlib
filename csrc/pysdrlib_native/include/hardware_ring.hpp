@@ -34,6 +34,7 @@
 #include <deque>
 #include <memory>
 #include <mutex>
+#include <stdexcept>
 #include <utility>
 #include <vector>
 
@@ -44,6 +45,14 @@ using cfloat = std::complex<float>;
 // A timeout [s] to wait without limit: negative, or too long for a clock to count (infinity, 1e300: converting it to the
 // clock's duration overflows into the past). NaN is not: callers treat it as no wait at all
 inline bool unlimited(double timeout) { return timeout < 0 || timeout >= 1e8; }
+
+// Storage for `capacity` complex samples (none for 0). Plain floats, not `new cfloat[n]`: std::complex's constructor
+// would zero all of it (a 40 MB memset); std::complex<float> is layout-compatible with float[2]
+inline std::unique_ptr<float[]> sample_storage(size_t capacity) {
+    // (2 * capacity must not wrap around to a small allocation)
+    if (capacity > SIZE_MAX / sizeof(cfloat)) throw std::length_error("the queue is too large");
+    return std::unique_ptr<float[]>(capacity ? new float[2 * capacity] : nullptr);
+}
 
 // What the ring has seen, read in one go so the numbers agree with each other
 struct RingStats {
@@ -68,9 +77,7 @@ public:
 
     // Capacity in samples (0 drops everything). Discards pending samples and clears `dropped`.
     void reset(size_t capacity) {
-        // Plain floats, not `new cfloat[n]`: std::complex's constructor would zero all of it (a 40 MB memset).
-        // std::complex<float> is layout-compatible with float[2], so the ring views it as complex.
-        std::unique_ptr<float[]> storage(capacity ? new float[2 * capacity] : nullptr);
+        std::unique_ptr<float[]> storage = sample_storage(capacity);
         std::lock_guard<std::mutex> writing(write_m_);   // not while a write is filling the old storage
         std::lock_guard<std::mutex> reading(read_m_);    // nor a read copying out of it
         std::lock_guard<std::mutex> lock(m_);

@@ -46,27 +46,29 @@ PYBIND11_MODULE(_hackrf, m) {
         .def_property_readonly("usb_board_ids", &HackRFDeviceList::usb_board_ids);
 
     // ---- device ---- //
+    // (the controls wait for a start, stop or close on another thread: without the GIL)
+    const auto nogil = py::call_guard<py::gil_scoped_release>();
     auto device = hw::bind_device<HackRFDevice>(m, "device");
     device
         // tuning
-        .def("set_freq", &HackRFDevice::set_freq)
-        .def("set_sample_rate", &HackRFDevice::set_sample_rate)
-        .def("set_baseband_filter_bandwidth", &HackRFDevice::set_baseband_filter_bandwidth)
-        .def("set_hw_sync_mode", &HackRFDevice::set_hw_sync_mode)
+        .def("set_freq", &HackRFDevice::set_freq, nogil)
+        .def("set_sample_rate", &HackRFDevice::set_sample_rate, nogil)
+        .def("set_baseband_filter_bandwidth", &HackRFDevice::set_baseband_filter_bandwidth, nogil)
+        .def("set_hw_sync_mode", &HackRFDevice::set_hw_sync_mode, nogil)
 
         // device-specific gain stages
-        .def("set_rx_rf_gain", &HackRFDevice::set_rx_rf_gain)
-        .def("set_rx_if_gain", &HackRFDevice::set_rx_if_gain)
-        .def("set_rx_bb_gain", &HackRFDevice::set_rx_bb_gain)
-        .def("set_tx_rf_gain", &HackRFDevice::set_tx_rf_gain)
-        .def("set_tx_if_gain", &HackRFDevice::set_tx_if_gain)
-        .def("set_antenna_enable", &HackRFDevice::set_antenna_enable)
+        .def("set_rx_rf_gain", &HackRFDevice::set_rx_rf_gain, nogil)
+        .def("set_rx_if_gain", &HackRFDevice::set_rx_if_gain, nogil)
+        .def("set_rx_bb_gain", &HackRFDevice::set_rx_bb_gain, nogil)
+        .def("set_tx_rf_gain", &HackRFDevice::set_tx_rf_gain, nogil)
+        .def("set_tx_if_gain", &HackRFDevice::set_tx_if_gain, nogil)
+        .def("set_antenna_enable", &HackRFDevice::set_antenna_enable, nogil)
 
         // queries
-        .def("board_id_read", &HackRFDevice::board_id_read)
-        .def("version_string_read", &HackRFDevice::version_string_read)
-        .def("usb_api_version_read", &HackRFDevice::usb_api_version_read)
-        .def("board_partid_serialno_read", &HackRFDevice::board_partid_serialno_read);
+        .def("board_id_read", &HackRFDevice::board_id_read, nogil)
+        .def("version_string_read", &HackRFDevice::version_string_read, nogil)
+        .def("usb_api_version_read", &HackRFDevice::usb_api_version_read, nogil)
+        .def("board_partid_serialno_read", &HackRFDevice::board_partid_serialno_read, nogil);
     hw::bind_tx(device);   // transmit: complex64 in, the libhackrf transmit callback encodes it to int8
 
     // ---- module functions ---- //

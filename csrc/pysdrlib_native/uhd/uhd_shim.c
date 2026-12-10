@@ -27,6 +27,12 @@ static int chk(ushim* s, uhd_error e) {
     return (int)e;
 }
 
+/* UHD's C getters strncpy the whole length given, leaving a string that long unterminated: give them one less */
+static void string_at(uhd_string_vector_handle v, size_t i, char* out, size_t cap) {
+    memset(out, 0, cap);
+    uhd_string_vector_at(v, i, out, cap - 1);
+}
+
 static void copy_out(char* out, size_t cap, const char* text) {
     if (!cap) return;
     strncpy(out, text, cap - 1);
@@ -36,12 +42,11 @@ static void copy_out(char* out, size_t cap, const char* text) {
 /* a uhd_string_vector as '\n'-separated text */
 static int join(uhd_string_vector_handle v, char* out, size_t cap) {
     size_t n = 0, used = 0;
-    char item[256];
+    char item[1024];
     if (cap) out[0] = 0;
     uhd_string_vector_size(v, &n);
     for (size_t i = 0; i < n; i++) {
-        item[0] = 0;
-        uhd_string_vector_at(v, i, item, sizeof item);
+        string_at(v, i, item, sizeof item);
         size_t len = strlen(item);
         if (used + len + 2 > cap) break;
         memcpy(out + used, item, len);
@@ -153,16 +158,16 @@ static void sensor_lines(ushim* s, uhd_string_vector_handle names, int dir, size
     for (size_t i = 0; i < n; i++) {
         uhd_sensor_value_handle sv = NULL;
         uhd_sensor_value_make(&sv);
-        name[0] = 0;
-        uhd_string_vector_at(names, i, name, sizeof name);
+        string_at(names, i, name, sizeof name);
         uhd_error e;
         if (mboard) e = uhd_usrp_get_mboard_sensor(s->usrp, name, 0, &sv);
         else if (dir == 0) e = uhd_usrp_get_rx_sensor(s->usrp, name, chan, &sv);
         else e = uhd_usrp_get_tx_sensor(s->usrp, name, chan, &sv);
         if (!e) {
-            value[0] = unit[0] = 0;
-            uhd_sensor_value_value(sv, value, sizeof value);
-            uhd_sensor_value_unit(sv, unit, sizeof unit);
+            memset(value, 0, sizeof value);
+            memset(unit, 0, sizeof unit);
+            uhd_sensor_value_value(sv, value, sizeof value - 1);
+            uhd_sensor_value_unit(sv, unit, sizeof unit - 1);
             int len = snprintf(out + used, cap - used, "%s%s=%s%s%s", used ? "\n" : "", name, value, unit[0] ? " " : "", unit);
             if (len < 0 || (size_t)len >= cap - used) { uhd_sensor_value_free(&sv); break; }
             used += (size_t)len;

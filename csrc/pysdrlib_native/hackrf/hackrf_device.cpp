@@ -176,50 +176,63 @@ bool HackRFDevice::is_streaming() const {
 }
 
 void HackRFDevice::set_freq(uint64_t freq_hz) {
+    std::lock_guard<std::recursive_mutex> life(life_);
     hackrf_check(hackrf_set_freq(require(), freq_hz), "hackrf_set_freq");
 }
 void HackRFDevice::set_sample_rate(double sample_rate_hz) {
+    std::lock_guard<std::recursive_mutex> life(life_);
     hackrf_check(hackrf_set_sample_rate(require(), sample_rate_hz), "hackrf_set_sample_rate");
 }
 void HackRFDevice::set_baseband_filter_bandwidth(uint32_t bandwidth_hz) {
+    std::lock_guard<std::recursive_mutex> life(life_);
     hackrf_check(hackrf_set_baseband_filter_bandwidth(require(), bandwidth_hz), "hackrf_set_baseband_filter_bandwidth");
 }
 void HackRFDevice::set_hw_sync_mode(bool enable) {
+    std::lock_guard<std::recursive_mutex> life(life_);
     hackrf_check(hackrf_set_hw_sync_mode(require(), enable ? 1 : 0), "hackrf_set_hw_sync_mode");
 }
 
 void HackRFDevice::set_rx_rf_gain(bool amp_enable) {
+    std::lock_guard<std::recursive_mutex> life(life_);
     hackrf_check(hackrf_set_amp_enable(require(), amp_enable ? 1 : 0), "hackrf_set_amp_enable");
 }
 void HackRFDevice::set_rx_if_gain(uint32_t gain) {
+    std::lock_guard<std::recursive_mutex> life(life_);
     hackrf_check(hackrf_set_lna_gain(require(), gain), "hackrf_set_lna_gain");
 }
 void HackRFDevice::set_rx_bb_gain(uint32_t gain) {
+    std::lock_guard<std::recursive_mutex> life(life_);
     hackrf_check(hackrf_set_vga_gain(require(), gain), "hackrf_set_vga_gain");
 }
 void HackRFDevice::set_tx_rf_gain(bool amp_enable) {
+    std::lock_guard<std::recursive_mutex> life(life_);
     hackrf_check(hackrf_set_amp_enable(require(), amp_enable ? 1 : 0), "hackrf_set_amp_enable");
 }
 void HackRFDevice::set_tx_if_gain(uint32_t gain) {
+    std::lock_guard<std::recursive_mutex> life(life_);
     hackrf_check(hackrf_set_txvga_gain(require(), gain), "hackrf_set_txvga_gain");
 }
 void HackRFDevice::set_antenna_enable(bool enable) {
+    std::lock_guard<std::recursive_mutex> life(life_);
     hackrf_check(hackrf_set_antenna_enable(require(), enable ? 1 : 0), "hackrf_set_antenna_enable");
 }
 
 uint8_t HackRFDevice::board_id_read() const {
+    std::lock_guard<std::recursive_mutex> life(life_);
     uint8_t id = 0;
     hackrf_check(hackrf_board_id_read(require(), &id), "hackrf_board_id_read");
     return id;
 }
 
 std::string HackRFDevice::version_string_read() const {
+    std::lock_guard<std::recursive_mutex> life(life_);
     char version[256] = {0};
     hackrf_check(hackrf_version_string_read(require(), version, 255), "hackrf_version_string_read");
     return version;
 }
 
 std::string HackRFDevice::usb_api_version_read() const {
+    std::lock_guard<std::recursive_mutex> life(life_);
     uint16_t v = 0;
     hackrf_check(hackrf_usb_api_version_read(require(), &v), "hackrf_usb_api_version_read");
     char buf[16];
@@ -228,6 +241,7 @@ std::string HackRFDevice::usb_api_version_read() const {
 }
 
 std::pair<std::string, std::string> HackRFDevice::board_partid_serialno_read() const {
+    std::lock_guard<std::recursive_mutex> life(life_);
     read_partid_serialno_t p{};
     hackrf_check(hackrf_board_partid_serialno_read(require(), &p), "hackrf_board_partid_serialno_read");
     char part[32], serial[40];
