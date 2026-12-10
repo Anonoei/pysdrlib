@@ -61,7 +61,9 @@ sdr.close()
 - [Sample files](https://anonoei.github.io/pysdrlib/guide/files/): raw formats, SigMF, a recording played back as a radio
 - [Remote radios](https://anonoei.github.io/pysdrlib/guide/remote/): use a radio on another machine, or share one between programs
 - [Running a server](https://anonoei.github.io/pysdrlib/guide/server/): options, a systemd service, upgrading
+- [Docker](https://anonoei.github.io/pysdrlib/guide/docker/): a server in a container
 - [Antennas and converters](https://anonoei.github.io/pysdrlib/guide/frontends/): LNBs, upconverters and antennas, in a server's frontends file
+- [Simulated radios](https://anonoei.github.io/pysdrlib/guide/simulating/): tones, noise and bursts, and radios that hear each other
 - [Drivers of your own](https://anonoei.github.io/pysdrlib/guide/custom-drivers/): a new radio without changing pysdrlib
 - [Troubleshooting](https://anonoei.github.io/pysdrlib/guide/troubleshooting/): errors, lost samples, logging
 - [Command line and settings](https://anonoei.github.io/pysdrlib/guide/reference/): commands and environment variables

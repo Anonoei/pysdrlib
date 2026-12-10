@@ -11,11 +11,13 @@ put. The simulated radios and the air model much more.
 ### Upgrading
 
 - The remote protocol is 8: upgrade servers and clients together.
-- A server that clients transmit through has to be started with `--allow-tx` (a relay too).
+- A server doesn't transmit for clients unless started with `--allow-tx` (`Server(allow_tx=True)`; a relay too): without
+  it every radio is hosted as one that only receives.
 - An installed service gets its memory limit when it is installed again (`pysdrlib server ... --install-service`).
-- A server that served `tcpiq`, `udpiq` or `shm` to clients has to name them now (`--devices`, `--open` or
-  `--allow-arg`).
-- A source or editable install has to rebuild the extensions (`python tools/builder.py -c`); a wheel has them built.
+- A server no longer offers `tcpiq`, `udpiq` or `shm` to clients unless the operator names them (`--devices`, `--open` or
+  `--allow-arg`): they reach sockets of the server's machine and other programs' streams.
+- In a source checkout run `pysdrlib build --all` after updating: it compiles the extensions again and rebuilds the
+  vendor libraries, which are newer. Any other source install is built again by installing it; a wheel has both built.
 - A bladeRF's FPGA image from `pysdrlib images` is now v0.16.0, which needs FX3 firmware 2.5 or later. Replace an image
   fetched before with `pysdrlib images bladerf --force`.
 - A USRP X300/X310 needs UHD 4.10's FPGA image, and an X410 its filesystem image: those of 4.9 are refused. B2xx images
@@ -23,8 +25,6 @@ put. The simulated radios and the air model much more.
 
 ### Breaking
 
-- A server doesn't transmit for clients unless started with `--allow-tx` (`Server(allow_tx=True)`): without it every
-  radio is hosted as one that only receives.
 - A frequency the radio can't tune raises `err.InvalidValue`, whatever `strict` says (it was clamped with a warning:
   7 MHz on a B210 tuned 50 MHz). So does a transmit sample rate out of range. Gain, receive rate and filter are clamped as
   before, and receive rates the hardware can't make still come from the software DDC. A `shm` stream's frequency is its
@@ -35,8 +35,6 @@ put. The simulated radios and the air model much more.
   (`mboard.rfic_temperature`, `mboard.pll_locked`).
 - A `Sim` given a `seed` makes different (equally random) noise than before. The air and `Sim` need the `_samples`
   extension: there is no numpy fallback.
-- A server no longer offers `tcpiq`, `udpiq` or `shm` to clients unless the operator names them: they reach sockets of
-  the server's machine and other programs' streams.
 - A udpiq port already in use is refused (only receivers of a multicast group share one).
 - The simulated radio's `channels` times `block_samples` is at most 4 Mi, and its channels share 32 Mi samples of queue.
 - Arrays the extensions write into (`ShmRing.read`, `decode_into`...) must be contiguous complex64: others raise

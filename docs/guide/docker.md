@@ -113,7 +113,7 @@ The volume keeps the device nodes current as radios are plugged and unplugged, a
 lets the container open them. `--device` is not enough: a radio that comes back with a new number, as an RX-888 does once
 its firmware is loaded, would be a node the container can't open.
 
-Without compose:
+Without compose, from the same folder:
 
 ```
 docker build -t pysdrlib .
