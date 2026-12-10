@@ -10,8 +10,8 @@ A tracked channel's gain is searched again (`find_gain(goal=...)`, from the gain
   every `settings.track.MIN_INTERVAL` seconds.
 
 The search runs between reads, never inside one: after the `read` that saw the change, before the next. Its own reads
-take samples from the stream, so the next read starts later (its `RxMeta.index` jumps), and the gain change is in its
-`RxMeta.events` as any other. The hold keeps the gain from hunting on a signal that comes and goes. A remote device
+take samples from the stream, so the next read starts later (its `RxMeta.index` jumps), and a gain it changed is a
+"gain" event of that read's `RxMeta.events`, as any `find_gain` while receiving leaves. The hold keeps the gain from hunting on a signal that comes and goes. A remote device
 tracks on the client: the server is set to "manual" and searches when asked (`find_gain` there).
 
 The radio's own AGC is off while tracking. `set_rx_gain` doesn't stop it (the next search may move the gain again):

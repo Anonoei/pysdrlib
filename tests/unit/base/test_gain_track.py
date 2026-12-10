@@ -135,6 +135,53 @@ def test_a_stream_is_tracked_as_reads_are():
         sdr.stop_rx()
 
 
+def _gain_events(sdr, reads=40):
+    """The "gain" events of the next reads, up to the first read that has any"""
+    for _ in range(reads):
+        events = [e for e in sdr.read(65536, meta=True, timeout=10)[1].events if e.kind == "gain"]
+        if events:
+            return [e.value for e in events]
+    return []
+
+
+def test_a_gain_the_tracker_changed_is_an_event():
+    with pysdrlib.open("sim", **SIM) as sdr:
+        sdr.initialize(freq=100e6, rate=1e6, rx_gain=units.dB(0))
+        sdr.set_rx_gain_mode("track")
+        sdr.start_rx()
+        first = sdr.read(65536, meta=True)[1]   # (read at the old gain: searched after it)
+        assert not first.events and sdr.get_rx_gain_db() > 20
+        assert _gain_events(sdr, 1) == [sdr.get_rx_gain_db()]
+        assert _gain_events(sdr, 3) == []       # (once)
+        sdr.find_gain()                         # the same gain again: nothing changed
+        assert _gain_events(sdr, 3) == []
+        sdr.stop_rx()
+
+
+def test_a_gain_found_over_a_server_is_an_event(transport):
+    pytest.importorskip("zmq")
+    from pysdrlib.remote import Server
+    with Server("tcp://127.0.0.1:0", devices=["sim"], lease=30) as server:
+        init = {k: v for k, v in SIM.items() if k != "sample_format"}
+        with pysdrlib.open(f"{server.endpoint}/sim", init_kwargs=init, transport=transport) as sdr:
+            sdr.initialize(freq=100e6, rate=1e6, rx_gain=units.dB(0))
+            sdr.start_rx()
+            sdr.read(65536, timeout=10)
+            sdr.find_gain()
+            assert _gain_events(sdr) == [sdr.get_rx_gain_db()]
+            sdr.stop_rx()
+
+
+def test_read_into_is_tracked_as_reads_are():
+    with pysdrlib.open("sim", **SIM) as sdr:
+        sdr.initialize(freq=100e6, rate=1e6, rx_gain=units.dB(0))
+        sdr.set_rx_gain_mode("track")
+        sdr.start_rx()
+        sdr.read_into(np.empty(65536, dtype=np.complex64))
+        assert sdr.get_rx_gain_db() > 20
+        sdr.stop_rx()
+
+
 def test_the_tracker_looks_at_the_floor_only_so_often(monkeypatch):
     monkeypatch.setattr(settings.track, "FLOOR_EVERY", 0.1)
     looks = []
