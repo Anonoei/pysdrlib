@@ -71,7 +71,8 @@ def add_parsers(sub):
     s.add_argument("--bind", help="C2 endpoint (default tcp://127.0.0.1:5555: this machine only; --lan for the network)")
     s.add_argument("--port-range", type=_port_range, help="LOW-HIGH ports for the device sockets, three a device, each taking the "
                    "lowest free (default: from 10 above the C2 port, 5565-5660 for 5555 and 32 devices), or `any` free port")
-    s.add_argument("--devices", help="comma separated drivers clients may open (a family such as uhd: all of its drivers; default: all)")
+    s.add_argument("--devices", help="comma separated drivers clients may open (a family such as uhd: all of its drivers; default: all but "
+                   "tcpiq, udpiq and shm, which are offered once named here, in --open or in --allow-arg)")
     s.add_argument("--open", action="append", default=[], metavar="TYPE[:KEY=VALUE,...]",
                    help="open a device at startup, uncontrolled until a client claims it; KEY=VALUE pairs go to its open() "
                         "(e.g. file:path=cap.sigmf,loop=true or tcpiq:host=10.0.0.5,port=1234); opened by the operator, so not limited as a client's arguments are (repeatable)")

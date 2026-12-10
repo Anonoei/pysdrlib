@@ -28,6 +28,7 @@ class server:
     # The C2 thread answers everyone, so it never waits long on one device (a wedged radio can block a call for a minute):
     SLOW_REQUEST = 1.0      # seconds a request to the C2 thread may take before the log says so (everyone waited for it)
     CLOSE_WAIT = 1.0        # how long a close request waits for the device before replying anyway (well inside client timeouts)
+    TAP_WAIT = 1.0          # how long an open_tap request waits for the radio to be free before saying it is busy
 
 class worker:
     STATUS_WAIT = 0.1       # how long `list` waits for a busy device before showing its last known status
@@ -43,3 +44,4 @@ class publisher:
     MIN_BATCH = 1024        # ... but not smaller than this many samples
     MAX_WAIT = 0.01         # a block that has not filled by then is published as it is
     MAX_SUBSCRIPTION_BYTES = 128     # a subscription on the RX socket is a topic: a device id, with "shm:" before it
+    SUBSCRIPTIONS_PER_POLL = 1000    # subscribe/unsubscribe messages taken in between reads of the device

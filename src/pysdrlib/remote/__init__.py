@@ -137,24 +137,14 @@ by default (`transport="auto"`), so the cost of serving one reader or five is al
 - A client on another machine, or one that cannot attach the segment, takes blocks over the socket as before, with no
   setting. `transport="zmq"` forces that; `transport="shm"` insists on shared memory (`err.NotSupported` if there is none).
   `pysdrlib server --no-shm` (or `Server(shm=False)`) doesn't offer it.
-- The server only does the work of a way somebody is using: it writes the ring while a client reads from it, and encodes
-  and sends blocks while one takes them over the socket.
 - Rings live in `/dev/shm` (named `psdr-...`) and are removed when the stream is restarted, the device is closed or the
   server stops. If a very large ring would not fit in `/dev/shm` the server makes a smaller one, or none (then clients use
   the socket). A server killed outright can leave `psdr-*` files there; deleting them is safe when it is not running.
 
-Measured with the simulated radio, with reader processes on the same stream (CPU as a share of one core):
-
-| Stream | Readers | Socket (server + readers) | Shared memory (server + readers) |
-| --- | --- | --- | --- |
-| 20 MS/s | 1 | 25% | 21% |
-| 20 MS/s | 4 | 66% | 48% |
-| 61.44 MS/s | 1 | 35% | 29% |
-| 61.44 MS/s | 4 | 94% | 62% |
-
-The server's share is flat in the number of readers with shared memory (13% at 20 MS/s whether one reads or four) where
-over the socket it grows. What each reader still costs is mostly the array `read()` allocates and fills; `read_into` with
-your own buffer avoids the allocation.
+Measured with the simulated radio, server and readers together, in shares of one core: at 20 MS/s four readers take
+48% over shared memory and 66% over the socket; at 61.44 MS/s, 62% and 94%. The server's share is flat in the number of
+readers with shared memory. What each reader still costs is mostly the array `read()` allocates and fills: `read_into`
+your own buffer avoids that.
 
 ## Relaying a radio on another machine to programs here
 
@@ -212,12 +202,19 @@ what the device dropped or missed since the last line.
 ## Security
 
 There is **no authentication or encryption**. The controller token only stops two clients from stepping on each other;
-anyone who can reach the server can list devices, receive samples, and claim any uncontrolled device. The server binds
-to `127.0.0.1` unless told otherwise. Use `--bind tcp://0.0.0.0:5555` only on a network you trust, or tunnel the ports
-(SSH, a VPN).
+anyone who can reach the server can list devices, receive samples, and claim any uncontrolled device, and whoever has
+claimed one can do with it all a controller can: **transmit** on a radio that can, at any frequency and gain it has, and
+**put the bias-T's DC voltage on the antenna port**. (`"tx": false` in the frontends file stops a radio transmitting.)
+The server binds to `127.0.0.1` unless told otherwise, which is every user and program of that machine. Use
+`--bind tcp://0.0.0.0:5555` (`--lan`) only on a network you trust, or tunnel the ports (SSH, a VPN). A client that looks for servers
+(`pysdrlib.open("*/")`) trusts whichever announces itself with the best radio.
 
-What a stranger who reaches the sockets can do is still bounded:
+What a stranger who reaches the sockets can do is otherwise bounded:
 
+- The drivers that open no radio but reach elsewhere are not offered unless the operator names them: `tcpiq` and `udpiq`
+  (sockets of the server's machine) and `shm` (streams other programs of the server's user publish). Name them in
+  `--devices`, open one with `--open`, or give clients an argument of it with `--allow-arg`. A device the operator
+  opened is hosted like any other: anyone may listen to it, and claim it while nobody has.
 - A client passes a driver only what that driver's class allows (`Device.CLIENT_INIT_ARGS`, `CLIENT_OPEN_ARGS`): for
   pysdrlib's own, a serial or index (where its `open` takes one), a UHD radio's `addr` and a simulated radio's signal. A driver from elsewhere takes
   nothing from a client unless its class says so, or the operator does. The
@@ -227,42 +224,31 @@ What a stranger who reaches the sockets can do is still bounded:
   write and connect as it says: allow them only to clients you would give a shell.
 - A `serial`, `serial_number` or `addr` a client gives is text with no `,`, `=` or control character, and an `index` a
   whole number: a driver may build a device string from them, which they must not be able to add to.
-- A server hosts at most `--max-devices` (32) devices, refuses a request over 1 MiB (a block to transmit over 4 MiB), and
+- A server hosts at most `--max-devices` (32) devices, refuses a frame over 1 MiB (of a block to transmit, 4 MiB), and
   answers a request of the wrong shape with an error. A message that is not a single request frame does not stop it.
 - Each read `find_gain` makes through a server (`count`, `confirm`, `skip`) is at most 4 Mi samples and waits at most 30 s, and `pump`, `sweep` and `find` are not
   remote methods. A client calls only what is on the server's list: the generic `Device` controls, the radio's stage gain
   setters and settings, and what the driver's class adds in `Device.REMOTE_METHODS`.
-- A subscription only counts when it is one of the device's own two topics, and an unsubscribe only when the last
-  subscriber of a topic has gone, so `socket_subscribers` is "someone is subscribed", not an exact count.
-- Streams in shared memory: the manifest directory is private to the user (`0700`) and one that another user owns, or
-  anyone can write to, is not believed; a reader refuses a ring whose header the segment cannot hold.
+- A subscription only counts when it is one of the device's own topics, and an unsubscribe only when the last
+  subscriber of a topic has gone, so `socket_subscribers` is "someone is subscribed", not an exact count. Subscriptions
+  are taken in a batch at a time, between reads, so a flood of them does not stop the stream.
+- Streams in shared memory: the manifest directory is private to the user (`0700`), and nothing in one that another user
+  owns, or anyone can write to, is believed; a reader refuses a ring whose header the segment cannot hold. A ring's
+  memory is taken when it is made, so a full `/dev/shm` means no ring (clients use the socket), not a crash.
+- A server's text is printed with its control characters removed.
 
 What it cannot stop: anyone who can reach the sockets can still list devices, claim any free one, receive every stream
-and consume the server's CPU and bandwidth. A slow `open` (a radio that takes seconds to come up) still holds the C2
-thread while it opens.
+and consume the server's CPU, bandwidth and **memory**. The size limit is ZeroMQ's, which is per frame: a message of many
+frames is held whole before it is refused, and every distinct topic subscribed to is remembered for as long as its
+subscriber stays. Simulated radios (`sim`) take memory too, up to `--max-devices` of them. Where that matters, limit the
+process (a systemd `MemoryMax=`) or who can reach it. A slow `open` (a radio that takes seconds to come up) still holds
+the C2 thread while it opens.
 
 ## Layout
 
-| File | Contents |
-| --- | --- |
-| `remote/server.py` | `Server`: the C2 socket, leases, which radio a request gets |
-| `remote/worker.py` | `DeviceWorker`: one hosted device, its controller, control and TX sockets, streams starting and stopping |
-| `remote/publisher.py` | `Publisher`: the pump thread, stream changes, subscriptions, shared-memory rings |
-| `remote/relay.py` | `RelayWorker`, a device of another server hosted here (`Server.relay`) |
-| `remote/taps.py` | `TapWorker`, a tap of a hosted device (`Op.OPEN_TAP`) hosted as a device of its own |
-| `remote/inventory.py` | Attached radios, which are hosted, which fit a request |
-| `remote/client.py` | `RemoteDevice` (a `Device` backed by a server) |
-| `remote/receive.py` | How it holds samples: `SocketReceiver` (blocks), `RingReceiver` (shared memory) |
-| `remote/control.py` | `Client` (what a server has) and the request/reply channel |
-| `pysdrlib.shm` | `ShmWriter` (the server's ring in shared memory) and `ShmReader` (a client's view of it), in `shm/ring.py`; the ring is C++ in `csrc/pysdrlib_native/include/hardware_shm.hpp` |
-| `remote/frontends.py` | The operator's ports, antennas and converters file |
-| `remote/settings.py` | Tuning values |
-| `remote/discovery.py` | `Advertiser` (a server's mDNS announcement) and `discover` |
-| `remote/protocol.py` | Wire format: message framing, sample block headers, wire formats. The file documents the sockets |
-| `remote/cli.py` | The `pysdrlib server`, `relay`, `client` and `discover` commands |
-
-Per hosted device the server runs a control socket (`ROUTER`), an RX stream (`PUB`) and a TX stream (`PUSH`);
-see `remote/protocol.py` for the details. Tests are in `tests/unit/remote/`.
+`server.py` and `worker.py` host devices (`publisher.py` streams them, `relay.py` and `taps.py` host other kinds);
+`client.py` and `receive.py` are a `RemoteDevice`, `control.py` the `Client`. Per hosted device the server runs a
+control socket (`ROUTER`), an RX stream (`PUB`) and a TX stream (`PUSH`): `protocol.py` documents them and the framing.
 """
 try:
     import zmq  # noqa: F401

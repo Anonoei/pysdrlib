@@ -156,9 +156,11 @@ def discover(timeout=2.0, all_versions=False) -> list[dict]:
             addresses = [f"tcp://{a}:{info.port}" for a in _reachable_first(info.parsed_addresses())]
             if not addresses:
                 continue
-            found.append({"name": name[:-len(SERVICE) - 1], "address": addresses[0], "addresses": addresses,
-                          "host": (info.server or "").rstrip("."), "kind": props.get("kind") or "server",
-                          "proto": proto, "version": props.get("ver")})
+            # (whatever announces itself chose these, and they are printed)
+            found.append({"name": protocol.clean(name[:-len(SERVICE) - 1]), "address": addresses[0], "addresses": addresses,
+                          "host": protocol.clean((info.server or "").rstrip(".")),
+                          "kind": protocol.clean(props.get("kind") or "server"), "proto": proto,
+                          "version": None if props.get("ver") is None else protocol.clean(props.get("ver"))})
     return found
 
 
@@ -168,6 +170,20 @@ def _is_local(address):
         return ipaddress.ip_address(host).is_loopback or host in _interface_addresses()
     except ValueError:
         return False
+
+_MALFORMED = (KeyError, TypeError, ValueError, AttributeError, IndexError)   # what a reply of the wrong shape raises
+
+def _order(candidate) -> tuple:
+    """The sort key of a server's candidate (None: it can only open one). Raises for one that isn't a candidate, which
+    would otherwise fail the comparison with other servers', or whoever opens it"""
+    if candidate is None:
+        return (1,)
+    if not all(isinstance(candidate[k], str) for k in ("key", "kind", "label")):
+        raise TypeError("a candidate's key, kind and label are text")
+    ranks = [float(r) for r in candidate["rank"]]
+    if len(ranks) != 4:   # (`choose.rank`)
+        raise ValueError(f"a candidate's rank is 4 numbers, not {len(ranks)}")
+    return (0, *ranks, candidate["kind"] == "hosted")
 
 def rank(servers, device=None, serial=None, label=None, need=None, want=None, timeout=5.0):
     """Ask each of `servers` (from `discover`) for its radios that fit the request, without opening any.
@@ -204,9 +220,15 @@ def rank(servers, device=None, serial=None, label=None, need=None, want=None, ti
         except (err.Error, TimeoutError, OSError) as e:
             reasons.append(f"{where}: {type(e).__name__}: {e}")
             continue
+        except _MALFORMED as e:   # one server answering nonsense doesn't end the search of the others
+            reasons.append(f"{where}: a malformed reply ({type(e).__name__}: {e})")
+            continue
         local = _is_local(server["address"])
-        for j, cand in enumerate(offered):
-            key = (1,) if cand is None else (0, *cand["rank"], cand["kind"] == "hosted")
-            ranked.append((key, not local, i, j, {**server, "candidate": cand}))
+        try:
+            mine = [(_order(cand), not local, i, j, {**server, "candidate": cand}) for j, cand in enumerate(offered)]
+        except _MALFORMED as e:
+            reasons.append(f"{where}: a malformed reply ({type(e).__name__}: {e})")
+            continue
+        ranked += mine
     ranked.sort(key=lambda r: r[:4])
     return [r[4] for r in ranked], hosting, reasons

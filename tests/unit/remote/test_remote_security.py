@@ -3,6 +3,7 @@ requests say, and nothing that stops the server or cuts off other clients"""
 import json
 import struct
 import sys
+import threading
 import time
 from multiprocessing import shared_memory
 
@@ -15,7 +16,9 @@ import pysdrlib
 from pysdrlib import err
 from pysdrlib.remote import Client, Server, protocol
 from pysdrlib.remote import server as server_mod
-from pysdrlib.remote import settings
+from pysdrlib.remote import control, discovery, settings
+from pysdrlib.remote.control import Channel
+from pysdrlib.remote.publisher import Publisher
 from pysdrlib.shm import ShmReader, ring, stream
 
 
@@ -298,3 +301,129 @@ def test_the_program_a_client_reports(monkeypatch, argv, expected):
     main.__spec__ = type("Spec", (), {"name": "rpps.__main__"})() if argv[0].endswith("__main__.py") else None
     monkeypatch.setitem(sys.modules, "__main__", main)
     assert protocol.default_program() == expected
+
+
+class TestSizes:
+    def test_the_c2_socket_refuses_a_frame_over_the_limit(self, server):
+        sock = raw(server.endpoint, [b'{"id":1,"op":"list","pad":"' + b"A" * settings.worker.MAX_REQUEST_BYTES + b'"}'], wait=0)
+        assert not sock.poll(500)
+        sock.close(0)
+        assert ask(server.endpoint, {"op": "hello", "version": protocol.VERSION})["ok"]
+
+    def test_subscriptions_are_taken_in_a_batch_at_a_time(self):
+        class Endless:
+            """An XPUB with a subscription always waiting"""
+            taken = 0
+            def setsockopt(self, *a):
+                pass
+            def poll(self, timeout):
+                return 1
+            def recv(self):
+                self.taken += 1
+                return b"\x01sim-0"
+
+        sock = Endless()
+        pub = Publisher(sock, "sim-0", type("device", (), {"stream_number": 0})(), None, None, None, None, None, None)
+        pub._poll_subscriptions()   # returns, for the pump to read the device
+        assert sock.taken == settings.publisher.SUBSCRIPTIONS_PER_POLL
+
+
+class TestTokens:
+    @pytest.mark.parametrize("token", ["é", "\ud800", None, 7])
+    def test_a_token_that_is_not_ascii_text_is_nobodys(self, server, token):
+        worker, _ = server.open_device("sim", controlled=True)
+        assert worker.is_controller(token) is False
+        worker.expire()                     # (and while the controller may still come back)
+        assert worker.is_controller(token) is False
+
+    def test_one_does_not_end_the_transmit_thread(self, server):
+        with pysdrlib.device("remote", server.endpoint, "sim") as dev:
+            worker = server.workers[dev.id]
+            raw(local(dev._endpoints["tx"]), ["é".encode(), b"h", b"p"], zmq.PUSH).close()
+            raw(local(dev._endpoints["tx"]), [dev.token.encode(), b"bad header", b"p"], zmq.PUSH).close()
+            assert all(t.is_alive() for t in worker._threads)
+            assert worker.tx_refused == 1
+
+
+class TestOperatorOnly:
+    """tcpiq, udpiq and shm reach elsewhere than a radio: a client has them only once the operator names them"""
+    @pytest.fixture
+    def default(self):
+        with Server("tcp://127.0.0.1:0", lease=0) as s:
+            yield s
+
+    def refused(self, server, dtype):
+        reply = ask(server.endpoint, {"op": "open", "type": dtype, "program": "test"})
+        return not reply["ok"] and reply["error"]["type"] == "NoDevice" and "cannot open" in reply["error"]["msg"]
+
+    def test_not_offered_by_default(self, default):
+        offered = ask(default.endpoint, {"op": "list"})["result"]["types"]
+        assert "sim" in offered and not set(offered) & set(server_mod.OPERATOR_ONLY)
+        for dtype in server_mod.OPERATOR_ONLY:
+            assert self.refused(default, dtype)
+        assert not default.workers
+
+    def test_the_operator_opening_one_names_it(self, default):
+        default.open_device("udpiq", kwargs={"host": "127.0.0.1", "port": 0})
+        assert "udpiq" in default.types() and "tcpiq" not in default.types()
+
+    def test_so_does_giving_clients_an_argument_of_one(self):
+        with Server("tcp://127.0.0.1:0", client_args={"tcpiq": ["host"]}) as s:
+            assert "tcpiq" in s.types() and "udpiq" not in s.types()
+
+    def test_and_naming_it_in_devices(self):
+        with Server("tcp://127.0.0.1:0", devices=["shm", "sim"]) as s:
+            assert s.types() == ["shm", "sim"]
+
+
+def test_a_tap_of_a_busy_radio_does_not_hold_up_the_server(server, monkeypatch):
+    monkeypatch.setattr(settings.server, "TAP_WAIT", 0.2)
+    with pysdrlib.device("remote", server.endpoint, "sim") as dev:
+        with server.workers[dev.id].lock:   # as a long call into the radio holds it
+            started = time.monotonic()
+            with pytest.raises(err.Busy, match="busy"):
+                dev.open_rx_tap(rate=100e3)
+            assert time.monotonic() - started < 5
+        assert list(server.workers) == [dev.id]
+
+
+class TestAServersText:
+    def test_control_characters_are_gone_from_a_reply(self):
+        router = zmq.Context.instance().socket(zmq.ROUTER)
+        router.setsockopt(zmq.LINGER, 0)
+        port = router.bind_to_random_port("tcp://127.0.0.1")
+
+        def serve():
+            ident, _ = router.recv_multipart()
+            router.send_multipart([ident, protocol.ok(1, {"name\x07": ["\x1b[2Jx\x9b31m\tline\nnext", 3]})])
+
+        thread = threading.Thread(target=serve)
+        thread.start()
+        channel = Channel(f"tcp://127.0.0.1:{port}", 5)
+        try:
+            assert channel.request("list") == {"name": ["[2Jx31m\tline\nnext", 3]}
+        finally:
+            thread.join()
+            channel.close()
+            router.close()
+
+    @pytest.mark.parametrize("bad", [{}, {"key": "k", "kind": "unit", "label": "x", "rank": ["a", 0, 0, 0]},
+                                     {"key": "k", "kind": "unit", "label": "x", "rank": [0]}, "text"])
+    def test_a_malformed_candidate_leaves_the_other_servers(self, monkeypatch, bad):
+        good = {"key": "unit:sim", "kind": "unit", "label": "Sim", "rank": [False, 0, 0.0, 0.0]}
+
+        class Fake:
+            def __init__(self, address, timeout):
+                self.address = address
+            def __enter__(self):
+                return self
+            def __exit__(self, *exc):
+                pass
+            def candidates(self, *args):
+                return [bad] if "1111" in self.address else [good]
+
+        monkeypatch.setattr(control, "Client", Fake)
+        servers = [{"address": f"tcp://127.0.0.1:{p}", "name": str(p)} for p in (1111, 2222)]
+        choices, _, reasons = discovery.rank(servers, need={"channels": 1})
+        assert [c["candidate"] for c in choices] == [good]
+        assert len(reasons) == 1 and "malformed" in reasons[0]

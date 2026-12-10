@@ -1,13 +1,19 @@
 """The air in a process of its own (`pysdrlib air`): a wall-clock receiver has it mix, and hears what it would have mixed itself"""
+import json
+import os
 import subprocess
 import sys
+import tempfile
+import threading
 import time
+from multiprocessing.connection import Listener
 
 import numpy as np
 import pytest
 
 import pysdrlib
 from pysdrlib.air import Air, process
+from pysdrlib.shm import stream
 from pysdrlib.sim import Sim
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="the air process's socket is a Unix one here")
@@ -23,6 +29,7 @@ def running(tmp_path):
     while process.running(air) is None and time.time() < end:
         time.sleep(0.05)
     assert process.running(air) is not None, "the air process did not start"
+    air.proc = proc
     yield air
     proc.terminate()
     proc.wait(10)
@@ -120,3 +127,147 @@ def test_a_signal_while_the_sessions_are_looked_at_still_stops_it(tmp_path):
             "process.AirProcess.sessions_now = now\n"
             "process.serve('sig', sys.argv[1])\n")
     subprocess.run([sys.executable, "-c", code, str(tmp_path)], check=True, timeout=15)
+
+
+# --- what is believed of a process --- #
+def plant(directory, name, address, key=b"k" * 16):
+    (directory / f"air-{name}.key").write_bytes(key)
+    (directory / f"air-{name}.proc").write_text(json.dumps({"pid": os.getpid(), "address": address, "family": "AF_UNIX"}))
+
+
+def test_a_process_named_in_a_directory_others_can_write_is_not_believed(tmp_path):
+    air = Air("planted", directory=str(tmp_path))
+    plant(tmp_path, "planted", str(tmp_path / "no.sock"))
+    tmp_path.chmod(0o700)
+    assert process.running(air) is not None
+    tmp_path.chmod(0o777)
+    assert process.running(air) is None
+    rx = Sim(air=air)
+    rx.open()
+    assert not isinstance(rx._air_rx, process.RemoteRx)
+    rx.close()
+
+
+def test_a_directory_behind_another_users_link_is_not_believed(tmp_path, monkeypatch):
+    (tmp_path / "real").mkdir(mode=0o700)
+    link = tmp_path / "link"
+    link.symlink_to(tmp_path / "real")
+    assert stream.trusted(link)   # (our own)
+    lstat = os.lstat
+
+    def anothers(path, **kw):
+        st = lstat(path, **kw)
+        if str(path) == str(link):
+            fields = list(st[:10])
+            fields[4] = os.getuid() + 1   # st_uid
+            return os.stat_result(fields)
+        return st
+
+    monkeypatch.setattr(os, "lstat", anothers)
+    assert not stream.trusted(link)
+    with pytest.raises(PermissionError):
+        stream.secure(link)
+
+
+class Evil:
+    """What unpickling would run"""
+    def __init__(self, marker):
+        self.marker = marker
+
+    def __reduce__(self):
+        return (os.mkdir, (self.marker,))
+
+
+def test_what_a_process_answers_is_never_unpickled(tmp_path):
+    # (a short path: a Unix socket's is limited)
+    with tempfile.TemporaryDirectory() as short:
+        address, marker = os.path.join(short, "e.sock"), str(tmp_path / "ran")
+        tmp_path.chmod(0o700)
+        plant(tmp_path, "evil", address)
+        listener = Listener(address, "AF_UNIX", authkey=b"k" * 16)
+
+        def answer():
+            conn = listener.accept()
+            conn.recv_bytes()
+            conn.send(Evil(marker))
+            conn.close()
+
+        thread = threading.Thread(target=answer, daemon=True)
+        thread.start()
+        rx = Air("evil", directory=str(tmp_path)).rx_channel()
+        rx.anchor(time.time(), 0)
+        with pytest.warns(pysdrlib.warn._Warning, match="gone"):
+            rx.receive(0, 1000, 100e6, 1e6, "wall")
+        thread.join(5)
+        assert not os.path.exists(marker)
+        rx.close()
+        listener.close()
+
+
+# --- a stream again, other threads, and the process going --- #
+def level(y):
+    return np.abs(y[-4000:]).mean()
+
+
+def test_a_receiver_hears_again_after_stop_and_start(running):
+    tx, rx = radios(running)
+    assert abs(level(hear(tx, rx)) - 0.5) < 0.02
+    rx.stop_rx()
+    rx.start_rx()
+    assert abs(level(hear(tx, rx)) - 0.5) < 0.02
+    tx.close(); rx.close()
+
+
+def test_settings_from_another_thread_while_it_receives(running):
+    tx, rx = radios(running)
+    hear(tx, rx, blocks=5)
+    stop, failed = threading.Event(), []
+
+    def move():
+        try:
+            while not stop.is_set():
+                rx.set_position((0.0, 0.0, 0.0))
+                rx.set_reference(0.0)
+        except Exception as e:
+            failed.append(e)
+
+    movers = [threading.Thread(target=move) for _ in range(3)]
+    for t in movers:
+        t.start()
+    try:
+        y = hear(tx, rx, blocks=100)
+    finally:
+        stop.set()
+        for t in movers:
+            t.join(10)
+    assert not failed and not rx._air_rx._gone
+    assert abs(level(y) - 0.5) < 0.02
+    tx.close(); rx.close()
+
+
+def test_a_stream_ignored_before_the_first_block(running):
+    tx = Sim(air=running, transmit=True, block_samples=2000)
+    tx.open(); tx.set_tx_freq(100e6); tx.set_tx_sample_rate(1e6); tx.start_tx()
+    tx.write(np.full(2000, 0.5, np.complex64))
+    rx = Sim(air=running, block_samples=2000)
+    rx.open(); rx.initialize(freq=100e6, rate=1e6)
+    rx._air_rx.ignore(tx._air_tx[0].stream.name)
+    rx.start_rx()
+    y = hear(tx, rx, blocks=40)
+    assert not rx._air_rx._gone and np.abs(y).max() < 0.01
+    tx.close(); rx.close()
+
+
+@pytest.mark.parametrize("how", ["terminate", "kill"])
+def test_a_receiver_mixes_for_itself_once_the_process_goes(running, how):
+    tx, rx = radios(running)
+    hear(tx, rx, blocks=10)
+    with pytest.warns(pysdrlib.warn._Warning, match="gone"):   # (the sim goes on receiving meanwhile)
+        getattr(running.proc, how)()
+        running.proc.wait(10)
+        y = hear(tx, rx, blocks=150)
+    assert rx._air_rx._gone and abs(level(y) - 0.5) < 0.02
+    rx.set_rx_freq(100.01e6)   # a retune, which would have gone to the process
+    rx.set_position((0.0, 0.0, 0.0))
+    assert abs(level(hear(tx, rx, blocks=40)) - 0.5) < 0.02
+    tx.close(); rx.close()

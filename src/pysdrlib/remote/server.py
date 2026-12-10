@@ -38,10 +38,11 @@ from .taps import TapWorker, host as host_tap
 from .worker import DeviceWorker, Sockets
 
 
-def _clean(value, limit=80):
-    """`value` as one line of printable text, for a log or a listing: a client's text may not forge a log line or send the
-    terminal of whoever reads it an escape sequence"""
-    return " ".join(inventory.CONTROL.sub(" ", str(value)).split())[:limit]
+# Drivers that open no radio but reach elsewhere (they bind and connect sockets on the server's machine, or hand over what
+# other programs of its user publish): a client gets them only if the operator names them
+OPERATOR_ONLY = ("tcpiq", "udpiq", "shm")
+
+_clean = protocol.clean
 
 def _program(name):
     """The program name a client gave, tidied for logs and `list` (None if it gave none)"""
@@ -73,7 +74,9 @@ class Server:
         bind: C2 endpoint, tcp://host:port (port 0 or * picks one; see `endpoint`) or ipc://path; default this machine
             only, tcp://127.0.0.1 at port `pysdrlib.settings.targets.PORT`.
         port_range: (low, high) for the per-device tcp ports; default lets the OS pick.
-        devices: device types clients may open (default: every driver); a family name means all its drivers.
+        devices: device types clients may open; a family name means all its drivers. Default: every driver but
+            `OPERATOR_ONLY` (tcpiq, udpiq, shm), each of which is added once the operator opens one or names it in
+            `client_args`.
         lease: seconds a controller may be silent before it loses control (0 disables; default `settings.server.LEASE`).
         wire: default RX wire format: "native" (the device's own sample layout), "cf32", "ci8", "ci16", ...
         shm: let clients on this machine take samples from shared memory (the socket still serves the rest).
@@ -98,11 +101,13 @@ class Server:
         self.scheme, self._host, self._port = _parse_bind(bind)
         self.port_range = tuple(port_range) if port_range else None
         self.allowed = _expand(devices) if devices else None
+        self._named_types = set()                # OPERATOR_ONLY ones the operator opened, or let clients give arguments
         self.max_devices = int(settings.server.MAX_DEVICES if max_devices is None else max_devices)
         self._allowed_args = {}                 # the operator's, by driver
         for name, extra in (client_args or {}).items():
             for driver in _expand([name]):
                 self._allowed_args[driver] = (*self._allowed_args.get(driver, ()), *extra)
+                self._named_types.add(driver)
         self.lease = float(settings.server.LEASE if lease is None else lease)
         self.frontends = frontends_mod.load(frontends) if isinstance(frontends, (str, os.PathLike)) else (frontends or frontends_mod.Frontends())
         protocol.wire_format(wire) if wire != "native" else None    # validate now
@@ -139,6 +144,7 @@ class Server:
     # --- sockets --- #
     def _bind_c2(self, bind):
         self._c2 = self._net.socket(zmq.ROUTER)
+        self._c2.setsockopt(zmq.MAXMSGSIZE, settings.worker.MAX_REQUEST_BYTES)   # (before the bind, to hold)
         if self.scheme == "tcp" and self._port is None:
             port = self._c2.bind_to_random_port(f"tcp://{self._host}")
             self.endpoint = f"tcp://{self._host}:{port}"
@@ -355,8 +361,11 @@ class Server:
 
     # --- C2 ops --- #
     def types(self):
-        """Device types clients may open: the `devices` given to the server, or every driver"""
-        return self.allowed if self.allowed is not None else devices.ls()
+        """Device types clients may open: the `devices` given to the server, or every driver but `OPERATOR_ONLY` ones the
+        operator hasn't named (by opening one, or in `client_args`)"""
+        if self.allowed is not None:
+            return self.allowed
+        return [t for t in devices.ls() if t not in OPERATOR_ONLY or t in self._named_types]
 
     def openable(self):
         """The types to offer as a choice: those that open with no radio attached (`types` is what may be asked for)"""
@@ -397,12 +406,16 @@ class Server:
                                            " on this server (the operator opens such a device with --open, or allows it with --allow-arg)")
 
     def open_device(self, dtype, init_args=(), init_kwargs=None, args=(), kwargs=None, controlled=False, wire=None,
-                    program=None, need=None, want=None, unit=None, client=False):
+                    program=None, need=None, want=None, unit=None, client=False, requested=False):
         """Create and open a device of vendor package `dtype` and start hosting it.
         program/need/want: what the controller said it runs and needs (shown by `list`; see `choose`). unit: the `DeviceInfo`
         of the radio, when it was picked from the attached ones.
         client: the arguments came from a client, and are held to what it may pass (`client_args`).
+        requested: it is opened for a client whose arguments were checked already. Neither: the operator's own, which
+        names the type (see `OPERATOR_ONLY`).
         -> (worker, token) where token is None unless `controlled`"""
+        if not (client or requested) and dtype in OPERATOR_ONLY:
+            self._named_types.add(dtype)
         if client:
             self._vet(dtype, init_args, init_kwargs, args, kwargs)
         if len(self.workers) >= self.max_devices:
@@ -410,7 +423,7 @@ class Server:
         self._check_type(dtype)
         if dtype in devices.families():
             return self._open_member(dtype, init_args, init_kwargs, args, kwargs, controlled=controlled, wire=wire,
-                                     program=program, need=need, want=want, client=client)
+                                     program=program, need=need, want=want, client=client or requested)
         module = devices.get(dtype)
         device = module.Device(*init_args, **(init_kwargs or {}))
         device.open(*args, **(kwargs or {}))
@@ -476,7 +489,8 @@ class Server:
             try:
                 if client:
                     self._vet(unit.driver, init_args, init_kwargs, args, kwargs)
-                return self.open_device(unit.driver, init_args, init_kwargs, args, {**unit.open_args, **kwargs}, unit=unit, **how)
+                return self.open_device(unit.driver, init_args, init_kwargs, args, {**unit.open_args, **kwargs}, unit=unit,
+                                        requested=client, **how)
             except Exception as e:
                 if n == len(units) - 1:
                     raise
@@ -669,7 +683,8 @@ class Server:
                     self.log.info("%s: taken over by %s", worker.id, self._client(program))
                 else:
                     worker, token = self.open_device(target.driver, init_args, init_kwargs, args, open_kwargs,
-                                                     controlled=True, wire=wire, program=program, need=need, want=want, unit=target)
+                                                     controlled=True, wire=wire, program=program, need=need, want=want,
+                                                     unit=target, requested=client)
             except Exception as e:      # taken, gone since the scan, in use by another process, no permission...: next best
                 self.log.warning("could not open %s: %s", getattr(target, "label", getattr(target, "id", target)), e)
                 last = e

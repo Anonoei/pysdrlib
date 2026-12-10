@@ -130,8 +130,11 @@ class Publisher:
                 time.sleep(settings.server.IDLE_SLEEP)
 
     def _poll_subscriptions(self):
-        """Count who subscribes to what (the RX socket reports every subscribe and unsubscribe)"""
-        while self.sock.poll(0):
+        """Count who subscribes to what (the RX socket reports every subscribe and unsubscribe). A bounded number at a
+        time: someone subscribing without end must not keep the pump from the samples"""
+        for _ in range(settings.publisher.SUBSCRIPTIONS_PER_POLL):
+            if not self.sock.poll(0):
+                return
             msg = self.sock.recv()
             # Only a subscribe (1) or unsubscribe (0) to one of this device's own two topics means anything: the rest is
             # whatever a stranger sent. An unsubscribe comes only when the last subscriber of a topic has gone.

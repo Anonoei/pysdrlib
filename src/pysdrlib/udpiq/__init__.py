@@ -25,7 +25,7 @@ over Ethernet, a script. It binds a port and listens, and is receive-only.
 | `open(...)` | |
 | --- | --- |
 | `host` | The address to bind (default `0.0.0.0`, every interface; `127.0.0.1` keeps it local), or a multicast group (`224.0.0.0/4`) to join |
-| `port` | The UDP port (default 5004; `0`: any free one, see `sdr.port`). One in use by a socket without `SO_REUSEADDR` raises `err.NoDevice` |
+| `port` | The UDP port (default 5004; `0`: any free one, see `sdr.port`). One in use raises `err.NoDevice` (receivers of a multicast group share theirs) |
 | `sample_format` | What the datagrams hold: a SigMF-style name (`"cf32"`, the default; `"ci16"`, `"ci8"`, `"cu8"`, `"cu16"`, `"ci32"`, `"cf64"`, `"cf16"`, `"ci4"`, optionally with `_be`; `pysdrlib.udpiq.FORMATS` lists them) or a `pysdrlib.base.convert.SampleFormat` |
 | `interface` | The local address a multicast group is joined on (default `0.0.0.0`: the system's choice) |
 
@@ -39,6 +39,8 @@ group). `pysdrlib record udpiq://:5004 --rate 2e6 -o cap.sigmf` records one.
   not.
 
 ## Notes
+- There is no authentication: any host that can reach the port can send, and what it sends is read as samples. Bind
+  `127.0.0.1`, or the one interface the sender is on, if that matters.
 - It is not listed by `pysdrlib.find()`: there is nothing to enumerate.
 - Python only: the socket is read with Python's own, so there is nothing to build. TCP is `pysdrlib.tcpiq`.
 """

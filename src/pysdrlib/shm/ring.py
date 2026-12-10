@@ -13,8 +13,8 @@ across processes; this maps the memory and cleans up. `ShmStream` (in `stream`) 
 - `publish(samples, first)`: `first` at or after `head` (lower raises ValueError; higher records a gap). Only the
   1024 most recent gaps are remembered.
 - The ring carries only samples, their indices and `stream_id`: the rate, frequency and time go beside it (`ShmStream`).
-- Size the ring with `fit_capacity` first: a segment is only filled as it is written, so one larger than `/dev/shm`
-  has room for crashes the writer later, not now.
+- Size the ring with `fit_capacity` first: its memory is taken when it is made (Linux), and `ShmWriter` raises OSError
+  when `/dev/shm` has no room for it.
 - There is no blocking wait: poll `head` (a cheap atomic load) and sleep a few ms. Start a new reader at `head`
   (minus the backlog it wants), not at 0.
 - `destroy` removes the name; readers that have the ring mapped keep it until `close`, and see `closed`.
@@ -37,8 +37,7 @@ SEGMENT_NAME = re.compile(r"psdr-[0-9a-f]{10}-[0-9]{1,10}")   # what `ShmWriter`
 SHM = Path("/dev/shm")   # where Linux keeps shared memory segments
 
 def fit_capacity(wanted: int, floor: int | None = None) -> int:
-    """`wanted` samples, held to what the machine can map: a segment is only filled as it is written, so one larger than
-    /dev/shm has room for would crash the writer when it runs out. Returns 0 if not even the smallest ring fits"""
+    """`wanted` samples, held to what /dev/shm has room for. Returns 0 if not even the smallest ring fits"""
     floor = settings.ring.MIN_CAPACITY if floor is None else floor
     wanted = min(settings.ring.MAX_CAPACITY, max(floor, int(wanted)))
     try:
@@ -68,6 +67,14 @@ def _attach(name: str) -> shared_memory.SharedMemory:
             resource_tracker.register = register
 
 
+def _reserve(shm):
+    """Have the segment's memory now: OSError if there is no room. A segment is otherwise only filled as it is written, and
+    the write that finds /dev/shm full kills the process (SIGBUS)"""
+    fd = getattr(shm, "_fd", -1)
+    if fd >= 0 and hasattr(os, "posix_fallocate"):   # (Linux; elsewhere the system decides)
+        os.posix_fallocate(fd, 0, shm.size)
+
+
 class ShmWriter:
     """The server's end: creates the segment, and removes it with `destroy`"""
     def __init__(self, capacity: int, stream_id: int = 0):
@@ -76,6 +83,13 @@ class ShmWriter:
         # short: macOS limits the name to 31 characters
         self.shm = shared_memory.SharedMemory(create=True, size=_samples.shm_segment_size(self.capacity),
                                               name=f"psdr-{secrets.token_hex(5)}-{stream_id}")
+        try:
+            _reserve(self.shm)
+        except BaseException:
+            shm, self.shm = self.shm, None
+            shm.close()
+            shm.unlink()
+            raise
         self.ring = _samples.ShmRing(self.shm.buf, self.capacity, stream_id)
 
     @property

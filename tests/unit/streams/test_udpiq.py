@@ -94,3 +94,15 @@ def test_not_listed_and_receive_only(sdr):
     assert UdpIq.find() == []
     assert sdr.caps.channels == {"rx": 1, "tx": 0}
     assert sdr.rx_gain_stages() == {}
+
+
+def test_a_second_socket_cannot_take_a_ports_datagrams(sdr):
+    with pytest.raises(err.NoDevice):
+        pysdrlib.open("udpiq", host="127.0.0.1", port=sdr.port)
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    try:
+        with pytest.raises(OSError):
+            s.bind(("127.0.0.1", sdr.port))
+    finally:
+        s.close()

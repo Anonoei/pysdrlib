@@ -16,3 +16,4 @@ class process:
     WAIT = 0.25           # seconds a receiver waits for a block that is late before it goes on without
     SLICE = 0.01          # seconds the air process works on one receiver that is behind before it turns to the others
     IDLE = 0.05           # seconds the air process sleeps at the most when nothing is due
+    MAX_MESSAGE = 1 << 20   # bytes a request or reply may be

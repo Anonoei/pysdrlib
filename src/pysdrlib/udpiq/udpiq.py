@@ -69,7 +69,8 @@ class UdpIq(NativeDevice):
             multicast = False   # a name: bound as given
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         try:
-            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            if multicast:   # several receivers of one group share its port. Otherwise a second socket on the port would
+                s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)   # take the datagrams from the first
             try:
                 s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, self.RECV_BUFFER_BYTES)
             except OSError:

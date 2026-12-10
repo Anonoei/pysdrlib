@@ -187,15 +187,18 @@ class DeviceWorker:
     def is_controller(self, token) -> bool:
         """Whether `token` is the current controller's. The controller whose lease ran out (`expire`) is again, if it
         comes back within `settings.server.RECLAIM_GRACE` and nobody has claimed the radio meanwhile"""
-        if self.token is not None:
-            return isinstance(token, str) and hmac.compare_digest(self.token, token)
+        # (compare_digest takes ASCII only, and raises for the rest: whatever a stranger sends, this answers)
+        if not isinstance(token, str) or not token.isascii():
+            return False
+        current = self.token
+        if current is not None:
+            return hmac.compare_digest(current, token)
         return self._reclaim(token)
 
     def _reclaim(self, token) -> bool:
         with self._owner_lock:
             gone = self._expired
-            if (self.token is not None or gone is None or not isinstance(token, str)
-                    or not hmac.compare_digest(gone["token"], token)):
+            if self.token is not None or gone is None or not hmac.compare_digest(gone["token"], token):
                 return False
             if time.monotonic() - gone["since"] > settings.server.RECLAIM_GRACE:
                 self._expired = None
@@ -492,32 +495,34 @@ class DeviceWorker:
         """Hand the controller's TX blocks to the device. Its write blocks while the device's queue is full, which
         fills this socket's small queue and so holds the sender back (flow control end to end)"""
         while not self._stop.is_set():
-            if not self.tx.poll(settings.server.POLL_MS):
-                continue
             try:
-                frames = self.tx.recv_multipart(copy=False)
+                if self.tx.poll(settings.server.POLL_MS):
+                    self._tx_block(self.tx.recv_multipart(copy=False))
             except zmq.ZMQError:
-                continue
-            if len(frames) != 3:   # a block is a token, a header and the samples
-                self.tx_refused += 1
-                continue
-            token, header, payload = frames
-            if not self.is_controller(token.bytes.decode(errors="replace")):
-                self.tx_refused += 1
-                if self.tx_refused == 1:
-                    self.log.warning("TX blocks from something other than the controller are dropped")
-                continue
-            try:
-                _, _, samples, channel, _ = protocol.unpack_block(header.bytes, payload.buffer)
-                if not self.device.state.get("tx"):
-                    self.tx_refused += 1
-                    continue
-                self._write(samples, channel)
-                self.counters["tx_blocks"] += 1
-                self.counters["tx_samples"] += samples.shape[-1]
-            except Exception:
+                if self._stop.is_set():
+                    return
+            except Exception:   # whatever a peer sends, this thread is what transmits for the controller
                 if not self._stop.is_set():
                     self.log.exception("transmitting failed")
+
+    def _tx_block(self, frames):
+        """One message off the TX socket"""
+        if len(frames) != 3:   # a block is a token, a header and the samples
+            self.tx_refused += 1
+            return
+        token, header, payload = frames
+        if not self.is_controller(token.bytes.decode(errors="replace")):
+            self.tx_refused += 1
+            if self.tx_refused == 1:
+                self.log.warning("TX blocks from something other than the controller are dropped")
+            return
+        _, _, samples, channel, _ = protocol.unpack_block(header.bytes, payload.buffer)
+        if not self.device.state.get("tx"):
+            self.tx_refused += 1
+            return
+        self._write(samples, channel)
+        self.counters["tx_blocks"] += 1
+        self.counters["tx_samples"] += samples.shape[-1]
 
     def _write(self, samples, channel):
         """Queue a block for the device in short waits, so that a device that has stopped taking samples holds this thread

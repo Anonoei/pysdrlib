@@ -526,3 +526,28 @@ class TestWindows:
             assert stream.read_manifest(out.path)["segment"] == out.writer.name
             assert calls == {"replace": 3, "open": 3}
             monkeypatch.undo()
+
+
+@pytest.mark.skipif(not hasattr(os, "posix_fallocate"), reason="no way to reserve a segment's memory here")
+class TestARingsMemory:
+    """A ring written into a full /dev/shm kills the writer (SIGBUS): its memory is taken when it is made"""
+    def test_is_taken_when_it_is_made(self):
+        w = ring.ShmWriter(1 << 18)
+        try:
+            assert os.stat(ring.SHM / w.name).st_blocks * 512 >= (1 << 18) * 8
+        finally:
+            w.destroy()
+
+    def test_with_no_room_there_is_no_ring(self, monkeypatch, d):
+        made = []
+
+        def full(fd, offset, length):
+            made.append(os.readlink(f"/proc/self/fd/{fd}"))
+            raise OSError(28, "No space left on device")
+
+        monkeypatch.setattr(os, "posix_fallocate", full)
+        with pytest.raises(OSError, match="No space"):
+            ring.ShmWriter(1 << 18)
+        with pytest.raises(OSError, match="No space"):
+            ShmStream("t.full", 1e6, 1e8, directory=d)
+        assert len(made) == 2 and not any(os.path.exists(path) for path in made)   # (nothing left behind)
