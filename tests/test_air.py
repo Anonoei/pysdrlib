@@ -12,6 +12,7 @@ import pysdrlib
 from pysdrlib import units
 from pysdrlib.sim import Sim
 from pysdrlib.air import Air, airs
+from pysdrlib.air import channel as channel_mod
 from pysdrlib.shm import settings as shm_settings
 
 
@@ -769,3 +770,60 @@ def test_a_transmitter_has_iq_imbalance_and_lo_leak(air):
     assert abs(image - 20 * np.log10(abs(b / a))) < 0.7   # image rejection |a/b|^2, as RSL's signals notes have it
     assert abs(20 * np.log10(at(0) / at(100e3)) - (-40 - 20 * np.log10(0.5 * abs(a)))) < 1.5   # the leak, against the tone
     tx.close(); rx.close()
+
+
+# --- the kernel does what the formulas say --- #
+
+def reference_mix(out, buf, k0, p, nearest):
+    """The formulas of air/mix.hpp, in numpy and float64: what the kernel is held to"""
+    n = len(out)
+    t = p[0] + np.arange(n) / p[1]
+    sent = p[2] + t
+    mine = p[19:22] + np.outer(t - p[8], p[22:25])
+    there = p[13:16] + np.outer(sent, p[16:19])
+    dist = np.sqrt(((there - mine) ** 2).sum(axis=1))
+    tau = p[5] + p[6] * t + dist / p[7]
+    u = p[3] + (sent - tau) * p[4]
+    if nearest:
+        off = int(np.floor(u[0] - k0 + 0.5))
+        piece = buf[off:off + n]
+    else:
+        base = np.floor(u - k0).astype(np.int64)
+        frac = (u - k0) - base
+        piece = np.zeros(n, np.complex64)
+        for m in range(-3, 5):
+            x = frac - m
+            w = np.sinc(x) * (0.5 + 0.5 * np.cos(np.pi * x / 5))
+            piece += buf[base + m] * w.astype(np.float32)
+    cyc = (p[9] * t - p[10] * tau) % 1.0
+    piece = piece * np.exp(np.float32(2 * np.pi) * 1j * cyc.astype(np.float32))
+    gain = np.full(n, p[11], np.float32)
+    if p[12]:   # free space: (c / 4 pi d f)^2 of the power, never more than there was
+        gain = gain * np.minimum(1.0, p[7] / (4 * np.pi * np.maximum(dist, 1e-9) * p[10])).astype(np.float32)
+    out += piece * gain
+
+
+@pytest.mark.parametrize("scene", [
+    dict(),
+    dict(delay=33.3e-6),
+    dict(rx=(3000, 4000, 0), tx_vel=(-2000, 0, 0), loss=1.0, df=50e3),
+    dict(rx=(1000, 0, 0), tx_vel=(3000, 500, 0), delay_rate=1e-5, df=-120e3),
+    dict(rx=(30, 40, 0), delay=1.5e-7, df=10e3),
+])
+def test_the_kernel_hears_what_the_formulas_say(scene):
+    buf = np.exp(2j * np.pi * 0.05 * np.arange(40000)).astype(np.complex64)   # (a table of 1024 phases: 1/2048 of a sample of error: of a tone, not of white noise)
+    p = np.zeros(25)
+    p[1], p[4], p[3], p[7], p[9], p[10], p[11] = 1e6, 1e6, 1000, 3e8, scene.get("df", 0.0), 100e6, 1.0
+    p[5], p[6], p[12] = scene.get("delay", 0.0), scene.get("delay_rate", 0.0), scene.get("loss", 0.0)
+    p[13:16] = (0, 0, 0)
+    p[16:19] = scene.get("tx_vel", (0, 0, 0))
+    p[19:22] = scene.get("rx", (0, 0, 0))
+    n = 20000
+    lo, hi, delayed = channel_mod._samples.air_range(p, n)
+    k0 = int(lo) - 8
+    heard = []
+    for mix in (lambda o: channel_mod._samples.air_mix(o, buf, k0, p, False), lambda o: reference_mix(o, buf, k0, p, False)):
+        out = np.zeros(n, np.complex64)
+        mix(out)
+        heard.append(out)
+    assert np.abs(heard[0] - heard[1]).max() < 2e-3   # (a table of 1024 phases: 1/2048 of a sample)

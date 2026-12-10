@@ -87,3 +87,23 @@ def test_a_retune_goes_to_the_process(running):
     f = np.fft.fftfreq(len(y), 1e-6)[np.argmax(np.abs(np.fft.fft(y * np.hanning(len(y)))))]
     assert abs(f + 10e3) < 600
     tx.close(); rx.close()
+
+
+def test_several_receivers_are_each_mixed_for(running):
+    tx = Sim(air=running, transmit=True, block_samples=2000)
+    tx.open(); tx.set_tx_freq(100e6); tx.set_tx_sample_rate(1e6); tx.start_tx()
+    rxs = []
+    for i in range(3):
+        rx = Sim(air=running, block_samples=2000, position=(300_000.0 * i, 0, 0))   # each a ms of light further
+        rx.open(); rx.initialize(freq=100e6, rate=1e6); rx.start_rx(); rxs.append(rx)
+    got = [[] for _ in rxs]
+    for _ in range(80):
+        tx.write(np.full(2000, 0.5, np.complex64))
+        for i, rx in enumerate(rxs):
+            got[i].append(rx.read(2000, timeout=3))
+    for g in got:
+        y = np.concatenate(g)
+        assert abs(np.abs(y[-4000:]).mean() - 0.5) < 0.02
+    tx.close()
+    for rx in rxs:
+        rx.close()

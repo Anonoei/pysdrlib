@@ -29,7 +29,7 @@ except ImportError as exc:
         "(or `python setup.py build_ext --inplace`)."
     ) from exc
 
-SIMD_LEVELS = ("generic", "avx2")   # what PYSDRLIB_SIMD takes: the widest build of the loops to run (the CPU's, unset)
+SIMD_LEVELS = ("generic", "avx2", "avx512")   # what PYSDRLIB_SIMD takes: the widest build of the loops to run (the CPU's, unset)
 if _env.get("PYSDRLIB_SIMD") not in ("", *SIMD_LEVELS):
     warn.InvalidValue(f"PYSDRLIB_SIMD={_env.get('PYSDRLIB_SIMD')!r} is not one of {', '.join(SIMD_LEVELS)}: ignored")
 

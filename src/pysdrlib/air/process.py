@@ -52,7 +52,9 @@ class _Session:
     """One receiver of the air, as the air process has it"""
     def __init__(self, server, conn, number):
         self.server, self.conn, self.number = server, conn, number
-        self.rx = self.stream = None
+        self.rx = self.stream = self.air = None
+        self.lock = threading.Lock()   # held while a block is made, and while a request changes the session
+        self.busy = False              # a worker has it
         self.base = self.next = 0   # the receiver's first sample in `stream`, and the next one to make
         self.freq = self.rate = 0.0
         self.t_first = 0.0
@@ -65,8 +67,9 @@ class _Session:
         from ..shm.stream import ShmStream
         air = self.server.air
         self.link = msg["link"]
-        if self.rx is None:
-            self.rx = air.rx_channel(msg["position"], msg["velocity"], msg["ppm"], msg["phase_noise"], msg["seed"])
+        if self.rx is None:   # (an Air of its own: the receiver's link settings are its own, and it lists the directory itself)
+            self.air = Air(air.name, air.directory, latency=air.latency, poll=air.poll, lead=air.lead, channel=air.channel, process=False)
+            self.rx = self.air.rx_channel(msg["position"], msg["velocity"], msg["ppm"], msg["phase_noise"], msg["seed"])
         old, self.stream = self.stream, None
         self.freq, self.rate = float(msg["freq"]), float(msg["rate"])
         self.base = self.next = int(msg["first"])
@@ -107,7 +110,8 @@ class AirProcess:
             channel = getattr(importlib.import_module(module), attr)
         self.air = Air(name, directory, latency=latency, poll=poll, lead=lead, channel=channel, process=False)
         self.sessions = {}
-        self._lock = threading.Lock()
+        self._lock = threading.Lock()   # the sessions dict only
+        self._pool = None
         self._wake = threading.Event()
         self._stop = threading.Event()
         self._count = 0
@@ -151,9 +155,10 @@ class AirProcess:
                 pass
             self.listener = None
         with self._lock:
-            for s in self.sessions.values():
+            sessions, self.sessions = list(self.sessions.values()), {}
+        for s in sessions:
+            with s.lock:
                 s.close()
-            self.sessions.clear()
 
     def _accept(self):
         while not self._stop.is_set():
@@ -175,7 +180,7 @@ class AirProcess:
             while True:
                 msg = session.conn.recv()
                 what = msg.get("op")
-                with self._lock:
+                with session.lock:
                     if what in ("open", "update"):
                         reply = session.start(msg)
                     elif what == "place":
@@ -201,6 +206,7 @@ class AirProcess:
         finally:
             with self._lock:
                 self.sessions.pop(session.number, None)
+            with session.lock:
                 session.close()
             try:
                 session.conn.close()
@@ -208,39 +214,50 @@ class AirProcess:
                 pass
 
     def _mix(self):
-        """Make each receiver's signal as it falls due. A receiver that can't be mixed as fast as it plays is held to a
-        slice of time a pass and the lock is let go of between blocks, so the others, and requests, are not starved"""
-        while not self._stop.is_set():
-            soonest = time.time() + settings.process.IDLE
-            for s in self.sessions_now():
-                block = max(16, int(s.rate * settings.process.BLOCK)) if s.rate else 16
-                began = time.time()
-                behind = False
-                while not self._stop.is_set():
-                    with self._lock:
-                        if s.stream is None or s.dead or time.time() < s.due(block):
-                            if s.stream is not None and not s.dead:
-                                soonest = min(soonest, s.due(block))
-                            break
-                        for k, v in s.link.items():
-                            setattr(self.air, k, v)
-                        try:
-                            x = s.rx.receive(s.next, block, s.freq, s.rate, "wall")
-                            s.stream.publish(x, s.next - s.base, wall_time=s.time_of(s.next))
-                        except Exception as exc:   # (a receiver's ring gone with it)
-                            _log.debug("air %s: %s: %s", self.air.name, type(exc).__name__, exc)
-                            s.dead = True
-                            break
-                        s.next += block
-                    if time.time() - began > settings.process.SLICE:   # (it is behind: the others get their turn)
-                        behind = True
+        """Hand each receiver's signal to a worker as it falls due: they run at once, as the mixing lets go of the GIL"""
+        from concurrent.futures import ThreadPoolExecutor
+        self._pool = ThreadPoolExecutor(max_workers=min(32, os.cpu_count() or 4), thread_name_prefix="pysdrlib-air-mix")
+        try:
+            while not self._stop.is_set():
+                soonest = time.time() + settings.process.IDLE
+                for s in self.sessions_now():
+                    if s.busy or s.stream is None or s.dead:
+                        continue
+                    block = max(16, int(s.rate * settings.process.BLOCK)) if s.rate else 16
+                    due = s.due(block)
+                    if time.time() >= due:
+                        s.busy = True
+                        self._pool.submit(self._work, s, block)
+                    else:
+                        soonest = min(soonest, due)
+                wait = soonest - time.time()
+                if wait > 0:
+                    self._wake.wait(wait)
+                    self._wake.clear()
+        finally:
+            self._pool.shutdown(wait=False, cancel_futures=True)
+
+    def _work(self, s, block):
+        """Make the blocks of one receiver that are due, for as long as a slice (a receiver that is behind doesn't keep the rest)"""
+        began = time.time()
+        try:
+            while not self._stop.is_set() and time.time() - began < settings.process.SLICE:
+                with s.lock:
+                    if s.stream is None or s.dead or time.time() < s.due(block):
                         break
-                if behind:
-                    soonest = time.time()
-            wait = soonest - time.time()
-            if wait > 0:
-                self._wake.wait(wait)
-                self._wake.clear()
+                    for k, v in s.link.items():
+                        setattr(s.air, k, v)
+                    try:
+                        x = s.rx.receive(s.next, block, s.freq, s.rate, "wall")
+                        s.stream.publish(x, s.next - s.base, wall_time=s.time_of(s.next))
+                    except Exception as exc:   # (a receiver's ring gone with it)
+                        _log.debug("air %s: %s: %s", self.air.name, type(exc).__name__, exc)
+                        s.dead = True
+                        break
+                    s.next += block
+        finally:
+            s.busy = False
+            self._wake.set()
 
     def sessions_now(self):
         with self._lock:

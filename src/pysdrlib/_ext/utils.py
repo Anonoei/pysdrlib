@@ -438,6 +438,9 @@ FP_FLAGS = [] if sys.platform == "win32" else ["-ffp-contract=off", "-fno-trappi
 # The conversion's loops (include/convert/loops.inl), built once for any CPU and once with AVX2, into every extension
 CONVERT = NATIVE / "convert"
 CONVERT_DEPENDS = ("include/convert/loops.inl", "include/convert/table.hpp", "include/hardware_format.hpp")
+# The air's mixing loops (include/air/mix_loops.inl), built for any CPU, with AVX2 and with AVX-512, into the sample extension
+AIR = NATIVE / "air"
+AIR_DEPENDS = ("include/air/mix_loops.inl", "include/air/mix.hpp", "include/convert/cpu.hpp")
 # PFFFT (tools/vendor/pffft), the FFT under the DDC (include/dsp/ddc.hpp): compiled once, as C, into every extension too
 PFFFT = NATIVE / "pffft"
 PFFFT_SOURCES = ("pffft.c", "pffft_common.c")
@@ -456,9 +459,11 @@ def build_ext_command():
     class BuildExt(build_ext):
         def build_extensions(self):
             objects = [*self._convert_objects(newer_group), *self._pffft_objects(newer_group)]
+            air = self._air_objects(newer_group)
             for ext in self.extensions:
-                ext.extra_objects = [*ext.extra_objects, *objects]
-                ext.depends = [*ext.depends, *objects]
+                mine = objects + (air if ext.name.endswith("._samples") else [])   # (the air's loops are the sample extension's alone)
+                ext.extra_objects = [*ext.extra_objects, *mine]
+                ext.depends = [*ext.depends, *mine]
             super().build_extensions()
 
         def _convert_objects(self, newer):
@@ -477,6 +482,24 @@ def build_ext_command():
                 if self.force or newer([src, *_posix(*(NATIVE / d for d in CONVERT_DEPENDS))], obj):
                     self.compiler.compile([src], output_dir=self.build_temp, include_dirs=_posix(NATIVE / "include"),
                                           extra_postargs=flags)
+                objects.append(obj)
+            return objects
+
+        def _air_objects(self, newer):
+            """The air's mixing loops (include/air/mix_loops.inl), once for any CPU and, on x86-64, with AVX2 and with AVX-512:
+            the flags go to the one file of each, as the conversion's"""
+            msvc = self.compiler.compiler_type == "msvc"
+            x86 = self.plat_name.lower().endswith(("x86_64", "amd64"))
+            common = ["/std:c++17", "/O2", "/EHsc"] if msvc else ["-std=c++17", "-O3", "-fvisibility=hidden", "-fno-math-errno", *FP_FLAGS]   # (no errno: sqrt is an instruction, so it vectorizes)
+            wide = {"mix_avx2.cpp": ["/arch:AVX2"] if msvc else ["-mavx2"],
+                    "mix_avx512.cpp": ["/arch:AVX512"] if msvc else ["-mavx2", "-mavx512f", "-mavx512dq", "-mavx512bw", "-mavx512vl", "-mprefer-vector-width=512"]}
+            objects = []
+            for name in ("mix_base.cpp", "mix_avx2.cpp", "mix_avx512.cpp"):
+                src = (AIR / name).as_posix()
+                flags = common + (wide[name] if x86 and name in wide else ["-march=x86-64", "-mtune=generic"] if x86 and not msvc else [])
+                obj = self.compiler.object_filenames([src], output_dir=self.build_temp)[0]
+                if self.force or newer([src, *_posix(*(NATIVE / d for d in AIR_DEPENDS))], obj):
+                    self.compiler.compile([src], output_dir=self.build_temp, include_dirs=_posix(NATIVE / "include"), extra_postargs=flags)
                 objects.append(obj)
             return objects
 
@@ -561,7 +584,7 @@ def samples_extension():
         name="pysdrlib.base.lib._samples",
         sources=_posix(src / "samples_pybind.cpp"),
         include_dirs=_posix(shared, PFFFT),
-        depends=_posix(shared / "dsp" / "ddc.hpp", shared / "dsp" / "vec.hpp", *(shared / f"hardware_{part}.hpp"
+        depends=_posix(shared / "dsp" / "ddc.hpp", shared / "dsp" / "vec.hpp", shared / "air" / "mix.hpp", *(shared / f"hardware_{part}.hpp"
                          for part in ("format", "convert", "ring", "shm", "wrapper", "pybind", "rx", "tx")),
                        *(shared / "convert" / f for f in ("cpu.hpp", "table.hpp"))),
         extra_compile_args=list(FP_FLAGS),   # (its own: Pybind11Extension adds to it)

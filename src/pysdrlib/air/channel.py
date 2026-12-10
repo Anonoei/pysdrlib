@@ -9,6 +9,9 @@ from .. import warn
 from . import settings
 from .oscillator import Oscillator
 
+from ..base.lib import samples as _samples
+from .noise import Noise
+
 _IDS = itertools.count()
 CLOCKS = ("wall", "samples")
 
@@ -125,7 +128,7 @@ class RxChannel:
         self._first = 0
         self._off = 0.0      # seconds from _t0 to sample _first, across rate changes since the anchor
         self._Fs = None      # the rate since _first
-        self._rng = None     # the link's noise
+        self._noise = None   # the link's noise
         self._cyc = 0.0      # cycles of the link's doppler and phase, at _cyc_t seconds from the anchor
         self._freq = 0.0     # the frequency of the link's doppler now, and the `doppler` it was set to last
         self._seen_doppler = 0.0
@@ -196,26 +199,21 @@ class RxChannel:
         self._discover(_clock(clock))
         air = self.air
         gain = np.float32(10 ** (-air.loss_db / 20))
-        light = settings.link.LIGHT
         self._now = elapsed
-        t = elapsed + np.arange(n) / rate   # the time of each sample, seconds from the anchor
-        mine = self.position + np.outer(t - self._placed, self.velocity)
+        half = settings.link.INTERP_TAPS // 2
         for seg, (m, r) in list(self._streams.items()):
             rate_tx = float(m["rate"])
-            base = self._t0 - m["wall_time"]
+            df = float(m["freq"]) - freq
             info = m.get("info") or {}
-            there = np.asarray(info.get("pos", (0.0, 0.0, 0.0)), np.float64) + np.outer(base + t, np.asarray(info.get("vel", (0.0, 0.0, 0.0)), np.float64))
-            dist = np.sqrt(((there - mine) ** 2).sum(axis=1))
-            tau = air.delay + air.delay_rate * t + dist / light     # how long each sample took to get here
-            u = m["wall_index"] + (base + t - tau) * rate_tx           # where in the stream each one was sent
-            k0, k1 = int(np.floor(u[0] if len(u) == 1 else u.min())) - settings.link.INTERP_TAPS // 2, int(np.ceil(u.max())) + settings.link.INTERP_TAPS // 2 + 1
+            p = self._pair(m, info, elapsed, rate, rate_tx, df, 1.0 if air.channel is not None else float(gain))
+            lo, hi, delayed = _samples.air_range(p, n)
+            k0, k1 = int(np.floor(lo)) - half, int(np.ceil(hi)) + half + 1
             try:
                 closed = r.closed   # before head: once it is closed, head is the end
                 head = r.head
-                if k0 + settings.link.INTERP_TAPS // 2 >= head and closed:   # heard to its end, and its transmitter is done: forgotten
+                if k0 + half >= head and closed:   # heard to its end, and its transmitter is done: forgotten
                     self._forget(seg)
                     continue
-                df = float(m["freq"]) - freq
                 if abs(df) >= rate / 2 or k1 <= m["wall_index"] or k0 >= head:
                     continue
                 oldest = head - int(m.get("capacity") or head)   # (the ring holds the last `capacity` samples)
@@ -227,29 +225,30 @@ class RxChannel:
             except ValueError:   # (the ring was let go of)
                 self._forget(seg)
                 continue
-            if not tau.any() and rate_tx == rate:   # the same rate, nothing between: the nearest sample, on our grid
-                off = int(np.floor(u[0] - k0 + 0.5))
-                piece = buf[off:off + n]
-            else:
-                piece = _interpolate(buf, u - k0)
-            # the carrier as it arrives: the transmitter's, delayed, against our oscillator's (so a delay that changes is a Doppler)
-            cyc = (df * t - float(m["freq"]) * tau) % 1.0
-            if cyc.any():
-                piece = piece * np.exp(np.float32(2 * np.pi) * 1j * cyc.astype(np.float32))
-            if air.channel is not None:   # the pair's own channel, in its own state
-                fn = self._pairs.get(seg)
-                if fn is None:
-                    fn = self._pairs[seg] = air.channel()
-                piece = np.asarray(fn(piece, first, rate), np.complex64)
-                if piece.shape != (n,):
-                    raise ValueError(f"the air's channel gave {piece.shape} for {n} samples")
-            if air.path_loss:   # free space: (c / 4 pi d f)^2 of the power, never more than there was
-                loss = np.minimum(1.0, light / (4 * np.pi * np.maximum(dist, 1e-9) * float(m["freq"])))
-                piece = piece * loss.astype(np.float32)
+            nearest = not delayed and rate_tx == rate   # the same rate, nothing between: the nearest sample, on our grid
+            if air.channel is None:   # (what it hears of this one, added to the rest)
+                _samples.air_mix(out, buf, k0, p, nearest)
+                continue
+            piece = np.zeros(n, np.complex64)
+            _samples.air_mix(piece, buf, k0, p, nearest)
+            fn = self._pairs.get(seg)   # the pair's own channel, in its own state
+            if fn is None:
+                fn = self._pairs[seg] = air.channel()
+            piece = np.asarray(fn(piece, first, rate), np.complex64)
+            if piece.shape != (n,):
+                raise ValueError(f"the air's channel gave {piece.shape} for {n} samples")
             out += piece * gain
         if air.impaired:
             out = self._link(out, elapsed, rate)
         return self.osc.rotate(out, rate)
+
+    def _pair(self, m, info, elapsed, rate, rate_tx, df, gain):
+        """What `air_range` and `air_mix` need to know of a transmitter and this receiver (the layout is air/mix.hpp's)"""
+        air = self.air
+        zero = (0.0, 0.0, 0.0)
+        return np.array([elapsed, rate, self._t0 - m["wall_time"], m["wall_index"], rate_tx, air.delay, air.delay_rate,
+                         settings.link.LIGHT, self._placed, df, float(m["freq"]), gain, 1.0 if air.path_loss else 0.0,
+                         *info.get("pos", zero), *info.get("vel", zero), *self.position, *self.velocity], np.float64)
 
     def _link(self, out, elapsed, rate):
         """The air's doppler and phase on what was heard, then its noise. The shift is integrated as time goes by: its
@@ -264,14 +263,13 @@ class RxChannel:
                 self._cyc = (self._cyc + self._freq * dt + 0.5 * self._rate * dt * dt) % 1.0
                 self._freq += self._rate * dt
             self._cyc_t, self._rate = elapsed, air.doppler_rate
-            s = np.arange(n) / rate
-            cyc = (self._cyc + air.phase / (2 * np.pi) + self._freq * s + 0.5 * air.doppler_rate * s * s) % 1.0
-            out = out * np.exp(np.float32(2 * np.pi) * 1j * cyc.astype(np.float32))
+            cyc0 = self._cyc + air.phase / (2 * np.pi)
+            out = np.ascontiguousarray(out, np.complex64)
+            _samples.air_rotate(out, cyc0, self._freq, air.doppler_rate, rate)
         if air.noise is not None:
-            if self._rng is None:
-                self._rng = np.random.default_rng(None if air.seed is None else [air.seed, self._number])
-            sigma = np.float32(np.sqrt(10 ** (air.noise / 10) / 2))
-            out = out + sigma * (self._rng.standard_normal(n, dtype=np.float32) + 1j * self._rng.standard_normal(n, dtype=np.float32))
+            if self._noise is None:
+                self._noise = Noise(air.seed, self._number)
+            out = self._noise.add(np.array(out, np.complex64), np.sqrt(10 ** (air.noise / 10) / 2))
         return out
 
     def close(self):
@@ -299,17 +297,3 @@ def read_ring(r, k0, k1):
             buf[at:min(to, len(buf))] = 0
         pos = start + got
     return buf
-
-
-def _interpolate(buf, u):
-    """`buf` at the (fractional) positions `u`: a windowed-sinc of `INTERP_TAPS` samples (flat to the band's edge where
-    linear interpolation sags: -3 dB at a quarter of the rate, for a half sample)"""
-    taps = settings.link.INTERP_TAPS
-    base = np.floor(u).astype(np.int64)
-    frac = (u - base).astype(np.float64)
-    out = np.zeros(len(u), np.complex64)
-    for m in range(1 - taps // 2, taps // 2 + 1):   # the samples base+m, each weighted by its distance from u
-        x = frac - m
-        w = np.sinc(x) * (0.5 + 0.5 * np.cos(np.pi * x / (taps // 2 + 1)))   # (Hann-windowed)
-        out += buf[base + m] * w.astype(np.float32)
-    return out

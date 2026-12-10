@@ -45,6 +45,7 @@ import numpy as np
 
 from ..base import convert
 from ..air import Air
+from ..air.noise import Noise
 from ..base.caps import Capabilities, GainStage, Range
 from ..base.lib import samples as _samples
 from ..base.native import NativeDevice
@@ -212,7 +213,8 @@ class Sim(NativeDevice):
             self.retune_delay = float(signal["retune_delay"] or 0.0)
         if "seed" in signal or not hasattr(self, "_rng"):
             self._seed = signal.get("seed")
-            self._rng = np.random.default_rng(self._seed)
+            self._rng = np.random.default_rng(self._seed)   # (the bursts' symbols)
+            self._noise, self._adc_noise = Noise(self._seed, 0), Noise(self._seed, 1)
         if signal.get("channel_db") is not None:
             if len(signal["channel_db"]) != self.channels:
                 raise ValueError(f"channel_db needs one value per channel ({self.channels})")
@@ -374,27 +376,21 @@ class Sim(NativeDevice):
         gain = 1.0
         if self.gain_ref is not None:
             gain = 10 ** ((sum(self._gains[ch].values()) - self.gain_ref) / 20)
-        out = x * np.complex64(scale * gain)
-        if self.lo_leak is not None:
-            out += np.complex64(10 ** (self.lo_leak / 20) * gain)
-        if self.p1db is not None:   # (the input amplitude giving p1db out is 0.874 A, and out is 1 dB under it)
-            a = np.float32(10 ** ((self.p1db + 1) / 20) / 0.8744)
-            mag2 = (out.real ** 2 + out.imag ** 2) / (a * a)
-            out /= (1 + mag2 * mag2) ** np.float32(0.25)
-        if self.oip3 is not None:
-            out -= out * (out.real ** 2 + out.imag ** 2) / np.float32(10 ** (self.oip3 / 10))
-        if self.dc is not None:
-            out += np.complex64(self.dc)
-        if self.spurs:
-            idx = self._produced + np.arange(len(x), dtype=np.float64)
-            for t in self.spurs:
-                if abs(t["offset"]) < self._rx_rate / 2:
-                    out += np.float32(10 ** (t["level"] / 20)) * self._carrier(t["offset"] / self._rx_rate, idx)
+        out = np.empty(len(x), np.complex64)
+        _samples.receiver_flaws(
+            out, x, np.complex64(scale * gain),
+            leak=None if self.lo_leak is None else 10 ** (self.lo_leak / 20) * gain,
+            # (the input amplitude giving p1db out is 0.874 A, and out is 1 dB under it)
+            a2=0.0 if self.p1db is None else (10 ** ((self.p1db + 1) / 20) / 0.8744) ** 2,
+            oip3=0.0 if self.oip3 is None else 10 ** (self.oip3 / 10),
+            dc=None if self.dc is None else complex(self.dc))
+        for t in self.spurs or ():
+            if abs(t["offset"]) < self._rx_rate / 2:
+                self._add_tone(out, t["offset"] / self._rx_rate, self._produced, 10 ** (t["level"] / 20))
         if self.adc_noise is not None:
-            sigma = np.float32(np.sqrt(10 ** (self.adc_noise / 10) / 2))
-            out += sigma * (self._rng.standard_normal(len(x), dtype=np.float32)
-                            + 1j * self._rng.standard_normal(len(x), dtype=np.float32))
-        return (np.clip(out.real, -1, 1) + 1j * np.clip(out.imag, -1, 1)).astype(np.complex64)
+            self._adc_noise.add(out, np.sqrt(10 ** (self.adc_noise / 10) / 2))
+        _samples.clip_unit(out)
+        return out
 
     def _synth(self, first, n):
         """`n` samples of the built signal from sample `first`, before gain and the ADC"""
@@ -410,7 +406,7 @@ class Sim(NativeDevice):
         for t in tones:
             if not self._in_band(t, freq, fs):
                 continue
-            out += 10 ** (t["level"] / 20) * self._carrier(self._offset(t, freq) / fs, idx)
+            self._add_tone(out, self._offset(t, freq) / fs, first, 10 ** (t["level"] / 20))
         for b in self.bursts:
             if not self._in_band(b, freq, fs):
                 continue
@@ -422,20 +418,20 @@ class Sim(NativeDevice):
             sym = (idx // sps).astype(np.int64)
             sym -= sym[0]
             qpsk = np.exp(1j * (np.pi / 4 + np.pi / 2 * self._rng.integers(0, 4, sym[-1] + 1))).astype(np.complex64)[sym]
-            out += on * 10 ** (b["level"] / 20) * qpsk * self._carrier(self._offset(b, freq) / fs, idx)
+            carrier = np.zeros(n, np.complex64)
+            self._add_tone(carrier, self._offset(b, freq) / fs, first, 1.0)
+            out += on * 10 ** (b["level"] / 20) * qpsk * carrier
         if self.noise is not None:
-            sigma = np.sqrt(10 ** (self.noise / 10) / 2)
-            out += sigma * (self._rng.standard_normal(n, dtype=np.float32) + 1j * self._rng.standard_normal(n, dtype=np.float32))
+            self._noise.add(out, np.sqrt(10 ** (self.noise / 10) / 2))
         if self.air is not None:
             out += self._air_rx.receive(first, n, freq, fs, self._clock)
         return out
 
     @staticmethod
-    def _carrier(cycles, idx):
-        """exp(2j*pi*cycles*idx) as complex64: the phase is wrapped to one cycle in float64 (exact for any sample index),
-        then evaluated in float32"""
-        phase = ((cycles * idx) % 1.0).astype(np.float32)
-        return np.exp(np.float32(2 * np.pi) * 1j * phase)
+    def _add_tone(out, cycles, first, amp):
+        """out += amp exp(2j pi cycles k), k from sample `first`: the phase is wrapped to one cycle in float64 (exact for
+        any sample index), then evaluated in float32"""
+        _samples.tone_add(out, float(first), float(cycles), float(amp))
 
     def _lose(self, count):
         if count > 0:

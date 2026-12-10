@@ -16,6 +16,12 @@ PyPI.
   oscillator's 1/f^2 skirt), and on transmit `tx_iq` (I/Q imbalance) and `tx_lo_leak`; `set_reference` changes the first two.
 - `pysdrlib air NAME`: the air in a process of its own. Wall-clock receivers in it have the process mix for them (one run
   of the mixing, off their GIL and CPU); `Air(process=)` chooses. Without one, receivers mix for themselves as before.
+- The air's per-pair mixing (delay, interpolation, carrier, loss) is C++ with the GIL released, in the `_samples` extension
+  (about 5x faster per transmitter and receiver pair, and receivers mix in parallel); numpy does it where the extension lacks it.
+- The air's mixing loops are vectorized: built for any CPU, with AVX2 and with AVX-512 (the CPU picks; `PYSDRLIB_SIMD` caps it, now also `avx512`), all giving the same bits.
+- The simulated radios' noise, tones, receiver flaws and the air's noise and phase noise are C++ too (counter-based noise, the same for any
+  block size and CPU; 5-40x faster than numpy). A given `seed` now makes different (equally random) noise than before, and the air and
+  `Sim` need the `_samples` extension: the numpy fallback of the air's mixing is gone.
 - A `Sim` has a `position` and `velocity` (`set_position`): the air delays what passes between two radios by their distance, stretches
   time and shifts the carrier by their range rate (the Doppler), and with `Air(path_loss=True)` loses it to free space.
 
