@@ -73,13 +73,24 @@ class TestTuning:
         if spec.freq_call == "set_freq":   # libhackrf, librtlsdr... take whole hertz
             assert isinstance(spec.freqs(sdr)[0], int)
 
-    def test_freq_is_clamped_with_a_warning(self, sdr, spec):
-        with pytest.warns(Warning):
-            sdr.set_rx_freq(spec.caps.freq[-1].hi * 2)
-        assert spec.freqs(sdr)[-1] == int(spec.caps.freq[-1].hi)
-        with pytest.warns(Warning):
-            sdr.set_rx_freq(spec.caps.freq[0].lo // 2)
-        assert spec.freqs(sdr)[-1] == int(spec.caps.freq[0].lo)
+    def test_a_frequency_out_of_range_is_refused_and_nothing_moves(self, sdr, spec):
+        sdr.set_rx_freq(spec.caps.default_freq)
+        asked = len(spec.freqs(sdr))
+        for freq in (spec.caps.freq[-1].hi * 2, spec.caps.freq[0].lo // 2):
+            with pytest.raises(err.InvalidValue):
+                sdr.set_rx_freq(freq)
+            with pytest.raises(err.InvalidValue):
+                sdr.initialize(freq=freq)
+        assert len(spec.freqs(sdr)) == asked and sdr.get_rx_freq() == spec.caps.default_freq
+
+    def test_a_transmit_value_out_of_range_is_refused(self, sdr, spec):
+        if not sdr.caps.channels.get("tx"):
+            pytest.skip("receive only")
+        with pytest.raises(err.InvalidValue):
+            sdr.set_tx_freq(spec.caps.freq[0].lo // 2)
+        for rate in (spec.caps.rates[0].lo // 2, spec.caps.rates[-1].hi * 2):
+            with pytest.raises(err.InvalidValue):
+                sdr.set_tx_sample_rate(rate)
 
     def test_a_chain_moves_the_radio_to_its_if_and_is_in_the_context(self, sdr, spec):
         """set_chains: frequencies are over the air, the radio tunes the IF; get_rx_context says the chain and the rest"""

@@ -239,10 +239,10 @@ class TestCapabilities:
     def test_strict(self, driver, spec):
         driver.strict = True
         with pytest.raises(err.InvalidValue):
-            driver.set_rx_freq(spec.caps.freq[-1].hi * 2)
+            driver.set_rx_sample_rate(spec.caps.rates[-1].hi * 2)
         driver.strict = False
         with pytest.warns(Warning):
-            driver.set_rx_freq(spec.caps.freq[-1].hi * 2)
+            driver.set_rx_sample_rate(spec.caps.rates[-1].hi * 2)
 
     def test_channels(self, driver):
         with pytest.raises(err.InvalidValue):   # one past the last channel

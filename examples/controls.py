@@ -73,10 +73,10 @@ sdr.dc_correction = report.dc_db > 10    # DC doesn't go with gain: take it out
 # --8<-- [end:find-gain-snr]
 
 # --8<-- [start:strict]
-sdr.strict = True                        # out-of-range values raise instead of being clamped
 try:
-    sdr.set_rx_freq(20e9)
+    sdr.set_rx_freq(20e9)                # a frequency the radio can't tune raises: nothing is moved
 except pysdrlib.err.InvalidValue as e:
     print(e)
+sdr.strict = True                        # a gain, receive rate or filter out of range raises too, instead of being clamped
 # --8<-- [end:strict]
 sdr.close()

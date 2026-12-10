@@ -98,7 +98,8 @@ a vendor call that yields one, since any value but None becomes the gain.
 **Samples are complex64, full scale +-1.** The extension converts from the hardware's format (`SAMPLE_FORMAT`) on its
 streaming thread; do not go through complex128, or float64 at all.
 
-**Out-of-range values** are clamped with a warning (or raise `err.InvalidValue` when `sdr.strict`): the base class does
+**Out-of-range values**: a frequency, or a transmit rate, out of range raises `err.InvalidValue`; the rest are clamped
+with a warning (or raise too when `sdr.strict`). The base class does
 this from CAPS, so a driver never validates its own limits. `_set_gain_stage` snaps to the stage's step or table.
 
 ## 3. The extension (C++)
