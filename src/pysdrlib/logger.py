@@ -6,6 +6,8 @@ program sends them. A program that only wants pysdrlib's own log on a stream (th
 `configure`, and `unconfigure` when it is done.
 """
 import logging
+import logging.handlers
+import os
 
 LOG_LEVEL_TRACE = 5
 
@@ -25,13 +27,24 @@ ROOT = "pysdrlib"
 root = logging.getLogger(ROOT)
 _configured = None      # (handler, the root's level and propagate before configure)
 
-def configure(level=logging.INFO, stream=None, timestamps=True) -> logging.Handler:
-    """Send pysdrlib's log at `level` and above to `stream` (default stderr) and nowhere else, replacing what an earlier
+class _LogFile(logging.handlers.RotatingFileHandler):
+    def rotate(self, source, dest):
+        try:
+            super().rotate(source, dest)
+        except OSError:     # (Windows: something is reading the file; go on appending to it)
+            pass
+
+def configure(level=logging.INFO, stream=None, timestamps=True, path=None, max_bytes=0) -> logging.Handler:
+    """Send pysdrlib's log at `level` and above to `stream` (default stderr), or to the file `path` (which moves to `path.1` past `max_bytes`; 0: never), and nowhere else, replacing what an earlier
     `configure` set up: `pysdrlib server` uses this so a service's journal shows what it is doing. timestamps=False leaves
     them to journald. Undo with `unconfigure`."""
     global _configured
+    if path is None:
+        handler = logging.StreamHandler(stream)
+    else:   # (opened first: one that can't be leaves things as they were)
+        os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+        handler = _LogFile(path, maxBytes=max_bytes, backupCount=1, encoding="utf-8")
     before = unconfigure()
-    handler = logging.StreamHandler(stream)
     handler.setLevel(level)
     handler.setFormatter(formatter if timestamps else logging.Formatter("<%(name)s> %(levelname)s: %(message)s"))
     _configured = (handler, root.level, root.propagate) if before is None else (handler, *before)
@@ -50,6 +63,8 @@ def unconfigure():
     _configured = None
     root.removeHandler(handler)
     handler.flush()
+    if isinstance(handler, _LogFile):
+        handler.close()
     root.setLevel(level)
     root.propagate = propagate
     return level, propagate

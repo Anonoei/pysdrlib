@@ -86,6 +86,9 @@ Antennas, the simulator and the air:
 
 Running a server and transmitting:
 
+- `pysdrlib server --install-service` works on Windows: a scheduled task that starts at boot with nobody logged in, and
+  starts the server again if it stops (the server guide).
+- `pysdrlib server --log-file FILE` logs to a file.
 - `docker/`: a `Dockerfile` and `compose.yaml` that run a server in Docker from the release, and `Dockerfile.source` with
   `compose.source.yaml` for one built from the checkout (the Docker guide).
 - `stop_tx(drain=True)` waits until everything written has been transmitted, then stops, on a local radio and over a

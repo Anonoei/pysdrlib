@@ -145,7 +145,7 @@ sdr = pysdrlib.open("tcp://127.0.0.1:5556/hackrf-0", claim=True)    # the relay 
 ## Command line
 
 ```
-pysdrlib server [--lan] [--bind ENDPOINT] [--port-range LOW-HIGH|any] [--config FILE] [--install-service [--user]] [--allow-tx] [--devices a,b] [--open TYPE[:KEY=VALUE,...]]... [--allow-arg TYPE:KEY,KEY]... [--max-devices N] [--frontends FILE] [--wire FMT] [--lease S] [--no-shm] [--advertise [--advertise-name NAME]] [--stats-interval S] [-v]
+pysdrlib server [--lan] [--bind ENDPOINT] [--port-range LOW-HIGH|any] [--config FILE] [--install-service [--user]] [--allow-tx] [--devices a,b] [--open TYPE[:KEY=VALUE,...]]... [--allow-arg TYPE:KEY,KEY]... [--max-devices N] [--frontends FILE] [--wire FMT] [--lease S] [--no-shm] [--advertise [--advertise-name NAME]] [--stats-interval S] [--log-file FILE] [-v]
 pysdrlib relay ADDRESS (DEVICE | --open TYPE) [--bind ENDPOINT] [--control auto|yes|no] [--name ID] [--timeout S] [--lease S] [--no-shm] [--advertise [--advertise-name NAME]] [-v]
 pysdrlib client [ADDRESS] [--timeout S] COMMAND
 pysdrlib discover [--timeout S] [--list] [--all-versions]

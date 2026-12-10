@@ -4,6 +4,9 @@ class control:
     TIMEOUT = 5.0              # seconds a request waits for its reply, unless the caller says
     PROBE = 1.0                # seconds a TCP connection may take, to tell why a server didn't answer (`unreachable`)
 
+class cli:
+    LOG_BYTES = 10 << 20       # `pysdrlib server --log-file`'s file moves to `.1` past this
+
 class client:
     QUEUE_SECONDS = 0.5        # [s] of samples waiting past which a read that needs no more takes nothing in
     TX_FLUSH_STALL = 3.0       # seconds `stop_tx(drain=True)` waits on a server that has stopped taking what was written

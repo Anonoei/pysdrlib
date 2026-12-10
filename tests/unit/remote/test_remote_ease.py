@@ -1,16 +1,19 @@
 """Running a server and reaching it made easy: short addresses, why a server didn't answer, --lan, fixed device ports,
-a config file, a systemd unit, and a client that reconnects"""
+a config file, a systemd unit or a Windows task, and a client that reconnects"""
+import argparse
 import socket
 import sys
 import time
+from pathlib import Path
 from types import SimpleNamespace
+from xml.etree import ElementTree
 
 import numpy as np
 import pytest
 
 zmq = pytest.importorskip("zmq")
 
-from pysdrlib import err
+from pysdrlib import err, logger
 from pysdrlib.remote import Client, RemoteDevice, Server
 from pysdrlib.remote import cli, control, service
 from pysdrlib.remote import settings as remote_settings
@@ -285,3 +288,96 @@ def test_the_installed_service_has_a_memory_limit(tmp_path, monkeypatch):
     assert service._server_options(argv) == ["--lan", "--allow-tx"] and service._memory_max(argv) == "4G"
     assert service._memory_max(["--memory-max=infinity"]) == "infinity"
     assert service._server_options(["--memory-max=1G", "--lan"]) == ["--lan"]
+
+
+def _windows(monkeypatch, tmp_path, admin=True):
+    """`service.install` as on Windows, wherever tested: -> the commands run, and the task XML made"""
+    ran, made = [], []
+
+    def run(cmd, **kwargs):
+        ran.append(cmd)
+        if cmd[0] == "schtasks":
+            made.append(Path(cmd[cmd.index("/XML") + 1]).read_text(encoding="utf-16"))
+        return SimpleNamespace(returncode=0, stdout="HOST\\radio\n")
+
+    monkeypatch.setattr(service.sys, "platform", "win32")
+    monkeypatch.setattr(service.subprocess, "run", run)
+    monkeypatch.setattr(service, "_is_admin", lambda: admin)
+    monkeypatch.setattr(service, "log_file", lambda: tmp_path / "server.log")
+    return ran, made
+
+
+def _task_text(xml, path):
+    ns = "{http://schemas.microsoft.com/windows/2004/02/mit/task}"
+    root = ElementTree.fromstring(xml.split("?>", 1)[1])
+    found = root.find("/".join(ns + p for p in path.split("/")))
+    return None if found is None else found.text or ""
+
+
+def test_install_on_windows_makes_a_task_that_starts_at_boot_without_a_login(tmp_path, monkeypatch, capsys):
+    ran, made = _windows(monkeypatch, tmp_path)
+    assert service.install(["--lan", "--install-service"]) == 0
+    xml, = made
+    assert _task_text(xml, "Triggers/BootTrigger") is not None
+    assert _task_text(xml, "Triggers/TimeTrigger/Repetition/Interval") == "PT1M"
+    assert _task_text(xml, "Principals/Principal/LogonType") == "S4U"
+    assert _task_text(xml, "Principals/Principal/UserId") == "HOST\\radio"
+    assert _task_text(xml, "Settings/ExecutionTimeLimit") == "PT0S"
+    arguments = _task_text(xml, "Actions/Exec/Arguments")
+    assert arguments.startswith("-m pysdrlib server --lan --log-file ") and "--install-service" not in arguments
+    said = capsys.readouterr().out
+    assert "-LocalPort 5555,5565-5660" in said and "5353" in said and "server.log" in said
+
+
+def test_a_windows_task_keeps_a_config_files_log_and_ports(tmp_path, monkeypatch, capsys):
+    ran, made = _windows(monkeypatch, tmp_path)
+    path = tmp_path / "server.toml"
+    path.write_text('bind = "tcp://0.0.0.0:6000"\nlog-file = "mine.log"\n')
+    assert service.install(["--config", str(path), "--install-service"]) == 0
+    assert "--log-file" not in _task_text(made[0], "Actions/Exec/Arguments")
+    said = capsys.readouterr().out
+    assert "mine.log" in said and "-LocalPort 6000,6010-6105" in said and "5353" not in said
+
+
+def test_a_windows_task_at_logon_needs_no_administrator(tmp_path, monkeypatch, capsys):
+    ran, made = _windows(monkeypatch, tmp_path, admin=False)
+    assert service.install(["--install-service"]) == 1 and not made
+    assert service.install(["--install-service", "--user"]) == 0
+    assert _task_text(made[0], "Triggers/LogonTrigger/UserId") == "HOST\\radio"
+    assert _task_text(made[0], "Principals/Principal/LogonType") == "InteractiveToken"
+    assert _task_text(made[0], "Actions/Exec/Command").endswith("pythonw.exe")
+    assert "New-NetFirewallRule" not in capsys.readouterr().out   # (this machine only)
+    assert service.install(["--memory-max", "1G", "--install-service", "--user"]) == 1
+
+
+def test_the_server_logs_to_a_file(tmp_path, monkeypatch):
+    path = tmp_path / "logs" / "server.log"
+    monkeypatch.setattr(cli, "_serve", lambda args, log: log.info("serving"))
+    args = _server_args(["--log-file", str(path)])
+    cli.run_server(args)
+    assert "serving" in path.read_text() and path.read_text()[:2] == "20"   # (with the time)
+
+    def fails(args, log):
+        raise SystemExit("failed to open device: nothing there")
+
+    monkeypatch.setattr(cli, "_serve", fails)
+    with pytest.raises(SystemExit):
+        cli.run_server(args)
+    assert "ERROR: failed to open device: nothing there" in path.read_text()
+
+
+def test_a_log_file_moves_aside_when_full(tmp_path, monkeypatch):
+    path = tmp_path / "server.log"
+    logger.configure(path=str(path), max_bytes=100)
+    try:
+        for i in range(10):
+            logger.new("test").info("line %d %s", i, "x" * 40)
+    finally:
+        logger.unconfigure()
+    assert "line 9" in path.read_text() and (tmp_path / "server.log.1").exists()
+
+
+def _server_args(options):
+    parser = argparse.ArgumentParser()
+    cli.add_parsers(parser.add_subparsers())
+    return parser.parse_args(["server", *options])
