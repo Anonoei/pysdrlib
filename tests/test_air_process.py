@@ -107,3 +107,16 @@ def test_several_receivers_are_each_mixed_for(running):
     tx.close()
     for rx in rxs:
         rx.close()
+
+
+def test_a_signal_while_the_sessions_are_looked_at_still_stops_it(tmp_path):
+    """SIGTERM arrives on the main thread, which may hold the lock stopping takes: the process ends all the same"""
+    code = ("import signal, sys\n"
+            "from pysdrlib.air import process\n"
+            "def now(self):\n"
+            "    with self._lock:\n"
+            "        signal.raise_signal(signal.SIGTERM)\n"
+            "        return []\n"
+            "process.AirProcess.sessions_now = now\n"
+            "process.serve('sig', sys.argv[1])\n")
+    subprocess.run([sys.executable, "-c", code, str(tmp_path)], check=True, timeout=15)
