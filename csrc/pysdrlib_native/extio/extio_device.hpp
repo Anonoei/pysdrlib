@@ -69,6 +69,9 @@ public:
     std::optional<double> set_rx_rf_gain(double gain_db);   // attenuator (HF) / tuner RF gain (VHF)
     std::optional<double> set_rx_if_gain(double gain_db);   // VGA / tuner IF gain
 
+    // The gains a stage ("RF" or "IF") has on the active input [dB]; empty: that input has no such stage
+    std::vector<double> rx_gain_steps(const std::string& stage) const;
+
     void set_bias_t(bool enable);   // on the active input
     void set_dither(bool enable);
     void set_random(bool enable);

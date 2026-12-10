@@ -581,6 +581,8 @@ class RemoteDevice(Device):
         if reply.get("now"):      # (after: the change labels what came before it with the values until now)
             self._heard_now(reply["now"])
         self._remember(method, args, kwargs)
+        if method in ("initialize", "set_rx_freq") and getattr(self.__dict__.get("_remote_caps"), "gain_follows_freq", False):
+            self._remote_caps = None   # (its gain ranges are another frequency's now)
         return reply.get("result")
 
     def _remember(self, method, args, kwargs):

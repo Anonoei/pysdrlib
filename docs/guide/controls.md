@@ -12,7 +12,16 @@ have raises `err.NotSupported`.
 ```
 
 `Capabilities` ([reference](../api/caps.md)) is what the driver declares, refined once the device is open for the
-unit attached (a tuner's real gain table, the rates its firmware offers).
+unit attached (a tuner's real gain table, the rates its firmware offers). It also has what would otherwise take knowing
+the radio:
+
+| Field | Says |
+| --- | --- |
+| `full_duplex` | whether it receives and transmits at once |
+| `max_rate(channels)` | the highest receive rate to count on with that many channels streaming |
+| `gain_follows_freq` | the gain ranges are those at the frequency it is tuned to: ask again after a retune |
+
+`get_rx_antenna()` and `get_rx_bandwidth()` also say what the radio chose on its own, where it can tell.
 
 ## Gain
 

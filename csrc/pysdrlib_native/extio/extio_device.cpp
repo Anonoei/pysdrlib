@@ -361,6 +361,13 @@ std::optional<double> ExtIODevice::set_rx_if_gain(double gain_db) {
     return step_value(*h, &RadioHandlerClass::GetIFGainSteps, index);
 }
 
+std::vector<double> ExtIODevice::rx_gain_steps(const std::string& stage) const {
+    RadioHandlerClass* h = require();
+    const float* steps = nullptr;
+    const int count = stage == "RF" ? h->GetRFAttSteps(&steps) : h->GetIFGainSteps(&steps);
+    return count > 0 ? std::vector<double>(steps, steps + count) : std::vector<double>();
+}
+
 // Switching inputs resets the radio's gain stages; restore what was asked for
 void ExtIODevice::apply_gains() {
     if (rf_gain_) set_rx_rf_gain(*rf_gain_);

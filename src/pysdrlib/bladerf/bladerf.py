@@ -73,6 +73,7 @@ class BladeRF(MultiChannelNativeDevice):
 
     def __init__(self):
         super().__init__()
+        self._asked_gain = {}   # {rx channel: dB asked for}: what a retune to another band gives it again
         lib.bladerf.init()
 
     def _open(self, serial_number=None, args=""):
@@ -106,13 +107,29 @@ class BladeRF(MultiChannelNativeDevice):
         return self._set_rx_sample_rate(rate, channel)
 
     def _set_rx_freq(self, freq, channel=0):
+        before = self.caps.gains["rx"]["FULL"]
         self.device.set_rx_freq(int(freq), channel)
+        if self._rx_gain_stage() != before:   # another band: each channel's gain held to its range, and reported as is
+            self._forget_caps()
+            for ch, gain in dict(self._asked_gain).items():
+                self._regain({"FULL": gain}, ch)
+                self._asked_gain[ch] = gain
     def _set_tx_freq(self, freq, channel=0):
         self.device.set_tx_freq(int(freq), channel)
 
     # --- gain: one stage per direction --- #
     def _set_rx_full_gain(self, gain, channel=0):
         self.device.set_rx_gain_stage("full", int(round(gain)), channel)
+        self._asked_gain[channel] = gain
+
+    def _rx_gain_stage(self):
+        """The receive gain stage where the radio is tuned now (one synthesizer: every channel's)"""
+        stage = type(self).CAPS.gains["rx"]["FULL"]
+        got = self.device.rx_gain_stage_range("full", 0)
+        if got is None:   # (an extension that can't say: the outer limits)
+            return stage
+        lo, hi = float(got[0]), float(got[1])
+        return GainStage(stage.step, lo, hi, min(max(stage.default, lo), hi))
     def _set_tx_dsa_gain(self, gain, channel=0):
         self.device.set_tx_gain_stage("dsa", int(round(gain)), channel)
 
@@ -128,9 +145,14 @@ class BladeRF(MultiChannelNativeDevice):
         caps.shared = {"freq": "direction", "rate": "device", "gain": "channel", "bandwidth": "channel", "antenna": "channel"}
         caps.bandwidths = {"rx": [Range(*d.rx_bandwidth_range(0)[:2])], "tx": [Range(*d.tx_bandwidth_range(0)[:2])]}
         caps.gain_modes = {"rx": ["manual", "auto"], "tx": ["manual"]}
+        caps.gain_follows_freq = True
+        caps.gains["rx"]["FULL"] = self._rx_gain_stage()
         caps.clock_sources = list(CLOCK_SOURCES)
         caps.info.update({k: v for k, v in d.info().items() if v})
         return caps
+
+    def _get_bandwidth(self, direction, channel=0):
+        return (self.device.get_rx_bandwidth if direction == "rx" else self.device.get_tx_bandwidth)(channel)
 
     def _set_gain_mode(self, direction, mode, channel=0):
         if direction == "tx":

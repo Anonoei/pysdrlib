@@ -148,6 +148,11 @@ class USRP(MultiChannelNativeDevice):
             caps.info["serial"] = caps.info["mboard_serial"]   # the name every driver gives it (`find`'s too)
         return caps
 
+    def _get_antenna(self, direction, channel=0):
+        return (self.device.get_rx_antenna if direction == "rx" else self.device.get_tx_antenna)(channel)
+    def _get_bandwidth(self, direction, channel=0):
+        return (self.device.get_rx_bandwidth if direction == "rx" else self.device.get_tx_bandwidth)(channel)
+
     def _set_antenna(self, direction, name, channel=0):
         if direction == "rx":
             self.device.set_rx_antenna(name, channel)
@@ -474,6 +479,8 @@ class B210(USRP):
     # --- generic controls --- #
     def _capabilities(self, caps):
         caps = super()._capabilities(caps)
+        if caps.channels["rx"] > 1:
+            caps.channel_rates = {2: float(self.SAMPLE_RATE_MAX_DUAL)}
         # one synthesizer per direction; a stream's channels share its rate; the rest is per channel
         caps.shared = {"freq": "direction", "rate": "direction", "gain": "channel", "bandwidth": "channel", "antenna": "channel"}
         # Frequency and rates stay CAPS': UHD's own ranges include the DSP's reach beyond the frontend, and the

@@ -309,6 +309,13 @@ class Capabilities:
     # [Range] the receive rates, where more than `rates` (empty: the same): a native device's DDC makes those the hardware
     # doesn't (NativeDevice)
     rx_rates: list = field(default_factory=list)
+    # receive and transmit at once (False: half-duplex, the other direction's start raises `err.Busy`; or no transmitter)
+    full_duplex: bool = False
+    # {channels streaming: highest rate of each} where several carry less than one (see `max_rate`)
+    channel_rates: dict = field(default_factory=dict)
+    # the highest receive rate that arrives whole, where the hardware accepts higher ones it then drops samples at (None:
+    # all of `rates`)
+    reliable_rate: Optional[float] = None
     default_freq: Optional[float] = None                # what set_rx_freq() with no value sets
     default_rate: Optional[float] = None
     bandwidths: dict = field(default_factory=lambda: {"rx": [], "tx": []})   # [Range] Hz of analog filter
@@ -319,6 +326,9 @@ class Capabilities:
     settings: dict = field(default_factory=dict)        # {name: Setting}
     chains: list = field(default_factory=list)          # [Chain] hardware between the radio and the air (both directions); empty: none
     ports: dict = field(default_factory=dict)           # {name: Port} the connectors, where named (`Device.set_ports`)
+    # the receive gain stages' ranges depend on the frequency: these are the ones where the radio is tuned now (ask again
+    # after a retune), and the class's, before it is open, their outer limits
+    gain_follows_freq: bool = False
     retune_settle: float = 0.0     # seconds of samples after a retune that may still be settling (see Device.set_rx_freq)
     retune_samples: int = 0        # ... plus samples already in flight from before it (the driver's USB transfers)
     info: dict = field(default_factory=dict)            # serial, hardware revision, firmware... as the driver knows them
@@ -328,6 +338,17 @@ class Capabilities:
     def stage(self, direction, name) -> Optional[GainStage]:
         """The named gain stage of a direction, or None if the device has no such stage"""
         return self.gains[direction.lower()].get(str(name).upper())
+
+    def max_rate(self, channels=1) -> Optional[float]:
+        """The highest receive rate to count on with `channels` channels streaming: the top of `rx_rates` (or `rates`),
+        held to what that many allow (`channel_rates`) and to `reliable_rate`. None: the rates aren't known"""
+        rates = self.rx_rates or self.rates
+        if not rates:
+            return None
+        limits = [rate for n, rate in self.channel_rates.items() if channels >= n]
+        if self.reliable_rate:
+            limits.append(self.reliable_rate)
+        return min([max(r.hi for r in rates), *limits])
 
     def gain_range(self, direction="rx"):
         """Range of the total gain across a direction's stages"""
@@ -342,6 +363,9 @@ class Capabilities:
             "driver": self.driver,
             "channels": dict(self.channels),
             "shared": dict(self.shared),
+            "full_duplex": self.full_duplex,
+            "channel_rates": {str(n): rate for n, rate in self.channel_rates.items()},
+            "reliable_rate": self.reliable_rate,
             "freq": ranges(self.freq),
             "rates": ranges(self.rates),
             "rx_rates": ranges(self.rx_rates),
@@ -357,6 +381,7 @@ class Capabilities:
                          for n, s in self.settings.items()},
             "chains": [c.json() for c in self.chains],
             "ports": {n: p.json() for n, p in self.ports.items()},
+            "gain_follows_freq": self.gain_follows_freq,
             "retune_settle": self.retune_settle,
             "retune_samples": self.retune_samples,
             "info": dict(self.info),
@@ -374,6 +399,9 @@ def from_json(obj) -> Capabilities:
         driver=obj["driver"],
         channels=dict(obj["channels"]),
         shared=dict(obj.get("shared", {})) or Capabilities(driver="").shared,
+        full_duplex=obj.get("full_duplex", False),
+        channel_rates={int(n): rate for n, rate in obj.get("channel_rates", {}).items()},
+        reliable_rate=obj.get("reliable_rate"),
         freq=ranges(obj["freq"]),
         rates=ranges(obj["rates"]),
         rx_rates=ranges(obj.get("rx_rates", [])),
@@ -391,6 +419,7 @@ def from_json(obj) -> Capabilities:
                   for n, s in obj["settings"].items()},
         chains=[chain_from_json(c) for c in obj.get("chains", [])],
         ports={n: Port(**p) for n, p in obj.get("ports", {}).items()},
+        gain_follows_freq=obj.get("gain_follows_freq", False),
         retune_settle=obj.get("retune_settle", 0.0),
         retune_samples=obj.get("retune_samples", 0),
         info=dict(obj.get("info", {})),
@@ -406,6 +435,7 @@ def for_class(cls) -> Capabilities:
         caps.channels["tx"] = 1
     if not cls.CAN_TRANSMIT:
         caps.gains["tx"] = {}
+    caps.full_duplex = bool(cls.CAN_TRANSMIT and cls.DUPLEX)
     if cls.DUPLEX:   # separate receive and transmit synthesizers
         caps.shared.update(freq="direction", rate="direction")
     caps.retune_settle = getattr(cls, "RETUNE_SETTLE", 0.0)

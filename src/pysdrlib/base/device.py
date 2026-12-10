@@ -160,6 +160,7 @@ class Device:
         self._gain_mode = {}        # (direction, channel) -> mode
         self._bandwidth = {}        # (direction, channel) -> Hz
         self._antenna = {}          # (direction, channel) -> name
+        self._port_found = {}       # (direction, channel) -> the port the radio was on before any was selected
         self._antenna_chosen = set()   # (direction, channel) whose port the program chose: not picked by frequency
         self._notched = False       # notches are in the driver
         self._digital_db = 0.0      # [dB] the gain after the radio, in software (`set_rx_digital_gain`)
@@ -234,6 +235,7 @@ class Device:
         self.device = self._open(*args, **kwargs)
         self._state["open"] = True
         self._caps = None
+        self._port_found = {}
         lifetime.opened(self)
         try:
             self._select_as_reported()
@@ -1117,11 +1119,17 @@ class Device:
         """Transmit analog filter bandwidth [Hz] (see `set_rx_bandwidth`). Returns the bandwidth set"""
         return self._set_bandwidth_of("tx", bandwidth, channel)
     def get_rx_bandwidth(self, channel=0):
-        """Receive analog filter bandwidth [Hz] last set (None: never set)"""
-        return self._bandwidth.get((self._direction("rx", channel), channel))
+        """Receive analog filter bandwidth [Hz]: the one last set, else the radio's own choice where it can say (None:
+        it can't, or it has no filter)"""
+        return self._bandwidth_now("rx", channel)
     def get_tx_bandwidth(self, channel=0):
-        """Transmit analog filter bandwidth [Hz] last set (None: never set)"""
-        return self._bandwidth.get((self._direction("tx", channel), channel))
+        """Transmit analog filter bandwidth [Hz] (see `get_rx_bandwidth`)"""
+        return self._bandwidth_now("tx", channel)
+
+    def _bandwidth_now(self, d, channel):
+        self._direction(d, channel)
+        found = self._bandwidth.get((d, channel))
+        return self._get_bandwidth(d, channel) if found is None and self._state["open"] else found
 
     def _set_bandwidth_of(self, d, bandwidth, channel):
         self._direction(d, channel)
@@ -1184,11 +1192,21 @@ class Device:
         `set_rx_antenna` says"""
         return self._set_antenna_of("tx", name, channel)
     def get_rx_antenna(self, channel=0):
-        """The receive antenna port last selected (None: never set)"""
-        return self._antenna.get((self._direction("rx", channel), channel))
+        """The receive antenna port: the one last selected, else the one the radio is on (None: it has no ports to
+        name, or can't say)"""
+        return self._antenna_now("rx", channel)
     def get_tx_antenna(self, channel=0):
-        """The transmit antenna port last selected (None: never set)"""
-        return self._antenna.get((self._direction("tx", channel), channel))
+        """The transmit antenna port (see `get_rx_antenna`)"""
+        return self._antenna_now("tx", channel)
+
+    def _antenna_now(self, d, channel):
+        self._direction(d, channel)
+        found = self._antenna.get((d, channel))
+        if found is not None or not self._state["open"]:
+            return found
+        if (d, channel) not in self._port_found:   # (asked once: until a port is selected the radio stays on it)
+            self._port_found[(d, channel)] = self._get_antenna(d, channel)
+        return self._port_found[(d, channel)]
 
     def _set_antenna_of(self, d, name, channel):
         self._direction(d, channel)
@@ -1301,6 +1319,7 @@ class Device:
             _track.add_modes(c)
             if self._tx_disabled:
                 c.channels = {**c.channels, "tx": 0}
+                c.full_duplex = False
                 c.chains = [ch for ch in c.chains if ch.direction != "tx"]
             self._caps, self._caps_open = c, is_open
         return self._caps
@@ -2219,6 +2238,16 @@ class Device:
     def _set_tx_gain(self, gain, channel=0):
         return self._set_total_gain("tx", gain, channel)
 
+    def _regain(self, asked, channel=0):
+        """For a driver whose receive gain ranges depend on the frequency (`caps.gain_follows_freq`), called by its tuning
+        hook after a retune moved them: `caps` is read again, and each stage of `asked` ({stage: dB the program asked
+        for}) gets that, as near as the new range allows"""
+        self._forget_caps()
+        for stage, gain in asked.items():
+            spec = self.caps.stage("rx", stage)
+            setter = getattr(self, f"_set_rx_{stage.lower()}_gain")
+            self._set_gain_stage("rx", stage, min(max(gain, spec.min), spec.max), setter, channel)
+
     def _set_total_gain(self, direction, gain, channel=0):
         """Set every stage of a direction: their defaults ("default"), or `_split_gain`'s share of a total.
         Returns {stage (lower case): gain}"""
@@ -2283,6 +2312,10 @@ class Device:
     def _set_bandwidth(self, direction, bandwidth, channel=0):
         """Set the analog filter; return the bandwidth the hardware chose (None: the one asked for)"""
         raise err.NotSupported(f"{type(self).NAME} has no adjustable filter")
+    def _get_antenna(self, direction, channel=0):
+        """The antenna port the radio is on, by `caps.antennas`' name (None: not known)"""
+    def _get_bandwidth(self, direction, channel=0):
+        """The analog filter's bandwidth [Hz] as the radio has it (None: not known)"""
     def _set_antenna(self, direction, name, channel=0):
         raise err.NotSupported(f"{type(self).NAME} has no antenna selection")
     def _set_clock_source(self, name):

@@ -6,7 +6,9 @@
 - Wraps [librtlsdr](https://github.com/osmocom/rtl-sdr). Tested with an RTL-SDR Blog V4 (R828D tuner).
 
 ## Specs
-- Frequency (24 MHz - 1.766 GHz): the R820T/R820T2/R828D tuner on nearly every current dongle. The older E4000 and FC00xx tuners cover other ranges
+- Frequency (24 MHz - 1.766 GHz): the R820T/R820T2/R828D tuner on nearly every current dongle. The older E4000 and FC00xx tuners cover other ranges.
+  An RTL-SDR Blog V4 or V4L tunes from 500 kHz (librtlsdr switches its upconverter in below 28.8 MHz); `caps.freq` says so
+  once it is open
 - Sample rate (225,001 - 300,000 Hz and 900,001 - 3.2 MHz): rates between the two ranges snap to the nearest edge. Over about 2.56 MHz a dongle usually drops samples: the
   RTL2832U's limit, not the port's (it is a USB 2.0 device, and a USB 3 port is no faster for it)
 - Samples (complex uint8, offset binary, converted to complex64)

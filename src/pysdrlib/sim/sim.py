@@ -550,6 +550,7 @@ class Sim(NativeDevice):
 
     def _capabilities(self, caps):
         caps.channels = {"rx": self.channels, "tx": self.channels if self.transmit else 0}
+        caps.full_duplex = bool(self.transmit)
         if self.transmit:
             caps.gains["tx"] = {"PA": TX_GAIN}
         return caps

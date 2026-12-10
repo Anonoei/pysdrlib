@@ -173,6 +173,13 @@ class TestHardware:
         dev.set_freq(HF)
         assert dev.set_rx_rf_gain(-100.0) <= 0     # the HF attenuator never adds gain
 
+    def test_gain_steps_are_the_active_inputs(self, dev):
+        dev.set_freq(HF)
+        hf = dev.rx_gain_steps("RF")
+        assert hf and max(hf) <= 0                      # the HF attenuator
+        dev.set_freq(VHF)
+        assert max(dev.rx_gain_steps("RF")) > 20        # the tuner
+
     def test_gain_survives_switching_inputs(self, dev):
         dev.set_freq(HF)
         dev.set_rx_rf_gain(-10.0)
