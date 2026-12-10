@@ -224,6 +224,7 @@ class TestStaleCache:
         built = []
         monkeypatch.setattr(lib, "build", lambda: built.append(1) or pkg / lib.files[0])
         monkeypatch.setattr(build, "libraries", lambda: {spec.name: lib})
+        monkeypatch.setattr(build, "source_checkout", lambda: None)   # (compiles nothing here)
         assert build.run(build.add_arguments(_subparsers()).parse_args([spec.name])) == 0
         assert built == [1]
         build.status({spec.name: lib})
