@@ -669,3 +669,103 @@ def test_more_written_than_the_ring_holds_is_said(tmp_path):
     with pytest.warns(UserWarning, match="ring holds"):
         rx.pump(1)
     tx.close(); rx.close()
+
+
+# --- what RPPS asked for: a per-link channel, and each radio's own errors --- #
+
+def test_the_air_runs_a_channel_per_pair_with_its_own_state(air):
+    made = []
+
+    class Echo:   # a channel with memory: each sample plus half the last one
+        def __init__(self):
+            made.append(self)
+            self.last = np.complex64(0)
+            self.seen = []
+
+        def __call__(self, x, first, rate):
+            self.seen.append((first, len(x), rate))
+            y = x.copy()
+            y[1:] += 0.5 * x[:-1]
+            y[0] += 0.5 * self.last
+            self.last = x[-1]
+            return y
+
+    air.channel = Echo
+    tx = Sim(realtime=False, transmit=True, air=air)
+    tx2 = Sim(realtime=False, transmit=True, air=air)
+    rx = Sim(realtime=False, air=air, block_samples=1000, sample_format=pysdrlib.sample_format("cf32"))
+    for d in (tx, tx2, rx):
+        d.open()
+    rx.initialize(freq=100e6, rate=1e6)
+    for d in (tx, tx2):
+        d.set_tx_freq(100e6); d.set_tx_sample_rate(1e6); d.start_tx()
+    tx.write(np.full(5000, 0.2, np.complex64))
+    tx2.write(np.full(5000, 0.1, np.complex64))
+    rx.pump(3)
+    assert len(made) == 2   # one for each transmitter heard
+    assert [s[0] for s in made[0].seen] == [0, 1000, 2000] and made[0].seen[0][1:] == (1000, 1e6)
+    y = rx.get_samples()
+    assert abs(y[-1].real - 1.5 * 0.3) < 0.01   # (the block seam is no seam: it carried on from the last sample)
+    for d in (tx, tx2, rx):
+        d.close()
+
+
+def test_a_reference_error_moves_the_lo_and_the_sample_clock_together(air):
+    tx = Sim(realtime=False, transmit=True, air=air, ref_ppm=15.0)
+    rx = Sim(realtime=False, air=air, block_samples=100000, sample_format=pysdrlib.sample_format("cf32"))
+    tx.open(); rx.open()
+    rx.initialize(freq=1e9, rate=1e6)
+    tx.set_tx_freq(1e9); tx.set_tx_sample_rate(1e6); tx.start_tx()
+    tx.write(tone(100000, 1e6, 100e3, 0.5))
+    y = heard(rx, 1)
+    got = peak(np.pad(y[:90000], (0, 2**18 - 90000)), 1e6)
+    assert abs(got - (100e3 * (1 + 15e-6) + 15e3)) < 60   # +15 ppm of 1 GHz is +15 kHz; the tone's own rate is +15 ppm too
+    tx.close(); rx.close()
+    air2 = Air("rxppm", directory=air.directory)
+    tx = Sim(realtime=False, transmit=True, air=air2)
+    rx = Sim(realtime=False, air=air2, block_samples=100000, sample_format=pysdrlib.sample_format("cf32"), ref_ppm=-10.0)
+    tx.open(); rx.open()
+    rx.initialize(freq=1e9, rate=1e6)
+    tx.set_tx_freq(1e9); tx.set_tx_sample_rate(1e6); tx.start_tx()
+    tx.write(tone(100000, 1e6, 100e3, 0.5))
+    y = heard(rx, 1)
+    got = peak(np.pad(y[:90000], (0, 2**18 - 90000)), 1e6)
+    assert abs(got - (100e3 + 10e3)) < 80   # its LO is 10 kHz low, so the signal is 10 kHz higher (the clock ~1 ppm of 100 kHz)
+    tx.close(); rx.close()
+
+
+def test_phase_noise_has_the_level_it_was_given(air):
+    tx = Sim(realtime=False, transmit=True, air=air, phase_noise=(-80.0, 10e3), seed=5)
+    rx = Sim(realtime=False, air=air, block_samples=2**16, sample_format=pysdrlib.sample_format("cf32"))
+    tx.open(); rx.open()
+    rx.initialize(freq=100e6, rate=1e6)
+    tx.set_tx_freq(100e6); tx.set_tx_sample_rate(1e6); tx.start_tx()
+    tx.write(np.ones(2**19, np.complex64))
+    y = heard(rx, 8)
+    seg = y[:2**18].reshape(64, -1)   # 64 periodograms of 4096 points
+    psd = (np.abs(np.fft.fftshift(np.fft.fft(seg * np.hanning(4096), axis=1), axes=1)) ** 2).mean(axis=0)
+    psd = psd / (np.hanning(4096) ** 2).sum() / 1e6   # per Hz, for a unit carrier
+    freqs = np.fft.fftshift(np.fft.fftfreq(4096, 1e-6))
+    near = (np.abs(freqs - 10e3) < 1500) | (np.abs(freqs + 10e3) < 1500)
+    level = 10 * np.log10(psd[near].mean())
+    assert abs(level + 80) < 2.0, level   # -80 dBc/Hz at 10 kHz
+    tx.close(); rx.close()
+
+
+def test_a_transmitter_has_iq_imbalance_and_lo_leak(air):
+    tx = Sim(realtime=False, transmit=True, air=air, tx_iq=(1.0, 5.0), tx_lo_leak=-40.0)
+    rx = Sim(realtime=False, air=air, block_samples=65536, sample_format=pysdrlib.sample_format("cf32"))
+    tx.open(); rx.open()
+    rx.initialize(freq=100e6, rate=1e6)
+    tx.set_tx_freq(100e6); tx.set_tx_sample_rate(1e6); tx.start_tx()
+    tx.write(tone(65536, 1e6, 100e3, 0.5))
+    y = heard(rx, 1)
+    spec = np.abs(np.fft.fft(y * np.hanning(65536))) / 65536
+    freqs = np.fft.fftfreq(65536, 1e-6)
+    at = lambda f: spec[np.argmin(np.abs(freqs - f))]
+    image = 20 * np.log10(at(-100e3) / at(100e3))
+    g, p = 10 ** (1 / 20), np.deg2rad(5)
+    a, b = (1 + g * np.exp(-1j * p)) / 2, (1 - g * np.exp(1j * p)) / 2
+    assert abs(image - 20 * np.log10(abs(b / a))) < 0.7   # image rejection |a/b|^2, as RSL's signals notes have it
+    assert abs(20 * np.log10(at(0) / at(100e3)) - (-40 - 20 * np.log10(0.5 * abs(a)))) < 1.5   # the leak, against the tone
+    tx.close(); rx.close()

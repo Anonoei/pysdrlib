@@ -7,6 +7,7 @@ import numpy as np
 
 from .. import warn
 from . import settings
+from .oscillator import Oscillator
 
 _IDS = itertools.count()
 CLOCKS = ("wall", "samples")
@@ -27,10 +28,12 @@ def _clock(clock):
 
 class TxChannel:
     """One transmit channel's stream in an air: `write(samples)` places them at their time (see `pysdrlib.air`)"""
-    def __init__(self, air, rate, freq, clock="wall", position=(0.0, 0.0, 0.0), velocity=(0.0, 0.0, 0.0)):
+    def __init__(self, air, rate, freq, clock="wall", position=(0.0, 0.0, 0.0), velocity=(0.0, 0.0, 0.0), ppm=0.0, phase_noise=None, seed=None):
         from ..shm.stream import ShmStream
         self.air, self.clock = air, _clock(clock)
-        self.rate, self.freq = float(rate), float(freq)
+        self.osc = Oscillator(ppm, phase_noise, None if seed is None else [seed, 1])
+        self.nominal = (float(rate), float(freq))   # what was asked for: the air carries what the reference makes of it
+        self.rate, self.freq = float(rate) * self.osc.scale, float(freq) * self.osc.scale
         self.position, self.velocity = _vec(position), _vec(velocity)
         self.stream = ShmStream(f"{air.prefix}{os.getpid()}-{next(_IDS)}", self.rate, self.freq, capacity=air.capacity,
                                 directory=air.directory, clock=clock, air=air.name,
@@ -48,10 +51,12 @@ class TxChannel:
         x = np.ascontiguousarray(samples, dtype=np.complex64)
         if scale != 1.0:
             x = x * np.float32(scale)
-        rate = self.rate if rate is None else float(rate)
-        freq = self.freq if freq is None else float(freq)
-        if (rate, freq) != (self.rate, self.freq):
-            self._retune(rate, freq)
+        rate = self.nominal[0] if rate is None else float(rate)
+        freq = self.nominal[1] if freq is None else float(freq)
+        if (rate, freq) != self.nominal:
+            self.nominal = (rate, freq)
+            self._retune(rate * self.osc.scale, freq * self.osc.scale)
+        x = self.osc.rotate(x, self.rate)
         if self.clock == "samples":
             self._publish(x)
             return len(x)
@@ -84,6 +89,11 @@ class TxChannel:
             self.velocity = _vec(velocity)
         self._retune(self.rate, self.freq, pos=list(self.position), vel=list(self.velocity))
 
+    def set_reference(self, ppm, phase_noise=None):
+        """A new reference error (`ppm`) and `phase_noise`: the stream goes on at the rate and frequency it makes of what was asked"""
+        self.osc = Oscillator(ppm, phase_noise, None)
+        self._retune(self.nominal[0] * self.osc.scale, self.nominal[1] * self.osc.scale)
+
     def _retune(self, rate, freq, **info):
         if self.clock == "wall":   # after what is queued still (never overlapping it), or now
             now = time.time()
@@ -101,8 +111,10 @@ class TxChannel:
 class RxChannel:
     """One receive channel from an air: `receive` is what it hears in a block of its samples (see `pysdrlib.air`).
     Used from one thread"""
-    def __init__(self, air, position=(0.0, 0.0, 0.0), velocity=(0.0, 0.0, 0.0)):
+    def __init__(self, air, position=(0.0, 0.0, 0.0), velocity=(0.0, 0.0, 0.0), ppm=0.0, phase_noise=None, seed=None):
         self.air = air
+        self.osc = Oscillator(ppm, phase_noise, None if seed is None else [seed, 2])
+        self._pairs = {}     # segment -> the air's channel for this receiver and that transmitter
         self.position, self.velocity = _vec(position), _vec(velocity)
         self._placed = 0.0   # the time (seconds from the anchor) it was where `position` says
         self._now = 0.0      # the time of the last block
@@ -123,6 +135,10 @@ class RxChannel:
 
     def __repr__(self):
         return f"RxChannel({self.air.name!r})"
+
+    def set_reference(self, ppm, phase_noise=None):
+        """A new reference error (`ppm`) and `phase_noise`, from the next block"""
+        self.osc = Oscillator(ppm, phase_noise, None)
 
     def place(self, position, velocity=None):
         """Move to `position` (metres; and `velocity`, m/s, if given), from the time of the last block"""
@@ -164,6 +180,7 @@ class RxChannel:
 
     def _forget(self, seg):
         _, r = self._streams.pop(seg)
+        self._pairs.pop(seg, None)
         try:
             r.close()
         except Exception:
@@ -173,7 +190,7 @@ class RxChannel:
         """What it hears at `freq`, `rate` in its samples first..first+n, on `clock` ("wall" or "samples"): complex64, before
         any gain of its own. Each sample is worked out at its own time, from where the radios are then, so what comes
         out never depends on how a receiver cuts the air into blocks"""
-        rate = float(rate)
+        rate, freq = float(rate) * self.osc.scale, float(freq) * self.osc.scale   # (what its reference makes of them)
         out = np.zeros(n, np.complex64)
         elapsed = self._elapsed(first, rate)
         self._discover(_clock(clock))
@@ -219,13 +236,20 @@ class RxChannel:
             cyc = (df * t - float(m["freq"]) * tau) % 1.0
             if cyc.any():
                 piece = piece * np.exp(np.float32(2 * np.pi) * 1j * cyc.astype(np.float32))
+            if air.channel is not None:   # the pair's own channel, in its own state
+                fn = self._pairs.get(seg)
+                if fn is None:
+                    fn = self._pairs[seg] = air.channel()
+                piece = np.asarray(fn(piece, first, rate), np.complex64)
+                if piece.shape != (n,):
+                    raise ValueError(f"the air's channel gave {piece.shape} for {n} samples")
             if air.path_loss:   # free space: (c / 4 pi d f)^2 of the power, never more than there was
                 loss = np.minimum(1.0, light / (4 * np.pi * np.maximum(dist, 1e-9) * float(m["freq"])))
                 piece = piece * loss.astype(np.float32)
             out += piece * gain
         if air.impaired:
             out = self._link(out, elapsed, rate)
-        return out
+        return self.osc.rotate(out, rate)
 
     def _link(self, out, elapsed, rate):
         """The air's doppler and phase on what was heard, then its noise. The shift is integrated as time goes by: its

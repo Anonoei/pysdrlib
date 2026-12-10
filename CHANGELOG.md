@@ -11,6 +11,9 @@ PyPI.
   `seed`), set at any time, heard by every receiver of it; `poll` and `lead` make an air as little as a millisecond late
   (`Air(latency=0.001, poll=0.001, lead=0.001)` with sims of matching `block_samples`). A transmit channel in the receiver's
   own process is seen at once, not at the next poll.
+- `Air(channel=factory)`: each transmitter and receiver pair gets its own channel function, `fn(samples, first, rate)`, with its own state (fading,
+  multipath, a filter). A `Sim` has `ref_ppm` (its LO and sample clock together, on receive and transmit), `phase_noise` (a free-running
+  oscillator's 1/f^2 skirt), and on transmit `tx_iq` (I/Q imbalance) and `tx_lo_leak`; `set_reference` changes the first two.
 - A `Sim` has a `position` and `velocity` (`set_position`): the air delays what passes between two radios by their distance, stretches
   time and shifts the carrier by their range rate (the Doppler), and with `Air(path_loss=True)` loses it to free space.
 

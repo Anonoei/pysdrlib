@@ -56,9 +56,9 @@ class Sim(NativeDevice):
     NAME = "Simulated"
     CLIENT_INIT_ARGS = ("realtime", "block_samples", "tone", "channels", "transmit", "tones", "noise", "bursts", "gain_ref",
                         "retune_delay", "seed", "channel_db", "air", "adc_noise", "dc", "lo_leak", "oip3", "p1db", "spurs",
-                        "position", "velocity")
+                        "position", "velocity", "ref_ppm", "phase_noise", "tx_iq", "tx_lo_leak")
     CLIENT_OPEN_ARGS = ("serial", "serial_number", "index") + CLIENT_INIT_ARGS
-    REMOTE_METHODS = ("configure", "set_tone", "set_position", "get_tone", "drop", "stall", "resume", "disconnect", "reset_stats")
+    REMOTE_METHODS = ("configure", "set_tone", "set_position", "set_reference", "get_tone", "drop", "stall", "resume", "disconnect", "reset_stats")
     CAPS = Capabilities(
         driver="",
         freq=[Range(1, 10_000_000_000)], default_freq=100_000_000,
@@ -78,7 +78,7 @@ class Sim(NativeDevice):
     def __init__(self, realtime=True, block_samples=BLOCK_SAMPLES, tone=None, sample_format=convert.INT8, channels=1,
                  transmit=False, *, tones=None, noise=None, bursts=None, gain_ref=None, retune_delay=0.0, seed=None,
                  channel_db=None, air=None, adc_noise=None, dc=None, lo_leak=None, oip3=None, p1db=None, spurs=None,
-                 position=(0.0, 0.0, 0.0), velocity=(0.0, 0.0, 0.0)):
+                 position=(0.0, 0.0, 0.0), velocity=(0.0, 0.0, 0.0), ref_ppm=0.0, phase_noise=None, tx_iq=None, tx_lo_leak=None):
         """
         realtime: pace delivery to the sample rate. False delivers as fast as the host allows.
         block_samples: complex samples per callback.
@@ -99,6 +99,9 @@ class Sim(NativeDevice):
         air: a `pysdrlib.air.Air`, or its name: transmit into it, and hear it (see `pysdrlib.air`)
         position, velocity: where this radio is and how it moves, (x, y, z) in metres and m/s: what is between it and the
             others in its air is delayed, stretched and Doppler-shifted by their distance and range rate (`set_position`)
+        ref_ppm, phase_noise: its reference's error (parts per million: its LO and its sample clock are both that much high,
+            on receive and on transmit) and its phase noise, (dBc/Hz, offset Hz) (`air.oscillator.Oscillator`; `set_reference`)
+        tx_iq, tx_lo_leak: what it transmits has an I/Q imbalance, (gain dB, phase degrees), and an LO leak (dBFS at the carrier)
         A receiver's flaws (none by default):
         adc_noise: dBFS of complex white noise added after the gain (with `gain_ref`, `noise` is before it)
         dc: a DC offset added after the gain (a complex number, full scale 1)
@@ -117,6 +120,8 @@ class Sim(NativeDevice):
         self.transmit = bool(transmit)
         self.air = self._air(air)
         self.position, self.velocity = tuple(map(float, position)), tuple(map(float, velocity))
+        self.ref_ppm, self.phase_noise = float(ref_ppm), phase_noise
+        self.tx_iq, self.tx_lo_leak = tx_iq, tx_lo_leak
         self._air_rx = None     # the receive channel from the air (while open)
         self._air_tx = {}       # tx channel -> its transmit channel into the air
         self._tx_written = {}   # tx channel -> samples written
@@ -206,7 +211,8 @@ class Sim(NativeDevice):
         if "retune_delay" in signal:
             self.retune_delay = float(signal["retune_delay"] or 0.0)
         if "seed" in signal or not hasattr(self, "_rng"):
-            self._rng = np.random.default_rng(signal.get("seed"))
+            self._seed = signal.get("seed")
+            self._rng = np.random.default_rng(self._seed)
         if signal.get("channel_db") is not None:
             if len(signal["channel_db"]) != self.channels:
                 raise ValueError(f"channel_db needs one value per channel ({self.channels})")
@@ -224,6 +230,26 @@ class Sim(NativeDevice):
             self._air_rx.place(self.position, self.velocity)
         for tx in self._air_tx.values():
             tx.place(self.position, self.velocity)
+
+    def set_reference(self, ppm=0.0, phase_noise=None):
+        """A new reference: `ppm` (its LO and sample clock both that much high) and `phase_noise` ((dBc/Hz, offset Hz), None: none),
+        for what it receives from the air and what it transmits into it from now on"""
+        self.ref_ppm, self.phase_noise = float(ppm), phase_noise
+        if self._air_rx is not None:
+            self._air_rx.set_reference(self.ref_ppm, phase_noise)
+        for tx in self._air_tx.values():
+            tx.set_reference(self.ref_ppm, phase_noise)
+
+    def _tx_flaws(self, x):
+        """What the transmitter makes of `x`: its I/Q imbalance, y = a x + b conj(x) with a = (1 + g e^-jp) / 2 and
+        b = (1 - g e^jp) / 2 (g the gain ratio, p the phase error), then its LO leak, a constant"""
+        if self.tx_iq is not None:
+            g, p = 10 ** (self.tx_iq[0] / 20), np.deg2rad(self.tx_iq[1])
+            a, b = (1 + g * np.exp(-1j * p)) / 2, (1 - g * np.exp(1j * p)) / 2
+            x = (np.complex64(a) * x + np.complex64(b) * np.conj(x)).astype(np.complex64)
+        if self.tx_lo_leak is not None:
+            x = x + np.complex64(10 ** (self.tx_lo_leak / 20))
+        return x
 
     def set_tone(self, freq):
         """Tone frequency in Hz relative to center. Rounded so whole cycles fit in a block."""
@@ -489,7 +515,7 @@ class Sim(NativeDevice):
         if transmit is not None:
             self.transmit = bool(transmit)
         if self.air is not None:
-            self._air_rx = self.air.rx_channel(self.position, self.velocity)   # (on the samples clock its sample 0 is at 0)
+            self._air_rx = self.air.rx_channel(self.position, self.velocity, self.ref_ppm, self.phase_noise, self._seed)   # (on the samples clock its sample 0 is at 0)
         dev = _samples.NullDevice()
         fmt = self.SAMPLE_FORMAT
         dev.set_format(fmt.kind, fmt.bits, fmt.storage, fmt.packed)
@@ -549,6 +575,7 @@ class Sim(NativeDevice):
         ch = self.tx_channels[slot]
         self._tx_written[ch] = self._tx_written.get(ch, 0) + len(samples)
         scale = 10 ** ((self._tx_gain.get(ch, TX_GAIN.max) - TX_GAIN.max) / 20)
+        samples = self._tx_flaws(np.asarray(samples, dtype=np.complex64))
         if self.air is None:
             x = np.array(samples, dtype=np.complex64)
             self.transmitted[ch].append(x * np.float32(scale) if scale != 1 else x)
@@ -558,7 +585,7 @@ class Sim(NativeDevice):
         freq = self._rx_freq if freq is None else freq
         tx = self._air_tx.get(ch)
         if tx is None:
-            tx = self._air_tx[ch] = self.air.tx_channel(rate, freq, self._clock, self.position, self.velocity)
+            tx = self._air_tx[ch] = self.air.tx_channel(rate, freq, self._clock, self.position, self.velocity, self.ref_ppm, self.phase_noise, self._seed)
         tx.write(samples, rate, freq, scale=scale)
         return len(samples)
 
