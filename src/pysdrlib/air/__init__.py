@@ -6,7 +6,7 @@
     tx.set_tx_freq(433.92e6); tx.set_tx_sample_rate(1e6); tx.start_tx(); tx.write(x)
     rx.initialize(freq=433.9e6, rate=2e6); rx.start_rx(); y = rx.read(65536)
 
-An `Air` is a name and its settings (`loss_db`, `capacity`, `latency`, `directory`); it holds nothing open. What uses it
+An `Air` is a name and its settings (`loss_db`, the link below, `capacity`, `latency`, `directory`); it holds nothing open. What uses it
 attaches channels:
 
 - `air.tx_channel(rate, freq, clock)` → `TxChannel`: `write(samples, rate, freq, scale=1.0)` places samples in the air at their
@@ -46,9 +46,31 @@ its first `write` (until then, and with only receivers, an air isn't listed). `p
 simulated radio in each. Each transmit channel is also a `shm` stream that `pysdrlib.open("shm@air-<name>.<pid>-<n>")` receives raw (hidden from
 `find()` unless `virtual=True`).
 
-It is a simulator: resampling is linear (exact when the rates are equal: the nearest sample, on the time grid) and
-nothing is filtered, so a wideband transmitter heard by a slower receiver aliases into it; there is no multipath and no
-Doppler. Add noise with the receiving `Sim`'s `noise=`.
+**The link.** What a receiver hears of every transmitter can be changed on its `Air`, at any time: `delay` (seconds) and
+`delay_rate` (s/s: range and range rate over c), `doppler` (Hz) and `doppler_rate` (Hz/s), `phase` (radians), `noise` (dB, full
+scale 0, with a `seed`) and `loss_db`. Time and frequency are what a receiver would see from a moving transmitter
+(`delay_rate` stretches its time, so it is heard at a rate and frequency of its own); the shift is integrated, so a change
+of `doppler` or a sweep never jumps the phase between blocks. Noise is each receiver's own. With none set a link only
+attenuates.
+
+    air = Air("lab", delay=2.5e-3, doppler=-8e3, doppler_rate=150.0, phase=0.3, noise=-40, seed=1)
+
+**Distance.** A `Sim` has a `position` and a `velocity` (x, y, z in metres and m/s, in one frame for the whole air, whichever you
+pick; `Sim(position=...)` or `set_position`). Between each transmitter and receiver the air delays by distance / c, stretches
+time by their range rate / c, and shifts the carrier by the one-way Doppler that makes (f * range rate / c, to first order) (`path_loss=True`: free-space loss).
+A radio moves in a straight line at its velocity from when it was placed: an orbit is `set_position` called as often as
+its path should bend. No atmosphere, antenna patterns or polarisation.
+
+**Latency.** A realtime receiver hears the air `latency` late (0.1 s, so a channel's first samples aren't missed: more than
+`poll` for a new channel in another process, plus `lead`). For a millisecond, ask, and give the sims blocks as long
+(`block_samples` is 131,072 samples, 131 ms at 1 MS/s, unless set):
+
+    air = Air("lab", latency=0.001, poll=0.001, lead=0.001)
+    rx = pysdrlib.open("sim", air=air, block_samples=1000)   # 1 ms at 1 MS/s; likewise the transmitting one
+
+It is a simulator: resampling is linear (exact when the rates are equal and nothing delays: the nearest sample, on the
+time grid) and nothing is filtered, so a wideband transmitter heard by a slower receiver aliases into it; there is no
+multipath. Add the receiver's own noise with the receiving `Sim`'s `noise=`.
 """
 from .air import Air, airs
 from .channel import RxChannel, TxChannel

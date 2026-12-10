@@ -5,10 +5,18 @@ import time
 
 import numpy as np
 
+from .. import warn
 from . import settings
 
 _IDS = itertools.count()
 CLOCKS = ("wall", "samples")
+
+
+def _vec(v):
+    v = np.asarray(v, dtype=np.float64)
+    if v.shape != (3,):
+        raise ValueError(f"a position or velocity is three numbers (x, y, z metres), not {v.tolist()!r}")
+    return v
 
 
 def _clock(clock):
@@ -19,12 +27,14 @@ def _clock(clock):
 
 class TxChannel:
     """One transmit channel's stream in an air: `write(samples)` places them at their time (see `pysdrlib.air`)"""
-    def __init__(self, air, rate, freq, clock="wall"):
+    def __init__(self, air, rate, freq, clock="wall", position=(0.0, 0.0, 0.0), velocity=(0.0, 0.0, 0.0)):
         from ..shm.stream import ShmStream
         self.air, self.clock = air, _clock(clock)
         self.rate, self.freq = float(rate), float(freq)
+        self.position, self.velocity = _vec(position), _vec(velocity)
         self.stream = ShmStream(f"{air.prefix}{os.getpid()}-{next(_IDS)}", self.rate, self.freq, capacity=air.capacity,
-                                directory=air.directory, clock=clock, air=air.name)
+                                directory=air.directory, clock=clock, air=air.name,
+                                pos=list(self.position), vel=list(self.velocity))
         self.t0 = None if clock == "wall" else 0.0   # the time of index 0 of this generation (wall: at the first write)
         self.index = 0                               # the index of the next sample, in this generation
 
@@ -51,27 +61,37 @@ class TxChannel:
         due = (now - self.t0) * self.rate
         if self.index < due - 0.01 * self.rate:   # written late (a pause): it goes out now, the pause was silence
             self.index = int(due)
-        step = max(1, min(int(settings.channel.LEAD * self.rate), self.stream.writer.capacity // 4))
+        step = max(1, min(int(self.air.lead * self.rate), self.stream.writer.capacity // 4))
         for i in range(0, len(x), step):   # paced a piece at a time: a long write never laps its own ring
             self._publish(x[i:i + step])
             ahead = self.t0 + self.index / self.rate - time.time()
-            if ahead > settings.channel.LEAD:
-                time.sleep(ahead - settings.channel.LEAD)
+            if ahead > self.air.lead:
+                time.sleep(ahead - self.air.lead)
         return len(x)
 
     def _publish(self, x):
         if len(x):
+            first = self.index == 0
             self.stream.publish(x, self.index, wall_time=self.t0 + self.index / self.rate)
             self.index += len(x)
+            if first:   # (a receiver here lists the air at once, and hears it from this sample)
+                self.air.announce()
 
-    def _retune(self, rate, freq):
+    def place(self, position, velocity=None):
+        """Move to `position` (metres; and `velocity`, m/s, if given): a new generation of the stream, as a retune is"""
+        self.position = _vec(position)
+        if velocity is not None:
+            self.velocity = _vec(velocity)
+        self._retune(self.rate, self.freq, pos=list(self.position), vel=list(self.velocity))
+
+    def _retune(self, rate, freq, **info):
         if self.clock == "wall":   # after what is queued still (never overlapping it), or now
             now = time.time()
             self.t0 = now if self.t0 is None else max(now, self.t0 + self.index / self.rate)
         else:
             self.t0 += self.index / self.rate
         self.rate, self.freq, self.index = rate, freq, 0
-        self.stream.retune(rate=rate, freq=freq)
+        self.stream.retune(rate=rate, freq=freq, **info)
 
     def close(self):
         """The end of this channel's transmission (receivers that have seen it still hear what was written)"""
@@ -81,20 +101,46 @@ class TxChannel:
 class RxChannel:
     """One receive channel from an air: `receive` is what it hears in a block of its samples (see `pysdrlib.air`).
     Used from one thread"""
-    def __init__(self, air):
+    def __init__(self, air, position=(0.0, 0.0, 0.0), velocity=(0.0, 0.0, 0.0)):
         self.air = air
+        self.position, self.velocity = _vec(position), _vec(velocity)
+        self._placed = 0.0   # the time (seconds from the anchor) it was where `position` says
+        self._now = 0.0      # the time of the last block
+        self._warned = set()   # the streams it has said it lost the start of
+        self._ignore = set()   # the names of the streams it never hears (its own transmission, for a relay)
         self._streams = {}   # segment -> (manifest, ShmReader): every stream seen, heard to its end
         self._t0 = 0.0       # the time of sample `_first`, on the clock (wall: epoch seconds)
         self._first = 0
         self._off = 0.0      # seconds from _t0 to sample _first, across rate changes since the anchor
         self._Fs = None      # the rate since _first
+        self._rng = None     # the link's noise
+        self._cyc = 0.0      # cycles of the link's doppler and phase, at _cyc_t seconds from the anchor
+        self._freq = 0.0     # the frequency of the link's doppler now, and the `doppler` it was set to last
+        self._seen_doppler = 0.0
+        self._rate = 0.0     # its rate of change, as it was set for the last block
+        self._number = air.receiver_number()   # which receiver of its air this is: its noise is its own
+        self._cyc_t = 0.0
 
     def __repr__(self):
         return f"RxChannel({self.air.name!r})"
 
+    def place(self, position, velocity=None):
+        """Move to `position` (metres; and `velocity`, m/s, if given), from the time of the last block"""
+        self.position = _vec(position)
+        if velocity is not None:
+            self.velocity = _vec(velocity)
+        self._placed = self._now
+
+    def ignore(self, name):
+        """Never hear the stream `name`"""
+        self._ignore.add(name)
+
     def anchor(self, t0, first=0):
         """Its sample `first` is at time `t0` (seconds on its clock)"""
         self._t0, self._first, self._off = float(t0), int(first), 0.0
+        self._cyc, self._cyc_t, self._freq, self._rate = 0.0, 0.0, self.air.doppler, 0.0
+        self._seen_doppler = self.air.doppler
+        self._placed = self._now = 0.0
 
     def _elapsed(self, first, rate):
         """Seconds from the anchor to sample `first`: small, so exact enough for any sample (an epoch time isn't)"""
@@ -109,7 +155,7 @@ class RxChannel:
         from ..shm.ring import ShmReader
         for m in self.air.channels(fresh=clock == "samples"):
             seg = m["segment"]
-            if seg in self._streams or m.get("wall_time") is None or (m.get("info") or {}).get("clock") != clock:
+            if seg in self._streams or m.get("name") in self._ignore or m.get("wall_time") is None or (m.get("info") or {}).get("clock") != clock:
                 continue
             try:
                 self._streams[seg] = (m, ShmReader(seg))
@@ -125,44 +171,83 @@ class RxChannel:
 
     def receive(self, first, n, freq, rate, clock):
         """What it hears at `freq`, `rate` in its samples first..first+n, on `clock` ("wall" or "samples"): complex64, before
-        any gain of its own"""
+        any gain of its own. Each sample is worked out at its own time, from where the radios are then, so what comes
+        out never depends on how a receiver cuts the air into blocks"""
         rate = float(rate)
         out = np.zeros(n, np.complex64)
         elapsed = self._elapsed(first, rate)
         self._discover(_clock(clock))
-        gain = np.float32(10 ** (-self.air.loss_db / 20))
+        air = self.air
+        gain = np.float32(10 ** (-air.loss_db / 20))
+        light = settings.link.LIGHT
+        self._now = elapsed
+        t = elapsed + np.arange(n) / rate   # the time of each sample, seconds from the anchor
+        mine = self.position + np.outer(t - self._placed, self.velocity)
         for seg, (m, r) in list(self._streams.items()):
             rate_tx = float(m["rate"])
-            rel = (self._t0 - m["wall_time"]) + elapsed   # seconds from the stream's first sample to our first
-            u0 = m["wall_index"] + rel * rate_tx            # the stream's index of our first sample
-            step = rate_tx / rate
-            k0 = int(np.floor(u0))
-            k1 = int(np.ceil(u0 + (n - 1) * step)) + 2
+            base = self._t0 - m["wall_time"]
+            info = m.get("info") or {}
+            there = np.asarray(info.get("pos", (0.0, 0.0, 0.0)), np.float64) + np.outer(base + t, np.asarray(info.get("vel", (0.0, 0.0, 0.0)), np.float64))
+            dist = np.sqrt(((there - mine) ** 2).sum(axis=1))
+            tau = air.delay + air.delay_rate * t + dist / light     # how long each sample took to get here
+            u = m["wall_index"] + (base + t - tau) * rate_tx           # where in the stream each one was sent
+            k0, k1 = int(np.floor(u[0] if len(u) == 1 else u.min())) - settings.link.INTERP_TAPS // 2, int(np.ceil(u.max())) + settings.link.INTERP_TAPS // 2 + 1
             try:
                 closed = r.closed   # before head: once it is closed, head is the end
                 head = r.head
-                if k0 >= head and closed:   # heard to its end, and its transmitter is done: forgotten
+                if k0 + settings.link.INTERP_TAPS // 2 >= head and closed:   # heard to its end, and its transmitter is done: forgotten
                     self._forget(seg)
                     continue
                 df = float(m["freq"]) - freq
                 if abs(df) >= rate / 2 or k1 <= m["wall_index"] or k0 >= head:
                     continue
+                oldest = head - int(m.get("capacity") or head)   # (the ring holds the last `capacity` samples)
+                if oldest > max(k0, m["wall_index"]) and seg not in self._warned:
+                    self._warned.add(seg)
+                    warn.Dropped(f"{air.name}: transmit channel {m['name']} wrote more than its ring holds ({m.get('capacity'):,} samples) "
+                                 f"before it was heard, so the start is lost: read sooner, or give the Air a larger capacity=")
                 buf = _read(r, k0, k1)
             except ValueError:   # (the ring was let go of)
                 self._forget(seg)
                 continue
-            if step == 1.0:   # the same rate: the nearest sample, on our grid
-                off = int(np.floor(u0 - k0 + 0.5))
+            if not tau.any() and rate_tx == rate:   # the same rate, nothing between: the nearest sample, on our grid
+                off = int(np.floor(u[0] - k0 + 0.5))
                 piece = buf[off:off + n]
             else:
-                u = (u0 - k0) + np.arange(n) * step
-                i = np.floor(u).astype(np.int64)
-                w = (u - i).astype(np.float32)
-                piece = buf[i] * (1 - w) + buf[i + 1] * w
-            if df:   # phase-continuous from block to block: from the stream's first sample
-                cyc = ((df * rel) % 1.0 + df * np.arange(n) / rate) % 1.0
+                piece = _interpolate(buf, u - k0)
+            # the carrier as it arrives: the transmitter's, delayed, against our oscillator's (so a delay that changes is a Doppler)
+            cyc = (df * t - float(m["freq"]) * tau) % 1.0
+            if cyc.any():
                 piece = piece * np.exp(np.float32(2 * np.pi) * 1j * cyc.astype(np.float32))
+            if air.path_loss:   # free space: (c / 4 pi d f)^2 of the power, never more than there was
+                loss = np.minimum(1.0, light / (4 * np.pi * np.maximum(dist, 1e-9) * float(m["freq"])))
+                piece = piece * loss.astype(np.float32)
             out += piece * gain
+        if air.impaired:
+            out = self._link(out, elapsed, rate)
+        return out
+
+    def _link(self, out, elapsed, rate):
+        """The air's doppler and phase on what was heard, then its noise. The shift is integrated as time goes by: its
+        frequency runs on from where it was (a new `doppler` is a step in frequency, never a jump of phase; a new
+        `doppler_rate` only changes how it goes on)"""
+        air, n = self.air, len(out)
+        if air.doppler != self._seen_doppler:
+            self._seen_doppler, self._freq = air.doppler, air.doppler
+        if self._freq or air.doppler_rate or air.phase or self._cyc:
+            dt = elapsed - self._cyc_t   # on to this block from the last (or across a gap)
+            if dt > 0:   # (at the rate it ran at since the last block: a new one is for what comes next)
+                self._cyc = (self._cyc + self._freq * dt + 0.5 * self._rate * dt * dt) % 1.0
+                self._freq += self._rate * dt
+            self._cyc_t, self._rate = elapsed, air.doppler_rate
+            s = np.arange(n) / rate
+            cyc = (self._cyc + air.phase / (2 * np.pi) + self._freq * s + 0.5 * air.doppler_rate * s * s) % 1.0
+            out = out * np.exp(np.float32(2 * np.pi) * 1j * cyc.astype(np.float32))
+        if air.noise is not None:
+            if self._rng is None:
+                self._rng = np.random.default_rng(None if air.seed is None else [air.seed, self._number])
+            sigma = np.float32(np.sqrt(10 ** (air.noise / 10) / 2))
+            out = out + sigma * (self._rng.standard_normal(n, dtype=np.float32) + 1j * self._rng.standard_normal(n, dtype=np.float32))
         return out
 
     def close(self):
@@ -190,3 +275,17 @@ def _read(r, k0, k1):
             buf[at:min(to, len(buf))] = 0
         pos = start + got
     return buf
+
+
+def _interpolate(buf, u):
+    """`buf` at the (fractional) positions `u`: a windowed-sinc of `INTERP_TAPS` samples (flat to the band's edge where
+    linear interpolation sags: -3 dB at a quarter of the rate, for a half sample)"""
+    taps = settings.link.INTERP_TAPS
+    base = np.floor(u).astype(np.int64)
+    frac = (u - base).astype(np.float64)
+    out = np.zeros(len(u), np.complex64)
+    for m in range(1 - taps // 2, taps // 2 + 1):   # the samples base+m, each weighted by its distance from u
+        x = frac - m
+        w = np.sinc(x) * (0.5 + 0.5 * np.cos(np.pi * x / (taps // 2 + 1)))   # (Hann-windowed)
+        out += buf[base + m] * w.astype(np.float32)
+    return out

@@ -385,3 +385,287 @@ def test_a_receiver_lapped_hears_what_is_left_at_its_time(tmp_path):
     assert not y[:500].any() and np.array_equal(y[500:].real, np.arange(1000, 1500) % 1000)
     rx.close()
     tx.close()
+
+
+# --- the link: delay, doppler, phase and noise on what a receiver hears --- #
+
+def link_pair(air, rate=1e6, n=40000, level=0.5, f=0.0, **link):
+    """A transmitter of a tone (f Hz) at the receiver's centre and rate, heard through `link`"""
+    for k, v in link.items():
+        setattr(air, k, v)
+    tx, rx = pair(air, rx_cf=100e6, rx_fs=rate, block=n)
+    tx.set_tx_freq(100e6)
+    tx.set_tx_sample_rate(rate)
+    tx.start_tx()
+    tx.write(tone(n, rate, f, level))
+    return tx, rx
+
+
+def test_delay_shifts_by_whole_and_fractional_samples(air):
+    tx, rx = link_pair(air, delay=100e-6)   # 100 samples at 1 MS/s
+    y = heard(rx, 1)
+    assert np.abs(y[:100]).max() < 1e-3 and abs(np.abs(y[102]) - 0.5) < 0.01
+    tx.close()
+    rx.close()
+    air2 = Air("test2", directory=air.directory, delay=50.5e-6)
+    tx, rx = link_pair(air2)
+    y = heard(rx, 1)
+    assert np.abs(y[:40]).max() < 1e-2 and abs(np.abs(y[200]) - 0.5) < 0.01   # (a half sample in: a fraction of a step)
+    tx.close()
+    rx.close()
+
+
+def test_delay_cannot_be_negative(air):
+    with pytest.raises(ValueError):
+        Air("neg", directory=air.directory, delay=-1e-6)
+
+
+def test_doppler_is_a_shift_and_phase_a_rotation(air):
+    tx, rx = link_pair(air, doppler=12e3, f=3e3)
+    y = heard(rx, 1)
+    assert abs(peak(y[:32768], 1e6) - 15e3) < 100
+    assert abs(np.abs(y[:30000]).mean() - 0.5) < 0.01
+    tx.close()
+    rx.close()
+    air2 = Air("rot", directory=air.directory, phase=np.pi / 2)
+    tx, rx = link_pair(air2)
+    y = heard(rx, 1)
+    assert abs(y[1000] - 0.5j) < 0.01
+    tx.close()
+    rx.close()
+
+
+def test_doppler_rate_sweeps_and_stays_continuous_across_blocks(air):
+    air.doppler, air.doppler_rate = 1e3, 40e3   # 1 kHz, rising 40 kHz/s: 5 kHz after 100 ms
+    tx = Sim(realtime=False, transmit=True, air=air)
+    rx = Sim(realtime=False, air=air, block_samples=10000, sample_format=pysdrlib.sample_format("cf32"))
+    tx.open()
+    rx.open()
+    rx.initialize(freq=100e6, rate=1e6)
+    tx.set_tx_freq(100e6)
+    tx.set_tx_sample_rate(1e6)
+    tx.start_tx()
+    tx.write(np.full(200000, 0.5, np.complex64))
+    y = heard(rx, 10)
+    phase = np.unwrap(np.angle(y).astype(np.float64))   # (float32 would not hold 1900 rad to 1 Hz)
+    inst = np.diff(phase) * 1e6 / (2 * np.pi)   # Hz, sample by sample
+    assert abs(inst[1000] - (1e3 + 40e3 * 1e-3)) < 50 and abs(inst[90000] - (1e3 + 40e3 * 0.09)) < 50
+    assert np.abs(np.diff(inst)).max() < 1.0   # no step at a block's edge (10000 samples)
+    tx.close()
+    rx.close()
+
+
+def test_delay_rate_stretches_time(air):
+    tx, rx = link_pair(air, delay_rate=1e-3, f=10e3, n=100000)   # receding at 0.1% of c: 10 kHz is heard at 9.99 kHz,
+    y = heard(rx, 1)   # and the carrier (100 MHz) 100 kHz lower
+    assert abs(peak(np.pad(y[:90000], (0, 2**18 - 90000)), 1e6) - (9990 - 100e3)) < 60
+    tx.close()
+    rx.close()
+
+
+def test_noise_is_at_its_power_and_repeats_by_seed(air):
+    tx, rx = link_pair(air, noise=-20, seed=7, n=20000)
+    rx.pump(2)
+    y = rx.get_samples()
+    quiet = y[-2000:]   # (after the 20 ms that was sent)
+    tx2, rx2 = link_pair(Air("n2", directory=air.directory, noise=-20, seed=7), n=20000)
+    rx2.pump(2)
+    assert abs(10 * np.log10(np.mean(np.abs(quiet) ** 2)) + 20) < 0.5
+    assert np.array_equal(rx2.get_samples(), y)
+    for d in (tx, rx, tx2, rx2):
+        d.close()
+
+
+def test_a_link_with_nothing_set_changes_nothing(air):
+    assert not air.impaired
+    tx, rx = link_pair(air)
+    y = heard(rx, 1)
+    assert np.allclose(np.abs(y[:40000]), 0.5, atol=1e-3)
+    tx.close()
+    rx.close()
+
+
+def test_a_low_latency_air_is_heard_within_milliseconds(tmp_path):
+    air = Air("fast", directory=str(tmp_path), latency=0.001, poll=0.001, lead=0.001)
+    block = 1000
+    tx = Sim(air=air, transmit=True, block_samples=block)
+    rx = Sim(air=air, block_samples=block)
+    tx.open()
+    rx.open()
+    rx.initialize(freq=100e6, rate=1e6)
+    tx.set_tx_freq(100e6)
+    tx.set_tx_sample_rate(1e6)
+    tx.start_tx()
+    rx.start_rx()
+    rx.read(block * 20)
+    took = []
+    for _ in range(5):
+        t0 = time.time()
+        tx.write(np.full(block, 0.5, np.complex64))
+        while np.abs(rx.read(block)).max() < 0.2 and time.time() - t0 < 1:
+            pass
+        took.append(time.time() - t0)
+        time.sleep(0.02)
+        rx.read(block * 10)
+    assert min(took) < 0.02   # (the default air is 0.1 s late)
+    tx.close()
+    rx.close()
+
+
+# --- distance: delay, stretch and doppler from where radios are --- #
+
+LIGHT = 299_792_458.0
+
+
+def placed(air, tx_at=(0, 0, 0), rx_at=(0, 0, 0), tx_vel=(0, 0, 0), rx_vel=(0, 0, 0), n=40000, f=0.0, rate=1e6, level=0.5):
+    tx = Sim(realtime=False, transmit=True, air=air, position=tx_at, velocity=tx_vel)
+    rx = Sim(realtime=False, air=air, block_samples=n, sample_format=pysdrlib.sample_format("cf32"), position=rx_at, velocity=rx_vel)
+    tx.open()
+    rx.open()
+    rx.initialize(freq=100e6, rate=rate)
+    tx.set_tx_freq(100e6)
+    tx.set_tx_sample_rate(rate)
+    tx.start_tx()
+    tx.write(tone(n, rate, f, level))
+    return tx, rx
+
+
+def test_distance_delays_by_its_light_time(air):
+    d = 3 * LIGHT * 1e-5   # 30 us: 30 samples at 1 MS/s
+    tx, rx = placed(air, tx_at=(0, 0, 0), rx_at=(d / 3, 2 * d / 3, 2 * d / 3))   # |(1, 2, 2)| = 3
+    y = heard(rx, 1)
+    assert np.abs(y[:29]).max() < 1e-3 and abs(np.abs(y[31]) - 0.5) < 0.01
+    tx.close()
+    rx.close()
+
+
+def test_the_same_place_is_no_delay(air):
+    tx, rx = placed(air, tx_at=(5, 5, 5), rx_at=(5, 5, 5))
+    y = heard(rx, 1)
+    assert abs(np.abs(y[0]) - 0.5) < 0.01
+    tx.close()
+    rx.close()
+
+
+def test_a_receding_transmitter_is_doppler_shifted(air):
+    v = 30_000.0   # m/s away: 100 us/s of stretch... and 100 MHz * v / c = 10 kHz down
+    tx, rx = placed(air, tx_at=(1000, 0, 0), rx_at=(0, 0, 0), tx_vel=(v, 0, 0), n=100000)
+    y = heard(rx, 1)
+    expected = -100e6 * v / LIGHT
+    got = peak(np.pad(y[1000:90000], (0, 2**18 - 89000)), 1e6)
+    assert abs(got - expected) < 40, (got, expected)
+    tx.close()
+    rx.close()
+
+
+def test_a_closing_one_shifts_up(air):
+    tx, rx = placed(air, tx_at=(10_000, 0, 0), tx_vel=(-30_000.0, 0, 0), n=100000)
+    y = heard(rx, 1)
+    got = peak(np.pad(y[1000:90000], (0, 2**18 - 89000)), 1e6)
+    assert got > 9000
+    tx.close()
+    rx.close()
+
+
+def test_path_loss_is_free_space(air):
+    air.path_loss = True
+    d = 1000.0
+    tx, rx = placed(air, tx_at=(d, 0, 0))
+    y = heard(rx, 1)
+    expected = LIGHT / (4 * np.pi * d * 100e6)
+    assert abs(np.abs(y[1000]) / 0.5 - expected) < 0.05 * expected
+    handbook = 32.44 + 20 * np.log10(100.0) + 20 * np.log10(d / 1000)   # FSPL(dB) = 32.44 + 20 log f(MHz) + 20 log d(km)
+    assert abs(-20 * np.log10(np.abs(y[1000]) / 0.5) - handbook) < 0.1
+    tx.close()
+    rx.close()
+
+
+def test_set_position_moves_a_radio(air):
+    d = LIGHT * 1e-5   # 10 samples
+    tx, rx = placed(air, n=20000)
+    rx.set_position((d, 0, 0))
+    tx.write(tone(20000, 1e6, 0.0, 0.5))
+    y = heard(rx, 2)
+    assert abs(np.abs(y[-1]) - 0.5) < 0.01   # (still heard, from where it is now)
+    assert rx.position == (d, 0.0, 0.0)
+    tx.close()
+    rx.close()
+
+
+def test_a_position_is_three_numbers(air):
+    with pytest.raises(ValueError, match="three numbers"):
+        Sim(realtime=False, air=air, position=(1, 2)).open()
+
+
+# --- what RPPS found --- #
+
+def test_the_carrier_follows_the_delay_whatever_the_block(air):
+    """A moving transmitter is heard the same cut into blocks of 1000 or of 50000 samples"""
+    heard_as = []
+    for block in (1000, 50000):
+        a = Air(f"blk{block}", directory=air.directory)
+        tx = Sim(realtime=False, transmit=True, air=a, position=(-100, 1000, 0), velocity=(3000, 0, 0))
+        rx = Sim(realtime=False, air=a, block_samples=block, sample_format=pysdrlib.sample_format("cf32"))
+        tx.open(); rx.open()
+        rx.initialize(freq=1e9 - 200e3, rate=1e6)
+        tx.set_tx_freq(1e9); tx.set_tx_sample_rate(1e6); tx.start_tx()
+        tx.write(tone(100000, 1e6, 50e3, 0.5))
+        rx.start_rx() if False else None
+        got = []
+        for _ in range(100000 // block):
+            rx.pump(1)
+            got.append(rx.get_samples())
+        heard_as.append(np.concatenate(got))
+        tx.close(); rx.close()
+    assert np.abs(heard_as[0] - heard_as[1]).max() < 0.01
+
+
+def test_a_changing_doppler_rate_does_not_jump_the_frequency(air):
+    tx = Sim(realtime=False, transmit=True, air=air)
+    rx = Sim(realtime=False, air=air, block_samples=10000, sample_format=pysdrlib.sample_format("cf32"))
+    tx.open(); rx.open()
+    rx.initialize(freq=100e6, rate=1e6)
+    tx.set_tx_freq(100e6); tx.set_tx_sample_rate(1e6); tx.start_tx()
+    tx.write(np.full(300000, 0.5, np.complex64))
+    air.doppler = 50e3
+    rx.pump(10)
+    first = rx.get_samples()
+    air.doppler_rate = 100e3   # from now on, 100 kHz/s
+    rx.pump(10)
+    second = rx.get_samples()
+    f = lambda y: np.diff(np.unwrap(np.angle(np.concatenate([y]).astype(np.complex128)))) * 1e6 / (2 * np.pi)
+    assert abs(f(first)[-10] - 50e3) < 20 and abs(f(second)[10] - 50e3) < 200   # (it carries on from 50 kHz)
+    assert abs(f(second)[-10] - (50e3 + 100e3 * 0.0999)) < 400
+    tx.close(); rx.close()
+
+
+def test_each_receiver_hears_noise_of_its_own(air):
+    air.noise, air.seed = -20, 1
+    a = Sim(realtime=False, air=air, sample_format=pysdrlib.sample_format("cf32"))
+    b = Sim(realtime=False, air=air, sample_format=pysdrlib.sample_format("cf32"))
+    for r in (a, b):
+        r.open(); r.initialize(freq=100e6, rate=1e6)
+    a.pump(1); b.pump(1)
+    ya, yb = a.get_samples(), b.get_samples()
+    assert not np.array_equal(ya, yb) and abs(np.corrcoef(ya.real, yb.real)[0, 1]) < 0.05
+    a.close(); b.close()
+
+
+def test_a_half_sample_delay_keeps_the_amplitude(air):
+    tx, rx = link_pair(air, delay=50.5e-6, f=200e3, n=20000)   # 0.2 of the rate: linear interpolation would lose 1.5 dB
+    y = heard(rx, 1)
+    assert abs(np.abs(y[2000:15000]).mean() - 0.5) < 0.01
+    tx.close(); rx.close()
+
+
+def test_more_written_than_the_ring_holds_is_said(tmp_path):
+    air = Air("small", directory=str(tmp_path), capacity=4096)
+    tx = Sim(realtime=False, transmit=True, air=air)
+    rx = Sim(realtime=False, air=air, block_samples=8192)
+    tx.open(); rx.open()
+    rx.initialize(freq=100e6, rate=1e6)
+    tx.set_tx_freq(100e6); tx.set_tx_sample_rate(1e6); tx.start_tx()
+    tx.write(tone(600000, 1e6, 1e3))   # (a ring holds at least 262,144)
+    with pytest.warns(UserWarning, match="ring holds"):
+        rx.pump(1)
+    tx.close(); rx.close()

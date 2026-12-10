@@ -104,7 +104,7 @@ def test_what_clients_may_pass_each_shipped_driver(server, dtype):
         pytest.skip(str(e))
     serial = ("serial", "serial_number")
     if dtype == "sim":
-        assert set(got["open"]) == {*serial, "index", "ddc"} | set(got["init"]) and "air" in got["init"] and len(got["init"]) == 19
+        assert set(got["open"]) == {*serial, "index", "ddc"} | set(got["init"]) and "air" in got["init"] and len(got["init"]) == 21
     else:
         takes = {"rtl_sdr": serial + ("index",), "hackrf": serial, "bladerf": serial, "shm": serial,
                  **{usrp: serial + ("addr",) for usrp in ("uhd", "b210", "x310", "x410")}}
