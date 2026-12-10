@@ -32,7 +32,7 @@ from .status import Status, short
 
 __all__ = ["directory", "have", "fetch", "install", "auto", "group"]
 
-UHD_VERSION = "4.9.0.0"            # the vendored UHD these are the images of (its images/manifest.txt)
+UHD_VERSION = "4.10.0.0"           # the vendored UHD these are the images of (its images/manifest.txt)
 BLADERF_FPGA = "v0.16.0"           # the newest FPGA the vendored libbladeRF (2025.10) knows; firmware 2.5 or later
 _ETTUS = "https://files.ettus.com/binaries/cache/b2xx"
 _NUAND = f"https://www.nuand.com/fpga/{BLADERF_FPGA}"

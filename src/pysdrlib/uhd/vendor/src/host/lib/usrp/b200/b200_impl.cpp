@@ -14,6 +14,7 @@
 #include <uhd/transport/usb_control.hpp>
 #include <uhd/types/metadata.hpp>
 #include <uhd/usrp/dboard_eeprom.hpp>
+#include <uhd/utils/algorithm.hpp>
 #include <uhd/utils/cast.hpp>
 #include <uhd/utils/log.hpp>
 #include <uhd/utils/paths.hpp>
@@ -22,7 +23,6 @@
 #include <boost/filesystem.hpp>
 #include <boost/format.hpp>
 #include <boost/functional/hash.hpp>
-#include <boost/lexical_cast.hpp>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -151,7 +151,7 @@ b200_product_t get_b200_product(
     if (mb_eeprom["product"].empty()) {
         throw uhd::runtime_error("B200: Missing product ID on EEPROM.");
     }
-    product_id = boost::lexical_cast<uint16_t>(mb_eeprom["product"]);
+    product_id = uhd::cast::from_str<uint16_t>(mb_eeprom["product"]);
     if (not B2XX_PRODUCT_ID.has_key(product_id)) {
         throw uhd::runtime_error(
             str(boost::format("B200 unknown product code: 0x%04x") % product_id));
@@ -183,6 +183,13 @@ static device_addrs_t b200_find(const device_addr_t& hint)
     // return an empty list of addresses when type is set to non-b200
     if (hint.has_key("type") and hint["type"] != "b200")
         return b200_addrs;
+
+    // return an empty list of addresses when product is set to non-B2XX
+    if (hint.has_key("product")) {
+        if (!uhd::has(B2XX_STR_NAMES.vals(), hint["product"])) {
+            return b200_addrs;
+        }
+    }
 
     // Return an empty list of addresses when an address or resource is specified,
     // since an address and resource is intended for a different, non-USB, device.
@@ -252,13 +259,7 @@ static device_addrs_t b200_find(const device_addr_t& hint)
                 // No problem if this fails -- this is just device discovery, after all.
                 new_addr["product"] = "B2??";
             }
-
-            // this is a found b200 when the hint serial and name match or blank
-            if ((not hint.has_key("name") or hint["name"] == new_addr["name"])
-                and (not hint.has_key("serial")
-                     or hint["serial"] == new_addr["serial"])) {
-                b200_addrs.push_back(new_addr);
-            }
+            b200_addrs.push_back(new_addr);
         }
     }
 
@@ -424,7 +425,7 @@ b200_impl::b200_impl(
         product_name = "B200?";
     }
     if (not mb_eeprom["revision"].empty()) {
-        _revision = boost::lexical_cast<size_t>(mb_eeprom["revision"]);
+        _revision = uhd::cast::from_str<size_t>(mb_eeprom["revision"]);
     }
 
     UHD_LOGGER_INFO("B200") << "Detected Device: " << B2XX_STR_NAMES[_product];

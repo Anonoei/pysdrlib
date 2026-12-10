@@ -1,5 +1,5 @@
 # Written by tools/vendor.py from the traced upstream build: do not edit
-set(VENDOR_VERSION "4.9.0.0")
+set(VENDOR_VERSION "4.10.0.0")
 set(UHD_SOURCES
     ${CMAKE_CURRENT_BINARY_DIR}/lib/build_info.cpp
     ${UHD_SNAPSHOT}/generated/lib/convert/convert_general.cpp
@@ -10,6 +10,7 @@ set(UHD_SOURCES
     ${UHD_SNAPSHOT}/src/host/lib/cal/database.cpp
     ${UHD_SNAPSHOT}/src/host/lib/cal/dsa_cal.cpp
     ${UHD_SNAPSHOT}/src/host/lib/cal/iq_cal.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/cal/iq_dc_cal.cpp
     ${UHD_SNAPSHOT}/src/host/lib/cal/pwr_cal.cpp
     ${UHD_SNAPSHOT}/src/host/lib/convert/convert_fc32_item32.cpp
     ${UHD_SNAPSHOT}/src/host/lib/convert/convert_impl.cpp
@@ -38,10 +39,12 @@ set(UHD_SOURCES
     ${UHD_SNAPSHOT}/src/host/lib/rfnoc/chdr_tx_data_xport.cpp
     ${UHD_SNAPSHOT}/src/host/lib/rfnoc/chdr_types.cpp
     ${UHD_SNAPSHOT}/src/host/lib/rfnoc/client_zero.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/rfnoc/complex_gain_iface.cpp
     ${UHD_SNAPSHOT}/src/host/lib/rfnoc/ctrlport_endpoint.cpp
     ${UHD_SNAPSHOT}/src/host/lib/rfnoc/ddc_block_control.cpp
     ${UHD_SNAPSHOT}/src/host/lib/rfnoc/device_id.cpp
     ${UHD_SNAPSHOT}/src/host/lib/rfnoc/dmafifo_block_control.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/rfnoc/dram/dram_helper.cpp
     ${UHD_SNAPSHOT}/src/host/lib/rfnoc/duc_block_control.cpp
     ${UHD_SNAPSHOT}/src/host/lib/rfnoc/epid_allocator.cpp
     ${UHD_SNAPSHOT}/src/host/lib/rfnoc/fft_block_control.cpp
@@ -133,16 +136,20 @@ set(UHD_SOURCES
     ${UHD_SNAPSHOT}/src/host/lib/usrp/common/adf4001_ctrl.cpp
     ${UHD_SNAPSHOT}/src/host/lib/usrp/common/adf435x.cpp
     ${UHD_SNAPSHOT}/src/host/lib/usrp/common/adf535x.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/usrp/common/admv1320.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/usrp/common/admv1420.cpp
     ${UHD_SNAPSHOT}/src/host/lib/usrp/common/apply_corrections.cpp
     ${UHD_SNAPSHOT}/src/host/lib/usrp/common/fx2_ctrl.cpp
     ${UHD_SNAPSHOT}/src/host/lib/usrp/common/io_service_args.cpp
     ${UHD_SNAPSHOT}/src/host/lib/usrp/common/io_service_mgr.cpp
     ${UHD_SNAPSHOT}/src/host/lib/usrp/common/lmx2572.cpp
     ${UHD_SNAPSHOT}/src/host/lib/usrp/common/lmx2592.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/usrp/common/ltc5594.cpp
     ${UHD_SNAPSHOT}/src/host/lib/usrp/common/pwr_cal_mgr.cpp
     ${UHD_SNAPSHOT}/src/host/lib/usrp/common/recv_packet_demuxer.cpp
     ${UHD_SNAPSHOT}/src/host/lib/usrp/common/tmp468.cpp
     ${UHD_SNAPSHOT}/src/host/lib/usrp/common/validate_subdev_spec.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/usrp/cores/complex_gain_3000.cpp
     ${UHD_SNAPSHOT}/src/host/lib/usrp/cores/dma_fifo_core_3000.cpp
     ${UHD_SNAPSHOT}/src/host/lib/usrp/cores/gpio_atr_3000.cpp
     ${UHD_SNAPSHOT}/src/host/lib/usrp/cores/i2c_core_100_wb32.cpp
@@ -182,6 +189,15 @@ set(UHD_SOURCES
     ${UHD_SNAPSHOT}/src/host/lib/usrp/dboard/fbx/fbx_dboard.cpp
     ${UHD_SNAPSHOT}/src/host/lib/usrp/dboard/fbx/fbx_dboard_init.cpp
     ${UHD_SNAPSHOT}/src/host/lib/usrp/dboard/fbx/fbx_expert.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/usrp/dboard/hbx/hbx_admv1320_ctrl.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/usrp/dboard/hbx/hbx_admv1420_ctrl.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/usrp/dboard/hbx/hbx_cpld_ctrl.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/usrp/dboard/hbx/hbx_dboard.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/usrp/dboard/hbx/hbx_dboard_init.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/usrp/dboard/hbx/hbx_demod_ctrl.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/usrp/dboard/hbx/hbx_expert.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/usrp/dboard/hbx/hbx_lo_ctrl.cpp
+    ${UHD_SNAPSHOT}/src/host/lib/usrp/dboard/hbx/hbx_lo_pd.cpp
     ${UHD_SNAPSHOT}/src/host/lib/usrp/dboard/obx/obx_cpld_ctrl.cpp
     ${UHD_SNAPSHOT}/src/host/lib/usrp/dboard/obx/obx_expert.cpp
     ${UHD_SNAPSHOT}/src/host/lib/usrp/dboard/obx/obx_gpio_ctrl.cpp

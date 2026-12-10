@@ -13,7 +13,7 @@
 
 std::string uhd::get_version_string(void)
 {
-    return "4.9.0.0-0-unknown";
+    return "4.10.0.0-0-unknown";
 }
 
 std::string uhd::get_abi_string(void)
