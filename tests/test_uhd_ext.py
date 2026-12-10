@@ -127,6 +127,7 @@ class TestHardware:
             finally:
                 dev.stop_rx()
 
+    @pytest.mark.transmit
     def test_transmit_counts_what_it_sends(self, dev):
         dev.set_sample_rate(2e6)
         dev.set_freq(915_000_000)

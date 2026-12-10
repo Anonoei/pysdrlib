@@ -81,6 +81,7 @@ driver puts it under every contract test), and the rest over the simulated radio
 library isn't there are skipped.
 
 - `PYSDRLIB_HW=1 pytest` adds the hardware tests (marked `hardware`). Each skips when its radio isn't attached.
+  They only receive: a test that puts a radio on the air is marked `transmit` as well, and also needs `PYSDRLIB_TX=1`.
 - `pytest -n auto` runs the tests in parallel, as CI and `python tools/builder.py -t` do: half the cores (all of them
   on CI), or `PYSDRLIB_TEST_WORKERS`. Plain `pytest` runs one at a time, which suits debugging a test.
 - `pytest -m benchmark` runs the timing-sensitive checks, which are left out by default.

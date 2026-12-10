@@ -183,6 +183,7 @@ block in the raw format, what a fake of the extension returns, and which calls m
 `test_device_contract.py` and `test_native_contract.py` test then runs on the driver over a fake. Put what is particular to
 the radio (its gain stages, rate snapping, quirks) in `tests/test_<name>_api.py` over the same fake. A test that
 needs the radio is marked `hardware`, runs only with `PYSDRLIB_HW=1`, and skips when none is attached.
+One that transmits is marked `transmit` too, and also needs `PYSDRLIB_TX=1`.
 
 ## 6. Document it
 

@@ -170,6 +170,7 @@ class TestHardware:
         finally:
             dev.close()
 
+    @pytest.mark.transmit
     def test_transmit_silence(self):
         """Transmits zeros at minimum gain with the amp off, so nothing meaningful is radiated"""
         import numpy as np

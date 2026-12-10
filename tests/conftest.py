@@ -26,6 +26,16 @@ def pytest_xdist_auto_num_workers(config):
     return int(n) if n else cores if os.environ.get("CI") else max(1, cores // 2)
 
 
+def pytest_collection_modifyitems(items):
+    """A test marked `transmit` puts a real radio on the air, which PYSDRLIB_HW=1 alone doesn't allow"""
+    if os.environ.get("PYSDRLIB_TX") == "1":
+        return
+    skip = pytest.mark.skip(reason="transmits: set PYSDRLIB_TX=1")
+    for item in items:
+        if item.get_closest_marker("transmit"):
+            item.add_marker(skip)
+
+
 @pytest.fixture(params=SPECS, ids=lambda spec: spec.name)
 def spec(request):
     """Each hardware device in turn; contract tests take this and so run against all of them"""

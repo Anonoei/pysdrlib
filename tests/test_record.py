@@ -49,7 +49,10 @@ def test_records_raw_with_a_gain_and_a_setting(tmp_path, capsys):
     (("nosuch", "-n", "10"), "no driver"),
     (("sim", "--label", "no such radio", "-n", "10"), "no sim attached"),
 ])
-def test_what_is_wrong_is_said_and_nothing_is_written(tmp_path, args, message):
+def test_what_is_wrong_is_said_and_nothing_is_written(tmp_path, monkeypatch, args, message):
+    from pysdrlib import devices
+    if args[0].startswith("-"):   # no radio named, and none here, whatever is plugged in
+        monkeypatch.setattr(devices, "find", lambda driver=None, **kwargs: [])
     out = tmp_path / "a.cfile"
     assert message in str(record(*args, "-o", str(out)))
     assert not out.exists()

@@ -91,6 +91,7 @@ python tools/builder.py -t         # pytest (no hardware needed)
 python tools/builder.py -d         # docs site into site/ (+ llms.txt, llms-full.txt)
 pytest -n auto                    # in parallel (what CI runs): skips are fine, failures are not
 PYSDRLIB_HW=1 pytest              # plus hardware tests, each skipping if its radio is absent
+PYSDRLIB_HW=1 PYSDRLIB_TX=1 pytest  # plus the ones that transmit (marked `transmit`)
 pytest -m benchmark               # timing checks (deselected by default)
 python tools/bench_read.py --check  # benchmarks: tools/bench_*.py (overhead, kernels, read, files, remote, open); --update-baseline first
 python tools/dev/api_check.py     # the generic API on a real radio, by eye (tools/dev: hardware check scripts)
