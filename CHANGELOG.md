@@ -41,6 +41,10 @@ put. The simulated radios and the air model much more.
 
 ### Added
 
+- `stop_tx(drain=True)` waits until everything written has been transmitted, then stops, on a local radio and over a
+  server. Without it `stop_tx` and `close` stop at once and drop what is still queued, as before: a program that writes a
+  burst and stops right away has to ask. `pysdrlib client ... transmit` does.
+
 Knowing less about the radio:
 
 - `get_rx_freq_range(channel)` and `get_tx_freq_range(channel)`: the frequencies over the air the setters accept now,
@@ -103,6 +107,9 @@ Antennas, the simulator and the air:
 - `sweep(gain=)` sets the gain after the first retune.
 
 ### Fixed
+
+- A USRP B210 cut the first 8 ms off anything sent after `start_tx`, or after its transmitter ran dry: the driver now
+  sends 12 ms of silence ahead.
 
 - `set_rx_offset` on a radio with two receive channels moved the reported frequency twice (B210, bladeRF 2.0).
 - An RTL-SDR no longer drops samples at its lowest rates (250 kS/s and below): the queue holds two of its transfers.

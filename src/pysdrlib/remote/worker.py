@@ -109,6 +109,8 @@ class DeviceWorker:
         self._reply_now = None                  # ... and how it left the device
         self.allow_tx = allow_tx                # let a client transmit (`Server(allow_tx=)`)
         self.tx_refused = 0                     # TX blocks dropped: not from the controller, or not transmitting
+        self.tx_taken = -1                      # the sequence number of the last block given to the device
+        self._tx_floor = (None, 0)              # (a controller's token, the first of its blocks not stopped)
         self.hosted_at = time.monotonic()
         self.counters = dict.fromkeys(          # what passed through, since hosted (see `metrics`)
             ("tx_samples", "tx_blocks", "calls", "errors"), 0)
@@ -459,11 +461,19 @@ class DeviceWorker:
             check()   # again: control may have changed hands while this waited for the device
             # (a start_rx while receiving changes nothing: the stream, its indices and its rings carry on)
             starts = method == "start_rx" and not self._receiving()
+            if method == "start_tx" and not self.device.state.get("tx"):
+                self.tx_taken = -1
+            if method == "stop_tx":
+                after = kwargs.pop("after", None)
+                if isinstance(after, int):
+                    self._tx_floor = (token, after)
             try:
                 result = getattr(self.device, method)(*args, **kwargs)
                 if method == "find_gain" and kwargs.get("report"):   # (its reports, as JSON)
                     result = ({ch: r.to_dict() for ch, r in result.items()} if isinstance(result, dict)
                               else result.to_dict())
+                if method == "get_tx_stats":   # (what a client's `stop_tx(drain=True)` waits for)
+                    result = {**result, "block": self.tx_taken}
                 if method in ("start_rx", "stop_rx", "start_tx", "stop_tx"):
                     self.log.info("%s: %s by %s", self.id, method, protocol.describe_client(self.program, self._peer))
                 if starts:
@@ -519,11 +529,13 @@ class DeviceWorker:
             if self.tx_refused == 1:
                 self.log.warning("TX blocks from something other than the controller are dropped")
             return
-        _, _, samples, channel, _ = protocol.unpack_block(header.bytes, payload.buffer)
-        if not self.device.state.get("tx"):
+        seq, _, samples, channel, _ = protocol.unpack_block(header.bytes, payload.buffer)
+        stopped, first = self._tx_floor
+        if not self.device.state.get("tx") or (seq < first and token.bytes.decode(errors="replace") == stopped):
             self.tx_refused += 1
             return
         self._write(samples, channel)
+        self.tx_taken = seq
         self.counters["tx_blocks"] += 1
         self.counters["tx_samples"] += samples.shape[-1]
 

@@ -21,6 +21,8 @@ class USRP(MultiChannelNativeDevice):
     """What every USRP has in common through UHD: opening one by serial or address, the per-channel controls, clock and
     time sources, sensors. A family is a subclass that says what its radios can do (`CAPS`) and how they tune
     (`B210`, `X310`, `X410`)."""
+    TX_IN_FLIGHT = 1 << 16   # UHD's send frames and the FPGA's buffer
+    TX_TAIL_SECONDS = 0.03   # (the transmit thread's lead of silence ahead of a burst is within it)
     DRIVER = ""             # the driver name a unit of this class is listed under (DeviceInfo.driver)
     MODEL = "USRP"
     TUNE_AT_OPEN = True

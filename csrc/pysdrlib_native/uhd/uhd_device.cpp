@@ -318,31 +318,55 @@ void UHDDevice::tx_loop() {
     std::vector<const void*> ptrs(nch);
     for (size_t k = 0; k < nch; k++) ptrs[k] = out[k].data();
     bool first = true;
+    // A B210 loses the first 8 ms of what it is given when it has nothing to send (a new stream, or one that ran dry):
+    // so much silence goes ahead of the samples then
+    constexpr double LEAD_SECONDS = 0.012;
+    bool dry = true;
+    const std::vector<int16_t> zeros(2 * max_samps, 0);
+    const std::vector<const void*> silent(nch, zeros.data());
     auto fail = [&](int code) {
         std::string why = ushim_error(s);
         if (why.empty()) why = "uhd_tx_streamer_send failed (error " + std::to_string(code) + ")";
         set_tx_error(why);
     };
-    while (!tx_stop_.load()) {
-        const size_t n = gather_tx(in, !first);
-        if (n == 0) continue;
-        for (size_t k = 0; k < nch; k++)
-            hw::encode_samples(SC16, in[k].data(), n, reinterpret_cast<unsigned char*>(out[k].data()));
-        // A send that times out has taken only some of it: send the rest, until it is gone or the stream is stopped
+    // A send that times out has taken only some of it: send the rest, until it is gone or the stream is stopped
+    auto send = [&](const std::vector<const void*>& from, size_t n) {
         size_t done = 0;
-        int code = 0;
-        std::vector<const void*> rest(ptrs);
+        std::vector<const void*> rest(from);
         while (done < n) {
-            for (size_t k = 0; k < nch; k++) rest[k] = out[k].data() + 2 * done;
+            for (size_t k = 0; k < nch; k++) rest[k] = static_cast<const int16_t*>(from[k]) + 2 * done;
             size_t sent = 0;
-            code = ushim_tx_send(s, rest.data(), n - done, 0.5, first ? 1 : 0, 0, &sent);
-            if (code) break;
+            const int code = ushim_tx_send(s, rest.data(), n - done, 0.5, first ? 1 : 0, 0, &sent);
+            if (code) { fail(code); return false; }
             if (sent) first = false;
             done += sent;
             if (ushim_tx_async(s) > 0) ++tx_async_errors_;
             if (tx_stop_.load()) break;
         }
-        if (code) { fail(code); break; }
+        return true;
+    };
+    auto lead = [&] {
+        double rate = 0;
+        {
+            std::lock_guard<std::mutex> lock(ctl_);
+            if (ushim_rate(s, static_cast<int>(Dir::TX), tx_channels_[0], &rate)) return true;
+        }
+        for (size_t left = static_cast<size_t>(rate * LEAD_SECONDS); left && !tx_stop_.load();) {
+            const size_t take = std::min(left, max_samps);
+            if (!send(silent, take)) return false;
+            left -= take;
+        }
+        return true;
+    };
+    while (!tx_stop_.load()) {
+        bool idle = false;
+        const size_t n = gather_tx(in, !first, &idle);
+        if (n == 0) continue;
+        for (size_t k = 0; k < nch; k++)
+            hw::encode_samples(SC16, in[k].data(), n, reinterpret_cast<unsigned char*>(out[k].data()));
+        if (dry && !idle && !lead()) break;
+        dry = idle;
+        if (!send(ptrs, n)) break;
     }
     if (!first) {   // end the burst
         size_t sent = 0;

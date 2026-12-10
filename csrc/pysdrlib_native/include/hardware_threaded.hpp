@@ -167,8 +167,8 @@ protected:
     // The transmit thread: fill `in` (a buffer per channel, all of one size) with the next block every channel has
     // queued, so they go out together and stay aligned as they were written. Waits a little for the slowest channel's
     // writer; then, once `started`, hands out a quarter block of silence (counted as underruns) to keep the radio fed.
-    // Returns the samples per channel; 0: nothing to send, ask again
-    size_t gather_tx(std::vector<std::vector<hw::cfloat>>& in, bool started) {
+    // Returns the samples per channel; 0: nothing to send, ask again. silence: set to whether it is that silence
+    size_t gather_tx(std::vector<std::vector<hw::cfloat>>& in, bool started, bool* silence = nullptr) {
         const size_t nch = in.size(), block = in[0].size();
         auto ready = [&] {
             size_t n = block;
@@ -176,6 +176,7 @@ protected:
             return n;
         };
         size_t n = ready();
+        if (silence) *silence = false;
         for (int i = 0; i < 20 && n == 0 && !tx_stop_.load(); i++) {
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
             n = ready();
@@ -183,6 +184,7 @@ protected:
         if (n == 0) {
             if (!started || tx_stop_.load()) return 0;
             n = block / 4;
+            if (silence) *silence = true;
             for (size_t k = 0; k < nch; k++) {
                 std::fill(in[k].begin(), in[k].begin() + n, hw::cfloat(0.f, 0.f));
                 this->tx_[k].note_underrun(n);

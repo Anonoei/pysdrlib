@@ -41,6 +41,8 @@ class BladeRF(MultiChannelNativeDevice):
     """
     TUNE_AT_OPEN = True
     NAME = "bladeRF"
+    TX_IN_FLIGHT = 129 * 16384   # libbladeRF's stream buffers (`bladerf_device.cpp`), and the one being filled
+    TX_TAIL_SECONDS = 0.2        # a partly filled one goes once silence has filled it (2048 samples every 20 ms)
     CLIENT_OPEN_ARGS = ("serial", "serial_number")
     RX_ORDERABLE = False   # libbladeRF streams both channels as 0 then 1
     # The receive gain range depends on the frequency (libbladeRF clamps to it): 1 to 77 dB below 1.3 GHz, -4 to 71 up to

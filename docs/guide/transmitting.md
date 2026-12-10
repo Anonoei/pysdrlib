@@ -19,6 +19,15 @@ Radios with `caps.channels["tx"] > 0` take `complex64` at full scale ±1:
 
 A queue that stops moving raises `err.StreamStalled` (`err.Lost`: the radio is gone).
 
+## Stopping
+
+`stop_tx()` stops at once, dropping what is queued and not yet sent: up to a quarter of a second of it, more over a
+server. `close()` does the same. `stop_tx(drain=True)` first waits until everything written has been transmitted, so use
+it to end a burst or a file.
+
+A write goes out after what is queued ahead of it. Keep writing without a pause and that is the whole queue, a quarter of
+a second or more: a change of frequency or gain takes effect before samples written earlier have gone out.
+
 A frequency or sample rate the transmitter can't make raises `err.InvalidValue`: it never transmits somewhere else, or
 at another speed. There is no DDC on transmit, so `caps.rates` (not `caps.rx_rates`) is what it takes: on a radio with
 one clock, receiving at a rate the DDC made leaves the transmitter at the hardware's (`get_tx_sample_rate()`).

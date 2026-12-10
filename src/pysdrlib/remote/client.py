@@ -153,6 +153,7 @@ class RemoteDevice(Device):
         self._tx_lock = threading.Lock()   # a ZeroMQ socket is not closed under a thread that is sending on it
         self._aligning = threading.local()   # this thread's multi-channel read: the stream it is lining up (see `_read_aligned`)
         self._tx_seq = 0
+        self._tx_from = 0     # (`_tx_seq` as the transmit stream started)
         self._beat = None
         self._beat_stop = threading.Event()
         self._init_generic()   # (frequency and rate: unknown until the server says)
@@ -565,10 +566,16 @@ class RemoteDevice(Device):
         # `write` runs here, and ends with the transmit stream it began in (as `Device.start_tx` and `stop_tx` have it)
         if method == "stop_tx" or (method == "start_tx" and not self.state["tx"]):
             self._txstate.restart()
+        if method == "stop_tx":
+            kwargs["after"] = self._tx_seq   # (blocks of before this one, still on their way, aren't the next stream's)
+        if method == "start_tx" and not self.state["tx"]:
+            self._tx_from = self._tx_seq
         if not protocol.is_readonly(method):
             self.__dict__.pop("_kept_ports", None)
         token = self.token
         extra = {}
+        if method == "stop_tx" and kwargs.get("drain"):   # (as long as the radio takes to send what it holds)
+            extra["wait"] = self.timeout + settings.client.TX_DRAIN_SECONDS
         if method == "find_gain":   # many reads: seconds at a low sample rate (goal="snr": three times as many)
             extra["wait"] = self.timeout + settings.client.FIND_GAIN_SECONDS * (3 if kwargs.get("goal") == "snr" else 1)
         try:
@@ -1083,7 +1090,39 @@ class RemoteDevice(Device):
         return done
 
     def _tx_stats(self, slot=0):
-        return self._call("get_tx_stats", self._tx_channels[slot])
+        stats = self._call("get_tx_stats", self._tx_channels[slot])
+        stats.pop("block", None)   # (`_tx_flush`'s)
+        return stats
+
+    def stop_tx(self, drain=False):
+        self._ensure_open("stop_tx")
+        self._txstate.restart()   # first: a `write` another thread is in sends no more
+        drained = False
+        try:
+            if drain:
+                self._tx_flush()
+                drained = True
+        finally:
+            self._call("stop_tx", **({"drain": True} if drained else {}))
+    stop_tx.__doc__ = Device.stop_tx.__doc__
+
+    def _tx_flush(self):
+        """Wait until the server has given its radio every block written, those still on their way (more than a second
+        of them at 1 MS/s) included. Its `stop_tx(drain=True)` then waits for the radio to send them"""
+        sent = self._tx_seq
+        if not (self.token and self.state["tx"] and sent > self._tx_from):
+            return
+        taken, since = -1, time.monotonic()
+        while True:
+            now = self._call("get_tx_stats", self._tx_channels[0]).get("block")
+            if now is None or now >= sent - 1:
+                return
+            if now != taken:
+                taken, since = now, time.monotonic()
+            elif time.monotonic() - since > settings.client.TX_FLUSH_STALL:
+                self.log.warning("%s: the server stopped taking samples with some still on their way: they aren't sent", self.id)
+                return
+            time.sleep(0.01)
 
 
 def _forwarder(name):

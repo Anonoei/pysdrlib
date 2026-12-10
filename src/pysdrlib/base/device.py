@@ -90,6 +90,8 @@ class Device:
     START_STAYS_QUEUED = False   # a timed start stopped before its time stays in the radio: the next stream waits for it
     RETUNE_SETTLE = 0.0  # seconds after a retune the hardware may still be settling
     RETUNE_SAMPLES = 0   # samples from before a retune that may still arrive after it (in-flight transfers)
+    TX_IN_FLIGHT = 0     # transmit samples the vendor library and USB can still hold once the queue is empty
+    TX_TAIL_SECONDS = 0.0   # and what `stop_tx(drain=True)` waits beyond them
     SETTINGS: dict = {}  # {name: caps.Setting}: the device's own controls, see `set_setting`
     GAIN_RESERVE: dict = {}  # {"rx"/"tx": (stage, ...)}: stages a total gain uses only when the others can't reach it
     GAIN_BALANCE = "range"   # how a total is shared: "range" (each stage the same fraction of its range) or "db" (equal dB)
@@ -436,16 +438,22 @@ class Device:
         self._txstate.restart()
         self._start_tx()
         self._state["tx"] = True
-    def stop_tx(self):
-        """Stop transmitting"""
+    def stop_tx(self, drain=False):
+        """Stop transmitting, at once: what `write` queued and the radio hasn't sent yet is dropped (up to a quarter of a
+        second of it, more over a server), as `close` drops it. drain: first wait until all of it has been transmitted, so
+        that a burst goes out whole (`err.StreamStalled` if the radio stops taking it; it is stopped either way)"""
         if not self._state["tx"]:
             self.log.warning("Device isn't transmitting!")
             return
-        self.log.trace("stop_tx()")
+        self.log.trace("stop_tx(drain=%s)", drain)
         self._ensure_open("stop_tx")
         self._txstate.restart()   # first: a `write` another thread is in ends, not waiting on a queue that is stopping
-        self._stop_tx()
-        self._state["tx"] = False
+        try:
+            if drain:
+                self._tx_drain()
+        finally:   # (also on Ctrl-C while waiting)
+            self._stop_tx()
+            self._state["tx"] = False
 
     # ------------------------------------------------------------------ tuning
     def set_rx_sample_rate(self, rate=None, channel=0, flush=False):
@@ -2441,5 +2449,34 @@ class Device:
         raise err.NotSupported(f"{type(self).NAME} has no transmit path")
     def _tx_check(self):
         """Raise if transmitting has failed"""
+    def _tx_drain(self):
+        """Wait until what was written has been transmitted: the queues first (as `_tx_stats` counts them), then what is
+        beyond them (`_tx_unsent`)"""
+        try:
+            stats = [self._tx_stats(slot=k) for k in range(len(self._tx_channels))]
+        except err.NotSupported:   # a device that counts nothing has no queue to wait for
+            return
+        rate = self.get_tx_sample_rate(self._tx_channels[0]) or self._now_rate
+        stall = self.stall_timeout or settings.tx.STALL
+        left, moved = None, time.monotonic()
+        while True:
+            self._tx_check()
+            # (channels go out together: with one queue empty, what the others hold has nothing to go with)
+            pending = min(s.get("pending", 0) for s in stats)
+            if not pending:
+                break
+            now = time.monotonic()
+            if pending != left:
+                left, moved = pending, now
+            elif now - moved > stall + min(pending, settings.tx.BLOCK) / rate:
+                raise err.StreamStalled(f"{type(self).NAME} stopped transmitting with {pending} samples still to send")
+            time.sleep(0.005)
+            stats = [self._tx_stats(slot=k) for k in range(len(self._tx_channels))]
+        written = max(s.get("written", 0) for s in stats)
+        if written:
+            time.sleep(self._tx_unsent(written) / rate + self.TX_TAIL_SECONDS)
+    def _tx_unsent(self, written):
+        """The most samples that may still be on their way to the air once the queues are empty, of `written`"""
+        return min(self.TX_IN_FLIGHT, written)
     def _tx_stats(self, slot=0):
         raise err.NotSupported(f"{type(self).NAME} has no transmit statistics")

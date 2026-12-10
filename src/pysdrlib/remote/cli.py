@@ -24,7 +24,6 @@ metadata. Transmit files are raw complex64.
 import argparse
 import json
 import sys
-import time
 
 from ..base.antennas import format_antenna
 from .. import units
@@ -247,15 +246,10 @@ def _transmit(dev, args):
                             continue
                         total += dev.write(samples)
                         status.update()
-                # write() returns once queued: let the device send what is still pending before stopping
-                deadline = time.monotonic() + 10
-                while time.monotonic() < deadline:
-                    stats = dev.get_tx_stats()
-                    if stats["written"] >= total and not stats["pending"]:
-                        break
-                    time.sleep(0.05)
+                dev.stop_tx(drain=True)   # (write() returns once queued: all of the file goes out)
             finally:
-                dev.stop_tx()
+                if dev.state["tx"]:   # (an error or Ctrl-C: at once)
+                    dev.stop_tx()
     except KeyboardInterrupt:
         pass
     except FileNotFoundError:
