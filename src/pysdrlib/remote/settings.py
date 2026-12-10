@@ -17,6 +17,10 @@ class client:
     OPEN_TIMEOUT = 30.0        # seconds the server may take to open a radio (a USRP's first open loads its FPGA), when
                                # the client's `timeout` is less
 
+class discovery:
+    CHECK = 5.0                # seconds between a `Browser`'s tries to connect to each server it lists ...
+    MISSES = 2                 # ... and how many in a row must fail before it is no longer listed
+
 class receive:
     STALE_LIMIT = 512          # blocks of the last stream that may still arrive after a new one is announced in a reply
 

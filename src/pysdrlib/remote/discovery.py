@@ -1,17 +1,21 @@
 """Finding servers on the local network with mDNS / DNS-SD (needs `zeroconf`: `pip install pysdrlib[remote]`)
 
 A server started with `advertise=True` (`pysdrlib server --advertise`) announces itself as a `_pysdrlib._tcp` service;
-`discover()` lists the ones that answer. The announcement only says where a server is (and its protocol version): ask it
-what it has with `Client(address).list()` as usual. mDNS does not cross routers, so a server on another subnet or over a
+`discover()` lists the ones that answer, and a `Browser` keeps listening, for a program that shows them as they come and
+go. The announcement only says where a server is (and its protocol version): ask it what it has with
+`Client(address).list()` as usual. mDNS does not cross routers, so a server on another subnet or over a
 VPN still has to be given by address.
 """
 import ipaddress
+import queue
 import socket
+import threading
 import time
 
 from .. import devices
 from .. import err, logger
 from . import protocol
+from . import settings
 
 SERVICE = "_pysdrlib._tcp.local."
 
@@ -118,51 +122,198 @@ class Advertiser:
                 self._zc = None
 
 
-def discover(timeout=2.0, all_versions=False) -> list[dict]:
-    """Servers announcing themselves on the local network, after listening for `timeout` seconds.
+class Browser:
+    """Listens for servers announcing themselves, until `close`: for a program that shows them as they come and go.
+    `discover` listens once, for a given time.
+
+        with Browser() as browser:
+            ...
+            for s in browser.servers():      # who is there now, without waiting
+                print(s["name"], s["address"])
+
+    on_change: called with `servers()` each time one appears, changes or goes, on the browser's own thread (what it
+    raises is logged). resolve_timeout: seconds to wait for a server heard of to say where it is.
+    check: seconds between tries to connect to each server (None: 5; 0: none are made).
+
+    A server that stops says so, and goes at once. One that vanishes without a word (its power or network gone) would
+    stay listed until its announcement ran out, 75 minutes: so one that takes no connection twice in a row is left out
+    (about 12 s), until it does again."""
+    def __init__(self, on_change=None, resolve_timeout=2.0, check=None):
+        zc = _zeroconf()
+        self.log = logger.new("remote.discovery")
+        self._on_change, self._resolve_ms = on_change, int(resolve_timeout * 1000)
+        self._found = {}                 # {service name: what it announced}
+        self._misses = {}                # {service name: connections to it that failed in a row}
+        self._lock = threading.Lock()
+        self._telling = threading.RLock()   # one `on_change` at a time
+        self._announced = queue.Queue()  # (service name, whether it went), and None to end
+        self._closed = threading.Event()
+        self._listener = None
+        self._checker = None
+        self._zc = zc.Zeroconf(interfaces=zc.InterfaceChoice.All, ip_version=zc.IPVersion.V4Only)
+        # (a server is looked up on a thread of ours: zeroconf's, which calls `changed`, can't wait for the answer)
+        self._thread = threading.Thread(target=self._resolve, name="pysdrlib-browser", daemon=True)
+        self._thread.start()
+
+        def changed(zeroconf, service_type, name, state_change):
+            self._announced.put((name, state_change is zc.ServiceStateChange.Removed))
+        try:
+            self._listener = zc.ServiceBrowser(self._zc, SERVICE, handlers=[changed])
+        except BaseException:
+            self.close()
+            raise
+        check = settings.discovery.CHECK if check is None else check
+        if check:
+            self._checker = threading.Thread(target=self._check, args=(check,), name="pysdrlib-browser-check", daemon=True)
+            self._checker.start()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+    def servers(self, all_versions=False, errors=None) -> list[dict]:
+        """The servers announcing themselves now, each as `discover` describes one. Those speaking another protocol
+        version than this pysdrlib are left out unless `all_versions`; when `errors` is a list, (address,
+        err.ProtocolError saying which side to update) is added to it for each left out"""
+        from .. import __version__
+        with self._lock:
+            records = [self._found[name] for name in sorted(self._found) if self._listed(name)]
+        out = []
+        for r in records:
+            why = None if all_versions else protocol.mismatch(protocol.VERSION, __version__, r["proto"], r["version"], "server")
+            if why is None:
+                out.append({**r, "addresses": list(r["addresses"])})
+            elif errors is not None:
+                errors.append((r["address"], err.ProtocolError(why)))
+        return out
+
+    def close(self):
+        """Stop listening (`servers` keeps what was there)"""
+        if self._closed.is_set():
+            return
+        self._closed.set()
+        try:
+            self._stop_listening()
+        finally:
+            self._announced.put(None)
+            ours = [t for t in (self._thread, self._checker) if t is not None]
+            if threading.current_thread() not in ours:   # (closed by `on_change`, the other thread may be waiting for it)
+                for thread in ours:
+                    thread.join()
+            self._zc.close()
+
+    def _stop_listening(self):
+        listener, self._listener = self._listener, None
+        if listener is not None:
+            listener.cancel()
+
+    def _settle(self):
+        """Wait until every server heard of has been looked up"""
+        self._announced.join()
+
+    def _resolve(self):
+        while True:
+            item = self._announced.get()
+            try:
+                if item is None:
+                    return
+                if not self._closed.is_set():
+                    self._heard(*item)
+            except Exception:
+                self.log.exception("browsing for servers")
+            finally:
+                self._announced.task_done()
+
+    def _heard(self, name, gone):
+        record = None if gone else self._look_up(name)
+        if record is None and not gone:
+            return   # (it didn't say: it may yet, as an update)
+        with self._lock:
+            listed = self._listed(name)
+            before = self._found.pop(name, None)
+            self._misses.pop(name, None)   # (heard from: it is there)
+            if record is not None:
+                self._found[name] = record
+        if before != record or (record is not None and not listed):
+            self._tell()
+
+    def _listed(self, name):
+        """Whether `servers` has `name` (call with `_lock` held)"""
+        return name in self._found and self._misses.get(name, 0) < settings.discovery.MISSES
+
+    def _tell(self):
+        if self._on_change is None:
+            return
+        try:
+            with self._telling:
+                if not self._closed.is_set():
+                    self._on_change(self.servers())
+        except Exception:
+            self.log.exception("on_change failed")
+
+    def _check(self, every):
+        """Try each server in turn: one that vanished says nothing for itself"""
+        while not self._closed.wait(every):
+            with self._lock:
+                records = list(self._found.items())
+            for name, record in records:
+                up = any(_answers(a) for a in record["addresses"])
+                with self._lock:
+                    if self._found.get(name) is not record or self._closed.is_set():
+                        continue   # (announced again, or gone, meanwhile)
+                    listed = self._listed(name)
+                    self._misses[name] = 0 if up else self._misses.get(name, 0) + 1
+                    changed = listed != self._listed(name)
+                if changed:
+                    self._tell()
+
+    def _look_up(self, name):
+        """What the service `name` announces, as `discover` describes a server; None when it doesn't say"""
+        info = self._zc.get_service_info(SERVICE, name, timeout=self._resolve_ms)
+        if info is None or not info.port:
+            return None
+        props = {k.decode(errors="replace"): (v.decode(errors="replace") if v is not None else None)
+                 for k, v in info.properties.items()}
+        try:
+            proto = int(props.get("proto") or 0)
+        except ValueError:
+            proto = 0
+        addresses = [f"tcp://{a}:{info.port}" for a in _reachable_first(info.parsed_addresses())]
+        if not addresses:
+            return None
+        # (whatever announces itself chose these, and they are printed)
+        return {"name": protocol.clean(name[:-len(SERVICE) - 1]), "address": addresses[0], "addresses": addresses,
+                "host": protocol.clean((info.server or "").rstrip(".")),
+                "kind": protocol.clean(props.get("kind") or "server"), "proto": proto,
+                "version": None if props.get("ver") is None else protocol.clean(props.get("ver"))}
+
+
+def discover(timeout=2.0, all_versions=False, errors=None) -> list[dict]:
+    """Servers announcing themselves on the local network, after listening for `timeout` seconds (a `Browser` keeps
+    listening).
 
     Each is a dict: `name`, `address` (a C2 endpoint to give `Client`, or to name in a `pysdrlib.open` target: one on a network this machine
     is on, when there is one), `addresses` (every endpoint it announced, for a server on several networks), `host`, `kind` ("server" or "relay"), `proto` and `version`.
-    Servers speaking another protocol version than this pysdrlib are left out unless `all_versions`.
+    Servers speaking another protocol version than this pysdrlib are left out unless `all_versions`; when `errors` is a
+    list, (address, err.ProtocolError) is added to it for each left out.
     """
-    zc = _zeroconf()
-    names = set()
+    with Browser(resolve_timeout=max(timeout, 0.5), check=0) as browser:
+        time.sleep(timeout)
+        browser._stop_listening()
+        browser._settle()
+        return browser.servers(all_versions, errors)
 
-    def changed(zeroconf, service_type, name, state_change):
-        if state_change is zc.ServiceStateChange.Added:
-            names.add(name)
-        elif state_change is zc.ServiceStateChange.Removed:
-            names.discard(name)
 
-    found = []
-    with zc.Zeroconf(interfaces=zc.InterfaceChoice.All, ip_version=zc.IPVersion.V4Only) as z:
-        browser = zc.ServiceBrowser(z, SERVICE, handlers=[changed])
-        try:
-            time.sleep(timeout)
-        finally:
-            browser.cancel()
-        for name in sorted(names):
-            info = z.get_service_info(SERVICE, name, timeout=int(max(timeout, 0.5) * 1000))
-            if info is None or not info.port:
-                continue
-            props = {k.decode(errors="replace"): (v.decode(errors="replace") if v is not None else None)
-                     for k, v in info.properties.items()}
-            try:
-                proto = int(props.get("proto") or 0)
-            except ValueError:
-                proto = 0
-            if proto != protocol.VERSION and not all_versions:
-                continue
-            addresses = [f"tcp://{a}:{info.port}" for a in _reachable_first(info.parsed_addresses())]
-            if not addresses:
-                continue
-            # (whatever announces itself chose these, and they are printed)
-            found.append({"name": protocol.clean(name[:-len(SERVICE) - 1]), "address": addresses[0], "addresses": addresses,
-                          "host": protocol.clean((info.server or "").rstrip(".")),
-                          "kind": protocol.clean(props.get("kind") or "server"), "proto": proto,
-                          "version": None if props.get("ver") is None else protocol.clean(props.get("ver"))})
-    return found
-
+def _answers(address) -> bool:
+    """Whether something takes a TCP connection at `address` (a "tcp://host:port" endpoint)"""
+    host, _, port = address.partition("://")[2].rpartition(":")
+    try:
+        socket.create_connection((host, int(port)), timeout=settings.control.PROBE).close()
+    except OSError:
+        return False
+    return True
 
 def _is_local(address):
     host = address.partition("://")[2].rpartition(":")[0]

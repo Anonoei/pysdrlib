@@ -104,6 +104,17 @@ sdr = pysdrlib.open("*/", need={"freq": 433e6, "rate": 2e6})           # */: the
 sdr = pysdrlib.open("*/hackrf")                                      # a server with a HackRF attached
 ```
 
+A program that shows the servers as they come and go keeps listening with a `Browser`, rather than calling
+`discover` again and again:
+
+```python
+from pysdrlib.remote import Browser
+
+with Browser(on_change=lambda servers: print([s["name"] for s in servers])) as browser:
+    ...
+    browser.servers()                                                 # who is there now, without waiting
+```
+
 `PYSDRLIB_SERVERS` lists the servers `pysdrlib.discover()` and `pysdrlib ls --servers` ask by default. `PYSDRLIB_RADIO=radiohost/` points every program that opens "a radio" (`pysdrlib.open()`, or a command given none) at a server's.
 
 ## Sharing a radio between programs on one machine

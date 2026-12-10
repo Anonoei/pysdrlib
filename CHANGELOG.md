@@ -42,6 +42,13 @@ put. The simulated radios and the air model much more.
 
 ### Added
 
+Finding servers:
+
+- `pysdrlib.remote.Browser` listens for announced servers until closed: `servers()` lists them without waiting, and
+  `on_change` hears them come and go. A server that vanishes without saying so is left out within seconds.
+- `discover(zeroconf=True, errors=[])`, `remote.discover(errors=[])` and `pysdrlib.open("*/")` say which announced
+  servers speak another protocol, and which side to update. They were left out without a word.
+
 Knowing less about the radio:
 
 - `get_rx_freq_range(channel)` and `get_tx_freq_range(channel)`: the frequencies over the air the setters accept now,
