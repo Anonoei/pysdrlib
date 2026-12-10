@@ -24,7 +24,7 @@ import sys
 
 # command -> the module with its `add_arguments` and `run`. None of them needs pyzmq
 LOCAL = {"info": ".info", "bench": ".bench", "ls": "._cli.ls", "reset": "._cli.reset", "build": "._ext.build", "play": "._cli.play", "record": "._cli.record", "images": ".images", "udev": ".udev",
-         "update": "._update", "completion": "._cli.completion"}
+         "update": "._update", "completion": "._cli.completion", "air": "._cli.air"}
 # These import neither numpy nor the device stack: their parser holds only their own command
 LIGHT = ("build", "images", "udev", "update", "completion")
 REMOTE_COMMANDS = ("server", "relay", "client", "discover", "frontends")

@@ -223,7 +223,7 @@ class RxChannel:
                     self._warned.add(seg)
                     warn.Dropped(f"{air.name}: transmit channel {m['name']} wrote more than its ring holds ({m.get('capacity'):,} samples) "
                                  f"before it was heard, so the start is lost: read sooner, or give the Air a larger capacity=")
-                buf = _read(r, k0, k1)
+                buf = read_ring(r, k0, k1)
             except ValueError:   # (the ring was let go of)
                 self._forget(seg)
                 continue
@@ -279,7 +279,7 @@ class RxChannel:
             self._forget(seg)
 
 
-def _read(r, k0, k1):
+def read_ring(r, k0, k1):
     """Samples k0..k1 of a ring (zeros where it has none: before its start, lost, or not written yet)"""
     buf = np.zeros(k1 - k0, np.complex64)
     pos = max(k0, 0)

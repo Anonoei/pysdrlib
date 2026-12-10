@@ -55,6 +55,11 @@ attenuates.
 
     air = Air("lab", delay=2.5e-3, doppler=-8e3, doppler_rate=150.0, phase=0.3, noise=-40, seed=1)
 
+**Process.** `pysdrlib air NAME` mixes the air for every wall-clock receiver in it, in a process of its own: a receiver registers
+(its frequency, rate, position, reference and the link settings of its `Air`) and reads what is made for it, so mixing is off its
+GIL and CPU (`Air(process=)`: None uses one if running, True needs one, False never; the sample clock always mixes in the receiver).
+A channel= factory is named to the process (`--channel module:name`), not sent.
+
 **Distance.** A `Sim` has a `position` and a `velocity` (x, y, z in metres and m/s, in one frame for the whole air, whichever you
 pick; `Sim(position=...)` or `set_position`). Between each transmitter and receiver the air delays by distance / c, stretches
 time by their range rate / c, and shifts the carrier by the one-way Doppler that makes (f * range rate / c, to first order) (`path_loss=True`: free-space loss).

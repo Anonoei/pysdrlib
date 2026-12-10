@@ -29,6 +29,9 @@ class Air:
     samples; `rate` is its sample rate. It is called for every block in order (a block it isn't in is not shown to it), and
     the answer is as long as `samples`. Cut into blocks as you like, what it hears should not change: keep your state by `first`.
 
+    process: None: a receiver of a wall-clock air has the air's process mix for it if one is running (`pysdrlib air NAME`),
+    else mixes for itself; True: it must; False: never (the sample clock always mixes for itself).
+
     Distance: every transmit channel and receive channel has a position and a velocity (metres, m/s: a `Sim`'s `position` and
     `velocity`), and between each pair the air delays by distance / c, stretches time by their range rate / c, and shifts the
     carrier by the Doppler that range rate makes, on top of the settings above (so `delay=` is a delay of the whole link, as
@@ -43,7 +46,7 @@ class Air:
     It holds nothing open: two `Air`s of one name (in one process or two) are the same air, though each keeps its own
     settings (set the link on the one a receiver uses)."""
     def __init__(self, name="sim", directory=None, loss_db=0.0, capacity=None, latency=0.1, poll=None, lead=None,
-                 delay=0.0, delay_rate=0.0, doppler=0.0, doppler_rate=0.0, phase=0.0, noise=None, seed=None, path_loss=False, channel=None):
+                 delay=0.0, delay_rate=0.0, doppler=0.0, doppler_rate=0.0, phase=0.0, noise=None, seed=None, path_loss=False, channel=None, process=None):
         if not name or not all(c.isalnum() or c in "_-" for c in name):
             raise ValueError(f"{name!r}: an air's name is letters, digits, '_' and '-'")
         self.name, self.directory = name, directory
@@ -54,6 +57,7 @@ class Air:
         self.phase, self.noise, self.seed = float(phase), None if noise is None else float(noise), seed
         self.path_loss = bool(path_loss)
         self.channel = channel
+        self.process = process
         self.prefix = f"{PREFIX}{name}."
         self._receivers = 0
         self._lock = threading.Lock()
@@ -106,9 +110,18 @@ class Air:
         from .channel import TxChannel
         return TxChannel(self, rate, freq, clock, position, velocity, ppm, phase_noise, seed)
 
-    def rx_channel(self, position=(0.0, 0.0, 0.0), velocity=(0.0, 0.0, 0.0), ppm=0.0, phase_noise=None, seed=None):
-        """A receive channel from this air, where it is, how it moves and its reference (see `tx_channel`). Close it when done"""
+    def rx_channel(self, position=(0.0, 0.0, 0.0), velocity=(0.0, 0.0, 0.0), ppm=0.0, phase_noise=None, seed=None, clock="wall"):
+        """A receive channel from this air, where it is, how it moves and its reference (see `tx_channel`), on `clock`: with an
+        air process running (`process`) a "wall" one has the process do its mixing. Close it when done"""
         from .channel import RxChannel
+        if clock == "wall" and self.process is not False:
+            from . import process
+            info = process.running(self)
+            if info is not None:
+                return process.RemoteRx(self, info, position, velocity, ppm, phase_noise, seed)
+            if self.process:
+                from .. import err
+                raise err.NoDevice(f"the air {self.name!r} has no process running: `pysdrlib air {self.name}`")
         return RxChannel(self, position, velocity, ppm, phase_noise, seed)
 
 

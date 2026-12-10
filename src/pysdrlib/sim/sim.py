@@ -515,7 +515,7 @@ class Sim(NativeDevice):
         if transmit is not None:
             self.transmit = bool(transmit)
         if self.air is not None:
-            self._air_rx = self.air.rx_channel(self.position, self.velocity, self.ref_ppm, self.phase_noise, self._seed)   # (on the samples clock its sample 0 is at 0)
+            self._air_rx = self.air.rx_channel(self.position, self.velocity, self.ref_ppm, self.phase_noise, self._seed, self._clock)   # (on the samples clock its sample 0 is at 0)
         dev = _samples.NullDevice()
         fmt = self.SAMPLE_FORMAT
         dev.set_format(fmt.kind, fmt.bits, fmt.storage, fmt.packed)
