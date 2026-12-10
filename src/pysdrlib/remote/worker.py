@@ -111,6 +111,7 @@ class DeviceWorker:
         self.tx_refused = 0                     # TX blocks dropped: not from the controller, or not transmitting
         self.tx_taken = -1                      # the sequence number of the last block given to the device
         self._tx_floor = (None, 0)              # (a controller's token, the first of its blocks not stopped)
+        self._tx_busy = threading.Lock()        # held while a TX block is given to the device (`_settle_tx`)
         self.hosted_at = time.monotonic()
         self.counters = dict.fromkeys(          # what passed through, since hosted (see `metrics`)
             ("tx_samples", "tx_blocks", "calls", "errors"), 0)
@@ -270,6 +271,14 @@ class DeviceWorker:
                         stop()
                     except Exception:
                         self.log.exception("stop_%s failed during release", flag)
+                    if flag == "tx":
+                        self._settle_tx()
+
+    def _settle_tx(self):
+        """Wait for the TX thread to be done with the block it has, after `stop_tx` (call with `lock` held, so no stream
+        starts meanwhile): the rest of that block would go out in the next one"""
+        with self._tx_busy:
+            pass
 
     def serial(self):
         """The serial number of the radio, when the driver or the scan told us it"""
@@ -469,6 +478,8 @@ class DeviceWorker:
                     self._tx_floor = (token, after)
             try:
                 result = getattr(self.device, method)(*args, **kwargs)
+                if method == "stop_tx":
+                    self._settle_tx()
                 if method == "find_gain" and kwargs.get("report"):   # (its reports, as JSON)
                     result = ({ch: r.to_dict() for ch, r in result.items()} if isinstance(result, dict)
                               else result.to_dict())
@@ -530,14 +541,15 @@ class DeviceWorker:
                 self.log.warning("TX blocks from something other than the controller are dropped")
             return
         seq, _, samples, channel, _ = protocol.unpack_block(header.bytes, payload.buffer)
-        stopped, first = self._tx_floor
-        if not self.device.state.get("tx") or (seq < first and token.bytes.decode(errors="replace") == stopped):
-            self.tx_refused += 1
-            return
-        self._write(samples, channel)
-        self.tx_taken = seq
-        self.counters["tx_blocks"] += 1
-        self.counters["tx_samples"] += samples.shape[-1]
+        with self._tx_busy:
+            stopped, first = self._tx_floor
+            if not self.device.state.get("tx") or (seq < first and token.bytes.decode(errors="replace") == stopped):
+                self.tx_refused += 1
+                return
+            self._write(samples, channel)
+            self.tx_taken = seq
+            self.counters["tx_blocks"] += 1
+            self.counters["tx_samples"] += samples.shape[-1]
 
     def _write(self, samples, channel):
         """Queue a block for the device in short waits, so that a device that has stopped taking samples holds this thread
