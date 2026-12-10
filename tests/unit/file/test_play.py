@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 
 import pysdrlib
+from pysdrlib import logger
 from pysdrlib.cli import main
 
 @pytest.fixture
@@ -75,3 +76,30 @@ def test_serve(rec):
     finally:
         proc.send_signal(signal.SIGINT)
         proc.wait(timeout=10)
+
+
+@pytest.mark.parametrize("extra, why", [(["--rate=-5"], "above 0"), (["--serve", "nonsense"], "cannot serve"),
+                                        (["--serve", "tcp://256.0.0.1:1"], "cannot serve")])
+def test_a_mistake_is_said_without_a_traceback(rec, extra, why):
+    try:
+        with pytest.raises(SystemExit) as exit:
+            main(["play", str(rec), *extra])
+    finally:
+        logger.unconfigure()   # (--serve sends the log to stderr)
+    assert str(exit.value.code).startswith("error:") and why in str(exit.value.code)
+
+
+def test_info_of_another_programs_annotation(tmp_path, capsys):
+    (tmp_path / "a.sigmf-meta").write_text(
+        '{"global": {"core:datatype": "cf32_le", "core:sample_rate": 1e6}, "annotations": [{"core:label": "x"}]}')
+    (tmp_path / "a.sigmf-data").write_bytes(bytes(80))
+    with pytest.raises(SystemExit) as exit:
+        main(["play", str(tmp_path / "a.sigmf"), "--info"])
+    assert exit.value.code == 0 and "1 annotation(s): ?: x" in capsys.readouterr().out
+
+
+def test_a_recording_that_says_a_rate_below_zero(tmp_path):
+    (tmp_path / "a.sigmf-meta").write_text('{"global": {"core:datatype": "cf32_le", "core:sample_rate": -1}}')
+    (tmp_path / "a.sigmf-data").write_bytes(bytes(80))
+    with pytest.raises(SystemExit, match="give --rate"):
+        main(["play", str(tmp_path / "a.sigmf")])

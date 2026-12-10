@@ -457,3 +457,10 @@ dev.close()
 def test_a_client_that_cannot_be_accepted_does_not_hold_up_the_one_connected():
     done = subprocess.run([sys.executable, "-c", NO_DESCRIPTORS], capture_output=True, text=True, timeout=60)
     assert done.returncode == 0, done.stderr
+
+
+@pytest.mark.parametrize("listen", [False, True])
+@pytest.mark.parametrize("port", [-1, 70000])
+def test_a_port_out_of_range_is_refused(port, listen):
+    with pytest.raises(pysdrlib.err.InvalidValue, match="port"):
+        pysdrlib.open("tcpiq", host="127.0.0.1", port=port, listen=listen)

@@ -59,3 +59,27 @@ def test_the_remote_commands_can_still_be_run_on_their_own(tmp_path, capsys):
     with Server(f"ipc://{tmp_path}/c2", devices=["sim"], lease=0) as server:
         remote_cli.main(["client", server.endpoint, "list"])
     assert "no radios on this server" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("args, why", [
+    (["air", "bad name"], "letters, digits"),
+    (["air", "x", "--channel", "nomodule:thing"], "nomodule"),
+    (["air", "x", "--channel", "os:nothing"], "nothing"),
+    (["air", "x", "--channel", "os"], "MODULE:NAME"),
+    (["air", "x", "--channel", "os:sep"], "call"),
+    (["bench", "storage", "--path", "/nonexistent/here"], "cannot measure"),
+    (["record", "udpiq", "--arg", "port=70000", "-o", "unused.cf32", "-n", "1"], "65535"),
+])
+def test_an_ordinary_mistake_is_said_without_a_traceback(args, why, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(SystemExit) as exit:
+        cli.main(args)
+    assert str(exit.value.code).startswith("error:") and why in str(exit.value.code)
+
+
+def test_a_second_process_for_an_air_is_said_without_a_traceback(monkeypatch):
+    from pysdrlib.air import process
+    monkeypatch.setattr(process, "running", lambda air: {"pid": 1})
+    monkeypatch.setattr(process.signal, "signal", lambda *a: None)
+    with pytest.raises(SystemExit, match="error: .*has a process already"):
+        cli.main(["air", "taken"])

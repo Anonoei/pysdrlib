@@ -48,9 +48,14 @@ def describe(f, rate):
             lines.append("  received " + _received(meta.context))
         if meta.annotations:
             lines.append(f"  {len(meta.annotations)} annotation(s): " + "; ".join(
-                f"{a.get('core:sample_start', '?'):,}: {a.get('core:comment') or a.get('core:label') or ''}".strip()
-                for a in meta.annotations[:4]) + (" ..." if len(meta.annotations) > 4 else ""))
+                _annotation(a) for a in meta.annotations[:4]) + (" ..." if len(meta.annotations) > 4 else ""))
     return lines
+
+def _annotation(a):
+    """An annotation as "sample: what it says" (another program's may leave out what it should have)"""
+    start = a.get("core:sample_start")
+    where = f"{start:,}" if isinstance(start, (int, float)) else "?"
+    return f"{where}: {a.get('core:comment') or a.get('core:label') or ''}".strip()
 
 def _received(c):
     """How a recording was received (its `RxContext`), in a line"""
@@ -85,12 +90,15 @@ def run(args, server=None) -> int:
     """`pysdrlib play`: returns the exit status. server(): the class `--serve` hosts with (`pysdrlib.remote.Server`)"""
     import pysdrlib
     from ..file import File
+    if args.rate is not None and not args.rate > 0:
+        raise SystemExit(f"error: --rate is above 0, not {args.rate:g}")
     try:
         f = File(args.path, args.fmt)
-    except (OSError, ValueError, KeyError) as e:
+        rate = args.rate or f.rate
+        lines = describe(f, rate)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:   # (or metadata that isn't what it should be)
         raise SystemExit(f"error: {e}")
-    rate = args.rate or f.rate
-    for line in describe(f, rate):
+    for line in lines:
         print(line)
     if args.info:
         return 0
@@ -98,6 +106,8 @@ def run(args, server=None) -> int:
         raise SystemExit(f"error: {f.fmt.name} is a real format: only I/Q recordings can be played")
     if rate is None:
         raise SystemExit("error: the recording doesn't say its sample rate: give --rate")
+    if not rate > 0:
+        raise SystemExit(f"error: the recording says its sample rate is {rate:g}: give --rate")
     open_args = {"path": str(args.path), "fmt": args.fmt, "rate": args.rate, "freq": args.freq, "loop": args.loop,
                  "realtime": not args.fast}
     if args.serve:
@@ -136,7 +146,12 @@ def _serve(args, open_args, server_class):
     from .. import logger
     import logging
     logger.configure(logging.INFO)
-    with Server(args.serve, devices=["file"]) as server:
+    import zmq   # (there: the server's class was imported)
+    try:
+        hosting = Server(args.serve, devices=["file"])
+    except (ValueError, OSError, zmq.ZMQError) as e:   # an endpoint that isn't one, or can't be bound
+        raise SystemExit(f"error: cannot serve at {args.serve}: {e}")
+    with hosting as server:
         worker, _ = server.open_device("file", kwargs={k: v for k, v in open_args.items() if v is not None})
         with worker.lock:
             worker.device.initialize()

@@ -106,3 +106,9 @@ def test_a_second_socket_cannot_take_a_ports_datagrams(sdr):
             s.bind(("127.0.0.1", sdr.port))
     finally:
         s.close()
+
+
+@pytest.mark.parametrize("port", [-1, 65536, 70000])
+def test_a_port_out_of_range_is_refused(port):
+    with pytest.raises(pysdrlib.err.InvalidValue, match="port"):
+        pysdrlib.open("udpiq", host="127.0.0.1", port=port)

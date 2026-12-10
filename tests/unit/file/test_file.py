@@ -1,5 +1,6 @@
 """Tests for pysdrlib.file.File"""
 import copy
+import io
 import multiprocessing
 import pickle
 from concurrent.futures import ProcessPoolExecutor
@@ -7,9 +8,10 @@ from concurrent.futures import ProcessPoolExecutor
 import numpy as np
 import pytest
 
+import pysdrlib
 from pysdrlib import err
-from pysdrlib.base import Formats
-from pysdrlib.file import File, FileSink
+from pysdrlib.base import Formats, convert
+from pysdrlib.file import File, FileSink, sigmf
 from pathlib import Path
 
 N = 100
@@ -611,3 +613,72 @@ class TestSetPathAgain:
                 file.read(1)
             file.set_fmt("cf32")
             assert file.read(2).tolist() == [0j, 0j]
+
+
+def raw_of(name):
+    """Bytes of `name` samples: every 16-bit value, or finite floats of many sizes"""
+    fmt = Formats[name]
+    if not fmt.integer:
+        x = (np.random.default_rng(1).standard_normal(20_000) * 10.0 ** np.arange(-4, 4).repeat(2500))
+        x = x.astype(np.float32).view(np.complex64)
+        out = io.BytesIO()
+        fmt.write(out, x)
+        return out.getvalue()
+    return np.arange(65536, dtype="<u2").repeat(2).tobytes()
+
+
+@pytest.mark.parametrize("name", [n for n in convert.NAMES if Formats[n].is_complex])
+@pytest.mark.parametrize("gain", [None, 3.7])
+def test_decoded_samples_are_what_the_format_reads_and_scales(tmp_path, name, gain):
+    fmt, raw = Formats[name], raw_of(name)
+    path = tmp_path / "a.bin"
+    path.write_bytes(raw)
+    expected = fmt.scale(fmt.read(io.BytesIO(raw), -1))
+    if gain is not None:
+        expected = expected / expected.real.dtype.type(gain)
+    f = File(path, name)
+    if gain is not None:
+        f.meta = sigmf.Meta(f.fmt, raw={"global": {"pysdrlib:gain": gain}})
+    got = f.read(f.max_samp)
+    assert got.dtype == expected.dtype and got.flags.writeable
+    assert got.tobytes() == expected.tobytes()
+
+
+def test_the_frequency_at_a_sample_is_the_last_one_said():
+    meta = sigmf.Meta(Formats.cf32, captures=[(0, None), (10, 1.0), (20, None), (30, 3.0), (30, None)])
+    assert [meta.freq_at(s) for s in (0, 9, 10, 25, 30, 99)] == [None, None, 1.0, 1.0, 3.0, 3.0]
+    assert sigmf.Meta(Formats.cf32).freq_at(5) is None
+
+
+@pytest.mark.parametrize("name, sigmf_", [("cf32", False), ("cf16", None)])
+def test_samples_written_alone_are_not_read_by_the_old_metadata(tmp_path, name, sigmf_):
+    path, x = tmp_path / "a.bin", np.full(100, 0.5 + 0.25j, np.complex64)
+    with FileSink(path, "ci16", rate=2e6) as out:
+        out.write(x)
+    with FileSink(path, name, sigmf=sigmf_) as out:
+        out.write(x)
+    assert not (tmp_path / "a.bin.sigmf-meta").exists()
+    f = File(path, name)
+    assert f.rate is None and np.allclose(f.read(100), x)
+
+
+def test_metadata_another_program_wrote_stays(tmp_path):
+    meta = tmp_path / "a.bin.sigmf-meta"
+    meta.write_text('{"global": {"core:datatype": "cf32_le", "core:dataset": "a.bin"}}')
+    with FileSink(tmp_path / "a.bin", "cf32", sigmf=False) as out:
+        out.write(np.zeros(4, np.complex64))
+    assert meta.exists()
+
+
+@pytest.mark.parametrize("text", ["[1]", '{"global": 3}'])
+def test_metadata_that_is_not_an_object_is_a_value_error(tmp_path, text):
+    (tmp_path / "a.sigmf-meta").write_text(text)
+    (tmp_path / "a.sigmf-data").write_bytes(bytes(8))
+    with pytest.raises(ValueError, match="not SigMF metadata"):
+        File(tmp_path / "a.sigmf")
+
+
+def test_a_replay_rate_below_zero_is_refused(tmp_path):
+    path = make_file(tmp_path, "cf32", np.zeros(10, np.complex64))
+    with pytest.raises(ValueError, match="above 0"):
+        pysdrlib.open("file", path=path, fmt="cf32", rate=-5)

@@ -47,6 +47,7 @@ class FileSink:
 
     Truncates an existing file unless `append=True` (the format of an existing file is not checked). So opening a sink
     again after `close` starts the file over: `count`, `clipped`, the captures and the annotations start over with it.
+    Samples written alone over a raw file remove pysdrlib's old metadata beside it.
     `open=True` opens it on construction.
     Samples are taken as a device gives them (full scale at +-1) and stored at the format's full scale, the inverse of
     `File`; `scale=False` stores them as given, in the format's own units. `clip=True` saturates values outside the format's range (and stores NaN as 0 in integer formats)
@@ -165,9 +166,23 @@ class FileSink:
             if self._opened and not self.append:
                 self._start_over()
             self._opened = True
-            if self.sigmf:
-                self._datetime = _sigmf.now()
-                self._write_meta()
+            try:
+                if self.sigmf:
+                    self._datetime = _sigmf.now()
+                    self._write_meta()
+                elif not self.append:
+                    self._remove_stale_meta()
+            except BaseException:
+                self.f.close()
+                self.f = None
+                raise
+
+    def _remove_stale_meta(self):
+        """The metadata pysdrlib wrote beside the raw file now truncated: `File` would read the new samples by it"""
+        found = _sigmf.sidecar(self.path)
+        if found is not None and str(found[1].raw["global"].get("core:recorder", "")).startswith("pysdrlib"):
+            self.log.info("removing %s: it described the samples that were in %s", found[0], self.path)
+            found[0].unlink(missing_ok=True)
 
     def _start_over(self):
         """An empty file, new or truncated again: nothing said about what it held stands (the frequency now does)"""
@@ -187,13 +202,15 @@ class FileSink:
         if self.f is None:
             self.log.warning("File is already closed!")
         else:
-            self.f.close()
-            self.f = None
-            if self.sigmf:
-                self._write_meta()
-                if self.rate is None:
-                    self.log.warning("%s has no sample rate: give FileSink rate= or context=, or write() the RxMeta (meta=)",
-                                     self.path)
+            f, self.f = self.f, None
+            try:
+                f.close()   # (writes what is buffered: a full disk fails here)
+            finally:   # what was written before is described all the same
+                if self.sigmf:
+                    self._write_meta()
+            if self.sigmf and self.rate is None:
+                self.log.warning("%s has no sample rate: give FileSink rate= or context=, or write() the RxMeta (meta=)",
+                                 self.path)
             if self.clipped:
                 self.log.warning("%d samples clipped writing %s", self.clipped, self.path)
 

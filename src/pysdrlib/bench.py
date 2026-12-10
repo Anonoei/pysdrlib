@@ -116,7 +116,10 @@ def run(args) -> int:
         formats()
     if args.what in (None, "storage"):
         print("Storage:")
-        drive = storage(args.path)
-        print(f"Recording to {args.path} (`pysdrlib record -f FORMAT`), the most a radio's rate may be:")
-        recording(args.path, drive["write"])
+        try:
+            drive = storage(args.path)
+            print(f"Recording to {args.path} (`pysdrlib record -f FORMAT`), the most a radio's rate may be:")
+            recording(args.path, drive["write"])
+        except OSError as e:   # (no such directory, not writable, full)
+            raise SystemExit(f"error: cannot measure {args.path}: {e}")
     return 0

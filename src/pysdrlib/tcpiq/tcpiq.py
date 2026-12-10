@@ -48,6 +48,8 @@ class TcpIq(NativeDevice):
         self.reconnect_timeout = None if reconnect_timeout is None else float(reconnect_timeout)
         f = self.SAMPLE_FORMAT = convert.sample_format(sample_format)
         layout = (f.kind, f.bits, f.storage, f.packed, f.byteorder == ">")
+        if not 0 <= int(port) <= 65535:
+            raise err.InvalidValue(f"a TCP port is 0 to 65535, not {port}")
         if listen:
             host = "0.0.0.0" if host is None else host
             try:

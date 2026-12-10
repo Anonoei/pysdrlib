@@ -211,7 +211,7 @@ def run(args):
         check(args)
         try:
             dev = options.open_device(args, args.type)
-        except TypeError as e:   # an --init or --arg the driver doesn't take
+        except (TypeError, OverflowError) as e:   # an --init or --arg the driver doesn't take, a number out of range
             raise SystemExit(f"error: {e}")
         try:
             configure_and_record(dev, args)
