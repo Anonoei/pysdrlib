@@ -84,6 +84,7 @@ _BOARDS = {0x604B: "HackRF Jawbreaker", 0x6089: "HackRF One", 0xCC15: "rad1o"}
 
 def find():
     """[DeviceInfo] of the HackRFs attached"""
+    from ..base import lifetime
     from ..devices import DeviceInfo
     from . import lib
     found = []
@@ -94,4 +95,4 @@ def find():
                                     {"serial": serial}, {"usb_board_id": board}))
     finally:
         devices.close()
-    return found
+    return lifetime.name_open_units(found, Device)

@@ -1,6 +1,7 @@
 """Closing what is open however the process ends: a registry of the open devices, closed at exit and on the signals that
 would end the process without running exit handlers"""
 import atexit
+import dataclasses
 import os
 import signal
 import threading
@@ -55,5 +56,20 @@ def opened(dev):
 def closed(dev):
     """Forget a device that was closed"""
     _OPEN.pop(dev, None)
+
+def name_open_units(found: list, cls) -> list:
+    """A driver's `find` results with the units that gave no serial named after this process's open devices of class
+    `cls`: on Windows a USB radio doesn't give its serial while it is open, so a server would take the one it holds for
+    another, free radio and the one it had for unplugged"""
+    unnamed = [i for i, info in enumerate(found) if not info.serial]
+    if not unnamed:
+        return found
+    listed = {info.serial for info in found}
+    held = [dev.caps.info.get("serial") for dev, pid in list(_OPEN.items())
+            if pid == os.getpid() and isinstance(dev, cls)]
+    found = list(found)
+    for i, serial in zip(unnamed, [s for s in held if s and s not in listed]):
+        found[i] = dataclasses.replace(found[i], serial=serial, open_args={"serial": serial})
+    return found
 
 atexit.register(_close_open_devices)

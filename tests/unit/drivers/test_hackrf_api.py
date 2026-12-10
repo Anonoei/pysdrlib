@@ -1,6 +1,7 @@
 """HackRF's own Python behaviour over a fake driver. What every device does is in test_device_contract.py."""
 import threading
 import time
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -231,3 +232,28 @@ class TestRateRightAfterStart:
         sdr.start_rx()
         sdr.set_rx_sample_rate(8e6)
         assert calls(sdr, "set_sample_rate")[-1] == (8_000_000,)
+
+
+def test_a_radio_open_here_keeps_its_serial_in_find(sdr, monkeypatch):
+    """Windows gives no serial for a USB radio that is open: it must not look like another one"""
+    import pysdrlib.hackrf
+    sdr.caps.info["serial"] = "held-serial"
+
+    class Listing:
+        def __init__(self, serials):
+            self.serial_numbers, self.usb_board_ids = serials, [0x6089] * len(serials)
+
+        def close(self):
+            pass
+
+    def found(*serials):
+        lib = SimpleNamespace(hackrf=SimpleNamespace(device_list=lambda: Listing(list(serials))))
+        monkeypatch.setattr(pysdrlib.hackrf, "lib", lib)
+        return [(i.serial, i.open_args["serial"]) for i in pysdrlib.hackrf.find()]
+
+    assert found(None) == [("held-serial", "held-serial")]
+    assert found("other", None) == [("other", "other"), ("held-serial", "held-serial")]
+    assert found(None, None) == [("held-serial", "held-serial"), (None, None)]   # (one is another program's)
+    assert found("held-serial", None) == [("held-serial", "held-serial"), (None, None)]   # (not twice)
+    sdr.close()
+    assert found(None) == [(None, None)]

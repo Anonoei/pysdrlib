@@ -54,6 +54,7 @@ Device = RTLSDR
 
 def find():
     """[DeviceInfo] of the RTL-SDR dongles attached"""
+    from ..base import lifetime
     from ..devices import DeviceInfo
     from . import lib
     found = []
@@ -64,4 +65,4 @@ def find():
         args = {"serial": serial} if serial and serials.count(serial) == 1 else {"index": i}
         found.append(DeviceInfo("rtl_sdr", name or f"{manufacturer} {product}".strip(), serial or None, i, args,
                                 {"manufacturer": manufacturer, "product": product}))
-    return found
+    return lifetime.name_open_units(found, Device)
