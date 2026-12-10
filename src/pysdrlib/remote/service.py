@@ -15,7 +15,8 @@ The file is TOML. Its keys are the server's options without the dashes, its valu
     open = ["file:path=/srv/cap.sigmf,loop=true"]
 
 Options given on the command line win over the file's. The service runs `pysdrlib server` with the options it was
-installed with (a --config file by its full path, read at each start), restarting on failure. A system service runs as
+installed with (a --config file by its full path, read at each start), restarting on failure, and may use half the
+machine's memory (`--memory-max 4G`; `infinity` for no limit). A system service runs as
 the user who ran sudo, so it opens the radios that user may open (`pysdrlib udev --install`).
 """
 import getpass
@@ -30,6 +31,7 @@ from .. import _env
 
 SYSTEM_UNIT = Path("/etc/systemd/system/pysdrlib.service")
 OWN = ("--install-service", "--user")   # the options that install, not the server's own
+MEMORY_MAX = "50%"   # of the machine's memory: a client can make a server hold more than its radios need
 
 
 def user_unit() -> Path:
@@ -49,7 +51,7 @@ def config_args(path) -> list:
     out = []
     for key, value in data.items():
         flag = "--" + key.replace("_", "-")
-        if key in ("config", "install-service", "install_service", "user"):
+        if key in ("config", "install-service", "install_service", "user", "memory-max", "memory_max"):
             raise SystemExit(f"error: --config {path}: {key!r} doesn't go in the file")
         if isinstance(value, bool):
             if value:
@@ -83,10 +85,10 @@ def expand(argv: list) -> list:
     return [argv[0], *config_args(path), *argv[1:]]
 
 
-def unit(argv: list, user: str | None, user_service: bool) -> str:
+def unit(argv: list, user: str | None, user_service: bool, memory_max: str = MEMORY_MAX) -> str:
     """The unit file that runs `pysdrlib server` with `argv` (the server's options)"""
     command = shlex.join([sys.executable, "-m", "pysdrlib", "server", *argv])
-    service = ["[Service]", f"ExecStart={command}", "Restart=on-failure", "RestartSec=5"]
+    service = ["[Service]", f"ExecStart={command}", "Restart=on-failure", "RestartSec=5", f"MemoryMax={memory_max}"]
     if user and not user_service:
         service.append(f"User={user}")
     return "\n".join(["[Unit]", "Description=pysdrlib SDR server", "After=network-online.target",
@@ -99,6 +101,12 @@ def _server_options(argv: list) -> list:
     out, i = [], 0
     while i < len(argv):
         a = argv[i]
+        if a == "--memory-max":
+            i += 2
+            continue
+        if a.startswith("--memory-max="):
+            i += 1
+            continue
         if a in OWN:
             i += 1
             continue
@@ -111,6 +119,15 @@ def _server_options(argv: list) -> list:
         out.append(a)
         i += 1
     return out
+
+
+def _memory_max(argv: list) -> str:
+    for i, a in enumerate(argv):
+        if a == "--memory-max" and i + 1 < len(argv):
+            return argv[i + 1]
+        if a.startswith("--memory-max="):
+            return a.split("=", 1)[1]
+    return MEMORY_MAX
 
 
 def install(argv: list) -> int:
@@ -135,7 +152,7 @@ def install(argv: list) -> int:
             return subprocess.run(["sudo", *command]).returncode
     owner = _env.get("SUDO_USER") or getpass.getuser()
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(unit(options, None if owner == "root" else owner, user_service))
+    path.write_text(unit(options, None if owner == "root" else owner, user_service, _memory_max(argv)))
     print(f"wrote {path}" + ("" if user_service else f" (runs as {owner})"))
     print(f"start it now and at boot:  {ctl} daemon-reload && {ctl} enable --now pysdrlib")
     print(f"its log:                   journalctl {'--user-unit' if user_service else '-u'} pysdrlib -f")

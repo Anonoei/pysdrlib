@@ -80,6 +80,7 @@ def add_parsers(sub):
                    help="let clients pass these arguments to a driver's constructor and open() (repeatable). By default they may pass what pysdrlib's drivers "
                         "allow (a serial, an index, a UHD radio's addr, a simulated radio's signal), nothing that names a host or a file, and nothing "
                         "to a driver from elsewhere: e.g. tcpiq:host,port,sample_format")
+    s.add_argument("--allow-tx", action="store_true", help="let clients transmit (default: every radio only receives)")
     s.add_argument("--max-devices", type=int, default=settings.server.MAX_DEVICES, help="devices the server hosts at once (default %(default)s)")
     s.add_argument("--frontends", metavar="FILE", help="JSON (or TOML) file saying what sits between each radio and the air (LNB or converter LO, tx chain, antenna), so clients ask for over-the-air frequencies; see pysdrlib.remote.frontends")
     s.add_argument("--wire", "--rx-wire", dest="wire", default="native", help="default RX wire format: native (device's own sample layout, default), cf32, ci8, ci16, ...")
@@ -98,6 +99,8 @@ def add_parsers(sub):
                    "options given here win (see pysdrlib.remote.service)")
     s.add_argument("--install-service", action="store_true", help="write a systemd unit that runs this server with these "
                    "options, and say how to start it (as root, through sudo; --user: a user service)")
+    s.add_argument("--memory-max", metavar="SIZE", help="with --install-service: the most memory the service may use, as "
+                   "systemd's MemoryMax= takes it (4G, 50%%, infinity; default 50%%)")
     s.add_argument("--user", action="store_true", help="with --install-service: a user service (systemctl --user)")
 
     y = sub.add_parser("relay", help="host a device of another server here, so programs on this machine share one connection to it")
@@ -111,6 +114,7 @@ def add_parsers(sub):
     y.add_argument("--timeout", type=units.parse_time, default=5.0, help="seconds the far server may take to answer")
     y.add_argument("--stats-interval", type=units.parse_time, default=60.0, metavar="S", help="seconds between stats log lines; 0 = none (default %(default)s)")
     y.add_argument("--lease", type=units.parse_time, default=settings.server.LEASE, help="seconds a silent local controller keeps control, 0 = forever (default %(default)s)")
+    y.add_argument("--allow-tx", action="store_true", help="let local programs transmit through the relay (the far server must allow it too)")
     y.add_argument("--no-shm", dest="shm", action="store_false", help="don't offer programs on this machine the samples in shared memory")
     y.add_argument("-v", "--verbose", action="store_true")
     y.add_argument("--advertise", action="store_true", help="announce this relay on the local network (mDNS) so `pysdrlib discover` finds it; needs a --bind others can reach")
@@ -267,8 +271,8 @@ def run_server(args):
     if args.install_service:
         from . import service
         raise SystemExit(service.install(args.argv))
-    if args.user:
-        raise SystemExit("error: --user goes with --install-service")
+    if args.user or args.memory_max:
+        raise SystemExit("error: --user and --memory-max go with --install-service")
     if args.uhd_log:   # UHD reads this when its library loads (the first scan), so set it before then
         os.environ["UHD_LOG_CONSOLE_LEVEL"] = args.uhd_log
     logger.configure(logging.DEBUG if args.verbose else logging.INFO, timestamps=args.log_timestamps)
@@ -294,7 +298,7 @@ def _serve(args, log):
         return Server(bind, port_range=ports, devices=devices, lease=args.lease, wire=args.wire, shm=args.shm,
                       scan_interval=args.scan_interval, frontends=args.frontends, advertise=advertise,
                       name=args.advertise_name, stats_interval=args.stats_interval, max_devices=args.max_devices,
-                      client_args=allowed)
+                      client_args=allowed, allow_tx=args.allow_tx)
     try:
         try:
             server = make(args.advertise or args.lan)
@@ -345,7 +349,7 @@ def _relay(args):
         raise SystemExit("error: give the id of a device on the far server, or --open TYPE")
     try:
         server = Server(args.bind, lease=args.lease, shm=args.shm, advertise=args.advertise, name=args.advertise_name, kind="relay",
-                        stats_interval=args.stats_interval)
+                        stats_interval=args.stats_interval, allow_tx=args.allow_tx)
     except ValueError as e:
         raise SystemExit(f"error: {e}")
     try:

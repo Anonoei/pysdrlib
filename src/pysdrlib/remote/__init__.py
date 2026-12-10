@@ -202,12 +202,11 @@ what the device dropped or missed since the last line.
 ## Security
 
 There is **no authentication or encryption**. The controller token only stops two clients from stepping on each other;
-anyone who can reach the server can list devices, receive samples, and claim any uncontrolled device, and whoever has
-claimed one can do with it all a controller can: **transmit** on a radio that can, at any frequency and gain it has, and
-**put the bias-T's DC voltage on the antenna port**. (`"tx": false` in the frontends file stops a radio transmitting.)
-The server binds to `127.0.0.1` unless told otherwise, which is every user and program of that machine. Use
-`--bind tcp://0.0.0.0:5555` (`--lan`) only on a network you trust, or tunnel the ports (SSH, a VPN). A client that looks for servers
-(`pysdrlib.open("*/")`) trusts whichever announces itself with the best radio.
+anyone who can reach the server can list devices, receive samples, claim any uncontrolled device, and **put a bias-T's DC
+voltage on the antenna port**. Clients **can't transmit** unless the server is started with `--allow-tx`
+(`Server(allow_tx=True)`); then anyone who can claim a radio transmits at any frequency and gain it has. The server binds
+to `127.0.0.1` (every user of that machine) unless told otherwise: use `--lan` only on a network you trust, or tunnel the
+ports (SSH, a VPN). `pysdrlib.open("*/")` trusts any server that announces itself.
 
 What a stranger who reaches the sockets can do is otherwise bounded:
 
@@ -241,7 +240,7 @@ What it cannot stop: anyone who can reach the sockets can still list devices, cl
 and consume the server's CPU, bandwidth and **memory**. The size limit is ZeroMQ's, which is per frame: a message of many
 frames is held whole before it is refused, and every distinct topic subscribed to is remembered for as long as its
 subscriber stays. Simulated radios (`sim`) take memory too, up to `--max-devices` of them. Where that matters, limit the
-process (a systemd `MemoryMax=`) or who can reach it. A slow `open` (a radio that takes seconds to come up) still holds
+process (`--install-service` sets `MemoryMax=`) or who can reach it. A slow `open` (a radio that takes seconds to come up) still holds
 the C2 thread while it opens.
 
 ## Layout

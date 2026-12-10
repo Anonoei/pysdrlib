@@ -28,6 +28,7 @@ from .. import err
 from .. import logger
 from .. import choose
 from .. import settings as root_settings
+from ..base import caps as _caps
 from . import frontends as frontends_mod
 from . import inventory
 from . import protocol
@@ -69,7 +70,7 @@ def _expand(names) -> list:
 class Server:
     def __init__(self, bind=None, port_range=None, devices=None, lease=None, wire="native", shm=True,
                  shm_samples=None, scan_interval=0.0, frontends=None, advertise=False, name=None, kind="server",
-                 stats_interval=0.0, max_devices=None, client_args=None):
+                 stats_interval=0.0, max_devices=None, client_args=None, allow_tx=False):
         """
         bind: C2 endpoint, tcp://host:port (port 0 or * picks one; see `endpoint`) or ipc://path; default this machine
             only, tcp://127.0.0.1 at port `pysdrlib.settings.targets.PORT`.
@@ -94,6 +95,7 @@ class Server:
             simulated radio's signal; for another driver, nothing). Anything else is refused, since a driver's arguments name
             hosts, files and device strings: open those with `open_device` (`--open`), or name them here
             (`{"tcpiq": ["host", "port", "sample_format"]}`) to let clients choose them.
+        allow_tx: let clients transmit. Without it every radio here is hosted as one that only receives.
         """
         self.log = logger.new("remote.server")
         if bind is None:
@@ -101,6 +103,7 @@ class Server:
         self.scheme, self._host, self._port = _parse_bind(bind)
         self.port_range = tuple(port_range) if port_range else None
         self.allowed = _expand(devices) if devices else None
+        self.allow_tx = bool(allow_tx)
         self._named_types = set()                # OPERATOR_ONLY ones the operator opened, or let clients give arguments
         self.max_devices = int(settings.server.MAX_DEVICES if max_devices is None else max_devices)
         self._allowed_args = {}                 # the operator's, by driver
@@ -440,8 +443,8 @@ class Server:
                 device.set_chains(chains)
             if order is not None:
                 device.set_rx_order(order)
-            frontends_mod.apply_to(device, self.frontends.profile_for(
-                dtype, serial, unit.label if unit is not None else module.Device.NAME))
+            profile = self.frontends.profile_for(dtype, serial, unit.label if unit is not None else module.Device.NAME)
+            frontends_mod.apply_to(device, profile if self.allow_tx else {**profile, "tx": False})
         except Exception as e:
             device.close()
             raise err.InvalidValue(f"{where}: {e}") from e
@@ -449,7 +452,7 @@ class Server:
         while f"{dtype}-{n}" in self.workers or f"{dtype}-{n}" in self._closing:
             n += 1
         try:
-            worker = DeviceWorker(self._net, f"{dtype}-{n}", dtype, device, wire or self.wire, self.shm, self.shm_samples)
+            worker = DeviceWorker(self._net, f"{dtype}-{n}", dtype, device, wire or self.wire, self.shm, self.shm_samples, self.allow_tx)
         except BaseException:
             device.close()
             raise
@@ -560,7 +563,12 @@ class Server:
         caps = self._class_caps(name)
         if caps is None:
             raise err.NotSupported(f"what a {name} can do is known only once it is open")
-        return self.frontends.apply(caps, name)
+        return self._offered(caps, name)
+
+    def _offered(self, caps, driver, serial=None, label=None):
+        """`caps` of a radio not open here, as it would be hosted"""
+        caps = self.frontends.apply(caps, driver, serial, label)
+        return caps if self.allow_tx or caps is None else _caps.without_tx(caps)
 
     def _member_attached(self, family) -> str:
         """The driver a family name means here: that of a radio attached (looking now if the last scan had none)"""
@@ -603,7 +611,7 @@ class Server:
                 by_driver[info.driver] = self._class_caps(info.driver)
             offers.append(inventory.Offer("unit", info, info.driver, info.label, info.serial, by_driver[info.driver]))
         offers += self._virtual_offers(dtype, need, offers)
-        found, reasons = inventory.select(offers, dtype, serial, label, need, wish, self.frontends.apply)
+        found, reasons = inventory.select(offers, dtype, serial, label, need, wish, self._offered)
         if not found:
             raise inventory.nothing_fits(dtype, serial, label, need, reasons, self.available())
         return found
@@ -727,7 +735,8 @@ class Server:
             while dev_id in self.workers:
                 n += 1
                 dev_id = f"{base}-r{n}"
-            worker = RelayWorker(self._net, dev_id, upstream, owns=open is not None, shm=self.shm, shm_samples=self.shm_samples)
+            worker = RelayWorker(self._net, dev_id, upstream, owns=open is not None, shm=self.shm, shm_samples=self.shm_samples,
+                                 allow_tx=self.allow_tx)
         except BaseException:
             relay_mod.disconnect(upstream, owns=open is not None)
             raise

@@ -395,6 +395,15 @@ class Capabilities:
 
 _KINDS = {"bool": bool, "int": int, "float": float, "str": str}
 
+def without_tx(caps):
+    """A copy of `caps` for a radio that is not to transmit"""
+    out = copy.copy(caps)
+    out.channels = {**caps.channels, "tx": 0}
+    out.full_duplex = False
+    out.chains = [ch for ch in caps.chains if ch.direction != "tx"]
+    return out
+
+
 def from_json(obj) -> Capabilities:
     """The inverse of Capabilities.json() (a remote device's capabilities)"""
     def ranges(rs):

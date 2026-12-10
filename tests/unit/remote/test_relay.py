@@ -22,7 +22,7 @@ SIM = {"realtime": True, "block_samples": 8192}
 @pytest.fixture
 def far():
     """The server next to the radio: sockets only, with a simulated radio it hosts (nobody controls it yet)"""
-    with Server("tcp://127.0.0.1:0", devices=["sim"], lease=0, shm=False) as server:
+    with Server("tcp://127.0.0.1:0", devices=["sim"], lease=0, shm=False, allow_tx=True) as server:
         worker, _ = server.open_device("sim", init_kwargs=SIM)
         server.radio = worker
         yield server
@@ -30,7 +30,7 @@ def far():
 
 @pytest.fixture
 def near(tmp_path):
-    with Server(f"ipc://{tmp_path}/relay", lease=0) as server:
+    with Server(f"ipc://{tmp_path}/relay", lease=0, allow_tx=True) as server:
         yield server
 
 

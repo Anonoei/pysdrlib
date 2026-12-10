@@ -1375,9 +1375,7 @@ class Device:
                 c.station = dict(self._info)
             _track.add_modes(c)
             if self._tx_disabled:
-                c.channels = {**c.channels, "tx": 0}
-                c.full_duplex = False
-                c.chains = [ch for ch in c.chains if ch.direction != "tx"]
+                c = _caps.without_tx(c)
             self._caps, self._caps_open = c, is_open
         return self._caps
     # --- the USB link (`base.usb`) --- #

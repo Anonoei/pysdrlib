@@ -271,3 +271,12 @@ def test_a_client_changes_its_format_while_receiving():
 def test_an_unknown_format_is_refused():
     with pytest.raises(ValueError, match="unknown wire format"):
         RemoteDevice("127.0.0.1:1", "sim", rx_wire="ci7")
+
+
+def test_the_installed_service_has_a_memory_limit():
+    assert "MemoryMax=50%" in service.unit(["--lan"], "radio", user_service=False)
+    argv = ["--lan", "--memory-max", "4G", "--allow-tx", "--install-service"]
+    assert service._server_options(argv) == ["--lan", "--allow-tx"] and service._memory_max(argv) == "4G"
+    assert service._memory_max(["--memory-max=infinity"]) == "infinity"
+    assert service._server_options(["--memory-max=1G", "--lan"]) == ["--lan"]
+

@@ -88,7 +88,7 @@ class DeviceWorker:
     unit = None         # the `DeviceInfo` of the radio it hosts, when it was picked from the attached ones
     transient = False   # opened for a client: closed once nobody controls it or listens (see `Server._expire_leases`)
 
-    def __init__(self, net: Sockets, dev_id: str, dtype: str, device, wire="native", shm=True, shm_samples=None):
+    def __init__(self, net: Sockets, dev_id: str, dtype: str, device, wire="native", shm=True, shm_samples=None, allow_tx=False):
         self.id = dev_id
         self.type = dtype
         self.device = device
@@ -107,6 +107,7 @@ class DeviceWorker:
         self._stop = threading.Event()
         self._reply_stream = None               # the change the request being answered made (control thread only) ...
         self._reply_now = None                  # ... and how it left the device
+        self.allow_tx = allow_tx                # let a client transmit (`Server(allow_tx=)`)
         self.tx_refused = 0                     # TX blocks dropped: not from the controller, or not transmitting
         self.hosted_at = time.monotonic()
         self.counters = dict.fromkeys(          # what passed through, since hosted (see `metrics`)
@@ -294,7 +295,7 @@ class DeviceWorker:
             "id": self.id,
             "type": self.type,
             "name": cls.NAME,
-            "can_transmit": cls.CAN_TRANSMIT and bool(self.device.caps.channels.get("tx")),
+            "can_transmit": self.allow_tx and bool(self.device.caps.channels.get("tx")),   # (as opened: a sim may)
             "duplex": cls.DUPLEX,
             "methods": methods,
             "native_wire": protocol.wire_name(protocol.resolve_wire("native", self.device)),
@@ -447,6 +448,8 @@ class DeviceWorker:
             if changes and not self.is_controller(token):
                 raise err.NotController(f"`{method}` requires the controller of {self.id}")
         check()
+        if method == "start_tx" and not self.allow_tx:
+            raise err.NotSupported("this server doesn't let clients transmit: its operator starts it with --allow-tx")
         args, kwargs = msg.get("args", []), msg.get("kwargs", {})
         if not isinstance(args, list) or not isinstance(kwargs, dict):
             raise ValueError("`args` is a list and `kwargs` an object")

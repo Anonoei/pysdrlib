@@ -25,7 +25,7 @@ TRANSPORTS = ["zmq", pytest.param("shm", marks=posix)]
 
 @pytest.fixture
 def server():
-    with Server("tcp://127.0.0.1:0", devices=["sim"], lease=0) as s:
+    with Server("tcp://127.0.0.1:0", devices=["sim"], lease=0, allow_tx=True) as s:
         yield s
 
 
@@ -164,7 +164,7 @@ class TestLostControl:
     @pytest.fixture
     def lost(self, opened):
         """A controller that is transmitting, and the server's worker after it took control away (as a lease expiry does)"""
-        with Server("tcp://127.0.0.1:0", devices=["sim"], lease=0.6) as s:
+        with Server("tcp://127.0.0.1:0", devices=["sim"], lease=0.6, allow_tx=True) as s:
             dev = controller(opened, s, init_kwargs={"transmit": True})
             dev.start_tx()
             worker = s.workers[dev.id]
@@ -380,7 +380,7 @@ def test_a_restarted_transmit_stream_owes_no_channel_anything(server, opened, mo
 @pytest.fixture
 def relayed(opened):
     """(far server, relay server, a local controller of the relayed radio)"""
-    with Server("tcp://127.0.0.1:0", devices=["sim"], lease=0, shm=False) as far:
+    with Server("tcp://127.0.0.1:0", devices=["sim"], lease=0, shm=False, allow_tx=True) as far:
         with Server("tcp://127.0.0.1:0", lease=0) as near:
             worker = near.relay(far.endpoint, open="sim", timeout=1.0)
             dev = RemoteDevice(near.endpoint, id=worker.id, timeout=3)

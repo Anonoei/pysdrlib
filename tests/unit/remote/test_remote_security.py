@@ -427,3 +427,39 @@ class TestAServersText:
         choices, _, reasons = discovery.rank(servers, need={"channels": 1})
         assert [c["candidate"] for c in choices] == [good]
         assert len(reasons) == 1 and "malformed" in reasons[0]
+
+
+# --- transmitting is the operator's to allow --- #
+def test_a_server_does_not_transmit_for_clients_unless_told_to(server):
+    with pysdrlib.open(f"{server.endpoint}/sim", init_kwargs={"transmit": True}) as sdr:
+        assert sdr.caps.channels["tx"] == 0 and not sdr.capabilities["can_transmit"]
+        with pytest.raises(err.NotSupported, match="--allow-tx"):
+            sdr.start_tx()
+        with pytest.raises(err.NotSupported):   # and it can't be talked round
+            sdr._call("disable_tx", False)
+    assert server.caps_of("sim").channels["tx"] == 0
+    with Client(server.endpoint) as c:
+        with pytest.raises(err.NoDevice, match="cannot transmit"):
+            c.candidates("sim", need={"tx": True})
+
+
+def test_a_server_told_to_transmits():
+    with Server("tcp://127.0.0.1:0", devices=["sim"], lease=0, allow_tx=True) as s:
+        with pysdrlib.open(f"{s.endpoint}/sim", init_kwargs={"transmit": True}) as sdr:
+            assert sdr.caps.channels["tx"] == 1 and sdr.capabilities["can_transmit"]
+            sdr.start_tx()
+            sdr.stop_tx()
+
+
+def test_a_relay_does_not_transmit_unless_told_to():
+    with Server("tcp://127.0.0.1:0", devices=["sim"], lease=0, shm=False, allow_tx=True) as far:
+        radio, _ = far.open_device("sim", init_kwargs={"transmit": True})
+        with Server("tcp://127.0.0.1:0", lease=0) as near:
+            worker = near.relay(far.endpoint, radio.id)
+            with pysdrlib.open(f"{near.endpoint}/{worker.id}") as sdr:
+                sdr.claim()
+                assert sdr.caps.channels["tx"] == 0 and not sdr.capabilities["can_transmit"]
+                with pytest.raises(err.NotSupported, match="--allow-tx"):
+                    sdr.start_tx()
+        assert not radio.device.state["tx"]
+
