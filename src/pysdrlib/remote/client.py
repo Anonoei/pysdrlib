@@ -481,9 +481,12 @@ class RemoteDevice(Device):
 
     def initialize(self, freq=None, rate=None, rx_gain=None, tx_gain=None):
         auto = isinstance(rx_gain, str) and rx_gain in _capture.AUTO
-        self._call("initialize", freq=freq, rate=rate, rx_gain=None if auto else rx_gain, tx_gain=tx_gain)
+        context = self._call("initialize", freq=freq, rate=rate, rx_gain=None if auto else rx_gain, tx_gain=tx_gain)
         if auto:
             self.find_gain(goal=_capture.AUTO[rx_gain])
+            return self.get_rx_context()
+        return self._inversion_put_right(RxContext.from_json(context))
+    initialize.__doc__ = Device.initialize.__doc__
 
     # "track" is the client's: its reads are what the tracker looks at, and the server is "manual" and searches when asked
     def set_rx_gain_mode(self, mode, channel=0):

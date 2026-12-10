@@ -39,6 +39,24 @@ def test_a_b210_says_its_ports_filter_and_two_channel_rate(make_sdr, spec):
     assert sdr.get_rx_bandwidth() is None
 
 
+def test_initialize_says_what_it_set(sdr, spec):
+    context = sdr.initialize(freq=spec.caps.default_freq, rate=spec.rate)
+    assert (context.freq, context.rate) == (sdr.get_rx_freq(), sdr.get_rx_sample_rate())
+    assert context.gains == sdr.get_rx_gains_db()
+
+
+def test_initialize_over_a_server():
+    from pysdrlib.remote import Server
+    with Server("tcp://127.0.0.1:0", devices=["sim"], lease=0) as server:
+        sdr = pysdrlib.device("remote", server.endpoint, "sim")
+        sdr.open()
+        try:
+            context = sdr.initialize(freq=100e6, rate=2e6)
+            assert (context.freq, context.rate) == (100e6, 2e6)
+        finally:
+            sdr.close()
+
+
 def test_a_sweep_with_an_offset_reaches_the_ends_of_the_range():
     """`f` is tunable and `f + offset` is not: the offset goes the other way, and each step is still at `f`"""
     with pysdrlib.open("sim", realtime=False) as sdr:

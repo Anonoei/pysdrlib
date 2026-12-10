@@ -280,7 +280,8 @@ class Device:
     def initialize(self, freq=None, rate=None, rx_gain=None, tx_gain=None):
         """Tune the receiver (and the transmitter, where it has its own synthesizer) to `freq` and `rate`, and set the gains.
         Each gain is what `set_rx_gain` takes (a fraction, `units.dB(30)` or, to receive, "auto"), None (the defaults), or
-        a dict of stages, `{"IF": units.dB(16), "BB": 0.5}` (see `rx_gain_stages()`; a stage not named keeps the device's)"""
+        a dict of stages, `{"IF": units.dB(16), "BB": 0.5}` (see `rx_gain_stages()`; a stage not named keeps the device's).
+        Returns channel 0's `get_rx_context()`: the frequency, rate, gains and port in effect"""
         self.log.trace("initialize(freq=%s, rate=%s, rx_gain=%s, tx_gain=%s)", freq, rate, rx_gain, tx_gain)
         self._ensure_open("initialize")
         freq = self.set_rx_freq(freq)
@@ -298,6 +299,7 @@ class Device:
             self._initial_gain("tx", tx_gain)
         if auto:
             self.find_gain(goal=_capture.AUTO[rx_gain])
+        return self.get_rx_context()
 
     def _initial_gain(self, d, gain):
         """Set a direction's gain from initialize's argument"""

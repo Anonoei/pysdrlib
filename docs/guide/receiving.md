@@ -29,6 +29,9 @@ for r in pysdrlib.discover(servers=["radiohost"]):
     print(r.label, r.target, r.state)
 ```
 
+`initialize` returns what is in effect (`get_rx_context()`): `sdr.initialize(freq=100e6, rate=2e6).rate`. A frequency
+the radio can't tune raises `err.InvalidValue`; a rate or gain beyond it is held to it, which is what the context says.
+
 ## `read`: an exact count, and what happened
 
 `read` and `stream` are the way to get samples. `get_samples()` is the low-level call under them: whatever has
