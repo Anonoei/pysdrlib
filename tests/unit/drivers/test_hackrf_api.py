@@ -1,4 +1,7 @@
 """HackRF's own Python behaviour over a fake driver. What every device does is in test_device_contract.py."""
+import threading
+import time
+
 import numpy as np
 import pytest
 
@@ -195,3 +198,36 @@ class TestBandwidth:
     def test_with_none_chosen_libhackrfs_stays(self, sdr):
         sdr.set_rx_sample_rate(10e6)
         assert calls(sdr, "set_baseband_filter_bandwidth") == []
+
+
+class TestRateRightAfterStart:
+    """A HackRF's rate changed as its stream starts breaks the stream: the change waits for the first samples"""
+
+    def test_it_waits_for_them(self, sdr):
+        sdr.start_rx()
+        arrived = []
+        def transfer():
+            arrived.append(len(calls(sdr, "set_sample_rate")))
+            sdr.device.deliver(bytes(4096))
+        before = len(calls(sdr, "set_sample_rate"))
+        timer = threading.Timer(0.05, transfer)
+        timer.start()
+        sdr.set_rx_sample_rate(8e6)
+        timer.join()
+        assert arrived == [before] and len(calls(sdr, "set_sample_rate")) == before + 1   # (nothing set until they came)
+
+    def test_a_stream_that_has_delivered_or_a_stopped_one_does_not_wait(self, sdr):
+        sdr.FIRST_SAMPLES_WAIT = 30
+        began = time.monotonic()
+        sdr.set_rx_sample_rate(8e6)
+        sdr.start_rx()
+        sdr.device.deliver(bytes(4096))
+        sdr.set_rx_sample_rate(4e6)
+        sdr.set_rx_sample_rate(8e6)   # (the queue is new, and empty: the stream is not)
+        assert time.monotonic() - began < 5
+
+    def test_a_stream_that_delivers_nothing_is_not_waited_for_for_ever(self, sdr):
+        sdr.FIRST_SAMPLES_WAIT = 0.1
+        sdr.start_rx()
+        sdr.set_rx_sample_rate(8e6)
+        assert calls(sdr, "set_sample_rate")[-1] == (8_000_000,)

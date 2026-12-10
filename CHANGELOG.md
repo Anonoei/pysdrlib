@@ -123,6 +123,8 @@ Running a server and transmitting:
 ### Fixed
 
 - A server that could not start (its port taken, say) could hang the program later, in Python's garbage collector.
+- A HackRF whose sample rate was changed straight after `start_rx` stalled, or delivered a fifth of the rate, until
+  stopped and started again.
 - A USRP B210 cut the first 8 ms off anything sent after `start_tx`, or after its transmitter ran dry: the driver now
   sends 12 ms of silence ahead.
 - `set_rx_offset` on a radio with two receive channels moved the reported frequency twice (B210, bladeRF 2.0).
