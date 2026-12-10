@@ -247,6 +247,21 @@ class TestVersions:
 
 
 class TestServer:
+    def test_a_bind_that_fails_leaves_no_zeromq_context(self, monkeypatch):
+        """One left with an open socket can hang the process whenever the garbage collector reaches it"""
+        made = []
+
+        class Context(zmq.Context):
+            def __init__(self, *args, **kwargs):
+                super().__init__(*args, **kwargs)
+                made.append(self)
+
+        with Server("tcp://127.0.0.1:0", devices=["sim"]) as taken:
+            monkeypatch.setattr(zmq, "Context", Context)
+            with pytest.raises(zmq.ZMQError):
+                Server(taken.endpoint, devices=["sim"])
+        assert len(made) == 1 and made[0].closed
+
     def test_unknown_or_disallowed_type(self, server):
         with pytest.raises(err.NoDevice):
             pysdrlib.device("remote", server.endpoint, "hackrf").open()

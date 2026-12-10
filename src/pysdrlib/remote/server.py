@@ -120,16 +120,18 @@ class Server(_Requests, _Choosing):
         self._scan_thread = None
         self.attached = inventory.Attached(self.log)     # the radios on this machine, as of the last scan
         self._net = Sockets(self._ctx, self.scheme, self._host, self.port_range)
-        self._bind_c2(bind)
         self._advertiser = None
-        if advertise:
-            from .discovery import Advertiser
-            try:
+        try:
+            self._bind_c2(bind)
+            if advertise:
+                from .discovery import Advertiser
                 self._advertiser = Advertiser(self.endpoint, name=name, kind=kind)
-            except BaseException:
+        except BaseException:
+            # (a context dropped with a socket open can hang the process in the garbage collector)
+            if self._c2 is not None:
                 self._c2.close(0)
-                self._ctx.term()
-                raise
+            self._ctx.term()
+            raise
 
     # --- sockets --- #
     def _bind_c2(self, bind):

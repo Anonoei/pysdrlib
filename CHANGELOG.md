@@ -110,6 +110,7 @@ Antennas, the simulator and the air:
 
 ### Fixed
 
+- A server that could not start (its port taken, say) could hang the program later, in Python's garbage collector.
 - A USRP B210 cut the first 8 ms off anything sent after `start_tx`, or after its transmitter ran dry: the driver now
   sends 12 ms of silence ahead.
 
