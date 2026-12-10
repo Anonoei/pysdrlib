@@ -26,14 +26,9 @@ LIB = utils.VendorLibrary(
           "`patch` and the libusb-1.0 development files (e.g. `apt install cmake build-essential patch libusb-1.0-0-dev`) "
           "so pysdrlib can build its bundled copy."),
     bundle=utils.Bundle(
-        windows=("libusb", "pthreads"),
-        # upstream expects the folder of a pthreads-win32 release, licence and all
-        copies=(("share/pthreads/copyright", "pthreads/COPYING.LIB"),),
+        windows=("libusb",),
         cmake_args=("-DLIBUSB_SKIP_VERSION_CHECK=ON", "-DLIBUSB_HEADER_FILE={include}/libusb.h",
-                    "-DLIBUSB_LIBRARIES={libusb}", "-DLIBPTHREADSWIN32_PATH={work}/pthreads",
-                    "-DLIBPTHREADSWIN32_HEADER_FILE={root}/include/pthread.h",
-                    "-DPTHREAD_LIBRARY={root}/lib/pthreadVC3.lib",
-                    "-DPTHREAD_DLL={root}/lib/pthreadVC3.lib"))   # (static: there is no DLL to ship),
+                    "-DLIBUSB_LIBRARIES={libusb}")),
 )
 
 def get():

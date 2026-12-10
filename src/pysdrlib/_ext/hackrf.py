@@ -22,7 +22,7 @@ LIB = utils.VendorLibrary(
     help=("Install libhackrf from your package manager (e.g. `apt install libhackrf0`), or install "
           "cmake and the libusb-1.0 development files (e.g. `apt install cmake libusb-1.0-0-dev`) "
           "so pysdrlib can build its bundled copy."),
-    bundle=utils.Bundle(windows=("libusb",),
+    bundle=utils.Bundle(windows=("libusb", "pthreads"),
                         cmake_args=("-DLIBUSB_INCLUDE_DIR={include}", "-DLIBUSB_LIBRARY={libusb}")),
 )
 

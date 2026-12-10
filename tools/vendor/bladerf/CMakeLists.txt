@@ -41,6 +41,8 @@ check_library_exists(c clock_gettime "time.h" HAVE_CLOCK_GETTIME)
 
 option(BUILD_AD936X "Include support for the Analog Devices AD936x RFIC (the bladeRF 2.0 micro)." ON)
 option(BUILD_AD936X_DEBUG "" OFF)
+# as upstream's host/CMakeLists.txt: the library and the patched AD936x driver must agree on that driver's declarations
+add_definitions(-DNUAND_MODIFICATIONS=1)
 # upstream's ad936x folder is referenced by path (it expects to sit in host/common/thirdparty/ad936x)
 # host_config.h is generated into the build tree; upstream's ad936x guesses its location from the binary dir layout
 include_directories(${CMAKE_CURRENT_BINARY_DIR}/common/include)

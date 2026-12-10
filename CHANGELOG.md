@@ -16,6 +16,8 @@ put. The simulated radios and the air model much more.
 - A server that served `tcpiq`, `udpiq` or `shm` to clients has to name them now (`--devices`, `--open` or
   `--allow-arg`).
 - A source or editable install has to rebuild the extensions (`python tools/builder.py -c`); a wheel has them built.
+- A bladeRF's FPGA image from `pysdrlib images` is now v0.16.0, which needs FX3 firmware 2.5 or later. Replace an image
+  fetched before with `pysdrlib images bladerf --force`.
 
 ### Breaking
 
@@ -99,6 +101,7 @@ Antennas, the simulator and the air:
 ### Changed
 
 - The bundled libhackrf is HackRF's 2026.01.3 release (was a commit from late 2025).
+- The bundled libbladeRF is bladeRF's 2025.10 release (was 2024.05).
 - In a source checkout `pysdrlib build` also compiles pysdrlib's own extensions in place, those whose sources changed.
 - The air's mixing, and the simulated radios' noise, tones and receiver flaws, are C++ with the GIL released, vectorized
   (AVX2, AVX-512: the CPU picks, and `PYSDRLIB_SIMD` caps it), all giving the same bits for any block size: about 5x
