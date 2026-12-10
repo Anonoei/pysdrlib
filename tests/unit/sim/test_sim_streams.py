@@ -14,6 +14,7 @@ from support.sim_rigs import tone_hz   # noqa: F401 (fixtures are used by name)
 class TestOnDrop:
     """read/stream/sweep(on_drop=...): a block that lost samples inside it raises, or is captured again"""
 
+    # (reads of 65 ms: a drop lands inside one even if the radio delivers for a while between the flush and the drop)
     @pytest.fixture
     def live(self):
         dev = Sim(realtime=True, block_samples=4096)
@@ -28,19 +29,19 @@ class TestOnDrop:
         live.flush()   # nothing queued ahead: the drop lands inside the next read, not past its end
         live.drop(5000, after=4096)
         with pytest.raises(err.Dropped) as e:
-            live.read(16384, timeout=1.0, on_drop="raise")
-        assert e.value.lost == 5000 and len(e.value.samples) == 16384 and e.value.meta.gaps
+            live.read(65536, timeout=1.0, on_drop="raise")
+        assert e.value.lost == 5000 and len(e.value.samples) == 65536 and e.value.meta.gaps
         live.read(4096, timeout=1.0, on_drop="raise")   # the next block is whole again
 
     def test_default_returns_the_block(self, live):
         live.read(4096, timeout=1.0)
         live.flush()
         live.drop(5000, after=4096)
-        _, m = live.read(16384, timeout=1.0, meta=True)
+        _, m = live.read(65536, timeout=1.0, meta=True)
         assert sum(n for _, n in m.gaps) == 5000
 
     def test_stream(self, live):
-        with live.stream(16384, timeout=1.0, on_drop="raise") as s:
+        with live.stream(65536, timeout=1.0, on_drop="raise") as s:
             s.read()
             live.flush()
             live.drop(5000, after=4096)
@@ -61,7 +62,7 @@ class TestOnDrop:
                 live.drop(5000, after=4096)
             return f
         live.set_rx_freq = retune
-        steps = list(live.sweep([100e6, 101e6], count=16384, timeout=1.0, meta=True, on_drop="retry"))
+        steps = list(live.sweep([100e6, 101e6], count=65536, timeout=1.0, meta=True, on_drop="retry"))
         assert [f for f, _, _ in steps] == [100e6, 101e6]
         assert all(not any(at for at, _ in m.gaps) for _, _, m in steps)
 
@@ -73,7 +74,7 @@ class TestOnDrop:
             return f
         live.set_rx_freq = retune
         with pytest.raises(err.Dropped):
-            list(live.sweep([100e6], count=16384, timeout=1.0, on_drop="raise"))
+            list(live.sweep([100e6], count=65536, timeout=1.0, on_drop="raise"))
 
 
 class TestLatest:
