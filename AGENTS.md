@@ -96,7 +96,7 @@ PYSDRLIB_HW=1 PYSDRLIB_TX=1 pytest  # plus the ones that transmit (marked `trans
 pytest -m benchmark               # timing checks (deselected by default)
 python tools/bench_read.py --check  # benchmarks: tools/bench_*.py (overhead, kernels, read, files, remote, open); --update-baseline first
 python tools/dev/api_check.py     # the generic API on a real radio, by eye (tools/dev: hardware check scripts)
-pysdrlib build [DRIVER|--all]     # vendor libraries: status, or build into the per-user cache
+pysdrlib build [DRIVER|--all]     # compile the extensions (a checkout), then vendor libraries: status, or build
 python examples/quickstart.py     # every example runs on the simulated radio
 pysdrlib ls                       # radios attached here, and the drivers
 pysdrlib info                     # this installation: libraries, udev, radios, and what to fix

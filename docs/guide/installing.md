@@ -43,6 +43,9 @@ building them.
 !!! warning
     Don't rebuild a library a running program (a server included) has loaded: it can crash it.
 
+In a source checkout, `pysdrlib build` also compiles pysdrlib's own C++ extensions in place (the sample conversion
+and the drivers'), those whose sources changed: run it after a `git pull`.
+
 ## Build dependencies
 
 Building needs `cmake`, a C++17 compiler, `pkg-config` and `libusb`, plus **boost** for UHD or

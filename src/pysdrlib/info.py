@@ -138,7 +138,7 @@ def todo(d) -> list:
     out = []
     missing = [n for n, built in d["extensions"].items() if not built]
     if missing:
-        fix = "python tools/builder.py -c" if d["pysdrlib"]["kind"] == "source checkout" else "pip install --force-reinstall pysdrlib"
+        fix = "pysdrlib build" if d["pysdrlib"]["kind"] == "source checkout" else "pip install --force-reinstall pysdrlib"
         out.append((f"extensions not compiled for this Python: {', '.join(missing)}", fix))
     lacking = [n for n, lib in d["libraries"].items() if lib["kind"] is None]
     if lacking:

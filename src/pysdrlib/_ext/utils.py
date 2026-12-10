@@ -418,7 +418,7 @@ def import_device(package: str, module: str, attr: str, library: VendorLibrary):
             raise ImportError(
                 f"{package}'s compiled extension is not available for this installation "
                 "(e.g. an unsupported platform, or a source checkout that was never built). "
-                "Install a wheel for your platform, or build it with `pip install .`."
+                "Install a wheel for your platform, or build it: `pysdrlib build` in a source checkout, else `pip install .`."
             ) from first
         try:
             library.load()

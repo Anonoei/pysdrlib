@@ -22,6 +22,7 @@ def test_build_runs_without_pyzmq(monkeypatch, capsys):
             raise ImportError("no zmq")
         return real(name, *a, **k)
     monkeypatch.setattr(builtins, "__import__", no_zmq)
+    monkeypatch.setattr("pysdrlib._ext.build.source_checkout", lambda: None)   # (compiles nothing here)
     with pytest.raises(SystemExit) as exit:
         cli.main(["build"])
     assert exit.value.code == 0 and "hackrf" in capsys.readouterr().out

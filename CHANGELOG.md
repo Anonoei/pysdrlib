@@ -98,6 +98,7 @@ Antennas, the simulator and the air:
 
 ### Changed
 
+- In a source checkout `pysdrlib build` also compiles pysdrlib's own extensions in place, those whose sources changed.
 - The air's mixing, and the simulated radios' noise, tones and receiver flaws, are C++ with the GIL released, vectorized
   (AVX2, AVX-512: the CPU picks, and `PYSDRLIB_SIMD` caps it), all giving the same bits for any block size: about 5x
   faster per transmitter and receiver pair for the mixing, 5-40x for the noise and tones.
