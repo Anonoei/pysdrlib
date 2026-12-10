@@ -116,7 +116,8 @@ needs no administrator.
 | Remove it | Stop it, `Unregister-ScheduledTask pysdrlib`; the rules: `Remove-NetFirewallRule -DisplayName pysdrlib*` |
 
 Stopping the task ends the server at once, without closing its radios or telling clients: check `client list` shows
-nobody using it first. A server also needs a machine that stays awake: `powercfg /change standby-timeout-ac 0` keeps it
+nobody using it first. `Stop-ScheduledTask` returns before the server has gone, so one started straight after may find its
+port still taken (the log says so): the task starts it at the next minute. A server also needs a machine that stays awake: `powercfg /change standby-timeout-ac 0` keeps it
 from sleeping on mains power.
 
 ## In Docker
