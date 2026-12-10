@@ -131,4 +131,4 @@ pysdrlib info                     # this installation: libraries, udev, radios, 
 | One radio's specs, setup and quirks | `pysdrlib.<driver>` package docstring |
 | Remote semantics: ownership, need/want, shm, relay, wire formats | `pysdrlib.remote` |
 | File formats, SigMF, replay | `pysdrlib.file`, `pysdrlib.base.formats` |
-| How to use it, with code | `docs/guide/` (installing, receiving, controls, transmitting, files, remote, server, frontends, simulating, custom-drivers, troubleshooting, reference) |
+| How to use it, with code | `docs/guide/` (installing, receiving, controls, transmitting, files, remote, server, docker, frontends, simulating, custom-drivers, troubleshooting, reference) |

@@ -1,0 +1,21 @@
+# Only what `--target source` builds from: captures, builds and everything else stay out of the build context
+*
+!LICENSE
+!README.md
+!CHANGELOG.md
+!MANIFEST.in
+!pyproject.toml
+!setup.py
+!csrc
+!src
+!tools
+**/__pycache__
+**/*.egg-info
+**/*.so
+**/*.so.*
+**/*.o
+**/*.a
+**/*.pyd
+**/*.dll
+src/pysdrlib/_libs
+src/pysdrlib/_ext/cache

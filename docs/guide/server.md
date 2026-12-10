@@ -71,6 +71,10 @@ installed it, and restarts it on failure. `--user` installs a user service inste
 `loginctl enable-linger` keeps it running without a login). Options and the frontends file are read at startup:
 restart after changing them (this disconnects clients, and a client opened with `reconnect=True` reconnects).
 
+## In Docker
+
+The repository has a `Dockerfile` and a `compose.yaml` for a server in a container: see [Docker](docker.md).
+
 ## Monitoring
 
 ```
