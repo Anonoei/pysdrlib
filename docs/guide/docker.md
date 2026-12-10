@@ -1,6 +1,6 @@
 # Docker
 
-The repository's `Dockerfile` and `compose.yaml` run a [pysdrlib server](server.md) in a container on a Linux host.
+The `Dockerfile` and `compose.yaml` in the repository's `docker/` folder run a [pysdrlib server](server.md) in a container on a Linux host.
 Programs on the host or the network use its radios as they use any server's ([remote](remote.md)). By default the image
 installs the released wheel from PyPI (x86_64 and aarch64), which carries the radios' libraries; it can also be
 [built from a checkout](#building-from-source). The server runs as an ordinary user (`pysdrlib`, uid 1000).
@@ -9,15 +9,18 @@ Docker on macOS and Windows runs containers in a virtual machine, which USB radi
 
 ## Starting it
 
+Run the `docker compose` commands here from the `docker/` folder of a copy of the repository.
+
 Once on the host, so that the container's user may open the radios ([udev](#udev)):
 
 ```
 docker compose run --rm -T pysdrlib udev --group plugdev | sudo tee /etc/udev/rules.d/60-pysdrlib.rules
 sudo udevadm control --reload-rules      # then replug
-export PYSDRLIB_USB_GID=$(getent group plugdev | cut -d: -f3)     # 46 on Debian and Ubuntu, the default
+getent group plugdev                     # its number: 46 on Debian and Ubuntu, what compose.yaml has
 ```
 
-A host with no `plugdev` group: `sudo groupadd plugdev` first. Then, from a copy of the repository:
+A host with no `plugdev` group: `sudo groupadd plugdev` first. If the number isn't 46, put it under `group_add` in
+`compose.yaml`. Then:
 
 ```
 docker compose up -d                          # build the image and start the server
@@ -45,31 +48,27 @@ No image is published to a registry: `docker compose` builds it from the `Docker
 | To | Run |
 | --- | --- |
 | Build or rebuild it | `docker compose build` |
-| Move to another release | `docker compose build --pull --build-arg PYSDRLIB_VERSION=X.Y.Z`, then `docker compose up -d` |
+| Move to another release | Change the version in the `Dockerfile`, `docker compose build --pull`, then `docker compose up -d` |
 | Move it to a machine without internet | `docker save pysdrlib:release \| ssh HOST docker load` |
 
-The release in the `Dockerfile` is the checkout's (`PYSDRLIB_VERSION`), 0.10.0 or later: before it, a server let clients
-transmit without `--allow-tx`.
+The release in the `Dockerfile` has to be 0.10.0 or later: before it, a server let clients transmit without
+`--allow-tx`.
 
 ## Building from source
 
-The `source` target installs the checkout in place of the release:
+`Dockerfile.source` installs the checkout in place of the release, and `compose.source.yaml` makes the server use it:
 
 ```
-docker build --target source -t pysdrlib:dev .
-PYSDRLIB_TARGET=source docker compose up -d --build         # the same, as the server
+docker compose -f compose.yaml -f compose.source.yaml up -d --build     # as the server
+docker build -f Dockerfile.source -t pysdrlib:source ..                 # only the image
 ```
+
+Give both `-f` files to later `docker compose` commands too, or they act on the release's image.
 
 It builds the radios' libraries from the vendored sources as the release wheels are built
 ([`tools/bundle.py`](../contributing.md#the-linux-wheels)): the first build takes a while, UHD's most of it, and needs
-the network for libusb and Boost. Later builds reuse what hasn't changed. For only some radios' libraries:
-
-```
-docker build --target source --build-arg DRIVERS="hackrf rtl_sdr extio bladerf" -t pysdrlib:dev .
-```
-
-(`uhd` is the one left out there, and Boost with it.) The build context holds only what the package is built from
-(`.dockerignore`).
+the network for libusb and Boost. Later builds reuse what hasn't changed. The build context holds only what the package
+is built from (`Dockerfile.source.dockerignore`).
 
 ## FPGA and firmware images
 
@@ -133,7 +132,7 @@ it:
 
 | Setup | On the host |
 | --- | --- |
-| As `compose.yaml` has it | The rules granting a group ([starting it](#starting-it)), and that group's number in `PYSDRLIB_USB_GID` |
+| As `compose.yaml` has it | The rules granting a group ([starting it](#starting-it)), and that group's number under `group_add` |
 | The container as root (`user: root` in the service) | Nothing: root opens any device node |
 | Rootless Docker | A rule granting your own user, with `user: root` (the container's root is you) |
 | Docker inside an unprivileged LXC container | On the outermost host, `MODE="0666"` for the radio's USB IDs: the nodes belong to nobody inside |
@@ -189,7 +188,7 @@ can share it by joining the server's namespaces (as the same user as the server)
 
 ## Options
 
-The command in the `Dockerfile` is `server --bind tcp://0.0.0.0:5555 --port-range 5565-5588 --max-devices 8`. To add to
+The command in both Dockerfiles is `server --bind tcp://0.0.0.0:5555 --port-range 5565-5588 --max-devices 8`. To add to
 it, give the whole command in `compose.yaml`, or keep the [server's options](server.md#options) and a
 [frontends file](frontends.md) beside it:
 

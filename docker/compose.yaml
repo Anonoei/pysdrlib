@@ -1,10 +1,14 @@
-# The server. This checkout in place of the release: PYSDRLIB_TARGET=source docker compose up -d --build
+# The server, from the released wheel, run from this folder:  docker compose up -d
+# This checkout in place of the release: compose.source.yaml
+# (named here: else the project is the folder's name)
+name: pysdrlib
+
 services:
   pysdrlib:
     build:
       context: .
-      target: ${PYSDRLIB_TARGET:-release}
-    image: pysdrlib:${PYSDRLIB_TARGET:-release}
+      dockerfile: Dockerfile
+    image: pysdrlib:release
     ports:
       # This machine only: the server asks nobody for a password. For a network, drop the 127.0.0.1:
       - "127.0.0.1:5555:5555"
@@ -14,9 +18,10 @@ services:
       - cache:/home/pysdrlib/.cache
     device_cgroup_rules:
       - "c 189:* rmw"   # every USB device, also one that comes back with a new number (an RX-888 loading its firmware)
-    # The group the host's udev rules give the radios (getent group plugdev): the server isn't root
+    # The group the host's udev rules give the radios, by number: the server isn't root. 46 is plugdev on Debian and
+    # Ubuntu; put the host's here if it differs (getent group plugdev)
     group_add:
-      - "${PYSDRLIB_USB_GID:-46}"
+      - "46"
     init: true
     restart: unless-stopped
 

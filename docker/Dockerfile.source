@@ -1,0 +1,38 @@
+# syntax=docker/dockerfile:1
+# A pysdrlib server in a container, built from this checkout as the release wheels are (docs/guide/docker.md)
+#
+#   cd docker && docker compose -f compose.yaml -f compose.source.yaml up -d --build      the server
+#   docker build -f docker/Dockerfile.source -t pysdrlib:source .      only the image (from the repository's root)
+#
+# The released wheel instead: Dockerfile
+
+# ---- the wheel: the radios' libraries from the vendored sources (tools/bundle.py), then the extensions
+FROM python:3.13-slim-trixie AS build
+RUN apt-get update && apt-get install -y --no-install-recommends build-essential cmake pkg-config patch \
+    && rm -rf /var/lib/apt/lists/*
+WORKDIR /src
+COPY . .
+# (the work folder is kept between builds: a library is built again only when what goes into it changed)
+RUN --mount=type=cache,target=/work PYSDRLIB_BUNDLE_REUSE=1 python tools/bundle.py --work /work
+RUN pip wheel --no-cache-dir --no-deps -w /wheels .
+
+# ---- the server
+FROM python:3.13-slim-trixie
+# (a home any --user can write: caches, and the images a USRP or bladeRF downloads)
+RUN useradd --uid 1000 --create-home pysdrlib \
+    && install -d -o pysdrlib -g pysdrlib /data /home/pysdrlib/.cache \
+    && chmod 1777 /home/pysdrlib /home/pysdrlib/.cache
+ENV HOME=/home/pysdrlib PYTHONUNBUFFERED=1
+WORKDIR /data
+RUN --mount=type=bind,from=build,source=/wheels,target=/wheels \
+    pip install --no-cache-dir "$(echo /wheels/*.whl)[remote]"
+# (every radio's library loads)
+RUN --mount=type=bind,from=build,source=/src/tools,target=/tools \
+    python -c "from pysdrlib.base.lib import _samples" && python /tools/check_bundled.py
+USER pysdrlib
+# Eight radios, three ports each
+EXPOSE 5555 5565-5588
+# (the server stops cleanly on SIGINT; the first process of a container ignores SIGTERM)
+STOPSIGNAL SIGINT
+ENTRYPOINT ["pysdrlib"]
+CMD ["server", "--bind", "tcp://0.0.0.0:5555", "--port-range", "5565-5588", "--max-devices", "8"]

@@ -81,7 +81,8 @@ Antennas, the simulator and the air:
 
 Running a server and transmitting:
 
-- A `Dockerfile` and `compose.yaml` that run a server in Docker, from the release or built from the checkout (the Docker guide).
+- `docker/`: a `Dockerfile` and `compose.yaml` that run a server in Docker from the release, and `Dockerfile.source` with
+  `compose.source.yaml` for one built from the checkout (the Docker guide).
 - `stop_tx(drain=True)` waits until everything written has been transmitted, then stops, on a local radio and over a
   server. Without it `stop_tx` and `close` stop at once and drop what is still queued, as before: a program that writes a
   burst and stops right away has to ask. `pysdrlib client ... transmit` does.
