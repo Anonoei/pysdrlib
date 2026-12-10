@@ -1,0 +1,202 @@
+"""`Device`'s filter, antenna, clock, sensors and device-specific settings"""
+from .. import err
+
+
+class _Controls:
+    # ------------------------------------------------------------------ filter, antenna, clock
+    def set_rx_bandwidth(self, bandwidth=None, channel=0):
+        """Receive analog filter bandwidth [Hz]: the narrowest the device has that is at least `bandwidth` (None: the
+        sample rate). Returns the bandwidth set"""
+        return self._set_bandwidth_of("rx", bandwidth, channel)
+    def set_tx_bandwidth(self, bandwidth=None, channel=0):
+        """Transmit analog filter bandwidth [Hz] (see `set_rx_bandwidth`). Returns the bandwidth set"""
+        return self._set_bandwidth_of("tx", bandwidth, channel)
+    def get_rx_bandwidth(self, channel=0):
+        """Receive analog filter bandwidth [Hz]: the one last set, else the radio's own choice where it can say (None:
+        it can't, or it has no filter)"""
+        return self._bandwidth_now("rx", channel)
+    def get_tx_bandwidth(self, channel=0):
+        """Transmit analog filter bandwidth [Hz] (see `get_rx_bandwidth`)"""
+        return self._bandwidth_now("tx", channel)
+
+    def _bandwidth_now(self, d, channel):
+        self._direction(d, channel)
+        found = self._bandwidth.get((d, channel))
+        return self._get_bandwidth(d, channel) if found is None and self._state["open"] else found
+
+    def _set_bandwidth_of(self, d, bandwidth, channel):
+        self._direction(d, channel)
+        self._ensure_open(f"set_{d}_bandwidth")
+        ranges = self.caps.bandwidths[d]
+        if not ranges:
+            raise err.NotSupported(f"{type(self).NAME} has no adjustable {d.upper()} filter")
+        want = self._now_rate if bandwidth is None else bandwidth
+        self._finite(want, "Bandwidth")
+        fits = [r for r in ranges if r.hi >= want]
+        if fits:
+            bw = min(max(want, r.lo) for r in fits)
+        else:
+            bw = max(r.hi for r in ranges)
+            self._invalid(f"Bandwidth {want:,.0f} is wider than {type(self).NAME} allows, using {bw:,.0f}")
+        at = self._rx_mark() if d == "rx" else None
+        bw = self._set_bandwidth(d, bw, channel=channel) or bw
+        self._bandwidth[(d, channel)] = bw
+        if d == "rx":
+            self._note("bandwidth", bw, channel, False, at=at)
+        return bw
+
+    def rx_antennas(self, channel=0):
+        """The receiver's selectable antenna ports ([]: just the one)"""
+        return list(self.caps.antennas[self._direction("rx", channel)])
+    def tx_antennas(self, channel=0):
+        """The transmitter's selectable antenna ports ([]: just the one)"""
+        return list(self.caps.antennas[self._direction("tx", channel)])
+    def rx_antenna_info(self, channel=0):
+        """Each receive antenna port and what is on it, as `rx_antennas` lists them (one entry, port None, when there is
+        just the one): [{"port", "chain", "antenna", "inverted", "selected"}]. chain: the name of the `caps.Chain` the
+        port goes through (None: none declared); antenna: `Chain.describe()` of the antenna fitted (None: not known;
+        `pysdrlib.base.antennas.format_antenna` makes text of it); inverted: whether the spectrum comes mirrored there
+        (see `get_rx_inverted`); selected: whether it is the port in use (None for each of several when none was ever
+        selected: the radio's default)"""
+        return self._antenna_info("rx", channel)
+    def tx_antenna_info(self, channel=0):
+        """Each transmit antenna port and what is on it: as `rx_antenna_info`"""
+        return self._antenna_info("tx", channel)
+
+    def _antenna_info(self, d, channel):
+        self._direction(d, channel)
+        ports = list(self.caps.antennas[d]) or [None]
+        chosen = self._antenna.get((d, channel))
+        out = []
+        for port in ports:
+            chain = self._chain_for_port(d, port, channel)
+            out.append({"port": port, "chain": (chain.name or None) if chain else None,
+                        "antenna": chain.describe() if chain else None, "inverted": bool(chain and chain.invert),
+                        "selected": True if len(ports) == 1 else (None if chosen is None else port == chosen)})
+        return out
+
+    def set_rx_antenna(self, name, channel=0):
+        """Select a receive antenna port by name (see `rx_antennas`), and keep it whatever the frequency. "auto" (or None):
+        let the frequency pick again, as it does until a port is chosen: each `set_rx_freq` selects the port whose
+        antenna (`caps.chains`) is best there, reported as an "antenna" `Event` while receiving. Raises
+        `err.NotSupported` for a name the device lacks"""
+        return self._set_antenna_of("rx", name, channel)
+    def set_tx_antenna(self, name, channel=0):
+        """Select a transmit antenna port by name (see `tx_antennas`); "auto" (or None): picked by frequency, as
+        `set_rx_antenna` says"""
+        return self._set_antenna_of("tx", name, channel)
+    def get_rx_antenna(self, channel=0):
+        """The receive antenna port: the one last selected, else the one the radio is on (None: it has no ports to
+        name, or can't say)"""
+        return self._antenna_now("rx", channel)
+    def get_tx_antenna(self, channel=0):
+        """The transmit antenna port (see `get_rx_antenna`)"""
+        return self._antenna_now("tx", channel)
+
+    def _antenna_now(self, d, channel):
+        self._direction(d, channel)
+        found = self._antenna.get((d, channel))
+        if found is not None or not self._state["open"]:
+            return found
+        if (d, channel) not in self._port_found:   # (asked once: until a port is selected the radio stays on it)
+            self._port_found[(d, channel)] = self._get_antenna(d, channel)
+        return self._port_found[(d, channel)]
+
+    def _set_antenna_of(self, d, name, channel):
+        self._direction(d, channel)
+        self._ensure_open(f"set_{d}_antenna")
+        if name is None or name == "auto":
+            self._antenna_chosen.discard((d, channel))
+            tuned = self._tuning.get(("freq", d, channel))
+            if tuned is not None:
+                before = self._chain(d, channel)
+                self._auto_port(d, channel, tuned)
+                if self._chain(d, channel) is not before:
+                    self._tune_freq(tuned, d, channel, False)
+            return self._antenna.get((d, channel))
+        if name not in self.caps.antennas[d]:
+            raise err.NotSupported(f"{type(self).NAME} has no {d.upper()} antenna {name!r} (it has {self.caps.antennas[d]})")
+        before = self._chain(d, channel)
+        self._set_antenna(d, name, channel=channel)
+        self._antenna[(d, channel)] = name
+        self._antenna_chosen.add((d, channel))
+        after = self._chain(d, channel)
+        tuned = self._tuning.get(("freq", d, channel))
+        if after is not before and tuned is not None:    # another chain moves frequencies differently: tune the same one over the air through it
+            self._tune_freq(tuned, d, channel, False)
+        return name
+
+    def clock_sources(self):
+        """Reference clock sources ([]: not selectable)"""
+        return list(self.caps.clock_sources)
+    def set_clock_source(self, name):
+        """Select the reference clock by name (see `clock_sources`). Raises `err.NotSupported` for a name the device lacks"""
+        self._ensure_open("set_clock_source")
+        if name not in self.caps.clock_sources:
+            raise err.NotSupported(f"{type(self).NAME} has no clock source {name!r} (it has {self.caps.clock_sources})")
+        self._set_clock_source(name)
+        self._clock_source = name
+        return name
+    def get_clock_source(self):
+        """The reference clock last selected (None: never set)"""
+        return self._clock_source
+
+    def set_bias_t(self, bias):
+        """Set bias-t"""
+        self.log.trace("set_bias_t(%s)", bias)
+        self._ensure_open("set_bias_t")
+        self._set_bias_t(bias)
+        self._settings[("bias_t", 0)] = bool(bias)
+
+    # ------------------------------------------------------------------ sensors and the device's clock
+    def sensors(self, channel=0):
+        """{name: value} of what the radio measures of itself and a channel ({}: nothing). Names are the radio's own,
+        after "mboard.", "rx." or "tx.": mboard.ref_locked, rx.lo_locked, rx.rssi"""
+        self._ensure_open("sensors")
+        self._check_channel("rx", channel)
+        return self._sensors(channel)
+    def get_time(self):
+        """The device's time [s]. Raises `err.NotSupported` for a radio without a clock (`caps.hardware_time`)"""
+        self._need_clock("get_time")
+        return self._get_time()
+    def set_time(self, seconds=0.0, at_pps=False):
+        """Set the device's time; at_pps: on the next PPS edge (to align several radios: see the clock and time sources).
+        Raises `err.NotSupported` for a radio without a clock"""
+        self._need_clock("set_time")
+        self._finite(float(seconds), "Time")
+        self._set_time(float(seconds), bool(at_pps))
+    def _need_clock(self, what):
+        self._ensure_open(what)
+        if not self.caps.hardware_time:
+            raise err.NotSupported(f"{type(self).NAME} has no clock of its own")
+
+    # ------------------------------------------------------------------ device-specific settings
+    def settings(self):
+        """{name: caps.Setting}: everything else this device can be told (dither, AGC, test modes...)"""
+        return dict(self.caps.settings)
+    def set_setting(self, name, value, channel=0):
+        """Apply one of `settings()` (to `channel`, where the setting is per channel). Returns the value set"""
+        self._ensure_open("set_setting")
+        self._check_channel("rx", channel)
+        spec = self.caps.settings.get(name)
+        if spec is None:
+            raise err.NotSupported(f"{type(self).NAME} has no setting {name!r} (it has {list(self.caps.settings)})")
+        try:
+            value = spec.coerce(value)
+        except ValueError as e:
+            raise err.InvalidValue(f"{name}: {e}") from None
+        if spec.choices is not None and value not in spec.choices:
+            raise err.InvalidValue(f"{name} must be one of {spec.choices}, not {value!r}")
+        method = getattr(self, spec.method)
+        method(value, channel=channel) if spec.per_channel else method(value)
+        self._settings[(name, channel)] = value
+        return value
+    def get_setting(self, name, channel=0):
+        """Value of a device specific setting listed in `caps.settings`. Raises `err.NotSupported` for an unknown name"""
+        spec = self.caps.settings.get(name)
+        if spec is None:
+            raise err.NotSupported(f"{type(self).NAME} has no setting {name!r}")
+        if spec.getter:
+            getter = getattr(self, spec.getter)
+            return getter(channel=channel) if spec.per_channel else getter()
+        return self._settings.get((name, channel), spec.default)

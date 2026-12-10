@@ -146,7 +146,7 @@ def _keywords(fn):
 def _check_signatures(cls, add):
     """A hook a driver implements is called the way the base class's is: it must need the same arguments (it may take
     more, as keywords with defaults) and take every keyword the base class's does (`channel`, `direction`, `slot`)"""
-    for name, base in vars(Device).items():
+    for name, base in {n: v for cls in reversed(Device.__mro__[:-1]) for n, v in vars(cls).items()}.items():
         if not name.startswith("_") or name.startswith("__") or not inspect.isfunction(base):
             continue
         mine = inspect.getattr_static(cls, name, None)

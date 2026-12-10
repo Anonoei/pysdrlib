@@ -83,11 +83,29 @@ def _defined(tree):
     return names
 
 
+def _classes_in_parts():
+    """{file: every name of the files its class is made of}: a class and its mixins (private classes of sibling modules,
+    taken as bases) are one class, so each may use the others' names"""
+    parts = {}
+    for rel, tree in FILES.items():
+        folder = rel.rsplit("/", 1)[0]
+        from_sibling = {a.asname or a.name: f"{folder}/{n.module}.py" for n in tree.body
+                        if isinstance(n, ast.ImportFrom) and n.level == 1 and n.module for a in n.names}
+        for cls in (n for n in tree.body if isinstance(n, ast.ClassDef)):
+            mixins = [from_sibling[b.id] for b in cls.bases
+                      if isinstance(b, ast.Name) and b.id.startswith("_") and b.id in from_sibling]
+            if mixins:
+                names = set().union(*(_defined(FILES[f]) for f in (rel, *mixins)))
+                parts.update(dict.fromkeys((rel, *mixins), names))
+    return parts
+
+
 def private_access():
     """"<file> <name>": x._name where the file defines no _name, so x is someone else's"""
     found = set()
+    whole = _classes_in_parts()
     for rel, tree in FILES.items():
-        own = _defined(tree) | FOREIGN
+        own = _defined(tree) | whole.get(rel, set()) | FOREIGN
         for node in ast.walk(tree):
             if isinstance(node, ast.Attribute) and node.attr.startswith("_") and not node.attr.startswith("__") \
                     and node.attr not in own and not (isinstance(node.value, ast.Name) and node.value.id in ("self", "cls")):
