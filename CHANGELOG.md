@@ -3,39 +3,81 @@
 What changed in each release, newest first. Each release is tagged `vX.Y.Z` on GitHub, and the same version is on
 PyPI.
 
-## Unreleased
+## 0.10.0 (2026-12-10)
+
+A program needs to know less about which radio it has, and a radio no longer goes somewhere other than where it was
+put. The simulated radios and the air model much more.
+
+### Upgrading
+
+- The remote protocol is 8: upgrade servers and clients together.
+- A source or editable install has to rebuild the extensions (`python tools/builder.py -c`); a wheel has them built.
+
+### Breaking
+
+- A frequency the radio can't tune raises `err.InvalidValue`, whatever `strict` says (it was clamped with a warning:
+  7 MHz on a B210 tuned 50 MHz). So does a transmit sample rate out of range. Gain, receive rate and filter are clamped as
+  before, and receive rates the hardware can't make still come from the software DDC. A `shm` stream's frequency is its
+  publisher's, so asking for another raises too.
+- The radio's own gain control is the gain mode `"agc"` (was `"auto"`). `set_rx_gain("auto")` is unchanged: pysdrlib
+  measures and sets a gain once, on any radio.
+- A USRP's `time()` is `get_time()`, and a bladeRF's sensor names are prefixed as a USRP's are
+  (`mboard.rfic_temperature`, `mboard.pll_locked`).
+- A `Sim` given a `seed` makes different (equally random) noise than before. The air and `Sim` need the `_samples`
+  extension: there is no numpy fallback.
 
 ### Added
 
+Knowing less about the radio:
+
+- `caps.full_duplex`, and `caps.max_rate(channels)`: the highest rate to count on (a B210 with two channels carries
+  half; an RTL-SDR drops samples above 2.56 MS/s). Choosing a radio by `need={"rate": ...}` counts by it.
+- `caps.gain_follows_freq`: the receive gain ranges depend on the frequency, and `caps` has the ones where the radio is
+  tuned (bladeRF, RX-888), so a gain fraction spans what the radio can do there.
+- `initialize` returns channel 0's `get_rx_context()`: what the radio was put to.
+- `get_rx_antenna`/`get_tx_antenna` and `get_rx_bandwidth`/`get_tx_bandwidth` answer before anything is set, where the
+  radio can say (USRP; the bladeRF's filter).
+- `sensors()`, `get_time()` and `set_time()` on every device (`caps.hardware_time`: USRP, the simulator).
+- `start_rx(at=)` starts receiving at a time on the radio's clock (`caps.timed_start`: USRP, the simulator). Radios
+  sharing a clock and PPS receive the same instants. A USRP can't cancel one: after an early `stop_rx` the next stream
+  waits for that time.
+
+Antennas, the simulator and the air:
+
 - An antenna can have a `tx_optimal`, the ranges transmit chains use in place of its `optimal` (frontends files and
   `base.antennas.Antenna`).
-- An `Air` has a link: `delay` and `delay_rate`, `doppler` and `doppler_rate` (phase-continuous), `phase`, and `noise` (with a
-  `seed`), set at any time, heard by every receiver of it; `poll` and `lead` make an air as little as a millisecond late
-  (`Air(latency=0.001, poll=0.001, lead=0.001)` with sims of matching `block_samples`). A transmit channel in the receiver's
-  own process is seen at once, not at the next poll.
-- `Air(channel=factory)`: each transmitter and receiver pair gets its own channel function, `fn(samples, first, rate)`, with its own state (fading,
-  multipath, a filter). A `Sim` has `ref_ppm` (its LO and sample clock together, on receive and transmit), `phase_noise` (a free-running
-  oscillator's 1/f^2 skirt), and on transmit `tx_iq` (I/Q imbalance) and `tx_lo_leak`; `set_reference` changes the first two.
-- `pysdrlib air NAME`: the air in a process of its own. Wall-clock receivers in it have the process mix for them (one run
-  of the mixing, off their GIL and CPU); `Air(process=)` chooses. Without one, receivers mix for themselves as before.
-- The air's per-pair mixing (delay, interpolation, carrier, loss) is C++ with the GIL released, in the `_samples` extension
-  (about 5x faster per transmitter and receiver pair, and receivers mix in parallel); numpy does it where the extension lacks it.
-- The air's mixing loops are vectorized: built for any CPU, with AVX2 and with AVX-512 (the CPU picks; `PYSDRLIB_SIMD` caps it, now also `avx512`), all giving the same bits.
-- The simulated radios' noise, tones, receiver flaws and the air's noise and phase noise are C++ too (counter-based noise, the same for any
-  block size and CPU; 5-40x faster than numpy). A given `seed` now makes different (equally random) noise than before, and the air and
-  `Sim` need the `_samples` extension: the numpy fallback of the air's mixing is gone.
-- A `Sim` has a `position` and `velocity` (`set_position`): the air delays what passes between two radios by their distance, stretches
-  time and shifts the carrier by their range rate (the Doppler), and with `Air(path_loss=True)` loses it to free space.
+- An `Air` has a link: `delay` and `delay_rate`, `doppler` and `doppler_rate` (phase-continuous), `phase`, and `noise`
+  (with a `seed`), set at any time and heard by every receiver of it. `poll` and `lead` make an air as little as a
+  millisecond late (`Air(latency=0.001, poll=0.001, lead=0.001)` with sims of matching `block_samples`), and a transmit
+  channel in the receiver's own process is seen at once.
+- `Air(channel=factory)`: each transmitter and receiver pair gets its own channel function, `fn(samples, first, rate)`,
+  with its own state (fading, multipath, a filter).
+- A `Sim` has `ref_ppm` (its LO and sample clock together), `phase_noise` (a free-running oscillator's 1/f^2 skirt), and
+  on transmit `tx_iq` (I/Q imbalance) and `tx_lo_leak`; `set_reference` changes the first two.
+- A `Sim` has a `position` and `velocity` (`set_position`): the air delays what passes between two radios by their
+  distance, stretches time and shifts the carrier by their range rate (the Doppler), and with `Air(path_loss=True)`
+  loses it to free space.
+- `pysdrlib air NAME`: the air in a process of its own, mixing once for wall-clock receivers, off their GIL and CPU.
+  `Air(process=)` chooses; without one, receivers mix for themselves.
+
+### Changed
+
+- The air's mixing, and the simulated radios' noise, tones and receiver flaws, are C++ with the GIL released, vectorized
+  (AVX2, AVX-512: the CPU picks, and `PYSDRLIB_SIMD` caps it), all giving the same bits for any block size: about 5x
+  faster per transmitter and receiver pair for the mixing, 5-40x for the noise and tones.
 
 ### Fixed
 
-- `open("host/")` on a server with nothing attached falls back to the one type it offers with no radio (`openable`), not to
-  the one type it was given: a server of `sim` and `hackrf` now opens the `sim`.
+- An RTL-SDR Blog V4 or V4L tunes HF (from 500 kHz): it was held to 24 MHz.
+- The RX-888's gain fraction spanned both inputs' ranges at once (on HF everything above 0.6 was the same gain), and a
+  bladeRF's reported gain could be one the radio had clamped.
+- `open("host/")` on a server with nothing attached falls back to the one type it offers with no radio (`openable`), not
+  to the one type it was given: a server of `sim` and `hackrf` now opens the `sim`.
 - `discover` listed every driver a server could name as "openable", attached or not ("a new bladerf" on a host with
-  none). A server now says which of its types open with no radio (`Server.openable`: sim, tcpiq, udpiq, shm...),
-  and `discover` and `client list` offer only those unless a unit is attached.
-- A call to a server whose connection was lost (it restarted while the client ran) no longer blocks forever in the
-  send: it raises `TimeoutError` within the call's timeout, as a missing reply does.
+  none). A server now says which of its types open with no radio (`Server.openable`: sim, tcpiq, udpiq, shm...), and
+  `discover` and `client list` offer only those unless a unit is attached.
+- A call to a server whose connection was lost (it restarted while the client ran) no longer blocks forever in the send:
+  it raises `TimeoutError` within the call's timeout, as a missing reply does.
 
 ## 0.9.2 (2026-12-09)
 
@@ -96,6 +138,8 @@ Controls the software DDC gives (see the receiving guide):
 
 ### Breaking
 
+- The radio's own gain control is the gain mode `"agc"` (was `"auto"`): `set_rx_gain("auto")` is pysdrlib measuring a
+  gain once, on any radio, and the two are no longer spelled alike.
 - RX-888: samples are full scale at 1 on every model (a full-scale ADC tone comes out at amplitude 1), where they
   depended on the model and the rate before. Rescale any level thresholds set for it.
 
@@ -132,6 +176,8 @@ Controls the software DDC gives (see the receiving guide):
 
 ### Breaking
 
+- The radio's own gain control is the gain mode `"agc"` (was `"auto"`): `set_rx_gain("auto")` is pysdrlib measuring a
+  gain once, on any radio, and the two are no longer spelled alike.
 - The remote protocol is version 7: a server and its clients must both be this release (the version check says so).
 - `Formats` names are the common ones, as SigMF and file extensions have them: `ci16`, `ci8`, `cu8`, `i16`, `u8`...
   (were `ci16t`, `ci8t`, `cui8`, `i16t`, `ui8`). The old names are gone from `Formats` and `sample_format`, so a
@@ -330,6 +376,8 @@ Controls the software DDC gives (see the receiving guide):
 
 ### Breaking
 
+- The radio's own gain control is the gain mode `"agc"` (was `"auto"`): `set_rx_gain("auto")` is pysdrlib measuring a
+  gain once, on any radio, and the two are no longer spelled alike.
 Opening and naming radios:
 
 - The B2xx driver is `b210` (was `uhd`), beside `x310` and `x410`. `uhd` is now the family name of all three:
@@ -695,6 +743,8 @@ Environment:
 
 ### Breaking
 
+- The radio's own gain control is the gain mode `"agc"` (was `"auto"`): `set_rx_gain("auto")` is pysdrlib measuring a
+  gain once, on any radio, and the two are no longer spelled alike.
 - **A server also vets the values a client sends.** A `serial`, `serial_number` or `addr` that isn't text, or contains
   `,`, `=` or control characters, and an `index` that isn't a whole number are refused: a comma let a client add any UHD
   device argument (`fpga=`, `fw=`) past 0.5.2's limits.
@@ -786,6 +836,8 @@ Remote:
 
 ### Breaking
 
+- The radio's own gain control is the gain mode `"agc"` (was `"auto"`): `set_rx_gain("auto")` is pysdrlib measuring a
+  gain once, on any radio, and the two are no longer spelled alike.
 - **A server no longer lets a client choose what a driver connects to or opens.** A client may pass a driver a serial, an
   index, a UHD radio's `addr` and a simulated radio's signal; anything else (`tcpiq`'s `host`/`listen`, `file`'s `path` and
   `tx_path`, `shm`'s `directory`, UHD's `args`, positional arguments) is refused with `err.InvalidValue`. Open those
@@ -882,6 +934,8 @@ Remote:
 
 ### Breaking
 
+- The radio's own gain control is the gain mode `"agc"` (was `"auto"`): `set_rx_gain("auto")` is pysdrlib measuring a
+  gain once, on any radio, and the two are no longer spelled alike.
 - **pysdrlib is now licensed GPL-3.0-or-later** (it was MIT). Releases up to 0.4.6 stay MIT.
 - **File format names count the bits of one value (I or Q), as SigMF does, not of the whole sample.** `cf32` is now
   two float32 (numpy `complex64`, a GNU Radio `.cfile`; it was `cf64`). `cf64` was `cf128`, `cf16` was `cf32`, and
