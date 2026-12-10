@@ -86,7 +86,8 @@ Antennas, the simulator and the air:
 - Control characters are removed from what a server, or its announcement, says before it is printed.
 - Anyone who can reach a server can still switch on a bias-T, and with `--allow-tx` transmit: `pysdrlib.remote`,
   Security.
-- The service `--install-service` writes may use half the machine's memory (`--memory-max` to say otherwise).
+- The service `--install-service` writes may use half the machine's (or container's) memory (`--memory-max` to say
+  otherwise).
 - A transmitting `Sim` keeps only the latest samples written, so a server's client can't fill its memory with them.
 
 ### Changed

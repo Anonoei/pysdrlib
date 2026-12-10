@@ -273,7 +273,13 @@ def test_an_unknown_format_is_refused():
         RemoteDevice("127.0.0.1:1", "sim", rx_wire="ci7")
 
 
-def test_the_installed_service_has_a_memory_limit():
+def test_the_installed_service_has_a_memory_limit(tmp_path, monkeypatch):
+    meminfo = tmp_path / "meminfo"   # a container's, which systemd's "50%" would not be half of
+    meminfo.write_text("MemTotal:       12582912 kB\nMemFree:         1000 kB\n")
+    monkeypatch.setattr(service, "MEMINFO", meminfo)
+    assert "MemoryMax=6144M" in service.unit(["--lan"], "radio", user_service=False)
+    assert "MemoryMax=4G" in service.unit(["--lan"], "radio", user_service=False, limit="4G")
+    meminfo.unlink()
     assert "MemoryMax=50%" in service.unit(["--lan"], "radio", user_service=False)
     argv = ["--lan", "--memory-max", "4G", "--allow-tx", "--install-service"]
     assert service._server_options(argv) == ["--lan", "--allow-tx"] and service._memory_max(argv) == "4G"

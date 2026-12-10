@@ -100,7 +100,7 @@ def add_parsers(sub):
     s.add_argument("--install-service", action="store_true", help="write a systemd unit that runs this server with these "
                    "options, and say how to start it (as root, through sudo; --user: a user service)")
     s.add_argument("--memory-max", metavar="SIZE", help="with --install-service: the most memory the service may use, as "
-                   "systemd's MemoryMax= takes it (4G, 50%%, infinity; default 50%%)")
+                   "systemd's MemoryMax= takes it (4G, infinity...; default: half this machine's memory)")
     s.add_argument("--user", action="store_true", help="with --install-service: a user service (systemctl --user)")
 
     y = sub.add_parser("relay", help="host a device of another server here, so programs on this machine share one connection to it")

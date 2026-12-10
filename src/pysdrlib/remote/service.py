@@ -31,7 +31,7 @@ from .. import _env
 
 SYSTEM_UNIT = Path("/etc/systemd/system/pysdrlib.service")
 OWN = ("--install-service", "--user")   # the options that install, not the server's own
-MEMORY_MAX = "50%"   # of the machine's memory: a client can make a server hold more than its radios need
+MEMINFO = Path("/proc/meminfo")
 
 
 def user_unit() -> Path:
@@ -85,10 +85,21 @@ def expand(argv: list) -> list:
     return [argv[0], *config_args(path), *argv[1:]]
 
 
-def unit(argv: list, user: str | None, user_service: bool, memory_max: str = MEMORY_MAX) -> str:
+def memory_max() -> str:
+    """The service's default MemoryMax=: half this machine's memory (a client can make a server hold more than its
+    radios need). In megabytes from /proc/meminfo, which says what a container has: systemd's own "50%" is of the
+    host's. "50%" where it can't be read"""
+    try:
+        total = next(int(line.split()[1]) for line in MEMINFO.read_text().splitlines() if line.startswith("MemTotal:"))
+    except (OSError, StopIteration, ValueError, IndexError):
+        return "50%"
+    return f"{total // 2048}M"   # (it is in kB)
+
+
+def unit(argv: list, user: str | None, user_service: bool, limit: str | None = None) -> str:
     """The unit file that runs `pysdrlib server` with `argv` (the server's options)"""
     command = shlex.join([sys.executable, "-m", "pysdrlib", "server", *argv])
-    service = ["[Service]", f"ExecStart={command}", "Restart=on-failure", "RestartSec=5", f"MemoryMax={memory_max}"]
+    service = ["[Service]", f"ExecStart={command}", "Restart=on-failure", "RestartSec=5", f"MemoryMax={limit or memory_max()}"]
     if user and not user_service:
         service.append(f"User={user}")
     return "\n".join(["[Unit]", "Description=pysdrlib SDR server", "After=network-online.target",
@@ -121,13 +132,13 @@ def _server_options(argv: list) -> list:
     return out
 
 
-def _memory_max(argv: list) -> str:
+def _memory_max(argv: list) -> str | None:
     for i, a in enumerate(argv):
         if a == "--memory-max" and i + 1 < len(argv):
             return argv[i + 1]
         if a.startswith("--memory-max="):
             return a.split("=", 1)[1]
-    return MEMORY_MAX
+    return None
 
 
 def install(argv: list) -> int:
