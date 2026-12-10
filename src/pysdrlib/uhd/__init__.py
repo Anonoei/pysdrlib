@@ -33,7 +33,7 @@ sdr.start_tx(); sdr.write(tone)            # complex64, full scale is +-1; sdr.g
 | Bandwidth | 200 kHz - 56 MHz analog filter, per direction |
 | Settings | `dc_offset_auto`, `iq_balance_auto`, `time_source`, `master_clock_rate` |
 | Clock | `internal`, `external`, `gpsdo` (`set_clock_source`) |
-| Extras | `sensors()` (lo_locked, temp, rssi, ref_locked), `time()`/`set_time()`, `open(args="type=b200,...")` |
+| Extras | `sensors()` (lo_locked, temp, rssi, ref_locked), `get_time()`/`set_time()`, `open(args="type=b200,...")` |
 
 ## Setup
 A Linux wheel carries libuhd (from source: `pysdrlib build uhd`). A B2xx also needs images from the host: USB firmware
@@ -118,7 +118,7 @@ for info in pysdrlib.find(addresses=["192.168.10.2"]):     # network radios are 
 - **What they have.** Channels, gains, frequency and bandwidth come from the radio when it is opened (`sdr.caps`): they depend
   on the daughterboards (X310: UBX, SBX, CBX...) or the ZBX (X410). Each channel has its own LO (`set_rx_freq(f,
   channel=1)`); a stream's channels share a rate. One overall gain per channel, `RF`; no AGC, no bias tee. `sensors()`,
-  `time()`, `set_time()`, `set_clock_source()` and the `time_source` setting are as on a B2xx.
+  `get_time()`, `set_time()`, `set_clock_source()` and the `time_source` setting are as on a B2xx.
 - **Rates.** UHD rounds a rate to what the master clock gives: read back what `set_rx_sample_rate` returns. The link
   limits the rate (10 GbE: 200 MS/s of sc16; 1 GbE: about 25). Converting 100 MS/s and more to complex64 in the host is
   heavy; watch `sdr.stats` and `warn.Dropped`.

@@ -38,11 +38,13 @@ Sims can share an air (`air="lab"`, `pysdrlib.air`): what one transmits, every o
 another, shifted to its frequency and resampled to its rate. The transmit gain (the "PA" stage, 0-47 dB, full scale at
 47) scales what goes into it.
 """
+import math
 import threading
 import time
 
 import numpy as np
 
+from .. import err
 from ..base import convert
 from ..air import Air
 from ..air.noise import Noise
@@ -139,6 +141,8 @@ class Sim(NativeDevice):
         self._raw = None
         self._thread = None
         self._stamp = False     # stamp the next block with the time (RxMeta.hw_time)
+        self._epoch = 0.0       # the wall time the sim's clock reads zero at (`set_time`)
+        self._start_at = None   # the time a timed start is for
         self._stop = threading.Event()
         self._gains = [self._default_gains() for _ in range(self.channels)]
         self.channel_db = [0.0] * self.channels
@@ -457,7 +461,8 @@ class Sim(NativeDevice):
     def _deliver_block(self):
         if self._stamp:   # a radio with a clock (as a USRP): its time of the stream's first sample
             self._stamp = False
-            now = time.time()
+            now = self._get_time() if self._start_at is None else self._start_at
+            self._start_at = None
             for slot in range(len(self.rx_channels)):
                 self.device.stamp_rx(now, slot)
         if self._pending_drop:
@@ -475,6 +480,9 @@ class Sim(NativeDevice):
         self.blocks += 1
 
     def _run(self):
+        if self._start_at is not None:   # a timed start: nothing before the time
+            while not self._stop.is_set() and self._get_time() < self._start_at:
+                self._stop.wait(min(0.01, max(0.0, self._start_at - self._get_time())))
         next_t = time.perf_counter()
         while not self._stop.is_set():
             if self.stalled:
@@ -548,7 +556,19 @@ class Sim(NativeDevice):
             self._thread = None
         super()._stop_rx()
 
+    def _start_stream(self, at):
+        self._start_at = at   # (the producer waits for it)
+        self.device.start_rx()
+    def _get_time(self):
+        return time.time() - self._epoch
+    def _set_time(self, seconds, at_pps):
+        if self.air is not None:
+            raise err.NotSupported("a simulated radio in an air keeps the air's time, the wall clock")
+        self._epoch = (math.ceil(time.time()) if at_pps else time.time()) - seconds
+
     def _capabilities(self, caps):
+        caps.hardware_time = True
+        caps.timed_start = self.air is None
         caps.channels = {"rx": self.channels, "tx": self.channels if self.transmit else 0}
         caps.full_duplex = bool(self.transmit)
         if self.transmit:

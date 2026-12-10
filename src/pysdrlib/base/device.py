@@ -87,6 +87,7 @@ class Device:
     USB_BYTES = None      # bytes a sample of one channel takes over USB (None: as SAMPLE_FORMAT has it); see `_usb_most`
     TUNE_AT_OPEN = False  # a hardware driver: `open` puts the reported rate and frequency on the radio
     RX_ORDERABLE = True   # whether several channels can be asked for in any order (`set_rx_order`)
+    START_STAYS_QUEUED = False   # a timed start stopped before its time stays in the radio: the next stream waits for it
     RETUNE_SETTLE = 0.0  # seconds after a retune the hardware may still be settling
     RETUNE_SAMPLES = 0   # samples from before a retune that may still arrive after it (in-flight transfers)
     SETTINGS: dict = {}  # {name: caps.Setting}: the device's own controls, see `set_setting`
@@ -161,6 +162,8 @@ class Device:
         self._bandwidth = {}        # (direction, channel) -> Hz
         self._antenna = {}          # (direction, channel) -> name
         self._port_found = {}       # (direction, channel) -> the port the radio was on before any was selected
+        self._rx_at = None          # in `_start_rx`: the device time the stream is to start at (`start_rx(at=)`)
+        self._queued_start = 0.0    # (monotonic) until when a timed start stays queued in the radio (`START_STAYS_QUEUED`)
         self._antenna_chosen = set()   # (direction, channel) whose port the program chose: not picked by frequency
         self._notched = False       # notches are in the driver
         self._digital_db = 0.0      # [dB] the gain after the radio, in software (`set_rx_digital_gain`)
@@ -236,6 +239,7 @@ class Device:
         self._state["open"] = True
         self._caps = None
         self._port_found = {}
+        self._queued_start = 0.0   # (a radio opened has nothing queued)
         lifetime.opened(self)
         try:
             self._select_as_reported()
@@ -331,18 +335,27 @@ class Device:
     def __exit__(self, exc_type, exc_val, exc_tb):
         self.close()
 
-    def start_rx(self, channels=None, ports=None):
+    def start_rx(self, channels=None, ports=None, at=None):
         """Start receiving. channels: which to stream together (default: the last ones, at first channel 0);
         `read(..., channel=...)` reads them. ports: or the named connectors to receive on (`set_ports`), a name or
-        several: their antennas are selected and their channels streamed in that order (`read(..., port=...)`). While
-        receiving it changes nothing (a warning); asking for other ports than the stream's then raises
+        several: their antennas are selected and their channels streamed in that order (`read(..., port=...)`). at: the
+        device time (`get_time`) of the first sample, where the radio can (`caps.timed_start`; give it a second or two:
+        radios sharing a clock and PPS, started at one time, receive the same instants). Reads wait for it, so their
+        `timeout` has to cover it. A USRP can't cancel one: after a `stop_rx` before its time, the next stream starts only
+        then (a new `at` before it raises `err.Busy`; closing the device clears it). While receiving it changes nothing (a warning); asking for other ports than the stream's then raises
         `err.InvalidValue`: `stop_rx` first"""
         if self._state["rx"]:
             self._refuse_other_ports("rx", ports, channels)
             self.log.warning("Device is already receiving!")
             return
-        self.log.trace("start_rx(%s, ports=%s)", channels, ports)
+        self.log.trace("start_rx(%s, ports=%s, at=%s)", channels, ports, at)
         self._ensure_open("start_rx")
+        if at is not None:
+            if not self.caps.timed_start:
+                raise err.NotSupported(f"{type(self).NAME} can't start receiving at a time")
+            at, now = float(at), self.get_time()
+            if not at > now:
+                raise err.InvalidValue(f"start_rx: at={at:.3f} is not after the device's time now, {now:.3f}")
         found = []
         if ports is not None:
             found = self._resolve_ports("rx", ports, channels)
@@ -361,7 +374,11 @@ class Device:
         self._usb_check(self.get_rx_sample_rate(self._rx_channels[0]), len(self._rx_channels))
         for tracker in self._trackers.values():   # (a new stream: searched again at its first read)
             tracker.started = False
-        self._start_rx()
+        self._rx_at = at
+        try:
+            self._start_rx()
+        finally:
+            self._rx_at = None
         self._state["rx"] = True
     @property
     def rx_channels(self):
@@ -1256,6 +1273,27 @@ class Device:
         self._ensure_open("set_bias_t")
         self._set_bias_t(bias)
         self._settings[("bias_t", 0)] = bool(bias)
+
+    # ------------------------------------------------------------------ sensors and the device's clock
+    def sensors(self, channel=0):
+        """{name: value} of what the radio measures of itself and a channel ({}: nothing). Names are the radio's own,
+        after "mboard.", "rx." or "tx.": mboard.ref_locked, rx.lo_locked, rx.rssi"""
+        self._ensure_open("sensors")
+        self._check_channel("rx", channel)
+        return self._sensors(channel)
+    def get_time(self):
+        """The device's time [s]. Raises `err.NotSupported` for a radio without a clock (`caps.hardware_time`)"""
+        self._need_clock("get_time")
+        return self._get_time()
+    def set_time(self, seconds=0.0, at_pps=False):
+        """Set the device's time; at_pps: on the next PPS edge (to align several radios: see the clock and time sources).
+        Raises `err.NotSupported` for a radio without a clock"""
+        self._need_clock("set_time")
+        self._set_time(float(seconds), bool(at_pps))
+    def _need_clock(self, what):
+        self._ensure_open(what)
+        if not self.caps.hardware_time:
+            raise err.NotSupported(f"{type(self).NAME} has no clock of its own")
 
     # ------------------------------------------------------------------ device-specific settings
     def settings(self):
@@ -2315,6 +2353,15 @@ class Device:
     def _set_bandwidth(self, direction, bandwidth, channel=0):
         """Set the analog filter; return the bandwidth the hardware chose (None: the one asked for)"""
         raise err.NotSupported(f"{type(self).NAME} has no adjustable filter")
+    def _sensors(self, channel):
+        """{name: value} of the sensors, for `sensors`"""
+        return {}
+    def _get_time(self):
+        """The device's time [s] (`caps.hardware_time`)"""
+        raise NotImplementedError
+    def _set_time(self, seconds, at_pps):
+        """Set it (`caps.hardware_time`)"""
+        raise NotImplementedError
     def _get_antenna(self, direction, channel=0):
         """The antenna port the radio is on, by `caps.antennas`' name (None: not known)"""
     def _get_bandwidth(self, direction, channel=0):

@@ -54,7 +54,7 @@ def run(built, name):
     return done.stderr
 
 
-@pytest.mark.parametrize("name", ["no_losses_with_a_date_for_a_time", "hw_time_follows_a_rate_change",
+@pytest.mark.parametrize("name", ["no_losses_with_a_date_for_a_time", "hw_time_follows_a_rate_change", "a_stream_starts_at_the_time_asked",
                                   "a_dead_transmit_thread_wakes_the_writer", "an_endless_timeout_waits",
                                   "a_receive_error_is_reported", "two_channels_stream_after_one",
                                   "two_channels_stream_after_a_rate_change", "two_channels_survive_a_rate_change",

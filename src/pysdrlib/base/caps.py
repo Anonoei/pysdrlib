@@ -316,6 +316,8 @@ class Capabilities:
     # the highest receive rate that arrives whole, where the hardware accepts higher ones it then drops samples at (None:
     # all of `rates`)
     reliable_rate: Optional[float] = None
+    hardware_time: bool = False    # it has a clock: `get_time`/`set_time`, and `RxMeta.hw_time`
+    timed_start: bool = False      # `start_rx(at=)`: a stream's first sample at a time of that clock
     default_freq: Optional[float] = None                # what set_rx_freq() with no value sets
     default_rate: Optional[float] = None
     bandwidths: dict = field(default_factory=lambda: {"rx": [], "tx": []})   # [Range] Hz of analog filter
@@ -366,6 +368,8 @@ class Capabilities:
             "full_duplex": self.full_duplex,
             "channel_rates": {str(n): rate for n, rate in self.channel_rates.items()},
             "reliable_rate": self.reliable_rate,
+            "hardware_time": self.hardware_time,
+            "timed_start": self.timed_start,
             "freq": ranges(self.freq),
             "rates": ranges(self.rates),
             "rx_rates": ranges(self.rx_rates),
@@ -402,6 +406,8 @@ def from_json(obj) -> Capabilities:
         full_duplex=obj.get("full_duplex", False),
         channel_rates={int(n): rate for n, rate in obj.get("channel_rates", {}).items()},
         reliable_rate=obj.get("reliable_rate"),
+        hardware_time=obj.get("hardware_time", False),
+        timed_start=obj.get("timed_start", False),
         freq=ranges(obj["freq"]),
         rates=ranges(obj["rates"]),
         rx_rates=ranges(obj.get("rx_rates", [])),

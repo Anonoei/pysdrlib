@@ -119,7 +119,7 @@ class TestControls:
         assert sdr.caps.shared["freq"] == "direction"    # one synthesizer per direction
 
     def test_sensors(self, sdr):
-        assert sdr.sensors() == {"rfic_temperature": 41.5, "pll_locked": True}
+        assert sdr.sensors() == {"mboard.rfic_temperature": 41.5, "mboard.pll_locked": True}
 
 
 class TestRate:

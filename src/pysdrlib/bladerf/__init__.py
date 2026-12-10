@@ -22,7 +22,7 @@ sdr.start_tx(); sdr.write(tone)               # complex64, full scale is +-1; sd
 | Bias tee | `set_bias_t` |
 | Settings | `clock_output` |
 | Clock | `internal`, `external` (`set_clock_source`) |
-| Extras | `sensors()` (rfic_temperature, pll_locked); `open(args="*:instance=1")` takes a libbladeRF device string |
+| Extras | `sensors()` (mboard.rfic_temperature, mboard.pll_locked); `open(args="*:instance=1")` takes a libbladeRF device string |
 
 The AD9361 has one RX and one TX synthesizer: a frequency is shared by a direction's channels (`caps.shared`). Receive and
 transmit have **one sample rate** between them: `set_rx_sample_rate` and `set_tx_sample_rate` each set both (from the

@@ -7,6 +7,7 @@ extension's queue. A driver subclasses it and implements only what is particular
 """
 import contextlib
 import math
+import time
 import types
 
 import numpy as np
@@ -331,8 +332,23 @@ class NativeDevice(Device):
         self._read_at.clear()
         self._rate_changed()
         self.device.reset_rx_stats()
-        self._watchdog.start(self._stream_rate)   # before the device starts, so its startup counts
-        self.device.start_rx()
+        at, now = self._rx_at, time.monotonic()
+        wait = 0.0 if at is None else max(0.0, at - self.get_time())
+        queued = max(0.0, self._queued_start - now)   # an earlier timed start, which this stream waits behind
+        if at is not None and wait < queued:
+            raise err.Busy(f"{type(self).NAME}: a start stopped before its time is still queued, {queued:.1f} s from now: "
+                           "start after it (or close and open the device)")
+        # before the device starts, so its startup counts (a timed start: from the time it is for)
+        self._watchdog.start(self._stream_rate, delay=max(wait, queued))
+        self._start_stream(at)
+        if at is not None and type(self).START_STAYS_QUEUED:
+            self._queued_start = now + wait
+    def _start_stream(self, at):
+        """Start the extension's receive stream, at device time `at` (None: now; only with `caps.timed_start`)"""
+        if at is None:
+            self.device.start_rx()
+        else:
+            self.device.start_rx_at(at)
     def _stop_rx(self):
         self._watchdog.stop()
         self.device.stop_rx()

@@ -25,9 +25,9 @@ class USRP(MultiChannelNativeDevice):
     MODEL = "USRP"
     TUNE_AT_OPEN = True
     CAN_TRANSMIT = True
+    START_STAYS_QUEUED = True
     DUPLEX = True
     SAMPLE_FORMAT = convert.INT16   # UHD delivers sc16 (interleaved signed 16-bit I/Q)
-    REMOTE_METHODS = ("sensors", "time", "set_time")
     LOADS_IMAGES = False            # opening loads an FPGA image (B2xx): look for UHD's images first
     _clock_given = False            # a master clock rate was asked for at open
     _mcr_pinned = False             # the user chose a master clock rate: don't pick one per sample rate
@@ -143,6 +143,7 @@ class USRP(MultiChannelNativeDevice):
         caps.bandwidths = {"rx": [Range(*d.rx_bandwidth_range(0))], "tx": [Range(*d.tx_bandwidth_range(0))]}
         caps.antennas = {"rx": list(d.rx_antennas(0)), "tx": list(d.tx_antennas(0))}
         caps.clock_sources = list(d.clock_sources())
+        caps.hardware_time = caps.timed_start = True
         caps.info.update({k: v for k, v in d.info().items() if v})
         if "mboard_serial" in caps.info:
             caps.info["serial"] = caps.info["mboard_serial"]   # the name every driver gives it (`find`'s too)
@@ -169,23 +170,15 @@ class USRP(MultiChannelNativeDevice):
         return self.device.get_time_source()
 
     # --- sensors and time --- #
-    def sensors(self, channel=0):
-        """{name: value} of the motherboard's and a channel's frontend sensors (ref_locked, lo_locked, temp, rssi...),
-        keyed "mboard.", "rx." or "tx." + name"""
-        self._ensure_open("sensors")
-        self._check_channel("rx", channel)
+    def _sensors(self, channel):
         out = {f"mboard.{k}": v for k, v in self.device.mboard_sensors().items()}
         out.update({f"rx.{k}": v for k, v in self.device.rx_sensors(channel).items()})
         out.update({f"tx.{k}": v for k, v in self.device.tx_sensors(channel).items()})
         return out
-    def time(self):
-        """The device's time [s]"""
-        self._ensure_open("time")
+    def _get_time(self):
         return self.device.time_now()
-    def set_time(self, seconds=0.0, at_pps=False):
-        """Set the device's time; at_pps: on the next PPS edge (to align several devices)"""
-        self._ensure_open("set_time")
-        (self.device.set_time_next_pps if at_pps else self.device.set_time_now)(float(seconds))
+    def _set_time(self, seconds, at_pps):
+        (self.device.set_time_next_pps if at_pps else self.device.set_time_now)(seconds)
 
 
 class B210(USRP):

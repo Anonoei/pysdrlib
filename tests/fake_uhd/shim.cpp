@@ -112,6 +112,7 @@ int ushim_rx_open(ushim* s, const size_t*, size_t n, size_t* max) {
 }
 void ushim_rx_close(ushim*) {}
 int ushim_rx_start(ushim* s) { s->burst = false; s->streaming = true; return 0; }
+int ushim_rx_start_at(ushim* s, double t) { ushim_set_time_now(s, t); return ushim_rx_start(s); }
 int ushim_rx_burst(ushim* s, size_t) { s->burst = true; s->streaming = true; return 0; }
 int ushim_rx_stop(ushim* s) { s->streaming = false; return 0; }
 int ushim_rx_recv(ushim* s, void**, size_t max, double timeout, size_t* got) {

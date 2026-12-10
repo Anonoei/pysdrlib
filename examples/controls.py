@@ -72,6 +72,16 @@ print(f"{report.gain_db:g} dB (clips above {report.clip_db:g}); SNR {report.snr_
 sdr.dc_correction = report.dc_db > 10    # DC doesn't go with gain: take it out
 # --8<-- [end:find-gain-snr]
 
+# --8<-- [start:time]
+print(sdr.sensors())                     # what the radio measures of itself (the simulator: nothing)
+if sdr.caps.timed_start:
+    sdr.set_time(0.0)                    # at_pps=True: on the next PPS edge, for radios that share one
+    sdr.start_rx(at=sdr.get_time() + 0.2)
+    block, meta = sdr.read(1024, timeout=2.0, meta=True)
+    print(meta.hw_time)                  # the time of its first sample
+    sdr.stop_rx()
+# --8<-- [end:time]
+
 # --8<-- [start:strict]
 try:
     sdr.set_rx_freq(20e9)                # a frequency the radio can't tune raises: nothing is moved

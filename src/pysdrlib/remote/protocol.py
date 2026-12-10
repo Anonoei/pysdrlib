@@ -66,7 +66,7 @@ from ..base import convert
 
 COMPLEX64_LE = np.dtype("<c8")
 
-VERSION = 7   # server and client must agree (checked at `hello`)
+VERSION = 8   # server and client must agree (checked at `hello`)
 
 
 class Op:
@@ -144,6 +144,7 @@ REMOTE_METHODS = frozenset("""
     rx_antennas tx_antennas rx_antenna_info tx_antenna_info set_rx_antenna set_tx_antenna get_rx_antenna get_tx_antenna
     clock_sources set_clock_source get_clock_source set_bias_t settings set_setting get_setting
     get_chains get_ports get_rx_ports get_tx_ports get_rx_order
+    sensors get_time set_time
 """.split())
 
 # Never run for a client: lifecycle is C2's job, samples are streamed, `find` looks at the server's machine and network,
@@ -393,7 +394,7 @@ def unpack_block(header: bytes, payload):
 
 # Methods that only read but aren't named get_ or split_ (some are drivers' own)
 _READS = frozenset({"settings", "clock_sources", "rx_antennas", "tx_antennas", "rx_antenna_info", "tx_antenna_info",
-                    "rx_gain_stages", "tx_gain_stages", "rx_gain_modes", "tx_gain_modes", "sensors", "time"})
+                    "rx_gain_stages", "tx_gain_stages", "rx_gain_modes", "tx_gain_modes", "sensors"})
 
 def is_readonly(method: str) -> bool:
     """Methods a viewer (no controller token) may call"""

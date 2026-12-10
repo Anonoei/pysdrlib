@@ -113,7 +113,8 @@ void UHDDevice::open_rx() {
         rx_multi_rate_ = rx_rate_;
     }
     rx_streamed_ = rx_channels_.size();
-    int code = ushim_rx_start(s);
+    int code = rx_start_at_ >= 0 ? ushim_rx_start_at(s, rx_start_at_) : ushim_rx_start(s);
+    rx_start_at_ = -1;   // (a restart after a pause starts at once)
     if (code) {
         ushim_rx_close(s);
         uhd_check(code, s, "start rx stream");
@@ -135,6 +136,19 @@ void UHDDevice::rx_prime(size_t max_samps) {
         const int code = ushim_rx_recv(s, ptrs.data(), max_samps, 0.1, &got);
         quiet = (code == USHIM_RX_TIMEOUT && !got) ? quiet + 1 : 0;
     }
+}
+
+void UHDDevice::start_rx_at(double seconds) {
+    std::lock_guard<std::recursive_mutex> life(life_);
+    require();
+    rx_start_at_ = seconds;
+    try {
+        start_rx();
+    } catch (...) {
+        rx_start_at_ = -1;
+        throw;
+    }
+    rx_start_at_ = -1;   // (already receiving: nothing was started)
 }
 
 void UHDDevice::pause_rx() {

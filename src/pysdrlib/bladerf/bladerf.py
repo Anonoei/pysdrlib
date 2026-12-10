@@ -42,7 +42,6 @@ class BladeRF(MultiChannelNativeDevice):
     TUNE_AT_OPEN = True
     NAME = "bladeRF"
     CLIENT_OPEN_ARGS = ("serial", "serial_number")
-    REMOTE_METHODS = ("sensors",)
     RX_ORDERABLE = False   # libbladeRF streams both channels as 0 then 1
     # The receive gain range depends on the frequency (libbladeRF clamps to it): 1 to 77 dB below 1.3 GHz, -4 to 71 up to
     # 4 GHz, -10 to 62 above. The transmit gain is the attenuator's: -89 (libbladeRF takes whole dB) to 0 dB
@@ -169,10 +168,7 @@ class BladeRF(MultiChannelNativeDevice):
         return self.device.get_clock_output()
 
     # --- sensors --- #
-    def sensors(self):
-        """{name: value} of the board's sensors: `rfic_temperature` [deg C] and `pll_locked`"""
-        self._ensure_open("sensors")
-        out = {}
-        for key, value in self.device.sensors().items():
-            out[key] = float(value) if key == "rfic_temperature" else value == "true"
-        return out
+    def _sensors(self, channel):
+        """The board's: "mboard.rfic_temperature" [deg C] and "mboard.pll_locked" """
+        return {f"mboard.{k}": float(v) if k == "rfic_temperature" else v == "true"
+                for k, v in self.device.sensors().items()}

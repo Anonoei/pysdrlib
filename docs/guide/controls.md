@@ -20,6 +20,7 @@ the radio:
 | `full_duplex` | whether it receives and transmits at once |
 | `max_rate(channels)` | the highest receive rate to count on with that many channels streaming |
 | `gain_follows_freq` | the gain ranges are those at the frequency it is tuned to: ask again after a retune |
+| `hardware_time`, `timed_start` | it has a clock (`get_time`, `set_time`), and can start receiving at a time of it |
 
 `get_rx_antenna()` and `get_rx_bandwidth()` also say what the radio chose on its own, where it can tell.
 
@@ -145,6 +146,19 @@ Bias tee (DC power on the antenna port; check your equipment takes it):
 ```python
 --8<-- "examples/controls.py:power"
 ```
+
+## Sensors and the radio's clock
+
+`sdr.sensors()` is what the radio measures of itself ({} on one that measures nothing). A radio with a clock
+(`caps.hardware_time`: a USRP, the simulator) answers `get_time` and `set_time`, stamps blocks with it
+(`RxMeta.hw_time`), and, with `caps.timed_start`, starts receiving at a time:
+
+```python
+--8<-- "examples/controls.py:time"
+```
+
+Radios that share a reference and a PPS (`set_clock_source("external")`, the `time_source` setting) and are given the same
+time with `set_time(0.0, at_pps=True)` receive the same instants after `start_rx(at=...)`.
 
 ## Everything else
 
