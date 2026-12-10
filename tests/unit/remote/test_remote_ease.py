@@ -279,4 +279,3 @@ def test_the_installed_service_has_a_memory_limit():
     assert service._server_options(argv) == ["--lan", "--allow-tx"] and service._memory_max(argv) == "4G"
     assert service._memory_max(["--memory-max=infinity"]) == "infinity"
     assert service._server_options(["--memory-max=1G", "--lan"]) == ["--lan"]
-

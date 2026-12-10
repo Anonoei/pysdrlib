@@ -47,6 +47,9 @@ class Range:
     def clip(self, value):
         return min(max(value, self.lo), self.hi)
 
+    def json(self):
+        return [self.lo, self.hi, self.step]
+
 def nearest(ranges, value):
     """The value closest to `value` that one of `ranges` allows (a step is honoured)"""
     best, best_d = None, None

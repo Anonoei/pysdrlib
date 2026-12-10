@@ -462,4 +462,3 @@ def test_a_relay_does_not_transmit_unless_told_to():
                 with pytest.raises(err.NotSupported, match="--allow-tx"):
                     sdr.start_tx()
         assert not radio.device.state["tx"]
-

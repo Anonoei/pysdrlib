@@ -753,6 +753,12 @@ class RemoteDevice(Device):
     def get_rx_context(self, channel=0):
         """How the hosted radio receives on this channel (`RxContext`; see `Device.get_rx_context`)"""
         return self._inversion_put_right(RxContext.from_json(self._call("get_rx_context", channel)))
+    def get_rx_freq_range(self, channel=0):
+        """As `Device.get_rx_freq_range`, of the hosted radio"""
+        return [_caps.Range(*r) for r in self._call("get_rx_freq_range", channel)]
+    def get_tx_freq_range(self, channel=0):
+        """As `Device.get_tx_freq_range`, of the hosted radio"""
+        return [_caps.Range(*r) for r in self._call("get_tx_freq_range", channel)]
     def get_chains(self):
         """The hosted radio's chains, from the server's frontends file (`caps.chains`)"""
         return list(self.caps.chains)

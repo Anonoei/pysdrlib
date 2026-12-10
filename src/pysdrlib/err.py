@@ -11,8 +11,8 @@ lost), `UnknownFormat` (a sample format not known or not supported; also a `Valu
 class Error(Exception):
     """The base of every exception in this module"""
 
-class InvalidValue(Error):
-    """Error thrown when an invalid value is provided"""
+class InvalidValue(Error, ValueError):
+    """Error thrown when an invalid value is provided. A `ValueError`"""
 
 class NoDevice(Error):
     """Error thrown when unable to connect to device. `reason` says why, where a server could tell (None otherwise):

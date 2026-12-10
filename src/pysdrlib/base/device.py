@@ -861,17 +861,44 @@ class Device:
             return None   # another port's chain: not this one's
         return best
 
+    def _ports_to_pick(self, d, channel):
+        """The antenna ports tuning picks from (`_auto_port`): none where the program chose, there is one, or no chain
+        names a port"""
+        ports = list(self.caps.antennas.get(d) or ())
+        if (d, channel) in self._antenna_chosen or len(ports) < 2 or not any(
+                c.direction == d and c.port is not None and c.channel in (None, channel) for c in self.caps.chains):
+            return []
+        return ports
+
+    def _freq_range(self, d, channel):
+        self._need_tx(d)
+        lo, hi = min(r.lo for r in self.caps.freq), max(r.hi for r in self.caps.freq)   # (as `_within` holds it)
+        if d == "rx" and self._rx_offset:
+            shift = self._rx_shift()
+            lo, hi = lo + shift, hi + shift
+        chains = [self._chain_for_port(d, p, channel) for p in self._ports_to_pick(d, channel)] or [self._chain(d, channel)]
+        spans = [_caps.Range(*((lo, hi) if c is None else c.span_to_rf(lo, hi))) for c in chains]
+        return [_caps.Range(a, b) for a, b in _caps.merged(spans)]
+
+    def get_rx_freq_range(self, channel=0) -> list:
+        """The frequencies over the air that `set_rx_freq` accepts on this channel as things are, as [`Range`]
+        (`any(f in r for r in ranges)`): what the radio tunes, through the converter between it and the air (each antenna
+        port's, where tuning picks the port), moved by `set_rx_offset`. An antenna's usable band is not counted
+        (`caps.chains` has it)"""
+        return self._freq_range("rx", channel)
+
+    def get_tx_freq_range(self, channel=0) -> list:
+        """`get_rx_freq_range`, for `set_tx_freq`"""
+        return self._freq_range("tx", channel)
+
     def _auto_port(self, d, channel, freq, were=None):
         """Select the antenna port of `d` on `channel` best at `freq` Hz over the air (and the band the rate spans around
         it), by the chains that say what is on each port (`caps.chains`: an antenna's `optimal`/`usable` ranges, a
         converter's reach). Not where the program chose the port itself, the radio has one port, or no chain names a port
         (nothing to tell them apart). Ties keep the port selected, else the first listed. were: where none was selected
         and one is now, {d: the port the radio was on} is put in it"""
-        if (d, channel) in self._antenna_chosen:
-            return
-        ports = list(self.caps.antennas.get(d) or ())
-        if len(ports) < 2 or not any(c.direction == d and c.port is not None and c.channel in (None, channel)
-                                     for c in self.caps.chains):
+        ports = self._ports_to_pick(d, channel)
+        if not ports:
             return
         rate = self._tuning.get(("rate", d, channel), self._now_rate)
         current = self._antenna.get((d, channel))
