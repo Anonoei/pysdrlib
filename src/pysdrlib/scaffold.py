@@ -481,9 +481,9 @@ def next_steps(name, cls, native=True, out_of_tree=False):
         + (f", then the C++ in csrc/pysdrlib_native/{name}/ and src/pysdrlib/_ext/{name}.py (make get() return the extension)." if native else "."),
         "2. Check it as you go:  python -c \"from pysdrlib import testing; "
         f"print(*testing.check_package('{name}'), sep='\\n')\"",
-        f"3. Add a Spec for it to tests/devices.py (the contract tests then run on it), and tests/test_{name}_api.py "
+        f"3. Add a Spec for it to tests/support/devices.py (the contract tests then run on it), and tests/unit/drivers/test_{name}_api.py "
         "for what is particular to the radio." if native else
-        f"3. Write tests/test_{name}_api.py (see tests/test_sim.py); tests/test_conformance.py already checks the driver.",
+        f"3. Write tests/unit/drivers/test_{name}_api.py (see tests/unit/sim/test_sim.py); tests/unit/api/test_conformance.py already checks the driver.",
         "See pysdrlib.contributing for the whole guide.",
     ]
     return "\n".join(steps)

@@ -98,7 +98,7 @@ file is ignored.
 fewer samples than its size promised, e.g. it was truncated while being read). Using a `File` or `FileSink` that is not
 open raises `err.NotOpen`.
 
-Tests are in `tests/test_file.py`.
+Tests are in `tests/unit/file/test_file.py`.
 """
 from typing import TYPE_CHECKING
 

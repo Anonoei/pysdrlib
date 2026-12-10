@@ -262,7 +262,7 @@ thread while it opens.
 | `remote/cli.py` | The `pysdrlib server`, `relay`, `client` and `discover` commands |
 
 Per hosted device the server runs a control socket (`ROUTER`), an RX stream (`PUB`) and a TX stream (`PUSH`);
-see `remote/protocol.py` for the details. Tests are in `tests/test_remote*.py` and `tests/test_relay.py`.
+see `remote/protocol.py` for the details. Tests are in `tests/unit/remote/`.
 """
 try:
     import zmq  # noqa: F401

@@ -24,7 +24,7 @@ DOCS = ROOT / "docs"
 
 # The API reference: one page per entry, rendered by mkdocstrings from the docstrings (read statically: no compiled
 # extension is imported). A name ending in "/" is a package: its docstring, its own functions and classes, and each
-# public submodule. Every page must be in zensical.toml's nav (`--check` and tests/test_docs.py check).
+# public submodule. Every page must be in zensical.toml's nav (`--check` and tests/unit/project/test_docs.py check).
 API_PAGES = {
     "pysdrlib": ["pysdrlib"],
     "devices": ["pysdrlib.devices", "pysdrlib.targets"],

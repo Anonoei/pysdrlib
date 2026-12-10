@@ -517,7 +517,7 @@ for _name, _hw in HARDWARE.items():
 # ------------------------------------------------------------------ results, command line
 def record(results):
     """A `_bench.Record` of `run`'s results: each time in µs, each gauge in its unit. (The overheads against numpy are
-    ratios of times of a microsecond or less, too noisy to compare runs by: tests/test_benchmarks.py bounds them)"""
+    ratios of times of a microsecond or less, too noisy to compare runs by: tests/unit/project/test_benchmarks.py bounds them)"""
     import _bench
     rec = _bench.Record("overhead")
     for name, e in results.items():

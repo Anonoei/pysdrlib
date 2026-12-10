@@ -70,15 +70,15 @@ public signatures in one file).
 
 - **A new radio**: `python -m pysdrlib.scaffold NAME` (or `--python-only`, `--out-of-tree`), then follow
   `pysdrlib.contributing` step by step. `pysdrlib.testing.check_package(NAME)` checks the work, and a `Spec` in
-  `tests/devices.py` puts the driver under every contract test. The driver's `__init__.py` docstring is its docs page:
+  `tests/support/devices.py` puts the driver under every contract test. The driver's `__init__.py` docstring is its docs page:
   specs, setup, quirks. Add a row to README's device table, and the page to `API_PAGES` in `tools/gen_docs.py` and to
   `zensical.toml`'s nav.
 - **A generic feature** (anything every radio should do) goes in `base/device.py` or `base/native.py`, with tests in
-  `tests/test_device_contract.py` / `tests/test_native_contract.py`. These run on every driver's fake.
+  `tests/unit/base/test_device_contract.py` / `tests/unit/native/test_native_contract.py`. These run on every driver's fake.
 - **Remote/protocol** changes go in `remote/`; `remote/protocol.py` documents the sockets and framing. A client fixture
   takes `transport`, so its tests run over the socket and over shared memory.
 - **Receive behaviour** (what `read`, `latest`, `flush` and `wait_available` promise) is tested in
-  `tests/test_receive_contract.py` on every way of receiving: a new override of the `_rx_*` hooks goes in its `RIGS`.
+  `tests/unit/base/test_receive_contract.py` on every way of receiving: a new override of the `_rx_*` hooks goes in its `RIGS`.
 - A vendor library update: `tools/vendor.py snapshot DRIVER` after bumping `ref` in `tools/vendor/DRIVER/vendor.toml`.
   Snapshots replace git submodules.
 
@@ -115,7 +115,7 @@ pysdrlib info                     # this installation: libraries, udev, radios, 
 - No backwards-compatibility aliases: rename, then fix the callers.
 - Docs have one home per kind:
   - concepts and reference live in docstrings, which are the API pages
-  - how-to lives in `docs/guide/*.md`, which embed `examples/*.py` (tested by `tests/test_examples.py`)
+  - how-to lives in `docs/guide/*.md`, which embed `examples/*.py` (tested by `tests/unit/project/test_examples.py`)
   - orientation lives here
   - what changed per release lives in `CHANGELOG.md` (the site's Changelog page): add a line under the unreleased
     version for anything a user would notice, breaking changes first

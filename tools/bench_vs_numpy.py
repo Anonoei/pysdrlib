@@ -3,7 +3,7 @@
     python tools/bench_vs_numpy.py            # one 131,072-sample transfer (a HackRF USB transfer)
     python tools/bench_vs_numpy.py --samples 1000000
 
-The numpy versions are the oracles in tests/reference/. Times are best-of-N seconds per call (the minimum is
+The numpy versions are the oracles in tests/support/reference/. Times are best-of-N seconds per call (the minimum is
 the most stable statistic on a busy machine); `speedup` is numpy time / native time.
 """
 import argparse
@@ -14,7 +14,7 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))   # for `reference`
-from reference import buffer_numpy, convert_numpy  # noqa: E402
+from support.reference import buffer_numpy, convert_numpy  # noqa: E402
 
 from pysdrlib.base import convert  # noqa: E402
 from pysdrlib.base.lib import samples  # noqa: E402

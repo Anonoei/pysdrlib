@@ -86,7 +86,8 @@ test-command = 'python -c "from pysdrlib.base.lib import _samples" && python {pr
 
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+testpaths = ["tests/unit"]
+pythonpath = ["tests"]
 markers = [
     "hardware: needs a physical device (set PYSDRLIB_HW=1)",
     "transmit: puts a real radio on the air (set PYSDRLIB_TX=1 as well as PYSDRLIB_HW=1)",

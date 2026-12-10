@@ -18,7 +18,7 @@ then fill in each `TODO`, checking as you go with `pysdrlib.testing`.
 | `<name>/lib/__init__.py` | The compiled extension's import (its error classes, `lib.err`, come from the extension) |
 | `_ext/<name>.py` | `LIB` (how the vendor library is found or built, and in `LIB.bundle` how a wheel carries it) and `get()` (the extension, for setup.py) |
 | `csrc/pysdrlib_native/<name>/` | `<name>_device.hpp/.cpp` (the wrapper) and `<name>_pybind.cpp` (its Python binding) |
-| `tests/devices.py` | A `Spec`, which puts the driver under every contract test |
+| `tests/support/devices.py` | A `Spec`, which puts the driver under every contract test |
 
 `csrc/` and `tests/` are at the top of the checkout, the rest is in `src/pysdrlib/`. Nothing else is edited: `pysdrlib.devices.ls()` finds a driver by its `Device = ...` line, and setup.py builds every
 `_ext/<name>.py` whose `get()` returns an extension. (Until it does, the driver is left out of the build.)
@@ -169,19 +169,19 @@ paths, hosts or addresses. A subclass doesn't inherit them.
 ## 5. Check it
 
 After changing a binding, regenerate the extension's type stubs (`pip install pybind11-stubgen`, then
-`python -m pysdrlib._ext.stubs`): editors read them, and `tests/test_stubs.py` fails until they list what the extension has.
+`python -m pysdrlib._ext.stubs`): editors read them, and `tests/unit/ext/test_stubs.py` fails until they list what the extension has.
 
     from pysdrlib import testing
     print(*testing.check_package("my_radio"), sep="\\n")
 
 `testing.check_driver` reports a gain stage with no setter, a `Setting` naming a method that does not exist, a
 default outside its range, a missing `SAMPLE_FORMAT`, a `LIB` without a `bundle`, `CAN_TRANSMIT` without a `_tx_write`. Errors are broken; warnings
-are missing polish. `tests/test_conformance.py` runs it on every driver.
+are missing polish. `tests/unit/api/test_conformance.py` runs it on every driver.
 
-Tests run without hardware. Add a `Spec` for the driver to `tests/devices.py`: it says how to encode a known sample
+Tests run without hardware. Add a `Spec` for the driver to `tests/support/devices.py`: it says how to encode a known sample
 block in the raw format, what a fake of the extension returns, and which calls must fail on a closed device. Every
 `test_device_contract.py` and `test_native_contract.py` test then runs on the driver over a fake. Put what is particular to
-the radio (its gain stages, rate snapping, quirks) in `tests/test_<name>_api.py` over the same fake. A test that
+the radio (its gain stages, rate snapping, quirks) in `tests/unit/drivers/test_<name>_api.py` over the same fake. A test that
 needs the radio is marked `hardware`, runs only with `PYSDRLIB_HW=1`, and skips when none is attached.
 One that transmits is marked `transmit` too, and also needs `PYSDRLIB_TX=1`.
 
@@ -191,7 +191,7 @@ The reference documentation is generated from docstrings: document the class, an
 as you would for a user. Fill in the docstring of `<name>/__init__.py`: what the radio is, its specs, what to install,
 and what you measured (the existing drivers show the shape). Add a row to the supported-devices table in the top-level
 README, and its page to `API_PAGES` in `tools/gen_docs.py` and under *Drivers* in `zensical.toml` (`python tools/builder.py -d` builds
-the site; `tests/test_docs.py` checks both).
+the site; `tests/unit/project/test_docs.py` checks both).
 
 ## Out of tree
 
