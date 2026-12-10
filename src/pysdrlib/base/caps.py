@@ -95,7 +95,8 @@ class Chain:
     tens of kHz to a MHz unless measured or locked). invert: the LO is above the
     signal, RF = lo - IF and the spectrum arrives mirrored (RF = IF + lo otherwise).
     antenna: the standard of antenna fitted to it (see `pysdrlib.base.antennas`). usable: [Range] of RF Hz it works at at all
-    (empty: the antenna's, else whatever the radio's tuning gives). optimal: [Range] of RF Hz it is best at (empty: the antenna's).
+    (empty: the antenna's, else whatever the radio's tuning gives). optimal: [Range] of RF Hz it is best at (empty: the antenna's, and on a tx chain
+    its `tx_optimal` if it has one).
     polarization: what the feed takes in, one of `POLARIZATIONS` ("H", "V", "RHCP", "LHCP"; None: not said). It describes
     the feed, not the signal.
     gain_db: the gain from the antenna to the radio's connector, negative for a loss (an LNB less its cable): a number, or
@@ -160,7 +161,10 @@ class Chain:
         return self.usable or _standard(self.antenna, "usable")
 
     def optimal_ranges(self):
-        return self.optimal or _standard(self.antenna, "optimal")
+        if self.optimal:
+            return self.optimal
+        tx = _standard(self.antenna, "tx_optimal") if self.direction == "tx" else []
+        return tx or _standard(self.antenna, "optimal")
 
     def to_if(self, rf):
         """The radio frequency for an over-the-air one"""

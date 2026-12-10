@@ -6,6 +6,7 @@ just ask for the over-the-air frequency they want (see `choose`, `pysdrlib.base.
     {
       "antenna": {                              // antenna standards of your own (ANT500 is built in); usable/optimal: [low, high] Hz
         "MYLPDA": {"optimal": [[430e6, 440e6]],
+                   // "tx_optimal": [[432e6, 438e6]], // for tx chains (left out: optimal)
                    "kind": "lpda",                // whip, dipole, biconical, lpda, yagi, dish, horn, discone, patch, helical, loop, or any text
                    "size": [0.5, 0.9],            // metres: what the kind measures (boom length for lpda, diameter for dish)
                    "impedance": 50}               // ohms
@@ -71,7 +72,7 @@ from ..base import antennas as _antennas
 from ..base import caps as _caps
 from ..base import station as _station
 
-_ANTENNA_KEYS = {"usable", "optimal", "doc", "kind", "size", "length", "impedance", "notes"}
+_ANTENNA_KEYS = {"usable", "optimal", "tx_optimal", "doc", "kind", "size", "length", "impedance", "notes"}
 _RADIO_KEYS = {"driver", "serial", "label", "chain", "ports", "rx_order", "description", "ppm", "ppm_accuracy", "clock_source",
                "bias_t", "rx_antenna", "tx_antenna", "settings", "level", "calibrated", "notes", "location", "max_input_dbm", "tx"}
 _PORT_KEYS = {"channel", "rx", "tx"}
@@ -270,6 +271,7 @@ def _register_antennas(data, prefix):
             _antennas.register(_antennas.Antenna(
                 name, usable=_ranges(f"antenna.{name}.usable", table.get("usable", [])),
                 optimal=_ranges(f"antenna.{name}.optimal", table.get("optimal", [])), doc=str(table.get("doc", "")),
+                tx_optimal=_ranges(f"antenna.{name}.tx_optimal", table.get("tx_optimal", [])),
                 kind=str(table["kind"]) if "kind" in table else None,
                 size=tuple(float(v) for v in size) if size is not None else None,
                 impedance=float(table["impedance"]) if "impedance" in table else None), replace=True)
