@@ -39,7 +39,7 @@ _EXPORTS = {name: module for module, names in (
     (".targets", ("discover", "Radio")),
     (".base.caps", ("Capabilities", "Range", "Setting", "Chain")),
     (".base.convert", ("SampleFormat", "sample_format")),
-    (".base.stream", ("RxMeta", "RxContext", "Event")),
+    (".base.stream", ("RxMeta", "RxContext", "Event", "RxEvent")),
     (".recording", ("record", "Recording")),
     (".group", ("RxGroup",)),
     (".base.gain", ("clip_fraction",)),
@@ -55,7 +55,7 @@ if TYPE_CHECKING:
     from .targets import discover, Radio
     from .base.caps import Capabilities, Range, Setting, Chain
     from .base.convert import SampleFormat, sample_format
-    from .base.stream import RxMeta, RxContext, Event
+    from .base.stream import RxMeta, RxContext, Event, RxEvent
     from .recording import record, Recording
     from .group import RxGroup
     from .base.gain import clip_fraction
@@ -92,7 +92,7 @@ def __dir__():
 
 __all__ = [
     "err", "warn", "devices", "options",
-    "Device", "Formats", "File", "FileSink", "PreRoll", "units", "status", "images", "record", "Recording", "RxGroup", "clip_fraction",
+    "Device", "Formats", "File", "FileSink", "PreRoll", "units", "status", "images", "record", "Recording", "RxGroup", "RxEvent", "clip_fraction",
     "device", "find", "open", "capabilities", "register", "DeviceInfo", "discover", "Radio",
     "Capabilities", "Range", "Setting", "Chain", "SampleFormat", "sample_format", "require", "RxMeta", "RxContext", "Event",
     "get_include",

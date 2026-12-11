@@ -39,3 +39,11 @@ def test_status_and_tx_quality_reach_the_hosted_radio(pair):
     assert pair[0].get_tx_quality() == "clean" and pair[1].get_tx_quality() == "quiet"
     s = pair[0].status()
     assert s["tx_quality"] == "clean" and s["rx_rate"] == 1e6
+
+
+def test_events_work_on_a_remote_radio(pair):
+    from pysdrlib.base.stream import RxMeta
+    seen = []
+    pair[0].on_event(seen.append)
+    pair[0]._announce(RxMeta(index=0, count=10, freq=915e6, rate=1e6, gaps=((0, 4),)))
+    assert [(e.kind, e.missing) for e in seen] == [("loss", 4)]

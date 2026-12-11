@@ -49,9 +49,11 @@ put. The simulated radios and the air model much more.
 
 ### Added
 
+`Device.on_event(callback)` (and `off_event`, and `Device.events`, the newest 100): what a receive stream reports as `RxEvent`s, called in the thread that read: "loss" (samples lost), "overload" (a converter at full scale), "stall" (before `err.StreamStalled` is raised) and "unlocked"/"locked" (the reference or synthesizers, asked every 2 s while someone listens). An `RxGroup` forwards its radios' events with `radio` set, and adds "misaligned".
+
 `Device.status()`: one dict of what a radio is doing and how it is kept (streams, tuning, clock, locks, temperature, time, when its transmitter was calibrated, its tracking settings), the same keys on every radio. `set_tx_quality("clean")` makes `start_tx` calibrate the transmitter where the radio has a calibration (`caps.tx_calibration`) and it is 100 MHz or more from the last one, at the price of a carrier pulse at that start; the default, "quiet", never does (`calibrate_tx()` stays for doing it on purpose).
 
-`pysdrlib.RxGroup` (`pysdrlib.group`): two or more open radios started at one time of their shared clock (`set_time` at the PPS, `start_rx(at=T)` on each) and read aligned, with each block's gaps kept and `Aligned.ok` saying whether they still cover the same instants. It runs on simulated radios in an air or hosted by a server, and refuses real hardware unless `allow_hardware=True`. Losses and misalignments are `GroupEvent`s (`events`, `lost`, `on_event`), `resync()` starts the radios again together, and `read(seconds=)` and `Aligned.stack()` read radios at different rates and join blocks.
+`pysdrlib.RxGroup` (`pysdrlib.group`): two or more open radios started at one time of their shared clock (`set_time` at the PPS, `start_rx(at=T)` on each) and read aligned, with each block's gaps kept and `Aligned.ok` saying whether they still cover the same instants. It runs on simulated radios in an air or hosted by a server, and refuses real hardware unless `allow_hardware=True`. Losses and misalignments are `RxEvent`s (`events`, `lost`, `on_event`), `resync()` starts the radios again together, and `read(seconds=)` and `Aligned.stack()` read radios at different rates and join blocks.
 
 Measuring the stream:
 

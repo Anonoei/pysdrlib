@@ -1,0 +1,68 @@
+"""`Device.on_event` and `Device.events`: what a receive stream reports, on every radio"""
+from dataclasses import replace
+
+import pytest
+
+from pysdrlib import err
+from pysdrlib.base.stream import RxEvent
+
+
+def test_a_lost_block_is_an_event(sdr, spec):
+    seen = []
+    sdr.on_event(seen.append)
+    m = _meta(sdr, gaps=((0, 9),))
+    sdr._announce(m)
+    assert [(e.kind, e.missing, e.channel) for e in seen] == [("loss", 9, 0)] and list(sdr.events) == seen
+
+
+def test_an_overload_is_an_event_only_over_the_threshold(sdr, spec):
+    sdr._announce(_meta(sdr, overload=0.0))
+    assert not sdr.events
+    sdr._announce(_meta(sdr, overload=0.2))
+    assert [(e.kind, e.value) for e in sdr.events] == [("overload", 0.2)]
+
+
+def test_a_stall_is_an_event_before_it_is_raised(sdr, spec):
+    sdr._read_into = lambda *a, **k: (_ for _ in ()).throw(err.StreamStalled("no samples"))
+    seen = []
+    sdr.on_event(seen.append)
+    with pytest.raises(err.StreamStalled):
+        sdr.read(100)
+    assert [e.kind for e in seen] == ["stall"] and "no samples" in seen[0].detail
+
+
+def test_off_event_stops_calls_and_a_raising_callback_is_skipped(sdr, spec):
+    seen = []
+    sdr.on_event(lambda e: 1 / 0)
+    sdr.on_event(seen.append)
+    sdr._announce(_meta(sdr, gaps=((0, 1),)))
+    assert len(seen) == 1
+    sdr.off_event(seen.append)
+    sdr._announce(_meta(sdr, gaps=((0, 1),)))
+    assert len(seen) == 1 and len(sdr.events) == 2
+    with pytest.raises(ValueError):
+        sdr.off_event(seen.append)
+
+
+def test_a_lock_change_is_an_event_asked_only_while_listening(sdr, spec, monkeypatch):
+    if not sdr.caps.sensors:
+        return
+    locked = {"ref_locked": True}
+    monkeypatch.setattr(type(sdr), "sensors", lambda self, channel=0: dict(locked))
+    asked = []
+    from pysdrlib.base import settings
+    monkeypatch.setattr(settings.events, "LOCK_CHECK", 0.0)
+    sdr._announce(_meta(sdr))
+    seen = []
+    sdr.on_event(seen.append)
+    sdr._announce(_meta(sdr))
+    locked["ref_locked"] = False
+    sdr._announce(_meta(sdr))
+    locked["ref_locked"] = True
+    sdr._announce(_meta(sdr))
+    assert [e.kind for e in seen] == ["unlocked", "locked"]
+
+
+def _meta(sdr, **changes):
+    from pysdrlib.base.stream import RxMeta
+    return replace(RxMeta(index=0, count=10, freq=100e6, rate=1e6), **changes)

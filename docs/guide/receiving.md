@@ -135,6 +135,17 @@ Hardware devices also watch their own stream each time you read. A stream that s
 
 Anything still buffered when a stall is detected is returned first.
 
+To be told instead of checking each block, `sdr.on_event(callback)` calls it with an `RxEvent` for a loss, an overload, a
+stall (before the exception) and a lock lost or regained (`unlocked`, `locked`). It runs in the thread that called `read`,
+so there is nothing to synchronise. `sdr.events` keeps the newest hundred to poll, and an `RxGroup` forwards its radios'
+events with `radio` set.
+
+```python
+@sdr.on_event
+def heard(e):
+    print(e.kind, e.index, e.missing)
+```
+
 ## Two radios, one start
 
 `RxGroup` starts radios on a shared clock at one instant and reads them aligned. Each block keeps its own gaps, and

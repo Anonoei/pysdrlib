@@ -50,6 +50,13 @@ class _Stream:
         counted in `RxMeta.discarded`, not as gaps. A remote viewer learns of its controller's changes from the stream,
         so a read made as one is still on its way returns samples from before it, and `RxMeta.freq` says so"""
         check_on_drop(on_drop)
+        try:
+            return self._read(count, timeout, meta, channel, on_drop, latest, port)
+        except err.StreamStalled as exc:
+            self._announce_stall(exc)
+            raise
+
+    def _read(self, count, timeout, meta, channel, on_drop, latest, port):
         if port is not None:
             channel = self._port_channels(port, channel)
         elif channel is None:
@@ -58,12 +65,14 @@ class _Stream:
             self._skip_to_latest(int(count), (channel,) if np.isscalar(channel) else tuple(channel))
         if not np.isscalar(channel):
             out, metas = self._read_aligned(int(count), timeout, True, tuple(channel))
+            self._announce(metas)
             gap_check(on_drop, out, metas)
             if self._trackers:
                 self._track_read(tuple(channel), out, metas)
             return (out, metas) if meta else out
         out = np.empty(int(count), dtype=np.complex64)
         m = self._read_into(out, timeout, channel)
+        self._announce(m)
         gap_check(on_drop, out, m)
         if self._trackers:
             self._track_read((channel,), out[None], [m])
@@ -136,7 +145,12 @@ class _Stream:
         check_on_drop(on_drop)
         if out.dtype != np.complex64 or not out.flags.c_contiguous:
             raise TypeError("read_into needs a contiguous complex64 array")
-        m = self._read_into(out, timeout, channel)
+        try:
+            m = self._read_into(out, timeout, channel)
+        except err.StreamStalled as exc:
+            self._announce_stall(exc)
+            raise
+        self._announce(m)
         gap_check(on_drop, out, m)
         if self._trackers:
             self._track_read((channel,), out[None], [m])

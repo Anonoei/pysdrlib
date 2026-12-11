@@ -120,7 +120,7 @@ def test_misalignment_is_an_event_and_a_bad_callback_is_skipped(pair):
         got = g.read(1000)
         late = [got.meta[0], replace(got.meta[1], hw_time=got.meta[1].hw_time + 1e-3)]
         g._report(g._aligned(got.samples, late))
-    assert [e.kind for e in seen] == ["misaligned"] and seen[0].offset == pytest.approx(1e-3, abs=1e-6)
+    assert [e.kind for e in seen] == ["misaligned"] and seen[0].value == pytest.approx(1e-3, abs=1e-6)
 
 
 def test_resync_starts_again_together(pair):
@@ -131,3 +131,16 @@ def test_resync_starts_again_together(pair):
         t2 = g.resync(lead=0.2)
         got = g.read(1000)
     assert t2 > t1 and g.lost == [0, 0] and got.ok
+
+
+def test_a_radios_overload_and_stall_reach_the_group_with_its_number(pair):
+    from pysdrlib.base.stream import RxMeta
+    seen = []
+    with RxGroup(pair) as g:
+        g.on_event(seen.append)
+        g.start(lead=0.3)
+        pair[1]._announce(RxMeta(index=0, count=10, freq=915e6, rate=1e6, overload=0.5))
+        pair[0]._announce_stall(err.StreamStalled("stuck"))
+        pair[0]._announce(RxMeta(index=0, count=10, freq=915e6, rate=1e6, gaps=((0, 3),)))   # (loss: the group counts it itself)
+    assert [(e.kind, e.radio) for e in seen] == [("overload", 1), ("stall", 0)]
+    assert not pair[0]._listeners

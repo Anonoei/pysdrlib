@@ -26,6 +26,24 @@ class Event:
     channel: int = 0
 
 @dataclass(frozen=True)
+class RxEvent:
+    """Something a receive stream (or a group of them) reported: `Device.on_event`, `Device.events`.
+    kind: "loss", "overload", "stall", "unlocked", "locked", and a group's "misaligned" (`RxGroup`); channel, index: where in
+    the stream (the first sample of the block it was found in); missing: samples lost ("loss"); value: the share of the block's
+    samples at full scale ("overload"), or the seconds a block was off the first radio's ("misaligned"); detail: the reason
+    in words (a stall's, which lock); hw_time / time: the radio's clock and `time.monotonic()` at the block; radio: which
+    radio of a group (None: a lone device's)"""
+    kind: str
+    channel: int
+    index: int
+    missing: int = 0
+    value: Optional[float] = None
+    detail: str = ""
+    hw_time: Optional[float] = None
+    time: Optional[float] = None
+    radio: Optional[int] = None
+
+@dataclass(frozen=True)
 class RxContext:
     """How one receive channel's samples came to be: what a recording keeps so a reader can place them over the air
     (`Device.get_rx_context`; SigMF stores it as `pysdrlib:rx`, see `pysdrlib.file.sigmf`)

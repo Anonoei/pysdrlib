@@ -1,0 +1,78 @@
+"""`Device`'s events: what a receive stream tells a program is wrong, to poll or be called with"""
+import collections
+import time
+
+from .. import logger
+from . import settings
+from .stream import RxEvent
+
+_log = logger.new("events")
+
+
+class _Events:
+    def _init_events(self):
+        self.events = collections.deque(maxlen=settings.events.KEEP)   # the newest `RxEvent`s, the newest last (`on_event`)
+        self._listeners = []
+        self._ref_locked = None     # the last lock state heard (None: not asked yet)
+        self._lock_asked = 0.0      # time.monotonic() the locks were last asked about
+
+    def on_event(self, callback):
+        """Call `callback(RxEvent)` for what a receive stream reports, in the thread that read it (there is no thread of its
+        own: a callback that blocks holds the next read, and one that raises is logged and skipped). Returns `callback`, so
+        it also decorates. The kinds, `RxEvent.kind`:
+
+        - "loss": samples were lost in or before a block (`missing` of them, at stream index `index`)
+        - "overload": a block's converter reached full scale (`value`: the share of samples there, `RxMeta.overload`, over
+          `settings.events.OVERLOAD`)
+        - "stall": the stream stopped delivering (`err.StreamStalled`, raised after the event; the reason is `detail`)
+        - "unlocked" / "locked": the reference clock (`ref_locked`) or the synthesizers (`lo_locked`) lost or regained lock
+          (`detail` says which). Asked of the radio every `settings.events.LOCK_CHECK` seconds, and only while someone is
+          listening (a query to the radio, over a network for a remote one)
+
+        Every event is also kept in `events` (the newest 100), whether or not anyone listens"""
+        self._listeners.append(callback)
+        return callback
+
+    def off_event(self, callback):
+        """Stop calling `callback` (what `on_event` took). Raises `ValueError` if it wasn't added"""
+        self._listeners.remove(callback)
+
+    def _emit(self, event):
+        self.events.append(event)
+        for callback in list(self._listeners):
+            try:
+                callback(event)
+            except Exception:
+                _log.exception("an on_event callback raised")
+
+    def _announce(self, metas):
+        """After a read: the events its blocks' `RxMeta` and the radio's locks carry"""
+        for m in metas if isinstance(metas, list) else [metas]:
+            if m.gaps:
+                self._emit(RxEvent("loss", m.channel, m.index, m.dropped, hw_time=m.hw_time, time=m.time))
+            if m.overload is not None and m.overload > settings.events.OVERLOAD:
+                self._emit(RxEvent("overload", m.channel, m.index, value=m.overload, hw_time=m.hw_time, time=m.time))
+        if self._listeners and self.caps.sensors:
+            self._check_locks()
+
+    def _announce_stall(self, exc):
+        self._emit(RxEvent("stall", self._rx_channels[0], 0, detail=str(exc), time=time.monotonic()))
+
+    def _check_locks(self):
+        now = time.monotonic()
+        if now - self._lock_asked < settings.events.LOCK_CHECK:
+            return
+        self._lock_asked = now
+        try:
+            have = self.sensors()
+        except Exception:
+            return
+        locks = {k: have.get(k) for k in ("ref_locked", "lo_locked")}
+        if all(v is None for v in locks.values()):
+            return
+        state = all(v is not False for v in locks.values())
+        if self._ref_locked is not None and state != self._ref_locked:
+            lost = [k for k, v in locks.items() if v is False]
+            self._emit(RxEvent("locked" if state else "unlocked", self._rx_channels[0], 0, time=now,
+                               detail=", ".join(lost) if lost else "locks regained"))
+        self._ref_locked = state

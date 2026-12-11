@@ -27,14 +27,15 @@ transmits.
 """
 import collections
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Optional
 
 import numpy as np
 
 from . import err, logger, settings
+from .base.stream import RxEvent
 
-__all__ = ["RxGroup", "Aligned", "GroupEvent"]
+__all__ = ["RxGroup", "Aligned"]
 
 
 log = logger.new("group")
@@ -62,19 +63,6 @@ class Aligned:
         if len({x.shape for x in self.samples}) != 1:
             raise err.InvalidValue(f"the blocks differ in shape: {[x.shape for x in self.samples]}")
         return np.stack(self.samples)
-
-
-@dataclass(frozen=True)
-class GroupEvent:
-    """Something `RxGroup.read` found: kind "loss" (radio `radio` lost `missing` samples, at stream index `index`) or
-    "misaligned" (a block started `offset` seconds from the first radio's: `missing` is 0); `hw_time` of the block it was
-    found in"""
-    kind: str
-    radio: int
-    index: int
-    missing: int
-    hw_time: Optional[float]
-    offset: Optional[float] = None
 
 
 def _is_hardware(dev) -> bool:
@@ -116,9 +104,10 @@ class RxGroup:
         self.start_time: Optional[float] = None
         self.channels = None
         self._started = False
-        self.events = collections.deque(maxlen=settings.group.EVENTS)   # `GroupEvent`s, the newest last (poll it, or `on_event`)
+        self.events = collections.deque(maxlen=settings.group.EVENTS)   # `RxEvent`s, the newest last (poll it, or `on_event`)
         self.lost = [0] * len(self.devices)   # samples each radio has lost since `start`
         self._listeners = []
+        self._forwards = []   # (radio, forwarder) on each radio's `on_event` while started
 
     # ------------------------------------------------------------------ start and stop
     def start(self, at=None, lead=None, channels=None):
@@ -159,12 +148,17 @@ class RxGroup:
             for d in started:
                 d.stop_rx()
             raise
+        for i, d in enumerate(self.devices):
+            def forward(e, i=i):   # (loss is the group's own count of each read: the radio's would be a second one)
+                if e.kind != "loss":
+                    self._publish(replace(e, radio=i))
+            self._forwards.append((d, d.on_event(forward)))
         self.start_time, self.channels, self._started = t, channels, True
         self.lost = [0] * len(self.devices)
         return t
 
     def on_event(self, callback):
-        """Call `callback(GroupEvent)` for every loss or misalignment `read` finds, in the thread that read (there is none
+        """Call `callback(RxEvent)` for every loss or misalignment `read` finds, and every overload, stall or lock change a radio reports (`Device.on_event`; `RxEvent.radio` says which), in the thread that read (there is none
         of its own: a callback that blocks holds the next read; one that raises is logged and skipped). Returns `callback`,
         so it also decorates"""
         self._listeners.append(callback)
@@ -179,6 +173,9 @@ class RxGroup:
 
     def stop(self):
         """Stop every radio's receive stream"""
+        for d, forward in self._forwards:
+            d.off_event(forward)
+        self._forwards = []
         for d in self.devices:
             if d.state["rx"]:
                 d.stop_rx()
@@ -215,17 +212,20 @@ class RxGroup:
             for _, missing in first.gaps:
                 self.lost[i] += missing
             if first.gaps:
-                found.append(GroupEvent("loss", i, first.index, first.dropped, first.hw_time))
+                found.append(RxEvent("loss", first.channel, first.index, first.dropped, hw_time=first.hw_time, time=first.time, radio=i))
             offset = got.offsets[i]
             if i and offset is not None and abs(offset) > settings.group.SAMPLE_TOLERANCE / first.rate:
-                found.append(GroupEvent("misaligned", i, first.index, 0, first.hw_time, offset))
+                found.append(RxEvent("misaligned", first.channel, first.index, value=offset, hw_time=first.hw_time, time=first.time, radio=i))
         for e in found:
-            self.events.append(e)
-            for callback in self._listeners:
-                try:
-                    callback(e)
-                except Exception:
-                    log.exception("RxGroup: an on_event callback raised")
+            self._publish(e)
+
+    def _publish(self, e):
+        self.events.append(e)
+        for callback in list(self._listeners):
+            try:
+                callback(e)
+            except Exception:
+                log.exception("RxGroup: an on_event callback raised")
 
     def _aligned(self, samples, metas) -> Aligned:
         firsts = [m[0] if isinstance(m, (list, tuple)) else m for m in metas]
