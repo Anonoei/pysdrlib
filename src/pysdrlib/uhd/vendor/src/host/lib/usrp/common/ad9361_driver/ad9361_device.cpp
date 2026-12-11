@@ -18,6 +18,8 @@
 #include <boost/scoped_array.hpp>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
+#include <string>
 #include <thread>
 
 ////////////////////////////////////////////////////////////
@@ -83,6 +85,15 @@ const double ad9361_device_t::AD9361_MAX_GAIN         = 89.75;
 const double ad9361_device_t::AD9361_MIN_CLOCK_RATE   = 220e3;
 const double ad9361_device_t::AD9361_MAX_CLOCK_RATE   = 61.44e6;
 const double ad9361_device_t::AD9361_CAL_VALID_WINDOW = 100e6;
+
+/* pysdrlib: the TX quadrature calibration sends a tone out of the TX path (a short carrier pulse at the TX frequency, each
+ * time it runs: when a TX chain is enabled, which a transmit stream does, and when TX is tuned 100 MHz or more), so it
+ * runs only where PYSDRLIB_UHD_TX_CAL is "auto" (read each time) */
+static bool tx_calibration_allowed()
+{
+    const char* mode = std::getenv("PYSDRLIB_UHD_TX_CAL");
+    return mode != nullptr && std::string(mode) == "auto";
+}
 // Max bandwdith is due to filter rolloff in analog filter stage
 const double ad9361_device_t::AD9361_MIN_BW = 200e3;
 const double ad9361_device_t::AD9361_MAX_BW = 56e6;
@@ -2055,7 +2066,7 @@ void ad9361_device_t::set_active_chains(bool tx1, bool tx2, bool rx1, bool rx2)
      * require user intervention (currently triggered by tuning difference that
      * is > 100 MHz). Late calibration provides better performance.
      */
-    if (tx1 | tx2)
+    if ((tx1 | tx2) && tx_calibration_allowed())
         _calibrate_tx_quadrature();
 
     /* Put back into FDD state if necessary */
@@ -2171,7 +2182,8 @@ double ad9361_device_t::tune(direction_t direction, const double value)
 
             _last_rx_cal_freq = tune_freq;
         } else {
-            _calibrate_tx_quadrature();
+            if (tx_calibration_allowed())
+                _calibrate_tx_quadrature();
             _last_tx_cal_freq = tune_freq;
         }
 
