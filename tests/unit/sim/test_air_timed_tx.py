@@ -69,3 +69,14 @@ def test_the_airs_delay_adds_to_the_latency(tmp_path):
         assert out["seconds"] == pytest.approx(0.02 + 20e-6, abs=2e-6)
     finally:
         sdr.close()
+
+
+def test_a_transmitting_sim_in_an_air_has_the_airs_nominal_latency(tmp_path):
+    from pysdrlib.air import Air
+    air = Air("nominal", directory=str(tmp_path), latency=0.25)
+    tx = pysdrlib.device("sim", transmit=True)
+    tx.open(air=air)
+    try:
+        assert tx.caps.tx_rx_latency == 0.25 and not tx.caps.tx_rx_latency_measured
+    finally:
+        tx.close()
