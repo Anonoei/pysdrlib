@@ -42,6 +42,7 @@ _EXPORTS = {name: module for module, names in (
     (".base.stream", ("RxMeta", "RxContext", "Event")),
     (".recording", ("record", "Recording")),
     (".base.gain", ("clip_fraction",)),
+    ("._include", ("get_include",)),
 ) for name in names}
 
 if TYPE_CHECKING:
@@ -56,6 +57,7 @@ if TYPE_CHECKING:
     from .base.stream import RxMeta, RxContext, Event
     from .recording import record, Recording
     from .base.gain import clip_fraction
+    from ._include import get_include
 
 def __getattr__(name):
     if name in _EXPORTS:
@@ -91,4 +93,5 @@ __all__ = [
     "Device", "Formats", "File", "FileSink", "PreRoll", "units", "status", "images", "record", "Recording", "clip_fraction",
     "device", "find", "open", "capabilities", "register", "DeviceInfo", "discover", "Radio",
     "Capabilities", "Range", "Setting", "Chain", "SampleFormat", "sample_format", "require", "RxMeta", "RxContext", "Event",
+    "get_include",
 ]

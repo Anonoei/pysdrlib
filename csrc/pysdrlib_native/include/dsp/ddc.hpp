@@ -18,7 +18,7 @@
 // everything beyond +-0.5 of it 100 dB down (nothing from outside the band folds into it). Full scale in is full scale
 // out: a complex tone of amplitude 1, or a real one of amplitude 1 (a full-scale ADC), comes out with amplitude 1.
 // Rates: any. Where the output rate is the input's times p/q with p and q of no prime factors but 2, 3 and 5 (as FFT
-// sizes must be: PFFFT's), q up to 65536, the FFTs make it alone (2.4 or 2.048 MS/s of 64, 48 kS/s of 2.4 MS/s...).
+// sizes must be), q up to 65536, the FFTs make it alone (2.4 or 2.048 MS/s of 64, 48 kS/s of 2.4 MS/s...).
 // Otherwise they make such a rate a quarter or more above it, and a polyphase resampler the rest (44.1 kS/s...). Below 1/64 of the input rate a first stage
 // decimates by a power of two, so the second's filter stays short.
 
@@ -34,7 +34,9 @@
 #include <tuple>
 #include <vector>
 
+#include "convert/cpu.hpp"
 #include "pffft.h"
+#include "pysdrlib/fft/fft.hpp"
 
 namespace hw {
 namespace dsp {
@@ -50,7 +52,8 @@ constexpr double MIN_RATIO = 1.0 / 64;    // below it, a first stage decimates b
 constexpr int MAX_FFT = 1 << 22;
 constexpr long MAX_DENOMINATOR = 1L << 16;   // (a stage's FFT is a multiple of it)
 
-// Whether PFFFT transforms `n` points: 2^a 3^b 5^c, a multiple of 32 for a real transform and of 16 for a complex one
+// Whether a stage's FFT may be `n` points: 2^a 3^b 5^c, a multiple of 32 for a real transform (PFFFT's rule) and of 16
+// for a complex one
 inline bool fft_size_ok(long n, bool real) {
     if (n <= 0 || n % (real ? 32 : 16)) return false;
     for (long f : {2L, 3L, 5L})
@@ -114,6 +117,11 @@ inline Setup fft_setup(int n, bool real) {
     return Setup(s);
 }
 
+// The complex transforms' kernel for this CPU (PYSDRLIB_SIMD caps it, as the conversion's)
+inline const pysdrlib::fft::Kernels& fft_kernels() {
+    return hw::simd_level() >= hw::Simd::avx2 ? pysdrlib::fft::kernels_avx2 : pysdrlib::fft::kernels_generic;
+}
+
 inline double bessel_i0(double x) {
     double sum = 1, term = 1;
     for (int k = 1; k < 500; k++) {
@@ -170,14 +178,23 @@ public:
         keep_from_ = static_cast<int>(static_cast<long>(overlap_) * m_ / n_);
         delay_ = (taps - 1) / 2.0;
 
-        fwd_ = fft_setup(n_, real_);
-        inv_ = fft_setup(m_, false);
+        // With AVX2, pysdrlib's FFT does the complex transforms (more than twice as fast as PFFFT there). Without, PFFFT
+        // does (the same speed or better), and it always does a real input's
+        const pysdrlib::fft::Kernels& kernels = fft_kernels();
+        if (kernels.avx2) {
+            kernels_ = &kernels;
+            if (!real_) fwd_ = std::make_unique<pysdrlib::fft::Plan<float>>(n_);
+            inv_ = std::make_unique<pysdrlib::fft::Plan<float>>(m_);
+        } else {
+            pinv_ = fft_setup(m_, false);
+        }
+        if (!fwd_) pfwd_ = fft_setup(n_, real_);
         const int comps = real_ ? 1 : 2;
         buf_ = aligned_floats(size_t(n_) * comps);
         spec_ = aligned_floats(size_t(n_) * 2);
         bins_ = aligned_floats(size_t(m_) * 2);
         gather_ = aligned_floats(size_t(m_) * 2);
-        work_ = aligned_floats(size_t(std::max(n_, m_)) * 2);
+        work_ = aligned_floats(size_t(std::max(n_, m_)) * 4);
 
         // The filter's spectrum at the m bins kept (m/2 each side of 0), with the FFTs' scaling and the gain folded in
         Floats ht = aligned_floats(size_t(n_) * 2), hf = aligned_floats(size_t(n_) * 2);
@@ -272,7 +289,8 @@ private:
     // A whole block in buf_: its new input's outputs, then the last `overlap_` samples move to the front. (The complex
     // arithmetic is written out: std::complex's operator* is a library call that checks for infinities)
     void block(std::vector<cfloat>& out) {
-        pffft_transform_ordered(fwd_.get(), buf_.get(), spec_.get(), work_.get(), PFFFT_FORWARD);
+        if (fwd_) pysdrlib::fft::transform(*kernels_, *fwd_, buf_.get(), false, 1.0f, work_.get(), spec_.get());
+        else pffft_transform_ordered(pfwd_.get(), buf_.get(), spec_.get(), work_.get(), PFFFT_FORWARD);
         float* b = bins_.get();
         const int half = m_ / 2;
         // The input's bins around the tuned one, bin 0 of the output (DC) first: from bin_ for half of them, and the half
@@ -280,7 +298,8 @@ private:
         fetch(0, half, ((bin_ % n_) + n_) % n_);
         fetch(half, m_ - half, (((bin_ - (m_ - half)) % n_) + n_) % n_);
         vec::cmul(b, gather_.get(), filter_.data(), size_t(m_));
-        pffft_transform_ordered(inv_.get(), b, b, work_.get(), PFFFT_BACKWARD);
+        if (inv_) pysdrlib::fft::transform(*kernels_, *inv_, b, true, 1.0f, work_.get(), b);
+        else pffft_transform_ordered(pinv_.get(), b, b, work_.get(), PFFFT_BACKWARD);
 
         // The bins moved whole mixed the block as if it began at sample 0: turn it to where it is in the stream, and the
         // mixer turns each sample by what is left of the shift
@@ -305,7 +324,9 @@ private:
     double in_rate_;
     int n_ = 0, m_ = 0, step_ = 0, overlap_ = 0, keep_from_ = 0, fill_ = 0;
     double delay_ = 0;
-    Setup fwd_, inv_;
+    Setup pfwd_, pinv_;   // PFFFT's, where pysdrlib's FFT (below) isn't used
+    std::unique_ptr<pysdrlib::fft::Plan<float>> fwd_, inv_;
+    const pysdrlib::fft::Kernels* kernels_ = nullptr;
     Floats buf_, spec_, bins_, work_, gather_;
     std::vector<float> filter_, rot_;   // (interleaved I/Q) the filter at the bins kept; the mixer's turn at each output
     long bin_ = 0;

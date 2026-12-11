@@ -25,8 +25,9 @@ def built(tmp_path_factory):
     if not (NATIVE / "uhd" / "uhd_device.cpp").is_file():
         pytest.skip("no C++ sources here")
     out = tmp_path_factory.mktemp("fake_uhd")
-    includes = [pybind11.get_include(), sysconfig.get_path("include"), NATIVE / "include", NATIVE / "uhd", NATIVE / "pffft"]
-    # PFFFT, as C (the DDC's FFT), as setup.py links it
+    includes = [pybind11.get_include(), sysconfig.get_path("include"), NATIVE / "include", NATIVE / "uhd", NATIVE / "pffft",
+                NATIVE.parents[1] / "src" / "pysdrlib" / "include"]
+    # PFFFT, as C (the DDC's transform of real samples), as setup.py links it
     pffft = []
     for name in ("pffft.c", "pffft_common.c"):
         obj = out / (name + ".o")
@@ -34,11 +35,12 @@ def built(tmp_path_factory):
                                "-o", str(obj)], capture_output=True, text=True)
         assert made.returncode == 0, made.stderr[-4000:]
         pffft.append(str(obj))
-    # (the conversion's loops in their two builds, as setup.py links them: here both without the AVX2 flag)
+    # (the conversion's loops and the FFT's in their two builds, as setup.py links them: here all without the AVX2 flag)
     command = [COMPILER, "-std=c++17", "-O1", "-shared", "-fPIC", "-fvisibility=hidden", "-pthread", "-ffp-contract=off",
                *(f"-I{path}" for path in includes), str(NATIVE / "uhd" / "uhd_device.cpp"),
                str(NATIVE / "uhd" / "uhd_pybind.cpp"), str(SUPPORT / "fake_uhd" / "shim.cpp"),
-               str(NATIVE / "convert" / "convert_base.cpp"), str(NATIVE / "convert" / "convert_avx2.cpp"), *pffft,
+               str(NATIVE / "convert" / "convert_base.cpp"), str(NATIVE / "convert" / "convert_avx2.cpp"),
+               str(NATIVE / "fft" / "fft_base.cpp"), str(NATIVE / "fft" / "fft_avx2.cpp"), *pffft,
                "-o", str(out / ("_uhd" + sysconfig.get_config_var("EXT_SUFFIX")))]
     if sys.platform == "darwin":
         command += ["-undefined", "dynamic_lookup"]

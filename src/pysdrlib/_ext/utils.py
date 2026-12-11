@@ -439,7 +439,12 @@ CONVERT_DEPENDS = ("include/convert/loops.inl", "include/convert/table.hpp", "in
 # The air's mixing loops (include/air/mix_loops.inl), built for any CPU, with AVX2 and with AVX-512, into the sample extension
 AIR = NATIVE / "air"
 AIR_DEPENDS = ("include/air/mix_loops.inl", "include/air/mix.hpp", "include/convert/cpu.hpp")
-# PFFFT (tools/vendor/pffft), the FFT under the DDC (include/dsp/ddc.hpp): compiled once, as C, into every extension too
+# pysdrlib's FFT (include/pysdrlib/fft, shipped in the package: `pysdrlib.get_include`), built for any CPU and with AVX2,
+# into every extension: the DDC's complex transforms
+FFT = NATIVE / "fft"
+INCLUDE = Path("src/pysdrlib/include")
+FFT_DEPENDS = ("pysdrlib/fft/kernel.inl", "pysdrlib/fft/table.hpp")
+# PFFFT (tools/vendor/pffft), the DDC's transform of real samples, under the DDC (include/dsp/ddc.hpp): compiled once, as C, into every extension too
 PFFFT = NATIVE / "pffft"
 PFFFT_SOURCES = ("pffft.c", "pffft_common.c")
 
@@ -456,7 +461,7 @@ def build_ext_command():
 
     class BuildExt(build_ext):
         def build_extensions(self):
-            objects = [*self._convert_objects(newer_group), *self._pffft_objects(newer_group)]
+            objects = [*self._convert_objects(newer_group), *self._fft_objects(newer_group), *self._pffft_objects(newer_group)]
             air = self._air_objects(newer_group)
             for ext in self.extensions:
                 mine = objects + (air if ext.name.endswith("._samples") else [])   # (the air's loops are the sample extension's alone)
@@ -480,6 +485,23 @@ def build_ext_command():
                 if self.force or newer([src, *_posix(*(NATIVE / d for d in CONVERT_DEPENDS))], obj):
                     self.compiler.compile([src], output_dir=self.build_temp, include_dirs=_posix(NATIVE / "include"),
                                           extra_postargs=flags)
+                objects.append(obj)
+            return objects
+
+        def _fft_objects(self, newer):
+            """The FFT's kernel, once for any CPU and, on x86-64, with AVX2: as the conversion's"""
+            msvc = self.compiler.compiler_type == "msvc"
+            x86 = self.plat_name.lower().endswith(("x86_64", "amd64"))
+            common = ["/std:c++17", "/O2", "/EHsc"] if msvc else ["-std=c++17", "-O3", "-fvisibility=hidden", *FP_FLAGS]
+            objects = []
+            for name in ("fft_base.cpp", "fft_avx2.cpp"):
+                src = (FFT / name).as_posix()
+                wide = x86 and "avx2" in name
+                flags = common + ((["/arch:AVX2"] if msvc else ["-mavx2"]) if wide else
+                                  ["-march=x86-64", "-mtune=generic"] if x86 and not msvc else [])
+                obj = self.compiler.object_filenames([src], output_dir=self.build_temp)[0]
+                if self.force or newer([src, *_posix(*(INCLUDE / d for d in FFT_DEPENDS))], obj):
+                    self.compiler.compile([src], output_dir=self.build_temp, include_dirs=_posix(INCLUDE), extra_postargs=flags)
                 objects.append(obj)
             return objects
 
@@ -552,9 +574,10 @@ def pybind_extension(device: str, header_dir, header, extra_sources=(), include_
     return Pybind11Extension(
         name=f"pysdrlib.{device}.lib._{device}",
         sources=_posix(src / f"{device}_pybind.cpp", src / f"{device}_device.cpp", *(src / f for f in extra_sources)),
-        include_dirs=_posix(*headers, *include_dirs, shared, src, PFFFT),
+        include_dirs=_posix(*headers, *include_dirs, shared, src, INCLUDE, PFFFT),
         depends=_posix(src / f"{device}_device.hpp", *(d / header for d in headers), shared / "rtl_tuners.hpp",
                        shared / "dsp" / "ddc.hpp", shared / "dsp" / "vec.hpp",
+                       INCLUDE / "pysdrlib" / "fft" / "fft.hpp", INCLUDE / "pysdrlib" / "fft" / "table.hpp",
                        *(shared / f"hardware_{part}.hpp"
                          for part in ("wrapper", "threaded", "pybind", "format", "convert", "rx", "ring", "tx")),
                        *(shared / "convert" / f for f in ("cpu.hpp", "table.hpp"))),
@@ -581,8 +604,9 @@ def samples_extension():
     return Pybind11Extension(
         name="pysdrlib.base.lib._samples",
         sources=_posix(src / "samples_pybind.cpp"),
-        include_dirs=_posix(shared, PFFFT),
-        depends=_posix(shared / "dsp" / "ddc.hpp", shared / "dsp" / "vec.hpp", shared / "air" / "mix.hpp", *(shared / f"hardware_{part}.hpp"
+        include_dirs=_posix(shared, INCLUDE, PFFFT),
+        depends=_posix(INCLUDE / "pysdrlib" / "fft" / "fft.hpp", INCLUDE / "pysdrlib" / "fft" / "table.hpp",
+                       shared / "dsp" / "ddc.hpp", shared / "dsp" / "vec.hpp", shared / "air" / "mix.hpp", *(shared / f"hardware_{part}.hpp"
                          for part in ("format", "convert", "ring", "shm", "wrapper", "pybind", "rx", "tx")),
                        *(shared / "convert" / f for f in ("cpu.hpp", "table.hpp"))),
         extra_compile_args=list(FP_FLAGS),   # (its own: Pybind11Extension adds to it)
