@@ -85,7 +85,8 @@ def _count_input_from_here(dev, channels, target, timeout):
     arrives until then is still at the setting before. (Nothing to do without a DDC)"""
     if dev.take_rx_overload(channels) is None:
         return
-    dev.read(1, timeout=timeout, channel=target)   # (waits for the first sample the flush lets through)
+    # (past the first the flush lets through. A block, not one sample: a read skips its own size at a time)
+    dev.read(4096, timeout=timeout, channel=target)
     dev.take_rx_overload(channels)
 
 
