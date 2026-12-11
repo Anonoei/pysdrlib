@@ -28,12 +28,13 @@ template <class F> int past_stall(rtlsdr_dev_t* dev, F call) {
 }
 
 // librtlsdr's own transfers are 256 KiB, 55 ms at 2.4 MS/s, and a change takes two of them to show: here one holds
-// about 10 ms, in the sizes below, with as many on the way as give about the same buffering
-constexpr double TRANSFER_SECONDS = 0.01;
-constexpr uint32_t TRANSFER_STEP = 16384, TRANSFER_MOST = 65536, TRANSFERS = 64;   // (bytes, bytes, count)
+// about 5 ms (measured on a Blog V4: a flushed gain step takes 86 ms, 99 at 10 ms, 190 at 55; below 5 ms it gains 3 ms
+// for over half as much CPU again), with as many on the way as give about 0.6 s of buffering
+constexpr double TRANSFER_SECONDS = 0.005;
+constexpr uint32_t TRANSFER_STEP = 512, TRANSFER_LEAST = 2048, TRANSFER_MOST = 65536, TRANSFERS = 128;   // (bytes, bytes, bytes, count)
 uint32_t transfer_bytes(uint32_t rate) {
     auto bytes = static_cast<uint32_t>(rate * 2.0 * TRANSFER_SECONDS);
-    return std::clamp((bytes + TRANSFER_STEP - 1) / TRANSFER_STEP * TRANSFER_STEP, TRANSFER_STEP, TRANSFER_MOST);
+    return std::clamp((bytes + TRANSFER_STEP - 1) / TRANSFER_STEP * TRANSFER_STEP, TRANSFER_LEAST, TRANSFER_MOST);
 }
 }
 
