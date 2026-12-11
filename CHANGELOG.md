@@ -56,7 +56,8 @@ Measuring the stream:
   CPU (`--device`, `--rates`, `--values`, `--load N`; saved per machine like the other benchmarks).
 - The transfers are settings of each driver (`pysdrlib.<driver>.settings`, read when a stream starts, UHD's when the
   radio is opened): RTL-SDR, HackRF (through a patch of the vendored libhackrf), bladeRF, RX-888 (the transfers in flight,
-  through a patch of its core) and UHD's receive frames. The defaults are the ones before, but for the RTL-SDR's (below).
+  through a patch of its core) and UHD's receive frames. The defaults are the ones before, but for the RTL-SDR's and the
+  HackRF's receive (32 KiB transfers, not 256: a flushed gain step takes 46 ms, not 91, with nothing lost).
   `tools/vendor.py` applies a recipe's `patches/` to a snapshot.
 
 Finding servers:
