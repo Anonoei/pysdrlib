@@ -41,7 +41,7 @@ class HackRF(NativeDevice):
     # and the synthesizer settles ~0.6 ms later. Measured on a HackRF One (firmware 2024.02.1) at 2, 10 and 20 MS/s,
     # retuning at random moments onto an FM station: at most 131072 + 12352 samples after the mark (20 MS/s);
     # skipping one transfer + 5 ms gave 120/120 clean blocks
-    RETUNE_SAMPLES = 131072   # (one transfer of upstream's; `_set_transfers`: the receive stream's own)
+    RETUNE_SAMPLES = 131072   # (one transfer of upstream's; the receive stream's own: `_capabilities`, `_set_transfers`)
     RETUNE_SETTLE = 0.005
     # Great Scott Gadgets: start at RF off, IF 16, baseband 16 (the defaults); raise or lower IF and baseband roughly
     # equally; turn the RF amp on when weak signals need it. So a total keeps IF and baseband about equal in dB, and
@@ -120,6 +120,7 @@ class HackRF(NativeDevice):
         return self.TX_IN_FLIGHT   # however little was written, it waits behind the transfers of silence already queued
 
     def _capabilities(self, caps):
+        caps.retune_samples = settings.stream.RX_TRANSFER_BYTES // 2   # what a client sees before a stream starts
         filters = [Range(bw, bw) for bw in BASEBAND_FILTERS]
         caps.bandwidths = {"rx": filters, "tx": list(filters)}
         try:
