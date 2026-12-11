@@ -192,8 +192,8 @@ Running a server and transmitting:
   through the transmitter (a short carrier pulse, two 11 ms apart, at the tuned frequency, well above a minimum-gain
   transmission), when the radio was opened or the transmitter first tuned (`initialize` did, for a program that only
   receives) and each time a transmit stream started. A patch of the vendored UHD (`tools/vendor/uhd/patches`) never runs
-  it, so the transmitter's I/Q balance and LO leakage keep the chip's reset values until `calibrate_tx()` (below) runs;
-  `PYSDRLIB_UHD_TX_CAL=auto` brings UHD's own calibration back. The transmitter is also tuned when `start_tx` starts the stream (`get_tx_freq` says the frequency
+  it, so the transmitter's I/Q balance keeps the chip's reset values (a tone's image 36 dBc below it, 49 dBc after) until
+  `calibrate_tx()` (below) runs; `PYSDRLIB_UHD_TX_CAL=auto` brings UHD's own calibration back. The transmitter is also tuned when `start_tx` starts the stream (`get_tx_freq` says the frequency
   asked for meanwhile).
 
 - RTL-SDR: on a host where the first USB write while streaming stalls, a change of sample rate (or of LO offset) could

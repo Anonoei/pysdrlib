@@ -51,10 +51,11 @@ The AD9361 calibrates its transmitter by sending a tone through it: a short carr
 transmission itself). UHD does it when a transmit stream is created, when the transmitter is tuned 100 MHz or more from
 where it last calibrated, and when the radio is opened. pysdrlib's UHD (a patch of the vendored AD9361 driver) never does:
 a B2xx puts nothing on the air until `start_tx` and `write`, and a program that only receives never makes a pulse. Until
-it is calibrated, the transmitter's I/Q balance and LO leakage keep the AD9361's reset values (a mirror image and a carrier
-a few tens of dB below the signal): for a transmission whose spectral purity matters, tune it (`set_tx_freq`) and call
-`calibrate_tx()`, which runs the calibration at that frequency (and puts the pulse on the air, when you asked), again after
-a retune of 100 MHz or more. `PYSDRLIB_UHD_TX_CAL=auto` in the environment (read each time the calibration would run)
+it is calibrated, the transmitter's I/Q balance keeps the AD9361's reset values: a tone's mirror image stood 36 dBc below it
+(measured at the minimum gain, a tone 100 kHz above the carrier). `calibrate_tx()` runs the calibration at the frequency the
+transmitter is tuned to (and puts the pulse on the air, when you asked): the image fell to 49 dBc, and stays there (the chip
+keeps it) until the transmitter is tuned 100 MHz or more away. It does not touch the LO leakage, a carrier at 32 to 36 dBc
+below the tone at the minimum gain, which does not change with the gain. `PYSDRLIB_UHD_TX_CAL=auto` in the environment (read each time the calibration would run)
 brings UHD's own back, at every start of a transmit stream.
 
 ## Connectors
