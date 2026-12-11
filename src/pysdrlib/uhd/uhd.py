@@ -6,7 +6,7 @@ import weakref
 from ..base.native import MultiChannelNativeDevice
 from ..base import convert, sensors as _sensors
 from ..base.caps import Capabilities, GainStage, Range, Setting
-from .. import err, warn
+from .. import _env, err, warn
 
 from . import images, lib, settings
 
@@ -16,6 +16,9 @@ TIME_SOURCES = ("none", "internal", "external", "gpsdo")
 # settings then change the other's stream unseen: the driver refuses it, as another process's open is refused
 _HELD = weakref.WeakValueDictionary()
 _HELD_LOCK = threading.Lock()
+
+TX_CAL = "PYSDRLIB_UHD_TX_CAL"   # "auto": the AD9361 calibrates its transmitter whenever UHD would (the patched vendored UHD reads it)
+
 
 class USRP(MultiChannelNativeDevice):
     """What every USRP has in common through UHD: opening one by serial or address, the per-channel controls, clock and
@@ -514,6 +517,19 @@ class B210(USRP):
         if self._tx_freq_want is not None:
             self._send_tx_freq()
         super()._start_tx()
+    def _calibrate_tx(self, channel):
+        """The AD9361 calibrates its transmitter when a transmit stream is made, and the patched vendored UHD does so only where
+        PYSDRLIB_UHD_TX_CAL is "auto" (see this package's docstring): allow it for the making of one stream, and stop it again"""
+        self._send_tx_freq()
+        before = _env.get(TX_CAL)
+        _env.set_ours(TX_CAL, "auto")
+        try:
+            self.device.start_tx()
+            self.device.stop_tx()
+        finally:
+            _env.unset_ours(TX_CAL)
+            if before:
+                _env.set_ours(TX_CAL, before)
 
     # --- gain: one stage per direction --- #
 
@@ -529,6 +545,7 @@ class B210(USRP):
             caps.channel_rates = {2: float(self.SAMPLE_RATE_MAX_DUAL)}
         # one synthesizer per direction; a stream's channels share its rate; the rest is per channel
         caps.shared = {"freq": "direction", "rate": "direction", "gain": "channel", "bandwidth": "channel", "antenna": "channel"}
+        caps.tx_calibration = True   # (the AD9361's: see `_calibrate_tx`)
         # Frequency and rates stay CAPS': UHD's own ranges include the DSP's reach beyond the frontend, and the
         # rates it lists are only those the current master clock gives
         return caps

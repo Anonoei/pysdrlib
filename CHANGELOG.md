@@ -89,6 +89,8 @@ Knowing less about the radio:
   falls short), "partial" or "complete" (every gap is in `RxMeta.gaps`). USRPs, the simulated radio and replays are complete.
 - `sensors()` names what every radio that has them reads the same way: `ref_locked`, `lo_locked`, `temperature` (°C) and
   `clock_source`; `caps.sensors` lists which. `get_clock_source()` reads the clock source back.
+- `calibrate_tx()`: calibrate the transmitter at the frequency it is tuned to, when you ask (`caps.tx_calibration`; a B2xx
+  has it, another radio raises `err.NotSupported`). It transmits the calibration tone, a short carrier pulse.
 - A level calibration point can carry `date` (ISO) and `temperature` (°C) of its measurement.
 - `start_tx(at=)`: a USRP's transmit stream starts at a time of its clock (`caps.timed_tx`), as `start_rx(at=)` does.
   `measure_tx_rx_latency()` transmits a burst into the receiver (a cable and attenuator) and measures the time from one to
@@ -190,8 +192,8 @@ Running a server and transmitting:
   through the transmitter (a short carrier pulse, two 11 ms apart, at the tuned frequency, well above a minimum-gain
   transmission), when the radio was opened or the transmitter first tuned (`initialize` did, for a program that only
   receives) and each time a transmit stream started. A patch of the vendored UHD (`tools/vendor/uhd/patches`) never runs
-  it, so the transmitter's I/Q balance and LO leakage keep the chip's reset values; `PYSDRLIB_UHD_TX_CAL=auto` brings UHD's
-  calibration back. The transmitter is also tuned when `start_tx` starts the stream (`get_tx_freq` says the frequency
+  it, so the transmitter's I/Q balance and LO leakage keep the chip's reset values until `calibrate_tx()` (below) runs;
+  `PYSDRLIB_UHD_TX_CAL=auto` brings UHD's own calibration back. The transmitter is also tuned when `start_tx` starts the stream (`get_tx_freq` says the frequency
   asked for meanwhile).
 
 - RTL-SDR: on a host where the first USB write while streaming stalls, a change of sample rate (or of LO offset) could

@@ -38,13 +38,19 @@ class TestTuning:
         b210.set_rx_freq(100e6)   # channel 1's DSP too: tuned apart by a fraction of a hertz, they drift in phase
         assert (100e6, 0) in calls(b210, "set_rx_freq") and (100e6, 1) in calls(b210, "set_rx_freq")
         b210.set_tx_freq(100e6)
+        assert not calls(b210, "set_tx_freq")   # (the transmitter is tuned when a transmit stream starts: its first tuning puts a carrier on the air)
+        b210.start_tx()
         assert (100e6, 0) in calls(b210, "set_tx_freq") and (100e6, 1) in calls(b210, "set_tx_freq")
+        b210.stop_tx()
 
     def test_one_direction(self, b210):
         b210.set_rx_freq(100e6)
         b210.device.calls.clear()
         b210.set_tx_freq(915e6)
+        assert not calls(b210, "set_tx_freq")
+        b210.start_tx()
         assert calls(b210, "set_tx_freq") == [(915e6, 0), (915e6, 1)] and not calls(b210, "set_rx_freq")
+        b210.stop_tx()
         assert b210.get_rx_freq() == 100e6 and b210.get_rx_freq() == 100e6
         assert b210.get_tx_freq(1) == 915e6
 
@@ -59,6 +65,9 @@ class TestTuning:
         b210.set_tx_freq(915e6)
         b210.device.calls.clear()
         b210.set_freq_correction(10.0)
+        assert not calls(b210, "set_tx_freq")   # (the transmitter's follows at its next start)
+        b210.start_tx()
+        b210.stop_tx()
         for name, f in (("set_rx_freq", 100e6), ("set_tx_freq", 915e6)):   # every channel of each synthesizer
             assert [c for c, in [(ch,) for _, ch in calls(b210, name)]] == [0, 1]
             assert all(v == pytest.approx(f / (1 + 10e-6)) for v, _ in calls(b210, name))

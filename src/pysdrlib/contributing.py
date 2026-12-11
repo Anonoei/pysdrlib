@@ -57,7 +57,7 @@ stall and drop detection, and `read()`. A driver implements only what is particu
 | `_set_tx_freq(freq)`, `_set_tx_sample_rate(rate)` | Only a `DUPLEX` transmitter, whose transmit side is tuned separately. Where tx and rx share a synthesizer these call the `_set_rx_*` hooks already |
 | `_set_<dir>_<stage>_gain(gain)` | Apply one gain stage (one per stage in CAPS). Returns the dB actually set (a float), or nothing |
 | `set_<dir>_<stage>_gain(gain=None)` | Not written: made from CAPS for each stage (write one yourself only to document it better; it calls `self._set_gain_stage("rx", "AMP", gain, self._set_rx_amp_gain)`) |
-| `_capabilities(caps)` | Refine `caps` for the attached unit: also `full_duplex`, `channel_rates`, `reliable_rate`, `gain_follows_freq` (then the tuning hook calls `_regain` when the ranges move), `hardware_time`, `timed_start`, `timed_tx` and `tx_rx_latency` |
+| `_capabilities(caps)` | Refine `caps` for the attached unit: also `full_duplex`, `channel_rates`, `reliable_rate`, `gain_follows_freq` (then the tuning hook calls `_regain` when the ranges move), `hardware_time`, `timed_start`, `timed_tx`, `tx_rx_latency` and `tx_calibration` (then `_calibrate_tx(channel)` runs it) |
 | `_get_antenna`, `_get_bandwidth` | What the radio is on before anything is set, where it can say |
 | `_sensors(channel)`, `_get_time`, `_set_time(seconds, at_pps)` | Sensors, and the device's clock (`caps.hardware_time`). A timed start: `_start_stream(at)`, `START_STAYS_QUEUED` |
 | `_set_bandwidth`, `_set_antenna`, `_set_gain_mode`, `_set_clock_source`, `_set_bias_t` | Only the controls the hardware has. A control left out raises `err.NotSupported` |
