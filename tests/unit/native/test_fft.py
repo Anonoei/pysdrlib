@@ -39,14 +39,29 @@ def test_builds_give_the_same_bits(monkeypatch, dtype):
         assert out[0] == out[1], n
 
 
-@pytest.mark.parametrize("fin, fout", [(7.2e6, 2.4e6), (10e6, 1e6), (2.4e6, 48e3)])
-def test_ddc_agrees_with_and_without_avx2(monkeypatch, fin, fout):
+@pytest.mark.parametrize("dtype, tolerance", [(np.float32, 5e-7), (np.float64, 2e-15)])
+def test_real_matches_numpy(monkeypatch, dtype, tolerance):
+    for n in [2 * n for n in SIZES]:
+        x = np.random.default_rng(n).standard_normal(n).astype(dtype)
+        want = np.fft.rfft(x.astype(np.float64))
+        out = []
+        for simd in ("generic", "avx2"):
+            monkeypatch.setenv("PYSDRLIB_SIMD", simd)
+            out.append(_samples._rfft(x))
+        assert out[0].tobytes() == out[1].tobytes(), n
+        assert np.linalg.norm(out[0] - want) <= tolerance * np.linalg.norm(want), n
+
+
+@pytest.mark.parametrize("fin, fout, real", [(64e6, 2e6, True), (64e6, 8e6, True), (7.2e6, 2.4e6, False),
+                                             (10e6, 1e6, False), (2.4e6, 48e3, False)])
+def test_ddc_agrees_with_and_without_avx2(monkeypatch, fin, fout, real):
     """The DDC runs this FFT with AVX2 and PFFFT without: the same output either way, to single precision"""
     x = signal(1 << 18, np.complex64)
+    x = x.real.copy() if real else x
     out = []
     for simd in ("generic", "avx2"):
         monkeypatch.setenv("PYSDRLIB_SIMD", simd)
-        ddc = _samples.Ddc(fin, fout)   # (chosen when it is made)
+        ddc = _samples.Ddc(fin, fout, real)   # (chosen when it is made)
         ddc.shift = fout / 3
         out.append(ddc.process(x))
     assert len(out[0]) == len(out[1]) > 0

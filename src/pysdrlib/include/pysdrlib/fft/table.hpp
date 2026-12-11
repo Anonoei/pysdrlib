@@ -16,11 +16,20 @@ template <class T> struct View {
     const T* join;                     // for each eight k: for l = 1 .. 7, eight cosines and eight sines of -2 pi l k/n
 };
 
+// A real length's plan: the n/2-point complex one, and the turns that take its result apart
+template <class T> struct RealView {
+    View<T> half;       // n/2 points
+    const T* turns;     // for each eight k from 1: eight cosines and eight sines of -2 pi k/n (to k = n/2 - 1, and past)
+};
+
 // What one build of kernel.inl gives. x, out: complex as interleaved re, im; work: 4 n numbers (best at a cache line)
 struct Kernels {
     bool avx2;   // built with AVX2
     void (*single)(const View<float>&, const float* x, bool inverse, float scale, float* work, float* out);
     void (*wide)(const View<double>&, const double* x, bool inverse, double scale, double* work, double* out);
+    // x: n real; out: the n/2 + 1 complex bins from 0 Hz up; work: 3 n numbers
+    void (*real_single)(const RealView<float>&, const float* x, float scale, float* work, float* out);
+    void (*real_wide)(const RealView<double>&, const double* x, double scale, double* work, double* out);
 };
 
 extern const Kernels kernels_generic, kernels_avx2;   // (the two builds the caller compiles: see fft.hpp)

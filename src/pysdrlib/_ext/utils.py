@@ -443,6 +443,7 @@ AIR_DEPENDS = ("include/air/mix_loops.inl", "include/air/mix.hpp", "include/conv
 # into every extension: the DDC's complex transforms
 FFT = NATIVE / "fft"
 INCLUDE = Path("src/pysdrlib/include")
+DSP_AVX2 = NATIVE / "dsp" / "vec_avx2.cpp"   # (the DDC's filter and mixer loops with AVX2, built alongside)
 FFT_DEPENDS = ("pysdrlib/fft/kernel.inl", "pysdrlib/fft/table.hpp")
 # PFFFT (tools/vendor/pffft), the DDC's transform of real samples, under the DDC (include/dsp/ddc.hpp): compiled once, as C, into every extension too
 PFFFT = NATIVE / "pffft"
@@ -489,19 +490,21 @@ def build_ext_command():
             return objects
 
         def _fft_objects(self, newer):
-            """The FFT's kernel, once for any CPU and, on x86-64, with AVX2: as the conversion's"""
+            """The FFT's kernel, once for any CPU and, on x86-64, with AVX2 (as the conversion's), and the DDC's AVX2 loops"""
             msvc = self.compiler.compiler_type == "msvc"
             x86 = self.plat_name.lower().endswith(("x86_64", "amd64"))
             common = ["/std:c++17", "/O2", "/EHsc"] if msvc else ["-std=c++17", "-O3", "-fvisibility=hidden", *FP_FLAGS]
             objects = []
-            for name in ("fft_base.cpp", "fft_avx2.cpp"):
-                src = (FFT / name).as_posix()
+            for src in ((FFT / "fft_base.cpp").as_posix(), (FFT / "fft_avx2.cpp").as_posix(), DSP_AVX2.as_posix()):
+                name = Path(src).name
                 wide = x86 and "avx2" in name
                 flags = common + ((["/arch:AVX2"] if msvc else ["-mavx2"]) if wide else
                                   ["-march=x86-64", "-mtune=generic"] if x86 and not msvc else [])
                 obj = self.compiler.object_filenames([src], output_dir=self.build_temp)[0]
-                if self.force or newer([src, *_posix(*(INCLUDE / d for d in FFT_DEPENDS))], obj):
-                    self.compiler.compile([src], output_dir=self.build_temp, include_dirs=_posix(INCLUDE), extra_postargs=flags)
+                depends = [*(INCLUDE / d for d in FFT_DEPENDS), NATIVE / "include" / "dsp" / "vec_avx2.hpp"]
+                if self.force or newer([src, *_posix(*depends)], obj):
+                    self.compiler.compile([src], output_dir=self.build_temp, include_dirs=_posix(INCLUDE, NATIVE / "include"),
+                                          extra_postargs=flags)
                 objects.append(obj)
             return objects
 

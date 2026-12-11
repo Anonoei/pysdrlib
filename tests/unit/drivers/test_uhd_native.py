@@ -40,7 +40,8 @@ def built(tmp_path_factory):
                *(f"-I{path}" for path in includes), str(NATIVE / "uhd" / "uhd_device.cpp"),
                str(NATIVE / "uhd" / "uhd_pybind.cpp"), str(SUPPORT / "fake_uhd" / "shim.cpp"),
                str(NATIVE / "convert" / "convert_base.cpp"), str(NATIVE / "convert" / "convert_avx2.cpp"),
-               str(NATIVE / "fft" / "fft_base.cpp"), str(NATIVE / "fft" / "fft_avx2.cpp"), *pffft,
+               str(NATIVE / "fft" / "fft_base.cpp"), str(NATIVE / "fft" / "fft_avx2.cpp"),
+               str(NATIVE / "dsp" / "vec_avx2.cpp"), *pffft,
                "-o", str(out / ("_uhd" + sysconfig.get_config_var("EXT_SUFFIX")))]
     if sys.platform == "darwin":
         command += ["-undefined", "dynamic_lookup"]

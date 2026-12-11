@@ -54,7 +54,7 @@ Knowing less about the radio:
 - `set_rx_lo_offset(hz)` keeps the radio's LO away from the frequency received, out of the band: LO leakage and DC are no
   longer in the middle of the stream. The hardware runs faster and the software DDC brings the stream back.
 - `pysdrlib.get_include()`: C++ headers for a program that builds its own extension, today pysdrlib's FFT
-  (`pysdrlib/fft/fft.hpp`: single and double precision, sizes with factors of 2, 3 and 5).
+  (`pysdrlib/fft/fft.hpp`: complex and real input, single and double precision, sizes with factors of 2, 3 and 5).
 - `RxMeta.overload` (a DDC's input at full scale) reaches a server's clients too, a few times a second.
 - `set_rx_gain_mode("track" or "track-snr", seconds=, headroom_db=)`: how long each look of a search is, and how far below
   the gain found to stay.
@@ -126,7 +126,7 @@ Running a server and transmitting:
 - `PYSDRLIB_HW=1 pytest` no longer transmits: the hardware tests that do are marked `transmit` and also need
   `PYSDRLIB_TX=1`.
 - The software DDC (`set_rx_lo_offset`, offsets, notched taps, rates the hardware can't make) takes less than half the
-  CPU on x86-64 with AVX2.
+  CPU on x86-64 with AVX2, and the RX-888's, whose input is real, about 40% less.
 - Faster: `File` reading cf32, cu8, cu16, cf16 and the other complex formats (4x and more), playing a recording with
   many captures, receive notches (about 2x), and gain mode `"track"`, which lost samples from 10 MS/s up.
 - `sweep(gain=)` sets the gain after the first retune.

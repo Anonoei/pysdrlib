@@ -37,6 +37,7 @@
 #include "convert/cpu.hpp"
 #include "pffft.h"
 #include "pysdrlib/fft/fft.hpp"
+#include "dsp/vec_avx2.hpp"
 
 namespace hw {
 namespace dsp {
@@ -178,20 +179,21 @@ public:
         keep_from_ = static_cast<int>(static_cast<long>(overlap_) * m_ / n_);
         delay_ = (taps - 1) / 2.0;
 
-        // With AVX2, pysdrlib's FFT does the complex transforms (more than twice as fast as PFFFT there). Without, PFFFT
-        // does (the same speed or better), and it always does a real input's
+        // With AVX2, pysdrlib's FFT does the transforms (more than twice as fast as PFFFT there). Without, PFFFT does
+        // (the same speed or better)
         const pysdrlib::fft::Kernels& kernels = fft_kernels();
         if (kernels.avx2) {
             kernels_ = &kernels;
-            if (!real_) fwd_ = std::make_unique<pysdrlib::fft::Plan<float>>(n_);
+            if (real_) rfwd_ = std::make_unique<pysdrlib::fft::RealPlan<float>>(n_);
+            else fwd_ = std::make_unique<pysdrlib::fft::Plan<float>>(n_);
             inv_ = std::make_unique<pysdrlib::fft::Plan<float>>(m_);
         } else {
+            pfwd_ = fft_setup(n_, real_);
             pinv_ = fft_setup(m_, false);
         }
-        if (!fwd_) pfwd_ = fft_setup(n_, real_);
         const int comps = real_ ? 1 : 2;
         buf_ = aligned_floats(size_t(n_) * comps);
-        spec_ = aligned_floats(size_t(n_) * 2);
+        spec_ = aligned_floats(size_t(n_) * 2 + 2);
         bins_ = aligned_floats(size_t(m_) * 2);
         gather_ = aligned_floats(size_t(m_) * 2);
         work_ = aligned_floats(size_t(std::max(n_, m_)) * 4);
@@ -289,15 +291,20 @@ private:
     // A whole block in buf_: its new input's outputs, then the last `overlap_` samples move to the front. (The complex
     // arithmetic is written out: std::complex's operator* is a library call that checks for infinities)
     void block(std::vector<cfloat>& out) {
-        if (fwd_) pysdrlib::fft::transform(*kernels_, *fwd_, buf_.get(), false, 1.0f, work_.get(), spec_.get());
-        else pffft_transform_ordered(pfwd_.get(), buf_.get(), spec_.get(), work_.get(), PFFFT_FORWARD);
+        if (fwd_) {
+            pysdrlib::fft::transform(*kernels_, *fwd_, buf_.get(), false, 1.0f, work_.get(), spec_.get());
+        } else if (rfwd_) {
+            pysdrlib::fft::transform_real(*kernels_, *rfwd_, buf_.get(), 1.0f, work_.get(), spec_.get());
+            spec_[1] = spec_[size_t(n_)];   // (PFFFT's layout, which fetch() reads: half the sample rate in 0 Hz's imaginary)
+        } else pffft_transform_ordered(pfwd_.get(), buf_.get(), spec_.get(), work_.get(), PFFFT_FORWARD);
         float* b = bins_.get();
         const int half = m_ / 2;
         // The input's bins around the tuned one, bin 0 of the output (DC) first: from bin_ for half of them, and the half
         // before it after
         fetch(0, half, ((bin_ % n_) + n_) % n_);
         fetch(half, m_ - half, (((bin_ - (m_ - half)) % n_) + n_) % n_);
-        vec::cmul(b, gather_.get(), filter_.data(), size_t(m_));
+        if (kernels_) vec::avx2_cmul(b, gather_.get(), filter_.data(), size_t(m_));
+        else vec::cmul(b, gather_.get(), filter_.data(), size_t(m_));
         if (inv_) pysdrlib::fft::transform(*kernels_, *inv_, b, true, 1.0f, work_.get(), b);
         else pffft_transform_ordered(pinv_.get(), b, b, work_.get(), PFFFT_BACKWARD);
 
@@ -312,8 +319,12 @@ private:
         const size_t at = out.size();
         out.resize(at + size_t(kept));
         float* o = reinterpret_cast<float*>(out.data() + at);
-        vec::cmul(o, b + 2 * keep_from_, rot_.data(), size_t(kept));
-        vec::cmul_const(o, o, cr, ci, size_t(kept));
+        if (kernels_) {
+            vec::avx2_cmul_turned(o, b + 2 * keep_from_, rot_.data(), cr, ci, size_t(kept));
+        } else {
+            vec::cmul(o, b + 2 * keep_from_, rot_.data(), size_t(kept));
+            vec::cmul_const(o, o, cr, ci, size_t(kept));
+        }
 
         const int comps = real_ ? 1 : 2;
         std::copy_n(buf_.get() + size_t(step_) * comps, size_t(overlap_) * comps, buf_.get());
@@ -326,6 +337,7 @@ private:
     double delay_ = 0;
     Setup pfwd_, pinv_;   // PFFFT's, where pysdrlib's FFT (below) isn't used
     std::unique_ptr<pysdrlib::fft::Plan<float>> fwd_, inv_;
+    std::unique_ptr<pysdrlib::fft::RealPlan<float>> rfwd_;
     const pysdrlib::fft::Kernels* kernels_ = nullptr;
     Floats buf_, spec_, bins_, work_, gather_;
     std::vector<float> filter_, rot_;   // (interleaved I/Q) the filter at the bins kept; the mixer's turn at each output

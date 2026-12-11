@@ -214,6 +214,28 @@ template <class T> PD_INLINE void dft8(const C8<T> *z, C8<T> *o) { // o[r] = sum
     o[3] = e3 + g3; o[7] = e3 - g3;
 }
 
+// The eight lanes of v the other way round
+PD_INLINE v8f reversed(v8f v) {
+#if defined(__AVX2__)
+    const __m256 swapped = _mm256_permute2f128_ps(v, v, 1);
+    return _mm256_permute_ps(swapped, 0x1B);
+#else
+    float in[8], out[8];
+    store8(in, v);
+    for (int i = 0; i < 8; i++) out[i] = in[7 - i];
+    return ld(out);
+#endif
+}
+PD_INLINE v8d reversed(v8d v) {
+#ifdef __AVX2__
+    return {_mm256_permute4x64_pd(v.b, 0x1B), _mm256_permute4x64_pd(v.a, 0x1B)};
+#else
+    v8d out;
+    for (int i = 0; i < 8; i++) out.v[i] = v.v[7 - i];
+    return out;
+#endif
+}
+
 template <class T> PD_INLINE C8<T> scaled(C8<T> a, typename Wide<T>::type k) { return {mul8(a.r, k), mul8(a.i, k)}; }
 // a - j b and a + j b
 template <class T> PD_INLINE C8<T> minus_j(C8<T> a, C8<T> b) { return {add8(a.r, b.i), sub8(a.i, b.r)}; }
@@ -349,6 +371,48 @@ void transform(const View<T> &plan, const T *x, bool inverse, T gain, T *work, T
     }
 }
 
+// n real samples: the transform Z of the n/2 complex numbers x holds, then each bin from it and its mirror image,
+//   X[k] = (Z[k] + Z*[n/2-k])/2 - j W^k (Z[k] - Z*[n/2-k])/2,  W = exp(-2 pi j/n)
+template <class T>
+void transform_real(const RealView<T> &plan, const T *x, T gain, T *work, T *out) {
+    typedef typename Wide<T>::type V;
+    const long long M = plan.half.n;
+    T *z = work + 4*M;   // (the complex transform's own work is the first 4 M)
+    transform<T>(plan.half, x, false, gain, work, z);
+    const T half = static_cast<T>(0.5);
+    const V h = all8(half);
+    const T *turns = plan.turns;
+    long long k = 1;
+    for (; k + 8 <= M; k += 8, turns += 16) {
+        const C8<T> a = split(z + 2*k, false);
+        C8<T> b = split(z + 2*(M - k - 7), false);
+        b = {reversed(b.r), reversed(b.i)};
+        const V er = mul8(h, add8(a.r, b.r)), ei = mul8(h, sub8(a.i, b.i));
+        const C8<T> d = {mul8(h, sub8(a.r, b.r)), mul8(h, add8(a.i, b.i))};
+        const C8<T> t = turn(d, ld(turns), ld(turns + 8));
+        join_up(add8(er, t.i), sub8(ei, t.r), out + 2*k);
+    }
+    for (int v = 0; k < M; k++, v++) {   // (fewer than eight left)
+        const T ar = z[2*k], ai = z[2*k + 1], br = z[2*(M - k)], bi = z[2*(M - k) + 1];
+        const T er = half*(ar + br), ei = half*(ai - bi), dr = half*(ar - br), di = half*(ai + bi);
+        const T wr = turns[v], wi = turns[8 + v];
+        out[2*k] = er + (wr*di + wi*dr);
+        out[2*k + 1] = ei - (wr*dr - wi*di);
+    }
+    const T dc = z[0], odd = z[1];
+    out[0] = dc + odd;
+    out[1] = 0;
+    out[2*M] = dc - odd;
+    out[2*M + 1] = 0;
+}
+
+void real_single(const RealView<float> &plan, const float *x, float gain, float *work, float *out) {
+    transform_real<float>(plan, x, gain, work, out);
+}
+void real_wide(const RealView<double> &plan, const double *x, double gain, double *work, double *out) {
+    transform_real<double>(plan, x, gain, work, out);
+}
+
 void single(const View<float> &plan, const float *x, bool inverse, float gain, float *work, float *out) {
     transform<float>(plan, x, inverse, gain, work, out);
 }
@@ -360,9 +424,11 @@ void wide(const View<double> &plan, const double *x, bool inverse, double gain, 
 }  // namespace PYSDRLIB_FFT_BUILD
 
 #if defined(__AVX2__)
-extern const Kernels PYSDRLIB_FFT_TABLE = {true, PYSDRLIB_FFT_BUILD::single, PYSDRLIB_FFT_BUILD::wide};
+extern const Kernels PYSDRLIB_FFT_TABLE = {true, PYSDRLIB_FFT_BUILD::single, PYSDRLIB_FFT_BUILD::wide,
+                                          PYSDRLIB_FFT_BUILD::real_single, PYSDRLIB_FFT_BUILD::real_wide};
 #else
-extern const Kernels PYSDRLIB_FFT_TABLE = {false, PYSDRLIB_FFT_BUILD::single, PYSDRLIB_FFT_BUILD::wide};
+extern const Kernels PYSDRLIB_FFT_TABLE = {false, PYSDRLIB_FFT_BUILD::single, PYSDRLIB_FFT_BUILD::wide,
+                                          PYSDRLIB_FFT_BUILD::real_single, PYSDRLIB_FFT_BUILD::real_wide};
 #endif
 
 }  // namespace fft

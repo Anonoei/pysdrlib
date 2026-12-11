@@ -14,6 +14,8 @@
 //     pysdrlib::fft::transform(have_avx2 ? pysdrlib::fft::kernels_avx2 : pysdrlib::fft::kernels_generic,
 //                              plan, x, inverse, scale, work, out);     // x, out: n complex as re, im; work: 4 n
 //
+// Real samples: `RealPlan` and `transform_real` below (forward only), for n twice a size above.
+//
 // Neither direction scales by itself: `scale` multiplies the result (1/n makes the inverse numpy's). `out` may be `x`.
 // `work` is the caller's, one a thread, best aligned to 64 bytes. Whether the CPU has AVX2 is the caller's to find out.
 #pragma once
@@ -92,6 +94,44 @@ private:
     View<T> view_{};
     std::vector<T> tw_, join_;
 };
+
+// Whether the real transform does `n` points
+inline bool fits_real(long long n) { return n % 2 == 0 && fits(n / 2); }
+
+// A real length's plan (n: 16, 32, 48... : twice a complex one)
+template <class T> class RealPlan {
+public:
+    explicit RealPlan(long long n) : half_(fits_real(n) ? n / 2 : 0), n_(n) {
+        const double turn = -6.283185307179586;
+        turns_.resize(static_cast<size_t>((n / 2 + 6) / 8) * 16);
+        T* t = turns_.data();
+        for (long long k = 1; k < n / 2; k += 8, t += 16)
+            for (int v = 0; v < 8; v++) {
+                const double a = turn * static_cast<double>(k + v) / static_cast<double>(n);
+                t[v] = static_cast<T>(std::cos(a));
+                t[8 + v] = static_cast<T>(std::sin(a));
+            }
+    }
+
+    long long size() const { return n_; }
+    RealView<T> view() const { return {half_.view(), turns_.data()}; }
+
+private:
+    Plan<T> half_;
+    long long n_;
+    std::vector<T> turns_;
+};
+
+// The transform of `plan.size()` real samples: `out` gets the n/2 + 1 complex bins from 0 Hz to half the sample rate (the
+// rest mirror them), `scale` times; `work`: 3 n numbers. `out` may be `x` if it holds n + 2 numbers. (Forward only)
+inline void transform_real(const Kernels& k, const RealPlan<float>& plan, const float* x, float scale, float* work,
+                           float* out) {
+    k.real_single(plan.view(), x, scale, work, out);
+}
+inline void transform_real(const Kernels& k, const RealPlan<double>& plan, const double* x, double scale, double* work,
+                           double* out) {
+    k.real_wide(plan.view(), x, scale, work, out);
+}
 
 inline void transform(const Kernels& k, const Plan<float>& plan, const float* x, bool inverse, float scale, float* work,
                       float* out) {
