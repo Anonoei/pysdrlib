@@ -66,3 +66,11 @@ def test_a_lock_change_is_an_event_asked_only_while_listening(sdr, spec, monkeyp
 def _meta(sdr, **changes):
     from pysdrlib.base.stream import RxMeta
     return replace(RxMeta(index=0, count=10, freq=100e6, rate=1e6), **changes)
+
+
+def test_a_setting_changed_in_a_block_is_an_event_at_its_index(sdr, spec):
+    from pysdrlib.base.stream import Event
+    seen = []
+    sdr.on_event(seen.append)
+    sdr._announce(_meta(sdr, index=1000, events=(Event(4, "freq", 101e6), Event(0, "gain", 30.0))))
+    assert [(e.kind, e.index, e.value) for e in seen] == [("freq", 1004, 101e6), ("gain", 1000, 30.0)]

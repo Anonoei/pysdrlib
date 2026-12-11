@@ -22,6 +22,9 @@ class _Events:
         own: a callback that blocks holds the next read, and one that raises is logged and skipped). Returns `callback`, so
         it also decorates. The kinds, `RxEvent.kind`:
 
+        - "freq", "rate", "gain", "bandwidth", "antenna", "reconnect"...: a setting changed (or a remote device's link was made
+          again) at stream index `index`: the same facts as `RxMeta.events`, with the setting's new value in `value`, so one
+          listener hears everything about the stream
         - "loss": samples were lost in or before a block (`missing` of them, at stream index `index`)
         - "overload": a block's converter reached full scale (`value`: the share of samples there, `RxMeta.overload`, over
           `settings.events.OVERLOAD`)
@@ -51,6 +54,9 @@ class _Events:
         for m in metas if isinstance(metas, list) else [metas]:
             if m.gaps:
                 self._emit(RxEvent("loss", m.channel, m.index, m.dropped, hw_time=m.hw_time, time=m.time))
+            for e in m.events:   # a setting that changed inside the block (`RxMeta.events`), at its sample's stream index
+                at = m.index_at(e.offset) if 0 <= e.offset < m.count else m.index
+                self._emit(RxEvent(e.kind, e.channel, at, value=e.value, hw_time=m.hw_time, time=m.time))
             if m.overload is not None and m.overload > settings.events.OVERLOAD:
                 self._emit(RxEvent("overload", m.channel, m.index, value=m.overload, hw_time=m.hw_time, time=m.time))
         if self._listeners:

@@ -185,3 +185,22 @@ def test_a_simulated_lock_and_overload_reach_meta_and_events(monkeypatch):
         assert [e.kind for e in got] == ["unlocked", "overload", "locked"] or [e.kind for e in got] == ["unlocked", "locked", "overload"]
     finally:
         sdr.close()
+
+
+def test_a_retune_while_reading_reaches_on_event():
+    sdr = pysdrlib.device("sim", realtime=False)
+    sdr.open()
+    sdr.initialize(freq=100e6, rate=1e6)
+    got = []
+    sdr.on_event(got.append)
+    sdr.start_rx()
+    try:
+        sdr.read(1000)
+        sdr.set_rx_freq(101e6, flush=False)
+        for _ in range(400):   # (the change is marked where the stream is, a block or two ahead)
+            sdr.read(4096)
+            if any(e.kind == "freq" for e in got):
+                break
+    finally:
+        sdr.close()
+    assert [(e.kind, e.value) for e in got if e.kind == "freq"] == [("freq", 101e6)]

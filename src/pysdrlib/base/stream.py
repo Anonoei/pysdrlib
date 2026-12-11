@@ -28,7 +28,7 @@ class Event:
 @dataclass(frozen=True)
 class RxEvent:
     """Something a receive stream (or a group of them) reported: `Device.on_event`, `Device.events`.
-    kind: "loss", "overload", "stall", "unlocked", "locked", and a group's "misaligned" (`RxGroup`); channel, index: where in
+    kind: "loss", "overload", "stall", "unlocked", "locked", a setting that changed inside the block (`RxMeta.events`: "freq", "rate", "gain", ...; `value` is the new setting), and a group's "misaligned" (`RxGroup`); channel, index: where in
     the stream (the first sample of the block it was found in); missing: samples lost ("loss"); value: the share of the block's
     samples at full scale ("overload"), or the seconds a block was off the first radio's ("misaligned"); detail: the reason
     in words (a stall's, which lock); hw_time / time: the radio's clock and `time.monotonic()` at the block; radio: which
