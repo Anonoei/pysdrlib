@@ -39,6 +39,10 @@ public:
     // supported: another board is closed again and refused (BRF_PY_UNSUPPORTED_BOARD)
     void open(const std::string& identifier);
 
+    // The buffers of the next stream (libbladeRF's synchronous interface): how many, of how many samples (a multiple of
+    // 1024), and how many of them on USB at once (fewer than there are)
+    void set_transfer(unsigned buffers, unsigned samples, unsigned in_flight);
+
     // SC16 Q11: interleaved signed 16-bit I/Q, 12 significant bits (+-2048 is full scale)
     SampleFormat rx_sample_format() const override { return {SampleKind::Int, 12, 16, false}; }
 
@@ -87,6 +91,9 @@ protected:
     void close_handle(bladerf* dev) override;
 
 private:
+    struct Transfer { unsigned buffers, samples, in_flight; };
+    Transfer transfer_{128, 16384, 16};   // (until set_transfer: settings.py's)
+    size_t active_samples_[2] = {16384, 16384};   // each direction's buffer length, as its stream was set up
     void sync_setup(Dir d, const std::vector<size_t>& channels);
     void module_off(Dir d, const std::vector<size_t>& channels);
 

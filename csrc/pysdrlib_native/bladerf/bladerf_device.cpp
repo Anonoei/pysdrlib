@@ -12,13 +12,8 @@ const SampleFormat SC16_Q11{SampleKind::Int, 12, 16, false};
 
 constexpr unsigned STREAM_TIMEOUT_MS = 3500;   // libbladeRF's own transfers give up after this
 constexpr unsigned POLL_MS = 100;              // how long a stream thread waits before it looks at its stop flag
-// 128 buffers hold ~34 ms at 61.44 MS/s (8 MiB). 32 were too few on a bladeRF 2.0 micro (USB 3): a reader taking 1.5 M
-// samples at a time held the queue long enough to overrun them, and 15-20% of the samples at 30.72-61.44 MS/s were lost
-// with no discontinuity in the stream's timestamps (so rx_lost() can't see it; only the watchdog's rate check did). Only
-// NUM_TRANSFERS of them are on USB at once, so usbfs's memory limit is not involved
-constexpr unsigned NUM_BUFFERS = 128;          // libbladeRF's stream buffers ...
-constexpr unsigned BUFFER_SAMPLES = 16384;     // ... of this many samples (a multiple of 1024) ...
-constexpr unsigned NUM_TRANSFERS = 16;         // ... of which this many are in flight on USB at once
+// The stream's buffers (how many, how long, how many on USB at once) are set_transfer's: the package's settings.py has
+// the values and why
 constexpr size_t CHUNK = 8192;                 // samples per channel one stream thread call handles
 
 bladerf_channel channel(Dir d, size_t chan) {
@@ -106,8 +101,10 @@ void BladeRFDevice::sync_setup(Dir d, const std::vector<size_t>& channels) {
                                                        : (two ? BLADERF_TX_X2 : BLADERF_TX_X1);
     // Receive carries metadata (a timestamp per message): that is how lost samples are counted. Transmit does not
     const bladerf_format format = d == Dir::RX ? BLADERF_FORMAT_SC16_Q11_META : BLADERF_FORMAT_SC16_Q11;
-    bladerf_check(bladerf_sync_config(dev, layout, format, NUM_BUFFERS, BUFFER_SAMPLES, NUM_TRANSFERS, STREAM_TIMEOUT_MS),
+    const Transfer t = transfer_;
+    bladerf_check(bladerf_sync_config(dev, layout, format, t.buffers, t.samples, t.in_flight, STREAM_TIMEOUT_MS),
                   "bladerf_sync_config");
+    active_samples_[static_cast<int>(d)] = t.samples;
     size_t done = 0;
     for (; done < channels.size(); done++) {
         const int code = bladerf_enable_module(dev, channel(d, channels[done]), true);
@@ -209,6 +206,14 @@ void BladeRFDevice::rx_loop() {
 
 // ---- transmit ---- //
 
+void BladeRFDevice::set_transfer(unsigned buffers, unsigned samples, unsigned in_flight) {
+    if (samples == 0 || samples % 1024 != 0)
+        throw invalid("a stream buffer holds a multiple of 1024 samples");
+    if (in_flight == 0 || in_flight >= buffers)
+        throw invalid("the transfers in flight on USB must be fewer than the stream's buffers");
+    transfer_ = {buffers, samples, in_flight};
+}
+
 void BladeRFDevice::open_tx() { sync_setup(Dir::TX, tx_channels_); }
 
 void BladeRFDevice::close_tx() { module_off(Dir::TX, tx_channels_); }
@@ -221,6 +226,7 @@ void BladeRFDevice::tx_loop() {
     std::vector<std::vector<int16_t>> enc(nch, std::vector<int16_t>(2 * per_channel));
     std::vector<int16_t> out(2 * nch * per_channel);   // the channels' samples interleaved, as libbladeRF takes them
     bool first = true;
+    const size_t buffer_samples = active_samples_[static_cast<int>(Dir::TX)];
     size_t filled = 0;   // samples (of all channels) in the buffer libbladeRF is filling
     while (!tx_stop_.load()) {
         const size_t n = gather_tx(in, !first);
@@ -242,7 +248,7 @@ void BladeRFDevice::tx_loop() {
         // is simply made again
         const size_t total = n * nch;
         for (size_t done = 0; done < total;) {
-            const size_t take = std::min<size_t>(total - done, BUFFER_SAMPLES - filled);
+            const size_t take = std::min<size_t>(total - done, buffer_samples - filled);
             const int code = bladerf_sync_tx(dev, src + 2 * done, static_cast<unsigned>(take), nullptr, POLL_MS);
             if (code == BLADERF_ERR_TIMEOUT) {   // a full queue: look at the stop flag
                 if (tx_stop_.load()) break;
@@ -254,7 +260,7 @@ void BladeRFDevice::tx_loop() {
                 break;
             }
             done += take;
-            filled = (filled + take) % BUFFER_SAMPLES;
+            filled = (filled + take) % buffer_samples;
         }
     }
 }

@@ -3,7 +3,7 @@ from ..base import convert
 from ..base.caps import Capabilities, GainStage, Range, Setting
 from .. import _env, err, images, logger
 
-from . import lib
+from . import lib, settings
 
 CLOCK_SOURCES = ("internal", "external")
 GAIN_MODE = lib.bladerf.GAIN_MODE   # the extension's enum (bound here: tests replace `lib.bladerf` with a fake)
@@ -41,7 +41,7 @@ class BladeRF(MultiChannelNativeDevice):
     """
     TUNE_AT_OPEN = True
     NAME = "bladeRF"
-    TX_IN_FLIGHT = 129 * 16384   # libbladeRF's stream buffers (`bladerf_device.cpp`), and the one being filled
+    TX_IN_FLIGHT = 129 * 16384   # libbladeRF's stream buffers, and the one being filled (`_set_transfers`: the stream's)
     TX_TAIL_SECONDS = 0.2        # a partly filled one goes once silence has filled it (2048 samples every 20 ms)
     CLIENT_OPEN_ARGS = ("serial", "serial_number")
     RX_ORDERABLE = False   # libbladeRF streams both channels as 0 then 1
@@ -77,6 +77,22 @@ class BladeRF(MultiChannelNativeDevice):
         super().__init__()
         self._asked_gain = {}   # {rx channel: dB asked for}: what a retune to another band gives it again
         lib.bladerf.init()
+
+    def _set_transfers(self):
+        """libbladeRF's stream buffers for the stream about to start (`settings.stream`), and what depends on them: a
+        buffer's samples are what a retune leaves from before it, and the transmit queue holds all of them and one more"""
+        stream = settings.stream
+        self.device.set_transfer(stream.BUFFERS, stream.BUFFER_SAMPLES, stream.IN_FLIGHT)
+        self.caps.retune_samples = stream.BUFFER_SAMPLES
+        self.TX_IN_FLIGHT = (stream.BUFFERS + 1) * stream.BUFFER_SAMPLES
+
+    def _start_rx(self):
+        self._set_transfers()
+        super()._start_rx()
+
+    def _start_tx(self):
+        self._set_transfers()
+        super()._start_tx()
 
     def _open(self, serial_number=None, args=""):
         """serial_number: the unit with this serial. args: a libbladeRF device string (e.g. "*:instance=1")"""
