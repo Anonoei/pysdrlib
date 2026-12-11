@@ -127,8 +127,8 @@ def record(sdr, path, fmt=None, *, samples=None, seconds=None, size=None, gain=N
     the rate, frequency, retunes, lost samples and how the radio received: `capture` and `capture.sigmf` are SigMF
     recordings, `capture.cu8` keeps the samples there with `capture.cu8.sigmf-meta` beside them (see `FileSink`). extra: more SigMF global fields, and description: what the recording is, both as
     `FileSink`'s.
-    gain: as `set_rx_gain` takes it: a fraction of the gain range, `units.dB(30)`, or "auto" (`find_gain` on the signal
-    there is now, less `headroom_db`; "auto-snr": `find_gain(goal="snr")`, below that). None: the gain stays.
+    gain: as `set_rx_gain` takes it: a fraction of the gain range, `units.dB(30)`, or "auto" (`find_gain(goal="snr")` on the
+    signal there is now, below the most that doesn't clip less `headroom_db`; "auto-clip": that most, less `headroom_db`). None: the gain stays.
     timeout: seconds the radio may be late with samples.
 
     channel: one, or several (a sequence), received together into a file each: "cap.sigmf" becomes cap-ch0.sigmf,
@@ -141,7 +141,7 @@ def record(sdr, path, fmt=None, *, samples=None, seconds=None, size=None, gain=N
         raise ValueError("give a stop: samples, seconds, size, or a progress that returns True")
     auto = gain in _capture.AUTO if isinstance(gain, str) else False
     if headroom_db and not auto:
-        raise ValueError("headroom_db goes with gain='auto' or 'auto-snr'")
+        raise ValueError("headroom_db goes with gain='auto' or 'auto-clip'")
     multi = not np.isscalar(channel)
     chans = tuple(channel) if multi else (channel,)
     if not chans or len(set(chans)) != len(chans):

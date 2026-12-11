@@ -8,7 +8,7 @@
     units.parse_size("2GB")         # 2000000000 bytes ("512MiB")
     units.parse_rate("10 MB/s")     # 10000000.0 bytes/s ("80 Mbps" too)
     units.parse_db("-3 dB")         # -3.0
-    units.parse_gain("30dB")        # units.dB(30) ("0.5": a fraction of the range, "auto" or "auto-snr")
+    units.parse_gain("30dB")        # units.dB(30) ("0.5": a fraction of the range, "auto" or "auto-clip")
     units.dB(30)                    # a gain in decibels, as `set_rx_gain` takes it
     units.parse_range("118M-174M")  # (118000000.0, 174000000.0)
     units.format(433.92e6, "Hz")    # "433.92 MHz"
@@ -200,14 +200,14 @@ class dB:
         return {"__dB__": self.value}
 
 def parse_gain(text):
-    """A gain as people write it: a fraction of the device's range ("0.5" -> 0.5), "auto" or "auto-snr" (itself), or
+    """A gain as people write it: a fraction of the device's range ("0.5" -> 0.5), "auto" or "auto-clip" (itself), or
     decibels written with their unit ("30dB" -> `dB(30)`). A number is a fraction; a `dB` is itself. Raises `UnitError`"""
-    error = UnitError(f"expected a fraction of the gain range (0 to 1), decibels such as 30dB, auto or auto-snr, not {text!r}")
+    error = UnitError(f"expected a fraction of the gain range (0 to 1), decibels such as 30dB, auto or auto-clip, not {text!r}")
     if isinstance(text, dB):
         return text
     if isinstance(text, str):
         text = text.strip()
-        if text.lower() in ("auto", "auto-snr"):
+        if text.lower() in ("auto", "auto-clip"):
             return text.lower()
         if text.lower().endswith("db"):
             try:

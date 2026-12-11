@@ -204,7 +204,7 @@ class _Stream:
         when samples were lost inside it, up to `retries` times, then raise err.Dropped. Starts receiving if it wasn't,
         and stops it again when the sweep ends (or the loop breaks).
         gain: what `set_rx_gain` takes, set once, after the first retune (a fraction is of the range there, where it
-        follows the frequency: `caps.gain_follows_freq`); "auto" (or "auto-snr"): `find_gain` at each step. With `meta`, each step's
+        follows the frequency: `caps.gain_follows_freq`); "auto" (or "auto-clip"): `find_gain` at each step. With `meta`, each step's
         `RxMeta.gain_db` is the total gain it was received at"""
         return _capture.sweep(self, start, stop, step, count, timeout, meta, channel, repeat, offset, skip, on_drop,
                               retries, gain)

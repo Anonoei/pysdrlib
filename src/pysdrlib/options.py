@@ -222,12 +222,12 @@ def add_tuning_args(parser, settings: bool = True):
     parser.add_argument("--freq", type=units.parse_hz, help="centre frequency, Hz: 433.92M")
     parser.add_argument("--rate", type=units.parse_hz, help="sample rate, samples/s: 2.4M")
     parser.add_argument("--gain", type=units.parse_gain,
-                        help="receive gain: a fraction of the range (0 to 1), decibels (30dB), `auto`: the highest gain "
-                             "at which the signal there is now doesn't clip, or `auto-snr`: the least gain below that "
-                             "with the best SNR")
+                        help="receive gain: a fraction of the range (0 to 1), decibels (30dB), `auto`: the least gain "
+                             "with about the best SNR for the signal there is now, or `auto-clip`: the highest gain at "
+                             "which it doesn't clip")
     parser.add_argument("--headroom", type=units.parse_db, metavar="DB",
-                        help="with --gain auto: set this many dB below the gain found (auto-snr: below the most that "
-                             "doesn't clip)")
+                        help="with --gain auto-clip: set this many dB below the gain found (auto: keep at least this far "
+                             "below the most that doesn't clip)")
     parser.add_argument("--antenna", type=_names, metavar="NAME[,NAME]",
                         help="receive antenna port, kept whatever the frequency: one for every channel, or one per "
                              "channel in order (TX/RX,RX2). Default: on each channel the port whose antenna is best at "
@@ -261,11 +261,11 @@ def check_tuning(args):
     gain, headroom = _get(args, "gain"), _get(args, "headroom")
     settings = [parse_setting(s) for s in _get(args, "set", ())]
     if headroom is not None:
-        if gain not in ("auto", "auto-snr"):
-            raise ValueError("--headroom goes with --gain auto or auto-snr")
+        if gain not in ("auto", "auto-clip"):
+            raise ValueError("--headroom goes with --gain auto or auto-clip")
         if headroom < 0:
             raise ValueError("--headroom is 0 dB or more")
-    if gain in ("auto", "auto-snr"):
+    if gain in ("auto", "auto-clip"):
         for key, _ in settings:
             name = key.removeprefix("set_")
             if name.startswith("rx_") and "gain" in name:
@@ -306,7 +306,7 @@ def tune(dev, args, channels=(0,), timeout: float = 5.0, say: Optional[Callable]
             ports = dev.rx_antennas(ch)
             raise ValueError(f"{dev.NAME} has no receive antenna {name!r} on channel {ch} "
                              f"({'it has ' + ', '.join(ports) if ports else 'it has just the one'})")
-    auto = gain in ("auto", "auto-snr")
+    auto = gain in ("auto", "auto-clip")
     fixed = None if auto else gain
     if getattr(dev, "attached", False):   # (a server's, attached to by its id)
         if dev.state["rx"] and not set(channels) <= set(dev.rx_channels):
@@ -344,7 +344,7 @@ def tune(dev, args, channels=(0,), timeout: float = 5.0, say: Optional[Callable]
     if say is not None:
         say("auto gain: measuring ...")
     found = dev.find_gain(channel=channels if len(channels) > 1 else channels[0], headroom_db=_get(args, "headroom", 0.0),
-                          timeout=gain_timeout(dev, channels[0], timeout), goal="snr" if gain == "auto-snr" else "clip")
+                          timeout=gain_timeout(dev, channels[0], timeout), goal="clip" if gain == "auto-clip" else "snr")
     found = found if len(channels) > 1 else {channels[0]: found}
     if say is not None:
         for ch in channels:

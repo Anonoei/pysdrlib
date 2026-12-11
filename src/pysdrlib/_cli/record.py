@@ -15,10 +15,11 @@ Recordings are complex64 (GNU Radio `.cfile`) unless the output's extension or `
 cu8...), always with their metadata (SigMF): the rate, frequency, retunes, lost samples and how the radio received.
 `-o cap` or `-o cap.sigmf` writes cap.sigmf-data and cap.sigmf-meta; `-o cap.cu8` writes the samples to cap.cu8, as
 other programs expect them, with cap.cu8.sigmf-meta beside it. `--no-sigmf` writes the samples alone. Numbers take units (`pysdrlib.units`): `--freq 433.92M --rate 250k -n 1M -t 5min --size 2GB`. A recording runs until Ctrl-C (or SIGTERM), or to the
-first of `-n`, `-t` and `--size` (the sample file's size) when given. `--gain` is a fraction of the gain range, decibels (`30dB`), or `auto`: `Device.find_gain` measures the signal there is before
-recording starts and sets the highest gain that doesn't clip, less `--headroom` dB. A burst that misses the measurement
-isn't seen, so leave headroom for one. `auto-snr` sets the least gain below that with the best SNR
-(`find_gain(goal="snr")`): past the point where the front end's noise takes over, more gain only adds distortion.
+first of `-n`, `-t` and `--size` (the sample file's size) when given. `--gain` is a fraction of the gain range, decibels
+(`30dB`), `auto` or `auto-clip`: `Device.find_gain` measures the signal there is before recording starts. `auto` sets the
+least gain with about the best SNR (`goal="snr"`): past the point where the front end's noise takes over, more gain only
+adds distortion. `auto-clip` sets the highest gain that doesn't clip, less `--headroom` dB. A burst that misses the
+measurement isn't seen, so with `auto-clip` leave headroom for one.
 
 `-c 0,1` records several channels together, a file each. `--freq` and `--gain` apply to each (`auto` is found for
 each); `--set` calls its setter without a channel, so it changes channel 0.

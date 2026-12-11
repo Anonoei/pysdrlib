@@ -9,7 +9,7 @@ is named here, and the same for a radio on a server (its caps are the hosted rad
 
 | Key | What | Value |
 | --- | --- | --- |
-| `gain` | `set_rx_gain` | a fraction of the range, `30dB`, `auto` or `auto-snr` (`units.parse_gain`) |
+| `gain` | `set_rx_gain` | a fraction of the range, `30dB`, `auto` or `auto-clip` (`units.parse_gain`) |
 | `gain:<STAGE>` | `set_rx_gain_db(value, STAGE)` | dB |
 | `gain_mode` | `set_rx_gain_mode` | one of `rx_gain_modes()` ("agc": the radio's own) |
 | `bandwidth` | `set_rx_bandwidth` | Hz (`1.5M`); empty or `auto`: the radio's choice for the rate |
@@ -103,8 +103,8 @@ def controls(dev, channel: int = 0) -> list:
     add = lambda *a, **k: found.append(Control(*a, **k))
     gain = _read(lambda: dev.get_rx_gain(channel=ch))
     add("gain", "Gain", "text", None if gain is None else f"{gain:.2f}",
-        doc="auto (the highest gain that doesn't clip), auto-snr (the least gain with about the best SNR), a fraction of "
-            "the range (0-1) or decibels (30dB)")
+        doc="auto (the least gain with about the best SNR), auto-clip (the highest gain that doesn't clip), a fraction "
+            "of the range (0-1) or decibels (30dB)")
     stages = dev.rx_gain_stages(ch)
     for name, stage in stages.items():
         if len(stages) > 1 or stage.max > stage.min:
@@ -113,7 +113,7 @@ def controls(dev, channel: int = 0) -> list:
     modes = dev.rx_gain_modes(ch)
     if len(modes) > 1:
         add("gain_mode", "Gain mode", "choice", _read(lambda: dev.get_rx_gain_mode(ch), modes[0]), choices=tuple(modes),
-            doc="manual (the gain set), agc (the radio's own), track and track-snr (auto and auto-snr kept up to date as the "
+            doc="manual (the gain set), agc (the radio's own), track and track-snr (auto-clip and auto kept up to date as the "
                 "signal changes)")
     ranges = caps.bandwidths["rx"]
     if ranges:

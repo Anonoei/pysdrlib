@@ -29,8 +29,11 @@ put. The simulated radios and the air model much more.
   7 MHz on a B210 tuned 50 MHz). So does a transmit sample rate out of range. Gain, receive rate and filter are clamped as
   before, and receive rates the hardware can't make still come from the software DDC. A `shm` stream's frequency is its
   publisher's, so asking for another raises too.
-- The radio's own gain control is the gain mode `"agc"` (was `"auto"`). `set_rx_gain("auto")` is unchanged: pysdrlib
-  measures and sets a gain once, on any radio.
+- `"auto"` gain (`set_rx_gain`, `initialize`, `sweep`, `record`, `--gain`, the `gain` control) is now the least gain with
+  about the best SNR, which was `"auto-snr"`. The highest gain that doesn't clip, `"auto"` before, is `"auto-clip"`, and
+  `"auto-snr"` is gone. The new `"auto"` takes more reads. `find_gain()` and the gain modes `"track"` and `"track-snr"`
+  are as before.
+- The radio's own gain control is the gain mode `"agc"` (was `"auto"`).
 - A USRP's `time()` is `get_time()`, and a bladeRF's sensor names are prefixed as a USRP's are
   (`mboard.rfic_temperature`, `mboard.pll_locked`).
 - A `Sim` given a `seed` makes different (equally random) noise than before. The air and `Sim` need the `_samples`
@@ -148,7 +151,7 @@ Running a server and transmitting:
   `RxMeta.overload` after a flushed change counted them too.
 - Gain modes `"track"` and `"track-snr"` didn't see a converter overloaded through the software DDC (or on an RX-888) by
   a signal outside the band: the gain stayed where it was.
-- The help of the `gain` and `gain_mode` controls (`pysdrlib.controls`) names `auto-snr` and `track-snr`.
+- The help of the `gain` and `gain_mode` controls (`pysdrlib.controls`) names `track-snr`.
 - `find_gain(goal="snr")` on a radio with several gain stages often kept the radio's own split without comparing the
   others, and judged them by their nominal gain: a HackRF's amplifier stayed off where it was worth 10 dB of SNR.
 - A `read` of several channels reported only the overload of its first 20 ms (`RxMeta.overload`).

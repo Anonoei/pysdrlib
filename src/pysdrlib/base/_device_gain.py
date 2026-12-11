@@ -18,8 +18,9 @@ class _Gain:
           same place in the range on every device, so it is what code for more than one kind of radio gives. A number
           outside 0-1 raises `err.InvalidValue` rather than being clamped: it is nearly always meant as decibels
         - `units.dB(30)`: decibels, which mean different things on different radios
-        - "auto": the highest gain that doesn't clip what is there now (`find_gain`; not for one stage)
-        - "auto-snr": the least gain that gives the best SNR, below that (`find_gain(goal="snr")`)
+        - "auto": the least gain that gives about the best SNR for what is there now, without clipping it
+          (`find_gain(goal="snr")`; not for one stage)
+        - "auto-clip": the highest gain that doesn't clip it (`find_gain`): quicker, and often not the best reception
         - None: the defaults
         flush: while receiving, discard what was received before the change and its settling time (see `set_rx_freq`).
         Returns the gain in effect, as it was asked for: a `units.dB` for a `units.dB`, else the fraction"""

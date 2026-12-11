@@ -77,7 +77,7 @@ def sweep(dev, start, stop, step, count, timeout, meta, channel, repeat, offset,
             dev.stop_rx()
 
 # What `set_rx_gain` (and `sweep(gain=)`, `initialize(rx_gain=)`, `record --gain`) take for `find_gain`: its goal
-AUTO = {"auto": "clip", "auto-snr": "snr"}
+AUTO = {"auto": "snr", "auto-clip": "clip"}
 GOALS = ("clip", "snr")
 
 def _count_input_from_here(dev, channels, target, timeout):

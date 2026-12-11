@@ -37,14 +37,14 @@ There are three ways to set gain, and they're meant for different code:
   of radio uses the fraction. A value outside 0-1 raises rather than being clamped: it is nearly always decibels
   given to the wrong call.
 - **`set_rx_gain(units.dB(30))`** (`from pysdrlib import units`) sets a total in dB, which the device splits across
-  its stages, **`set_rx_gain("auto")`** the highest gain that doesn't clip, and **`"auto-snr"`** the least gain
-  below that with the best SNR (below). `initialize`, `record` and
+  its stages, **`set_rx_gain("auto")`** measures and sets the least gain with about the best SNR
+  ([below](#gain-for-snr)), and **`"auto-clip"`** the highest gain that doesn't clip. `initialize`, `record` and
   `set_tx_gain` take the same values (no "auto" to transmit). `set_rx_gain` returns what is in effect in the same terms:
   a `units.dB` for a `units.dB` (`float()` gives the number), else a fraction.
 - **`set_rx_gain_db(db, "...")`** sets one stage, by the device's own names (`rx_gain_stages()`). Each
   driver also keeps its own per-stage setters (`set_rx_lna_gain`, `set_rx_vga_gain`...) alongside the generic ones.
 
-`find_gain` sets the highest gain that doesn't clip (`capture=n` also returns `n` samples received at it). For a
+`find_gain` itself sets the highest gain that doesn't clip unless given `goal="snr"` (`capture=n` also returns `n` samples received at it). For a
 bursty signal, `count` has to span a burst:
 
 ```python
@@ -61,7 +61,7 @@ over, that noise grows with the signal and SNR stays where it is. Meanwhile more
 - compression in the front end, which happens before the ADC clips and which the clip test can't see
 - LO leakage that comes back in through the front end
 
-`find_gain(goal="snr")` (or `set_rx_gain("auto-snr")`, `--gain auto-snr`) measures the noise floor at several
+`find_gain(goal="snr")` (what `set_rx_gain("auto")` and `--gain auto` run) measures the noise floor at several
 gains below the one that clips, fits the knee, and takes the least gain 6 dB past it (`knee_margin_db`), which is
 within about 1 dB of the best SNR. Then it steps down, by at most 12 dB, while anything in the spectrum grows faster
 than the gain (distortion) or the strong signals grow more slowly than it (compression: a front end that compresses
@@ -100,7 +100,7 @@ On a HackRF, against a grid of its three stages' settings, by the SNR of the wea
 2026-12-11): the SNR goal came within 1.8 dB of the best setting, and the clip goal, which leaves the amplifier off, as
 far as 9.5 dB short.
 
-`sweep(gain="auto")` (or `"auto-snr"`) starts each step's search from the gain the last one found (`find_gain(near=)`):
+`sweep(gain="auto")` (or `"auto-clip"`) starts each step's search from the gain the last one found (`find_gain(near=)`):
 two or three reads where the gain hasn't moved, instead of a bisection from the most gain.
 
 ### Keeping the gain right while receiving

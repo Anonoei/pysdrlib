@@ -137,14 +137,19 @@ def test_snr_goal_on_a_radio_its_adc_limits_takes_the_most():
         assert r.snr_loss_db is None   # (unknown: more gain would be all SNR)
 
 
-def test_auto_snr_is_a_gain():
-    assert units.parse_gain("auto-snr") == "auto-snr"
+def test_auto_is_the_gain_for_snr_and_auto_clip_the_most_that_does_not_clip():
+    assert units.parse_gain("auto") == "auto" and units.parse_gain("auto-clip") == "auto-clip"
+    with pytest.raises(ValueError):
+        units.parse_gain("auto-snr")
     with pysdrlib.open("sim", **FLAWED) as sdr:
         sdr.initialize(freq=100e6, rate=1e6)
-        sdr.set_rx_gain("auto-snr")
+        sdr.set_rx_gain("auto")
         assert sdr.get_rx_gain_db() == pytest.approx(66, abs=2)
-        steps = [m.gain_db for _, _, m in sdr.sweep([100e6], count=1000, gain="auto-snr", meta=True)]
+        steps = [m.gain_db for _, _, m in sdr.sweep([100e6], count=1000, gain="auto", meta=True)]
         assert steps[0] == pytest.approx(66, abs=2)
+        sdr.set_rx_gain("auto-clip")
+        most = sdr.get_rx_gain_db()
+        assert most > 70 and most == sdr.find_gain(report=True).gain_db
         with pytest.raises(pysdrlib.err.InvalidValue):
             sdr.find_gain(goal="loud")
 
