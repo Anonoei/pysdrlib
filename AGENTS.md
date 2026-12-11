@@ -13,6 +13,7 @@ public signatures in one file).
 | `pysdrlib/__init__.py` | Re-exports: `find`, `open`, `capabilities`, `device`, `register`, `discover`, `record`, `require`, `Device`, `DeviceInfo`, `Radio`, `Recording`, `Capabilities`, `Range`, `Setting`, `Chain`, `SampleFormat`, `sample_format`, `clip_fraction`, `RxMeta`, `RxContext`, `Event`, `File`, `FileSink`, `PreRoll`, `Formats`, `get_include`, `err`, `warn` |
 | `devices.py` | The driver registry (`ls`, `get`, family names such as `uhd` (`families`, `resolve`); entry points `pysdrlib.drivers`), `find`, `open`, `device`, `register`, `DeviceInfo`; the registry's code is `_registry.py` |
 | `images.py` | `pysdrlib images`: pinned FPGA/firmware downloads (update with a vendored UHD or libbladeRF bump) |
+| `fft.py` | `pysdrlib.fft`: the FFT of `include/pysdrlib/fft` for Python (batches, plans kept, threads, `framed_psd`); its loops are `csrc/pysdrlib_native/include/dsp/fft_batch.hpp`, bound in `samples_pybind.cpp` |
 | `units.py` | Frequencies, counts, times, sizes and dB as people write them (`Quantity`, `parse_*`, `format`), public for downstream |
 | `recording.py`, `status.py` | `pysdrlib.record` (what `pysdrlib record` runs); the progress line. Both public |
 | `err.py`, `warn.py`, `logger.py` | pysdrlib's exceptions, warnings and loggers |

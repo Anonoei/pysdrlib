@@ -6,7 +6,7 @@ import collections.abc
 import numpy
 import numpy.typing
 import typing
-__all__: list[str] = ['Ddc', 'MAX_RX_SLOTS', 'MAX_TX_SLOTS', 'NullDevice', 'Ring', 'ShmRing', 'air_levels', 'air_mix', 'air_range', 'air_rotate', 'air_simd', 'clip_unit', 'cpu', 'decode', 'decode_into', 'encode', 'noise_add', 'outside', 'phase_walk', 'receiver_flaws', 'shm_segment_size', 'simd', 'tone_add']
+__all__: list[str] = ['Ddc', 'MAX_RX_SLOTS', 'MAX_TX_SLOTS', 'NullDevice', 'Ring', 'ShmRing', 'air_levels', 'air_mix', 'air_range', 'air_rotate', 'air_simd', 'clip_unit', 'cpu', 'decode', 'decode_into', 'encode', 'fft_fits', 'fft_rows', 'frames_complex', 'frames_power', 'irfft_rows', 'noise_add', 'outside', 'phase_walk', 'receiver_flaws', 'rfft_rows', 'shm_segment_size', 'simd', 'tone_add']
 class NullDevice:
     def __init__(self) -> None:
         """
@@ -241,8 +241,6 @@ def _fft(x: numpy.typing.NDArray[numpy.complex64], inverse: bool = False, scale:
 @typing.overload
 def _fft(x: numpy.typing.NDArray[numpy.complex128], inverse: bool = False, scale: typing.SupportsFloat | typing.SupportsIndex = 1.0) -> numpy.typing.NDArray[numpy.complex128]:
     ...
-def _fft_fits(n: typing.SupportsInt | typing.SupportsIndex) -> bool:
-    ...
 @typing.overload
 def _rfft(x: numpy.typing.NDArray[numpy.float32], scale: typing.SupportsFloat | typing.SupportsIndex = 1.0) -> numpy.typing.NDArray[numpy.complex64]:
     ...
@@ -283,6 +281,32 @@ def decode_into(raw: collections.abc.Buffer, out: numpy.typing.NDArray[numpy.com
     ...
 def encode(iq: typing.Annotated[numpy.typing.ArrayLike, numpy.complex64], kind: str, bits: typing.SupportsInt | typing.SupportsIndex, storage: typing.SupportsInt | typing.SupportsIndex, packed: bool = False, big_endian: bool = False) -> numpy.typing.NDArray[numpy.uint8]:
     ...
+def fft_fits(n: typing.SupportsInt | typing.SupportsIndex) -> bool:
+    ...
+@typing.overload
+def fft_rows(x: numpy.typing.NDArray[numpy.complex64], out: numpy.typing.NDArray[numpy.complex64], inverse: bool, scale: typing.SupportsFloat | typing.SupportsIndex, threads: typing.SupportsInt | typing.SupportsIndex) -> None:
+    ...
+@typing.overload
+def fft_rows(x: numpy.typing.NDArray[numpy.complex128], out: numpy.typing.NDArray[numpy.complex128], inverse: bool, scale: typing.SupportsFloat | typing.SupportsIndex, threads: typing.SupportsInt | typing.SupportsIndex) -> None:
+    ...
+@typing.overload
+def frames_complex(x: numpy.typing.NDArray[numpy.complex64], n: typing.SupportsInt | typing.SupportsIndex, hop: typing.SupportsInt | typing.SupportsIndex, frames: typing.SupportsInt | typing.SupportsIndex, window: typing.Any, shift: bool, scale: typing.SupportsFloat | typing.SupportsIndex, out: numpy.typing.NDArray[numpy.complex64], threads: typing.SupportsInt | typing.SupportsIndex) -> None:
+    ...
+@typing.overload
+def frames_complex(x: numpy.typing.NDArray[numpy.complex128], n: typing.SupportsInt | typing.SupportsIndex, hop: typing.SupportsInt | typing.SupportsIndex, frames: typing.SupportsInt | typing.SupportsIndex, window: typing.Any, shift: bool, scale: typing.SupportsFloat | typing.SupportsIndex, out: numpy.typing.NDArray[numpy.complex128], threads: typing.SupportsInt | typing.SupportsIndex) -> None:
+    ...
+@typing.overload
+def frames_power(x: numpy.typing.NDArray[numpy.complex64], n: typing.SupportsInt | typing.SupportsIndex, hop: typing.SupportsInt | typing.SupportsIndex, frames: typing.SupportsInt | typing.SupportsIndex, window: typing.Any, shift: bool, total: bool, scale: typing.SupportsFloat | typing.SupportsIndex, out: numpy.typing.NDArray[numpy.float32], threads: typing.SupportsInt | typing.SupportsIndex) -> None:
+    ...
+@typing.overload
+def frames_power(x: numpy.typing.NDArray[numpy.complex128], n: typing.SupportsInt | typing.SupportsIndex, hop: typing.SupportsInt | typing.SupportsIndex, frames: typing.SupportsInt | typing.SupportsIndex, window: typing.Any, shift: bool, total: bool, scale: typing.SupportsFloat | typing.SupportsIndex, out: numpy.typing.NDArray[numpy.float64], threads: typing.SupportsInt | typing.SupportsIndex) -> None:
+    ...
+@typing.overload
+def irfft_rows(x: numpy.typing.NDArray[numpy.complex64], out: numpy.typing.NDArray[numpy.float32], scale: typing.SupportsFloat | typing.SupportsIndex, threads: typing.SupportsInt | typing.SupportsIndex) -> None:
+    ...
+@typing.overload
+def irfft_rows(x: numpy.typing.NDArray[numpy.complex128], out: numpy.typing.NDArray[numpy.float64], scale: typing.SupportsFloat | typing.SupportsIndex, threads: typing.SupportsInt | typing.SupportsIndex) -> None:
+    ...
 def noise_add(out: numpy.typing.NDArray[numpy.complex64], key: typing.Annotated[collections.abc.Sequence[typing.SupportsInt | typing.SupportsIndex], "FixedSize(4)"], counter: typing.SupportsInt | typing.SupportsIndex, sigma: typing.SupportsFloat | typing.SupportsIndex, level: typing.Any = None) -> None:
     """
     out[k] += sigma (a + ib), a and b standard normal and a function of (key, counter + k) alone: any block size, build or thread gives the same noise. key: four 32-bit words
@@ -299,6 +323,12 @@ def receiver_flaws(out: numpy.typing.NDArray[numpy.complex64], x: typing.Annotat
     """
     out = x scale, + leak (real), compressed (a2 = a^2 of the 1 dB point, 0: not), minus its third order (oip3 as a power ratio, 0: not), + dc: a receiver's flaws in one pass
     """
+@typing.overload
+def rfft_rows(x: numpy.typing.NDArray[numpy.float32], out: numpy.typing.NDArray[numpy.complex64], scale: typing.SupportsFloat | typing.SupportsIndex, threads: typing.SupportsInt | typing.SupportsIndex) -> None:
+    ...
+@typing.overload
+def rfft_rows(x: numpy.typing.NDArray[numpy.float64], out: numpy.typing.NDArray[numpy.complex128], scale: typing.SupportsFloat | typing.SupportsIndex, threads: typing.SupportsInt | typing.SupportsIndex) -> None:
+    ...
 def shm_segment_size(capacity: typing.SupportsInt | typing.SupportsIndex) -> int:
     """
     Bytes of memory a ShmRing of `capacity` samples needs.

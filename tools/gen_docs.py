@@ -33,6 +33,7 @@ API_PAGES = {
     "stream": ["pysdrlib.base.stream"],
     "formats": ["pysdrlib.base.formats", "pysdrlib.base.convert"],
     "units": ["pysdrlib.units"],
+    "fft": ["pysdrlib.fft"],
     "options": ["pysdrlib.options", "pysdrlib.controls"],
     "images": ["pysdrlib.images"],
     "udev": ["pysdrlib.udev"],

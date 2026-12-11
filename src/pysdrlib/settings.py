@@ -14,3 +14,7 @@ class reset:
 
 class bench:
     REPEAT = 5   # times `pysdrlib bench` measures each thing (the best is kept)
+
+class fft:
+    THREADS = 4            # the most threads a batch of transforms (`pysdrlib.fft`) is spread over
+    THREAD_POINTS = 65536  # points of work that make a thread worth starting (a batch of fewer runs in the caller's thread)
