@@ -266,6 +266,7 @@ class B210(USRP):
 
     def _open(self, serial_number=None, args="", addr=None):
         self._asked = {}
+        self._tx_freq_want, self._tx_freq_sent = None, {}
         return super()._open(serial_number, args, addr)
 
     def _receiving(self):
@@ -496,9 +497,23 @@ class B210(USRP):
     def _set_rx_freq(self, freq, channel=0):
         for ch in self._channels("rx"):
             self.device.set_rx_freq(float(freq), ch)
+    # The first tuning of the transmit synthesizer puts a short carrier on the air at that frequency (as every start of a transmit
+    # stream does): `initialize` tuned it for programs that only receive. It is tuned when a transmit stream starts (or is
+    # running), `get_tx_freq` saying the frequency asked for meanwhile
     def _set_tx_freq(self, freq, channel=0):
+        self._tx_freq_want = float(freq)
+        if self.state["tx"]:
+            self._send_tx_freq()
+    def _send_tx_freq(self):
+        want = self._tx_freq_want
         for ch in self._channels("tx"):
-            self.device.set_tx_freq(float(freq), ch)
+            if self._tx_freq_sent.get(ch) != want:
+                self.device.set_tx_freq(want, ch)
+                self._tx_freq_sent[ch] = want
+    def _start_tx(self):
+        if self._tx_freq_want is not None:
+            self._send_tx_freq()
+        super()._start_tx()
 
     # --- gain: one stage per direction --- #
 
