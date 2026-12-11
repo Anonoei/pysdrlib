@@ -137,6 +137,8 @@ Running a server and transmitting:
 
 ### Fixed
 
+- RTL-SDR: on a host where the first USB write while streaming stalls, a change of sample rate (or of LO offset) could
+  leave the tuner's narrow filter of the old rate on, without an error: what was away from the centre was cut off.
 - After a flushed retune or gain change through the software DDC, the samples in transit were skipped at the stream's
   rate, not the hardware's: a HackRF read at 48 kS/s waited 2.75 s (now 0.15 s). A read of a few samples after a flush
   skipped them a few at a time.
