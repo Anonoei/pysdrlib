@@ -10,6 +10,7 @@ class native:
     DDC_BANDWIDTH = 0.8      # the share of a DDC's rate out that is passband (flat): its default
     DDC_REJECTION = 100.0    # dB: how far down its stopband is, by default
     OFFSET_USABLE = 0.4      # the share of the hardware's rate either side of its centre `set_rx_offset` may move a stream's edge to
+    AT_ONCE_MOST = 2.0       # an LO offset takes a hardware rate up to this many times the one it needs, to not stop the stream
     DDC_MIN_RATE = 1000.0    # S/s: the lowest rate a DDC makes (below it a block of its output takes longer than a read waits)
 
 class lifetime:

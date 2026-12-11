@@ -171,6 +171,20 @@ class NativeDevice(Device):
         rates, most = self.caps.rates, self.caps.max_rate(len(self._rx_channels))
         if not rates or need > most:
             return None
+        source = self._rx_lo_usual(rate, need, rates, most)
+        if source is None:
+            return None
+        top = min(most, source * settings.native.AT_ONCE_MOST)
+        ready = [r for r in self._rx_rates_at_once(need) if need <= r <= top and _caps.contains(rates, r)]
+        whole = [r for r in ready if r >= rate and abs(r / rate - round(r / rate)) < 1e-9]   # (cheapest for the DDC)
+        return min(whole or ready, default=source)
+
+    def _rx_rates_at_once(self, at_least):
+        """The hardware rates from `at_least` up that this radio can change to without stopping its stream, where only
+        some are (a B210: those its master clock now running divides to). (): no such difference"""
+        return ()
+
+    def _rx_lo_usual(self, rate, need, rates, most):
         for k in DDC_FACTORS:   # (a multiple of the stream's rate is the DDC's cheapest work)
             if need <= rate * k <= most and _caps.contains(rates, rate * k):
                 return rate * k

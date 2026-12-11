@@ -52,7 +52,8 @@ Finding servers:
 Knowing less about the radio:
 
 - `set_rx_lo_offset(hz)` keeps the radio's LO away from the frequency received, out of the band: LO leakage and DC are no
-  longer in the middle of the stream. The hardware runs faster and the software DDC brings the stream back.
+  longer in the middle of the stream. The hardware runs faster and the software DDC brings the stream back. On a B210 it
+  takes a rate the running master clock gives where one has room, so the stream doesn't stop for a clock change.
 - `pysdrlib.get_include()`: C++ headers for a program that builds its own extension, today pysdrlib's FFT
   (`pysdrlib/fft/fft.hpp`: complex and real input, single and double precision, sizes with factors of 2, 3 and 5).
 - `RxMeta.overload` (a DDC's input at full scale) reaches a server's clients too, a few times a second.

@@ -198,6 +198,27 @@ def a_rate_that_moves_the_clock_shows_as_a_gap():
     sdr.close()
 
 
+def an_lo_offset_leaves_the_clock_alone():
+    sdr = radio(2e6)   # (a 40 MHz clock: 8 MS/s, the first multiple with room, would move it to 32; 10 MS/s doesn't)
+    sdr.start_rx()
+    sdr.read(50_000, timeout=5)
+    for offset, hardware in ((1.5e6, 10e6), (0, 2e6), (3e6, 10e6), (0, 2e6)):
+        sdr.set_rx_lo_offset(offset)
+        assert (sdr.device.get_master_clock_rate(), sdr.device.get_rx_rate(0)) == (40e6, hardware), (offset, hardware)
+        assert sdr.get_rx_sample_rate() == 2e6
+    sdr.set_setting("master_clock_rate", 32e6)
+    sdr.set_rx_lo_offset(1.5e6)
+    assert (sdr.device.get_master_clock_rate(), sdr.device.get_rx_rate(0)) == (32e6, 8e6)
+    sdr.close()
+
+
+def an_lo_offset_moves_a_clock_with_no_room():
+    sdr = radio(20e6)   # (11 MHz off 20 MS/s needs 52.5 MS/s: more than a 40 MHz clock)
+    sdr.set_rx_lo_offset(11e6)
+    assert (sdr.device.get_master_clock_rate(), sdr.device.get_rx_rate(0)) == (60e6, 60e6)
+    sdr.close()
+
+
 def a_clock_two_channels_cannot_have():
     sdr = radio(4e6)
     sdr.start_rx(channels=(0, 1))
