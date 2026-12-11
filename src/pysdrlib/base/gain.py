@@ -38,7 +38,8 @@ def rounding_is_quiet():
 
 def clip_fraction(samples, level: float = CLIP_LEVEL):
     """The share of `samples` (full scale +-1, as a device gives them) with I or Q at `level` of full scale or beyond:
-    the rule `Device.find_gain` goes by. A float for 1-D samples; for (channels, n), an array with each channel's.
+    what `Device.find_gain`'s `max_clip` is a limit on (it also takes 8 clipped samples within 64 for a burst clipping).
+    A float for 1-D samples; for (channels, n), an array with each channel's.
     0 for no samples.
 
     (What `record` and `FileSink` count as `clipped` is another thing: samples the file's format could not hold.)"""
@@ -46,6 +47,21 @@ def clip_fraction(samples, level: float = CLIP_LEVEL):
     over = (np.abs(x.real) >= level) | (np.abs(x.imag) >= level)
     share = over.mean(axis=-1) if x.shape[-1] else np.zeros(x.shape[:-1])
     return float(share) if x.ndim == 1 else share
+
+def clip_share(samples, level: float = CLIP_LEVEL):
+    """`clip_fraction`, as `find_gain` and gain tracking judge it: where `settings.gain.CLUSTER` samples of any
+    `settings.gain.CLUSTER_SPAN` clip, a burst did, and the share is at least that, however long the samples (a share of all of them would let a short burst
+    in a long look pass). A float for 1-D samples; for (channels, n), an array"""
+    x = np.asarray(samples)
+    if x.ndim > 1:
+        return np.array([clip_share(row, level) for row in x])
+    over = (np.abs(x.real) >= level) | (np.abs(x.imag) >= level)
+    at = np.flatnonzero(over)
+    share = len(at) / len(x) if len(x) else 0.0
+    least, span = settings.gain.CLUSTER, settings.gain.CLUSTER_SPAN
+    if len(at) >= least and (at[least - 1:] - at[:len(at) - least + 1]).min() < span:
+        share = max(share, least / span)
+    return float(share)
 
 # --- the spectrum: the noise floor, its knee, and what grows faster than the gain (find_gain(goal="snr")) --- #
 def psd(samples, nfft: int | None = None):
@@ -81,12 +97,16 @@ def noise_floor(p_db, dc: int | None = None):
     floor = np.percentile(p[..., keep], 45, axis=-1)   # the median of the weakest nine tenths
     return float(floor) if p.ndim == 1 else floor
 
+_HOPS = 4   # blocks overlap: one starts every quarter of `settings.gain.BLOCK`
+
 def _block_power(x):
-    """The power of each `settings.gain.BLOCK` samples of 1-D `x` (a last partial block left out)"""
-    block = settings.gain.BLOCK
-    n = x.shape[-1] // block
-    blocks = x[:n * block].reshape(n, block)
-    return np.mean(blocks.real ** 2 + blocks.imag ** 2, axis=1)
+    """The power of the blocks of 1-D `x`: `settings.gain.BLOCK` samples, one starting every quarter of that"""
+    hop = settings.gain.BLOCK // _HOPS
+    n = x.shape[-1] // hop
+    pieces = x[:n * hop].reshape(n, hop)
+    power = np.mean(pieces.real ** 2 + pieces.imag ** 2, axis=1, dtype=np.float64)
+    sums = np.concatenate(([0.0], np.cumsum(power)))
+    return np.maximum((sums[_HOPS:] - sums[:-_HOPS]) / _HOPS, 0.0)
 
 def _quiet_level(power):
     """The power of the quiet: the `settings.gain.QUIET_BLOCKS`th quietest block's (so a few odd ones don't set it)"""
@@ -94,26 +114,29 @@ def _quiet_level(power):
     return np.partition(power, least - 1)[least - 1]
 
 def quiet_frames(x, nfft: int | None = None):
-    """The quiet stretches of 1-D samples, end to end: of its blocks (`settings.gain.BLOCK` samples), those within
-    `settings.gain.QUIET_DB` of the power of the quiet (`_quiet_level`). A steady signal keeps all of them; bursts leave
-    the gaps between them, which must be longer than a block. Stretches of a frame (`nfft`) or more are taken alone
-    where there are enough of them, so a spectrum's frames are not pieced together. All of `x` when it is under twice
-    `settings.gain.QUIET_FRAMES` frames"""
+    """The quiet stretches of 1-D samples, end to end: what is in a block (`settings.gain.BLOCK` samples, overlapping)
+    within `settings.gain.QUIET_DB` of the power of the quiet (`_quiet_level`). A steady signal keeps all of them;
+    bursts leave the gaps between them, which must be a block and a quarter long to be sure. Stretches of a frame
+    (`nfft`) or more are taken alone where there are enough of them, so a spectrum's frames are not pieced together.
+    All of `x` when it is under twice `settings.gain.QUIET_FRAMES` frames"""
     x = np.asarray(x)
     nfft = int(settings.gain.NFFT if nfft is None else nfft)
     least = settings.gain.QUIET_FRAMES * nfft
     if x.shape[-1] < 2 * least:
         return x
-    block = settings.gain.BLOCK
+    hop = settings.gain.BLOCK // _HOPS
     power = _block_power(x)
-    quiet = power <= _quiet_level(power) * 10 ** (settings.gain.QUIET_DB / 10)
+    blocks = power <= _quiet_level(power) * 10 ** (settings.gain.QUIET_DB / 10)
+    quiet = np.zeros(len(blocks) + _HOPS - 1, bool)   # each quarter: in any quiet block
+    for k in range(_HOPS):
+        quiet[k:k + len(blocks)] |= blocks
     if quiet.all():
         return x
-    edges = np.flatnonzero(np.diff(np.concatenate(([False], quiet, [False])).astype(np.int8))) * block
+    edges = np.flatnonzero(np.diff(np.concatenate(([False], quiet, [False])).astype(np.int8))) * hop
     runs = [x[a:a + (b - a) // nfft * nfft] for a, b in zip(edges[::2], edges[1::2]) if b - a >= nfft]
     if sum(map(len, runs)) >= least:
         return np.concatenate(runs)
-    return x[:len(quiet) * block].reshape(len(quiet), block)[quiet].reshape(-1)
+    return x[:len(quiet) * hop].reshape(len(quiet), hop)[quiet].reshape(-1)
 
 def burst_db(samples, nfft: int | None = None):
     """How far the loudest block of 1-D `samples` stands over their quiet ones (dB): near 0 for a steady signal, the

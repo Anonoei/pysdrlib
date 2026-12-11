@@ -137,7 +137,7 @@ def find_gain(dev, channel, count, max_clip, clip_level, headroom_db, confirm, t
 
     def over_of(x):
         """Each channel's share of `x` clipping: or its input's, where a DDC hid it"""
-        over = gains.clip_fraction(x, clip_level)
+        over = gains.clip_share(x, clip_level)
         return over if seen.get("input") is None else np.maximum(over, seen["input"])
     look.over_of = over_of
 
@@ -253,6 +253,12 @@ def find_gain(dev, channel, count, max_clip, clip_level, headroom_db, confirm, t
     found = found if multi else found[channel]
     return found if capture is None else (found, x)
 
+def _torn(floor):
+    """Whether noise floors ({gain dB: floor}) can't be of one signal: lower at a higher gain, or risen by more than it
+    (looks shorter than the bursts, some in one and some between them)"""
+    return any(not -settings.gain.TORN_DB <= floor[b] - floor[a] <= (b - a) + settings.gain.TORN_DB
+               for a in floor for b in floor if b > a)
+
 def snr_gains(dev, channels, steps, ceiling, reports, set_gains, look, count, joint, knee_margin_db, max_clip,
               clip_level, spectra, floors):
     """`find_gain(goal="snr")`: below each channel's `ceiling` (dB: the most that doesn't clip, less the headroom), the
@@ -262,7 +268,9 @@ def snr_gains(dev, channels, steps, ceiling, reports, set_gains, look, count, jo
     began. Where strong signals show that SNR still grows past the knee (a band full of signals raises the floor it is
     fitted to), up to where it stops (`gains.plateau`). Then, on a radio with several stages, the split of that gain
     with the least noise (`best_split`). The ladder's steps reuse the clip search's reads (`spectra`, `floors`: {channel:
-    {gain in effect: quiet psd, floor}}) that fall near them. Fills in `reports`.
+    {gain in effect: quiet psd, floor}}) that fall near them. Where a channel's floors along the ladder can't be of one
+    signal (`_torn`), its bursts are longer than a look: the ladder again,
+    and all after it, with looks of `settings.gain.BURST_SECONDS`. Fills in `reports`.
     ({channel: gain dB}, {channel: {stage: dB}}: the splits found, for channels where one beat the radio's own)"""
     rates = {ch: dev.get_rx_sample_rate(ch) or dev.caps.default_rate or 0.0 for ch in channels}
     ladder_db = {ch: set() for ch in channels}   # the gains of the ladder (in effect)
@@ -286,15 +294,26 @@ def snr_gains(dev, channels, steps, ceiling, reports, set_gains, look, count, jo
     # the noise floor along a ladder of gains, from the least to the ceiling (a gain read already, if one is near)
     usable = {ch: [g for g in steps[ch] if g <= ceiling[ch]] for ch in channels}
     ladder = max(2, int(settings.gain.LADDER))
-    for k in range(ladder):
-        want = {}
-        for ch in channels:
-            g = usable[ch][round(k * (len(usable[ch]) - 1) / (ladder - 1))]
-            near = (usable[ch][-1] - usable[ch][0]) / (ladder - 1) / 3
-            seen = [s for s in spectra[ch] if abs(s - g) <= near and s <= ceiling[ch] and s not in ladder_db[ch]]
-            want[ch] = min(seen, key=lambda s: abs(s - g)) if k not in (0, ladder - 1) and seen else g
-        for ch, (got, _) in measure(want).items():
-            ladder_db[ch].add(got)
+
+    def climb():
+        for k in range(ladder):
+            want = {}
+            for ch in channels:
+                g = usable[ch][round(k * (len(usable[ch]) - 1) / (ladder - 1))]
+                near = (usable[ch][-1] - usable[ch][0]) / (ladder - 1) / 3
+                seen = [s for s in spectra[ch] if abs(s - g) <= near and s <= ceiling[ch] and s not in ladder_db[ch]]
+                want[ch] = min(seen, key=lambda s: abs(s - g)) if k not in (0, ladder - 1) and seen else g
+            for ch, (got, _) in measure(want).items():
+                ladder_db[ch].add(got)
+
+    climb()
+    if any(_torn({g: floors[ch][g] for g in ladder_db[ch]}) for ch in channels):
+        longer = min(int(max(rates.values()) * settings.gain.BURST_SECONDS), settings.gain.BURST_MOST)
+        if longer > count:
+            count = longer   # (`measure`, and all that follows)
+            for ch in channels:
+                spectra[ch].clear(), floors[ch].clear(), ladder_db[ch].clear()
+            climb()
     chosen, models, spurs, knee_at, lowest, floor_squeeze = {}, {}, {}, {}, {}, {}
     for ch in channels:
         floor = {g: floors[ch][g] for g in sorted(ladder_db[ch])}
@@ -488,7 +507,7 @@ def best_split(dev, channels, look, count, max_clip, clip_level, reports):
             for stage, db in (candidates[ch][want[ch]] if ch in want else own[ch]).items():
                 dev.set_rx_gain_db(db, stage, channel=ch, flush=True)
         x = np.atleast_2d(look(count))
-        over = getattr(look, "over_of", lambda x: gains.clip_fraction(x, clip_level))(x)   # (the input's too, with a DDC)
+        over = getattr(look, "over_of", lambda x: gains.clip_share(x, clip_level))(x)   # (the input's too, with a DDC)
         p, floor = np.atleast_2d(gains.quiet_psd(x)), np.atleast_1d(gains.quiet_floor(x))
         for i, ch in enumerate(channels):
             if ch in want:
@@ -561,7 +580,7 @@ def checked_capture(dev, found, count, max_clip, clip_level, timeout, skip, mult
             dev.read(int(skip), timeout=timeout, channel=channels if multi else channels[0])
         _count_input_from_here(dev, channels, channels if multi else channels[0], timeout)
         x = dev.read(count, timeout=timeout, channel=channels if multi else channels[0])
-        over = gains.clip_fraction(np.atleast_2d(x), clip_level)
+        over = gains.clip_share(np.atleast_2d(x), clip_level)
         seen = dev.take_rx_overload(channels)
         over = (over if seen is None else np.maximum(over, seen)).tolist()
         if joint:

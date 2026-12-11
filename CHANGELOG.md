@@ -160,6 +160,10 @@ Running a server and transmitting:
   others, and judged them by their nominal gain: a HackRF's amplifier stayed off where it was worth 10 dB of SNR.
 - `find_gain(goal="snr")` took frequent bursts for the noise floor and set far too little gain (20 dB where 66 was
   right, 39 dB of their SNR lost), and gain tracking took them for a floor that moved, searching again and again.
+  So did bursts longer than a look (the search now reads again with looks of 0.25 s, at most 4 Mi samples, which takes
+  seconds), and bursts with gaps of 16 us at 20 MS/s.
+- `find_gain`, gain `"auto"`/`"auto-clip"` and tracking passed a gain as clean while a short strong burst in a long look
+  clipped: 8 clipped samples within 64 now count, whatever share of the look they are.
 - Gain tracking returned to a gain that had just clipped when its search missed the burst, over and over; it now stays
   6 dB below it until a retune or a floor move. And it looked for clipping only in the last 65,536 samples of a read.
 - Gain tracking didn't search again after a retune with `flush=True`.

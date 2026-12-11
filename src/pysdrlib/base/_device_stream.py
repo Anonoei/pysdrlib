@@ -219,14 +219,14 @@ class _Stream:
 
         At each step the gain is set (skipping its settling, `flush=True`), `skip` more samples are discarded, and
         `count` are read; a block clips when more than `max_clip` of its samples have I or Q at `clip_level` of full
-        scale or beyond (`clip_fraction`). Where a DDC makes the rate (`ddc`), it counts the
+        scale or beyond (`clip_fraction`), or when 8 within 64 samples do: a burst, however long the block. Where a DDC makes the rate (`ddc`), it counts the
         samples at full scale going into it too: a strong signal outside the band it keeps still overloads the converter, and
         its distortion lands inside. For a bursty signal (TDMA, WiFi, BLE...) `count` must span a burst: a window that misses
         them reads as clean. confirm: then read this many samples (default 4 * count) at the gain found, and step down
         while that clips. headroom_db: back off this much below the gain found. None (the default): 6 dB where the signal
         comes and goes (its loudest 256 samples 6 dB or more over its quiet ones), as a later burst may be stronger than
-        any seen, and none where it is steady; 0: the highest that doesn't clip, whatever the signal. What clips is more than `max_clip` of a
-        look, so a burst shorter than that share of it (10 us of a 0.1 s look at the default) passes as clean.
+        any seen, and none where it is steady; 0: the highest that doesn't clip, whatever the signal. A burst under 8 samples passes as clean (unless it
+        is more than `max_clip` of a block); a `max_clip` of 0.125 or more tolerates impulses of 8.
         Channels whose gain is one setting (`caps.shared["gain"]`) get the gain at which none clips.
         The gain mode is set to "manual" (an AGC would undo it). Starts receiving if it wasn't, and stops it again; when
         already receiving, the channels must be among `rx_channels`. The result holds while the signal stays as it was.
@@ -250,8 +250,10 @@ class _Stream:
         stops rising at the top is compression, left out of the fit and a cap on the gain; a knee below the least gain
         measured shows nothing about the least gains (where a radio's noise figure worsens), so the gain is at least
         12 dB over the least.
-        The floor is the median bin of the quiet stretches of each read (`gain.quiet_floor`: bursts with gaps of 256
-        samples or more mostly don't raise it; `count` has to span a gap, as it has to span a burst),
+        The floor is the median bin of the quiet stretches of each read (`gain.quiet_floor`: bursts with gaps of 320
+        samples or more don't raise it; `count` has to span a gap, as it has to span a burst. Where the floors along the
+        gains can't be of one signal, the bursts are longer than `count`, and the search goes again with reads of 0.25 s,
+        at most 4 Mi samples),
         leaving DC out; a signal that is always there over more than half the band reads as the floor. Where there are
         strong signals, their own SNR is the check on the knee: if it still grows past it (a busy band, or a radio whose
         floor the model misreads), the gain goes up to where it stops (`gain.plateau`: fitted, as one read's SNR moves

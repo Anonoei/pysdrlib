@@ -47,7 +47,12 @@ class gain:
     QUIET_BLOCKS = 8         # the quiet level is the power of this quietest block
     QUIET_FRAMES = 8         # frames of NFFT a spectrum of the quiet wants (a read of under twice as many is used whole)
     QUIET_DB = 1.5           # blocks this far over it are quiet: a steady signal's all but are, a burst's are not
+    CLUSTER = 8              # this many samples clipping within CLUSTER_SPAN are a burst clipping, whatever share of a look
+    CLUSTER_SPAN = 64
     BURST_DB = 6.0           # a loudest block this far over the quiet: the signal comes and goes (`find_gain(goal="snr")`)
+    TORN_DB = 6.0            # floors this far from what one signal could give along the ladder: its bursts are longer than a look
+    BURST_SECONDS = 0.25     # ... and `find_gain(goal="snr")` then looks this long at a time
+    BURST_MOST = 1 << 22     # ... of at most this many samples
     BURST_HEADROOM_DB = 6.0  # ... and the gain stays this far under the highest that didn't clip, for a stronger one
     LADDER = 7               # gains `find_gain(goal="snr")` measures the noise floor at, from the least to the ceiling
     STEP_DB = 6.0            # the least gain step its distortion test compares across (linear: 6 dB; third-order: 18)

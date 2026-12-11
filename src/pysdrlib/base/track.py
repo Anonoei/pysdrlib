@@ -3,8 +3,8 @@
 A tracked channel's gain is searched again (`find_gain(goal=...)`, from the gain it has: `near=`) when:
 
 - receiving starts, or the channel is retuned (its frequency or rate changed): at once;
-- a read clips (more than `settings.track.MAX_CLIP` of the samples of any `settings.track.LOOK` of it): at once, at
-  most every `settings.track.CLIP_HOLD` seconds;
+- a read clips (more than `settings.track.MAX_CLIP` of the samples of any `settings.track.LOOK` of it, or 8 within
+  64 samples): at once, at most every `settings.track.CLIP_HOLD` seconds;
 - the converter overloads where its samples don't show it (`RxMeta.overload`, through a DDC: a strong signal outside
   the band): the same. One seen clean since the last search counts at once; one that never was (still overloaded at the
   least gain), every `settings.track.MIN_INTERVAL` seconds;
@@ -62,7 +62,7 @@ def _clips(samples):
     # (nearly every read is nowhere near full scale: the least and most say so far quicker than counting)
     if not parts.size or (parts.max() < _gain.CLIP_LEVEL and parts.min() > -_gain.CLIP_LEVEL):
         return False
-    return any(_gain.clip_fraction(samples[max(0, end - settings.track.LOOK):end]) > settings.track.MAX_CLIP
+    return any(_gain.clip_share(samples[max(0, end - settings.track.LOOK):end]) > settings.track.MAX_CLIP
                for end in range(len(samples), 0, -settings.track.LOOK))
 
 class Tracker:

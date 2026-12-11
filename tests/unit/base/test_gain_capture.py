@@ -108,6 +108,43 @@ def test_frequent_bursts_are_not_taken_for_the_noise_floor(on, every):
         assert sdr.get_rx_gain_db() == pytest.approx(66, abs=2)
 
 
+def bursts_found(rate, level, duration, period, **kw):
+    """The gain report where only bursts filling the band are there to find"""
+    bursts = [{"offset": 0, "level": level, "period": period, "duration": duration, "symbol_rate": 0.8 * rate}]
+    with pysdrlib.open("sim", **{**FLAWED, "tones": [], "bursts": bursts}) as sdr:
+        sdr.initialize(freq=100e6, rate=rate)
+        return sdr.find_gain(report=True, **kw)
+
+
+@pytest.mark.parametrize("rate, duration, period", [
+    (2e6, 0.2, 0.3),           # longer than a look: each gain read in a burst or between two
+    (20e6, 200e-6, 216e-6),    # gaps of 320 samples
+])
+def test_long_bursts_and_short_gaps_are_not_taken_for_the_noise_floor(rate, duration, period):
+    assert bursts_found(rate, -60, duration, period, goal="snr").gain_db == pytest.approx(66, abs=2)
+
+
+@pytest.mark.parametrize("goal", ["clip", "snr"])
+def test_a_burst_of_ten_samples_clipping_is_seen(goal):
+    """0.005% of a look of 0.1 s: under `max_clip`, it passed at every gain"""
+    r = bursts_found(2e6, -30, 5e-6, 50e-3, goal=goal, count=200_000)
+    assert r.gain_db <= 60
+
+
+def test_a_cluster_of_clipped_samples_counts_however_long_the_look():
+    x = np.zeros(1 << 16, np.complex64)
+    x[1000::5000] = 1.0   # 13 samples, each alone
+    assert gains.clip_share(x) == clip_fraction(x) > 0
+    x[:] = 0
+    x[500:507] = 1.0
+    assert gains.clip_share(x) == clip_fraction(x)
+    x[507] = 1.0j
+    assert gains.clip_share(x) == 8 / 64   # (settings.gain's CLUSTER of CLUSTER_SPAN)
+    assert gains.clip_share(np.stack([x, np.zeros_like(x)])).tolist() == [8 / 64, 0.0]
+    x[:] = 1.0
+    assert gains.clip_share(x) == 1.0 and gains.clip_share(x[:0]) == 0.0
+
+
 def test_snr_goal_leaves_room_over_a_signal_that_comes_and_goes():
     """Where the ADC's noise would have it take everything: not for bursts, as the next may be stronger"""
     kw = {**FLAWED, "tones": [], "noise": -150}
