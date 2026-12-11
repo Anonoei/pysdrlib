@@ -46,3 +46,26 @@ def test_the_burst_is_heard_where_the_time_put_it(tmp_path):
     finally:
         sdr.close()
 
+
+
+def test_timed_shots_repeat_to_the_sample(tmp_path):
+    sdr = open_sim(tmp_path, latency=0.02)
+    try:
+        out = sdr.measure_tx_rx_latency(repeat=3)
+        assert max(out["runs"]) - min(out["runs"]) < 1e-6   # (untimed, the delay moves by blocks from shot to shot)
+        again = sdr.measure_tx_rx_latency(repeat=1)
+        assert again["seconds"] == pytest.approx(out["seconds"], abs=1e-6)
+    finally:
+        sdr.close()
+
+
+def test_the_airs_delay_adds_to_the_latency(tmp_path):
+    air = Air("timed3", str(tmp_path), latency=0.02, poll=0.001, lead=0.005, delay=20e-6)
+    sdr = pysdrlib.device("sim", air=air, transmit=True, realtime=True, noise=-90, tones=())
+    sdr.open()
+    sdr.initialize(freq=915e6, rate=1e6)
+    try:
+        out = sdr.measure_tx_rx_latency(repeat=2)
+        assert out["seconds"] == pytest.approx(0.02 + 20e-6, abs=2e-6)
+    finally:
+        sdr.close()
