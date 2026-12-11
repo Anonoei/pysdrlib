@@ -104,7 +104,8 @@ two or three reads where the gain hasn't moved, instead of a bisection from the 
 receiver with gain stages has both modes. The gain is searched again between two reads:
 
 - at once when receiving starts and when the channel is retuned;
-- at once when a read clips (at most every half second);
+- at once when a read clips (at most every half second), or the converter overloads out of sight, through a DDC
+  (`RxMeta.overload`);
 - when the noise floor moves 6 dB from where it was after the last search and stays there for 2 s (at most every 5 s).
 
 The search reads samples of its own, so the next read starts later (its `RxMeta.index` jumps) and carries the gain

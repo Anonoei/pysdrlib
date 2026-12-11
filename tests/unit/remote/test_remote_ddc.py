@@ -96,6 +96,14 @@ class TestOverload:
         loud.set_rx_gain(pysdrlib.units.dB(0), flush=True)
         self.read_until(loud, lambda o: o == 0.0)
 
+    def test_it_goes_for_a_client_that_reads_seldom(self, loud):
+        """Its one read spans the last overload and the server's word that it stopped, with nothing sent after"""
+        loud.start_rx()
+        self.read_until(loud, lambda o: o is not None and o > 0.05)
+        loud.set_rx_gain(pysdrlib.units.dB(0))
+        time.sleep(1.0)
+        self.read_until(loud, lambda o: o == 0.0, seconds=5.0)
+
     def test_none_without_a_ddc(self, loud):
         loud.set_rx_sample_rate(2e6)   # (the hardware's own)
         loud.start_rx()

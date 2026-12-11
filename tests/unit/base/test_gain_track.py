@@ -242,3 +242,16 @@ def test_the_tracker_looks_at_the_floor_only_so_often(monkeypatch):
     t.searched(0.6)
     t.observe(0.601, quiet, False)
     assert len(looks) == n + 1                    # at once after a search
+
+
+def test_an_overload_still_counting_the_search_does_not_start_another():
+    """A server's counts come a few times a second: ones from a search's own probes arrive after it"""
+    t, x = track.Tracker("clip"), np.zeros(1000, np.complex64)
+    assert t.observe(0.0, x, False, 0.0) == "started"
+    t.searched(1.0)
+    assert t.observe(2.0, x, False, 0.3) is None     # not seen clean since the search
+    assert t.observe(2.5, x, False, 0.0) is None
+    assert "overload" in t.observe(3.0, x, False, 0.3)
+    t.searched(3.0)                                  # still overloaded after it (as at the least gain)
+    assert t.observe(4.0, x, False, 0.3) is None
+    assert "overload" in t.observe(3.0 + settings.track.MIN_INTERVAL, x, False, 0.3)

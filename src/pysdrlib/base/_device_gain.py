@@ -194,7 +194,7 @@ class _Gain:
             tracker = self._trackers.get(ch)
             if tracker is not None:
                 retuned = any(e.kind in ("freq", "rate") for e in metas[i].events)
-                why = tracker.observe(now, samples[i], retuned)
+                why = tracker.observe(now, samples[i], retuned, metas[i].overload)
                 if why:
                     due[ch] = why
         if not due:
