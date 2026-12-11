@@ -1,5 +1,5 @@
 from ..base.native import MultiChannelNativeDevice
-from ..base import convert
+from ..base import convert, sensors as _sensors
 from ..base.caps import Capabilities, GainStage, Range, Setting
 from .. import _env, err, images, logger
 
@@ -48,7 +48,7 @@ class BladeRF(MultiChannelNativeDevice):
     # The receive gain range depends on the frequency (libbladeRF clamps to it): 1 to 77 dB below 1.3 GHz, -4 to 71 up to
     # 4 GHz, -10 to 62 above. The transmit gain is the attenuator's: -89 (libbladeRF takes whole dB) to 0 dB
     CAPS = Capabilities(
-        driver="", loss_detection="partial",
+        driver="", loss_detection="partial", sensors=("temperature", "clock_source"),
         freq=[Range(70_000_000, 6_000_000_000)], default_freq=915_000_000,
         rates=[Range(520_834, 61_440_000)], default_rate=10_000_000,
         gains={"rx": {"FULL": GainStage(1, -10, 77, 30)}, "tx": {"DSA": GainStage(1, -89, 0, -60)}},
@@ -190,3 +190,13 @@ class BladeRF(MultiChannelNativeDevice):
         """The board's: "mboard.rfic_temperature" [deg C] and "mboard.pll_locked" """
         return {f"mboard.{k}": float(v) if k == "rfic_temperature" else v == "true"
                 for k, v in self.device.sensors().items()}
+    def _standard_sensors(self, raw, channel):
+        """temperature from the RFIC and the clock source libbladeRF says. No ref_locked: `pll_locked` is the reference
+        tracking PLL's, which only a program that enables it (pysdrlib doesn't) gets to lock"""
+        out = {"clock_source": self.device.get_clock_select()}
+        temperature = _sensors.celsius(raw.get("mboard.rfic_temperature"))
+        if temperature is not None:
+            out["temperature"] = temperature
+        return out
+    def _get_clock_source(self):
+        return self.device.get_clock_select()

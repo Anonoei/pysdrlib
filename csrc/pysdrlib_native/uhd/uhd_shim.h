@@ -85,7 +85,8 @@ int ushim_rx_time(ushim* s, int64_t* full_secs, double* frac_secs);
 
 int ushim_tx_open(ushim* s, const size_t* channels, size_t n, size_t* max_samps);
 void ushim_tx_close(ushim* s);
-int ushim_tx_send(ushim* s, const void** bufs, size_t samps, double timeout, int start_of_burst, int end_of_burst, size_t* sent);
+/* at: the device time the burst starts at, on its first send (negative: now) */
+int ushim_tx_send(ushim* s, const void** bufs, size_t samps, double timeout, int start_of_burst, int end_of_burst, double at, size_t* sent);
 /* drain one async message: 0 none, USHIM_TX_UNDERFLOW if an underflow/sequence error was reported, -1 other */
 int ushim_tx_async(ushim* s);
 

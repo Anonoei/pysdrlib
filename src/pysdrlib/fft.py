@@ -48,7 +48,7 @@ __all__ = ["fft", "ifft", "rfft", "irfft", "framed_psd", "fits", "next_size", "a
 
 _SINGLE, _DOUBLE = np.dtype(np.complex64), np.dtype(np.complex128)
 _CPUS = os.cpu_count() or 1
-_OUTPUTS = ("power", "sum", "complex")
+_OUTPUTS = ("power", "db", "sum", "complex")
 _SIMD = ("generic", "avx2", "avx512")
 
 
@@ -275,7 +275,7 @@ def irfft(a, n=None, axis=-1, norm=None, out=None, threads=None):
     return out
 
 
-def framed_psd(x, nfft, hop=None, window=None, *, shift=True, output="power", scale=1.0, out=None, threads=None):
+def framed_psd(x, nfft, hop=None, window=None, *, shift=True, output="power", scale=1.0, floor=1e-30, out=None, threads=None):
     """Spectra of the overlapping frames of one block of samples, as a spectrum analyzer takes them.
 
     x: a 1-D block (complex64 or complex128). The frames are `nfft` points long, `hop` apart (default `nfft`: none
@@ -284,6 +284,7 @@ def framed_psd(x, nfft, hop=None, window=None, *, shift=True, output="power", sc
     `fftshift`; for even `nfft`, which every kernel size is). output:
 
     - "power": |X|^2 of each frame, real, (frames, nfft)
+    - "db": that in dB, 10 log10 of the power held to at least `floor` (so silence is -300 dB, not -inf), real, (frames, nfft)
     - "sum": the power added over the frames (in double precision), real, (nfft,): divide by the frames for a mean
     - "complex": X, (frames, nfft)
 
@@ -292,6 +293,8 @@ def framed_psd(x, nfft, hop=None, window=None, *, shift=True, output="power", sc
     takes `nfft` the kernel does (`fits`), and numpy's otherwise, a frame at a time."""
     if output not in _OUTPUTS:
         raise ValueError(f"output is one of {', '.join(_OUTPUTS)}, not {output!r}")
+    if not floor > 0:
+        raise ValueError(f"floor is a power above 0, not {floor!r}")
     x = _complex(x)
     if x.ndim != 1:
         raise ValueError(f"x is one block of samples (1-D), not shape {x.shape}")
@@ -309,6 +312,12 @@ def framed_psd(x, nfft, hop=None, window=None, *, shift=True, output="power", sc
     out = _to(out, shape, x.dtype if output == "complex" else real)
     if not frames:
         out[...] = 0
+        return out
+    if output == "db":
+        framed_psd(x, nfft, hop, window, shift=shift, output="power", scale=scale, out=out, threads=threads)
+        np.maximum(out, floor, out=out)
+        np.log10(out, out=out)
+        out *= 10
         return out
     if _samples is not None and fits(nfft):
         source = np.ascontiguousarray(x)

@@ -335,7 +335,10 @@ class Capabilities:
     # seconds from a transmitted sample's time to the same sample's in the receive stream, on a radio that does both at once with
     # the antenna ports looped back (`Device.measure_tx_rx_latency`; None: not measured)
     tx_rx_latency: Optional[float] = None
+    tx_rx_latency_measured: bool = False   # that figure was measured on this unit (False: a nominal figure the driver gives)
     loss_detection: str = "none"   # how much of the samples a receive stream loses it can show: see LOSS_DETECTION
+    # the standard sensors `Device.sensors` gives on this radio, of ref_locked, lo_locked, temperature and clock_source
+    sensors: tuple = ()
     default_freq: Optional[float] = None                # what set_rx_freq() with no value sets
     default_rate: Optional[float] = None
     bandwidths: dict = field(default_factory=lambda: {"rx": [], "tx": []})   # [Range] Hz of analog filter
@@ -390,7 +393,9 @@ class Capabilities:
             "timed_start": self.timed_start,
             "timed_tx": self.timed_tx,
             "tx_rx_latency": self.tx_rx_latency,
+            "tx_rx_latency_measured": self.tx_rx_latency_measured,
             "loss_detection": self.loss_detection,
+            "sensors": list(self.sensors),
             "freq": ranges(self.freq),
             "rates": ranges(self.rates),
             "rx_rates": ranges(self.rx_rates),
@@ -423,6 +428,7 @@ def without_tx(caps):
     out.full_duplex = False
     out.timed_tx = False
     out.tx_rx_latency = None
+    out.tx_rx_latency_measured = False
     out.chains = [ch for ch in caps.chains if ch.direction != "tx"]
     return out
 
@@ -442,7 +448,9 @@ def from_json(obj) -> Capabilities:
         timed_start=obj.get("timed_start", False),
         timed_tx=obj.get("timed_tx", False),
         tx_rx_latency=obj.get("tx_rx_latency"),
+        tx_rx_latency_measured=obj.get("tx_rx_latency_measured", False),
         loss_detection=obj.get("loss_detection", "none"),
+        sensors=tuple(obj.get("sensors", ())),
         freq=ranges(obj["freq"]),
         rates=ranges(obj["rates"]),
         rx_rates=ranges(obj.get("rx_rates", [])),

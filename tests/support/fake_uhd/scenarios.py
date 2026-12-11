@@ -104,6 +104,26 @@ def an_endless_timeout_waits():
     sdr.close()
 
 
+def a_timed_transmit_starts_at_the_time():
+    sdr = radio(1e6)
+    now = sdr.get_time()
+    sdr.start_tx(at=now + 5.0)
+    samples = ((1 + np.arange(2000) % 999) / 32768).astype(np.complex64)
+    assert sdr.write(samples, timeout=5) == len(samples)
+    sdr.stop_tx(drain=True)
+    sdr.close()
+    print(f"ASKED {now + 5.0:.6f}", file=sys.stderr)
+
+
+def an_untimed_transmit_carries_no_time():
+    sdr = radio(1e6)
+    sdr.start_tx()
+    samples = ((1 + np.arange(2000) % 999) / 32768).astype(np.complex64)
+    assert sdr.write(samples, timeout=5) == len(samples)
+    sdr.stop_tx(drain=True)
+    sdr.close()
+
+
 def a_partial_send_is_finished():
     os.environ["FAKE_TXPART"] = "700"
     sdr = radio(1e6)

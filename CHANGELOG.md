@@ -84,6 +84,15 @@ Knowing less about the radio:
   spectra, or the power added over the frames) of overlapping windowed frames of one block, read where they lie, 0 Hz in
   the middle. Measured against `numpy.fft`, one 1024-point transform takes a quarter of the time and a 4096-point one a
   fifth; the framed power of a block takes an eighth, and a twentieth with four threads.
+- `framed_psd(output="db", floor=)`: the power in dB (the floor keeps an empty bin finite).
+- `caps.loss_detection`: what a program can see of the samples a receive stream loses: "none", "rate_only" (the rate
+  falls short), "partial" or "complete" (every gap is in `RxMeta.gaps`). USRPs, the simulated radio and replays are complete.
+- `sensors()` names what every radio that has them reads the same way: `ref_locked`, `lo_locked`, `temperature` (°C) and
+  `clock_source`; `caps.sensors` lists which. `get_clock_source()` reads the clock source back.
+- A level calibration point can carry `date` (ISO) and `temperature` (°C) of its measurement.
+- `start_tx(at=)`: a USRP's transmit stream starts at a time of its clock (`caps.timed_tx`), as `start_rx(at=)` does.
+  `measure_tx_rx_latency()` transmits a burst into the receiver (a cable and attenuator) and measures the time from one to
+  the other, kept in `caps.tx_rx_latency` (seconds; `caps.tx_rx_latency_measured`).
 - `RxMeta.overload` (a DDC's input at full scale) reaches a server's clients too, a few times a second.
 - `set_rx_gain_mode("track" or "track-clip", seconds=, headroom_db=)`: how long each look of a search is, and how far below
   the gain found to stay.

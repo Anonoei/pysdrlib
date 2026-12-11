@@ -1,8 +1,9 @@
 """`Device`'s tuning: frequency, sample rate, the offsets, and what a stream is told of them"""
 import dataclasses
+import datetime as _dt
 import math
 from .. import err, warn
-from . import caps as _caps
+from . import caps as _caps, station
 from .stream import RxContext, StreamChanges
 
 
@@ -57,13 +58,15 @@ class _Tuning:
         """`context`, saying its samples were put right (`undone`) where `spectrum_inversion` conjugates what `read` returns"""
         return dataclasses.replace(context, undone=True) if self.spectrum_inversion and context.inverted else context
 
-    def set_level_calibration(self, offset_db, accuracy=None, span=None, channel=0):
+    def set_level_calibration(self, offset_db, accuracy=None, span=None, channel=0, *, date=None, temperature=None):
         """What a level in these samples is at the antenna port: dBm = dBFS + `offset_db`, where dBFS has full scale at
         |x| = 1 in the complex64 samples `read` returns. Measured at, and holding for, the receive gains (and gain mode)
         and frequency current now: `get_rx_context` carries it (`level_offset`, `level_accuracy`) while the gains are
         unchanged and the frequency is within `span`, and says None otherwise. accuracy: a standard error [dB] (None:
         not known). span: the width [Hz] centred on the frequency now that it holds over (None: the sample rate now, the
-        band it was measured in). offset_db None: forget it. Returns `get_level_calibration`"""
+        band it was measured in). date: when it was measured, ISO 8601 text or a datetime (default: now, UTC). temperature: the
+        radio's chip then [deg C] (default: `sensors()["temperature"]` now, where the radio reports it, else None): a level
+        measured warm is worth less at another temperature. offset_db None: forget it. Returns `get_level_calibration`"""
         self._ensure_open("set_level_calibration")
         self._check_channel("rx", channel)
         if offset_db is None:
@@ -75,14 +78,24 @@ class _Tuning:
             span = self.get_rx_sample_rate(channel)
         if span is None or not span > 0:
             raise ValueError(f"span is a width in Hz (> 0), not {span!r}: give one, or set a sample rate first")
+        if date is None:
+            date = _dt.datetime.now(_dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+        else:
+            date = station.when(date)
+        if temperature is None:
+            temperature = self.sensors(channel).get("temperature") if "temperature" in self.caps.sensors else None
+        elif not isinstance(temperature, (int, float)) or isinstance(temperature, bool) or not math.isfinite(temperature):
+            raise ValueError(f"temperature is a number [deg C], not {temperature!r}")
         self._level_cal[channel] = {"offset_db": float(offset_db), "accuracy": None if accuracy is None else float(accuracy),
                                     "freq": float(self.get_rx_freq(channel)), "span": float(span),
-                                    "gains": self._level_gains(channel)}
+                                    "gains": self._level_gains(channel), "date": date,
+                                    "temperature": None if temperature is None else float(temperature)}
         return self.get_level_calibration(channel)
     def get_level_calibration(self, channel=0):
         """The level calibration given to `set_level_calibration` (None: none): {"offset_db", "accuracy", "freq", "span",
-        "gains", "gain_mode", "holds"}, where freq, span, gains and gain_mode are what it was made at, and holds says whether the gains and
-        frequency now are still those"""
+        "gains", "gain_mode", "date", "temperature", "holds"}, where freq, span, gains, gain_mode, date and temperature are what it
+        was made at (date and temperature None where not known), and holds says whether the gains and frequency now are still
+        those. `sensors()["temperature"]` is the radio's now, to compare with the one then"""
         cal = self._level_cal.get(channel)
         freq = self.get_rx_freq(channel)
         if cal is not None:
@@ -102,7 +115,7 @@ class _Tuning:
             return None
         best = min(fits, key=lambda p: abs(p.freq - freq))
         return {"offset_db": best.offset_db, "accuracy": best.accuracy, "freq": best.freq, "span": best.span,
-                "gains": dict(stages), "gain_mode": "manual", "holds": True}
+                "gains": dict(stages), "gain_mode": "manual", "date": best.date, "temperature": best.temperature, "holds": True}
     def _level_gains(self, channel):
         """The receive gain state a level calibration is made at: each stage's dB, and the gain mode"""
         return {"db": {str(k): float(v) for k, v in self.get_rx_gains_db(channel).items()},

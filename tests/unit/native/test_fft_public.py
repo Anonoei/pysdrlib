@@ -405,3 +405,24 @@ def test_without_the_extension_numpy_does_it_all(monkeypatch):
     got = fft.framed_psd(block, 1024, 500, window)
     want = np.abs(reference(block, 1024, 500, window)) ** 2
     assert np.linalg.norm(got - want) <= 1e-4 * np.linalg.norm(want)
+
+
+def test_framed_db_is_ten_log_of_the_power():
+    block = signal(20000, np.complex64)
+    window = np.hanning(1024).astype(np.float32)
+    power = fft.framed_psd(block, 1024, 500, window)
+    db = fft.framed_psd(block, 1024, 500, window, output="db")
+    assert db.dtype == np.float32 and db.shape == power.shape
+    assert np.allclose(db, 10 * np.log10(power), atol=1e-3)
+    scaled = fft.framed_psd(block, 1024, 500, window, output="db", scale=0.1)
+    assert np.allclose(scaled, db - 20, atol=1e-3)                  # (the spectra a tenth: the power -20 dB)
+    silence = fft.framed_psd(np.zeros(4096, np.complex64), 1024, output="db")
+    assert np.all(silence == pytest.approx(-300.0, abs=0.01))       # (the floor, not -inf)
+    assert fft.framed_psd(np.zeros(4096, np.complex64), 1024, output="db", floor=1e-10)[0, 0] == pytest.approx(-100.0, abs=0.01)
+    out = np.empty_like(db)
+    assert fft.framed_psd(block, 1024, 500, window, output="db", out=out) is out and np.array_equal(out, db)
+    with pytest.raises(ValueError):
+        fft.framed_psd(block, 1024, output="db", floor=0)
+    # a length numpy does (the same dB)
+    odd = fft.framed_psd(block, 1001, 500, output="db")
+    assert np.allclose(odd, 10 * np.log10(fft.framed_psd(block, 1001, 500)), atol=1e-3)

@@ -178,6 +178,8 @@ class _Calls:
         extra = {}
         if method == "stop_tx" and kwargs.get("drain"):   # (as long as the radio takes to send what it holds)
             extra["wait"] = self.timeout + settings.client.TX_DRAIN_SECONDS
+        if method == "measure_tx_rx_latency":   # a few runs, each a second or two of timed streams
+            extra["wait"] = self.timeout + settings.client.MEASURE_SECONDS * kwargs.get("repeat", 3)
         if method == "find_gain":   # many reads: seconds at a low sample rate (goal="snr": three times as many)
             extra["wait"] = self.timeout + settings.client.FIND_GAIN_SECONDS * (3 if kwargs.get("goal") == "snr" else 1)
         try:

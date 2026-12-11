@@ -477,7 +477,10 @@ class NativeDevice(Device):
     # The extension's transmit thread (or callback) encodes complex64 to the hardware's format without the GIL
     def _start_tx(self):
         self.device.set_tx_buffer(int(self.TX_BUFFER_SECONDS * (self.get_tx_sample_rate(self.tx_channels[0]) or self._rx_rate)))
-        self.device.start_tx()
+        if self._tx_at is None:
+            self.device.start_tx()
+        else:
+            self.device.start_tx_at(self._tx_at)
     def _stop_tx(self):
         self.device.stop_tx()
     def _tx_write(self, samples, timeout, slot=0):

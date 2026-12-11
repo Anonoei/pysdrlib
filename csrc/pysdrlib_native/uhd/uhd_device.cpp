@@ -151,6 +151,19 @@ void UHDDevice::start_rx_at(double seconds) {
     rx_start_at_ = -1;   // (already receiving: nothing was started)
 }
 
+void UHDDevice::start_tx_at(double seconds) {
+    std::lock_guard<std::recursive_mutex> life(life_);
+    require();
+    tx_start_at_ = seconds;
+    try {
+        start_tx();
+    } catch (...) {
+        tx_start_at_ = -1;
+        throw;
+    }
+    tx_start_at_ = -1;
+}
+
 void UHDDevice::pause_rx() {
     std::lock_guard<std::recursive_mutex> life(life_);
     require();
@@ -305,6 +318,7 @@ void UHDDevice::open_tx() {
     size_t max_samps = 0;
     uhd_check(ushim_tx_open(s, tx_channels_.data(), tx_channels_.size(), &max_samps), s, "tx stream");
     tx_max_samps_ = max_samps;
+    tx_first_at_ = tx_start_at_;   // (this call is the start_tx's own: the thread it starts reads it)
 }
 
 void UHDDevice::close_tx() { ushim_tx_close(handle_); }
@@ -322,6 +336,9 @@ void UHDDevice::tx_loop() {
     // so much silence goes ahead of the samples then
     constexpr double LEAD_SECONDS = 0.012;
     bool dry = true;
+    // A timed start: the first send carries the time, so that the first sample of the burst leaves at it, with the silence
+    // that goes ahead of it (if any) at the time before
+    double stamp = -1;
     const std::vector<int16_t> zeros(2 * max_samps, 0);
     const std::vector<const void*> silent(nch, zeros.data());
     auto fail = [&](int code) {
@@ -336,7 +353,7 @@ void UHDDevice::tx_loop() {
         while (done < n) {
             for (size_t k = 0; k < nch; k++) rest[k] = static_cast<const int16_t*>(from[k]) + 2 * done;
             size_t sent = 0;
-            const int code = ushim_tx_send(s, rest.data(), n - done, 0.5, first ? 1 : 0, 0, &sent);
+            const int code = ushim_tx_send(s, rest.data(), n - done, 0.5, first ? 1 : 0, 0, first ? stamp : -1.0, &sent);
             if (code) { fail(code); return false; }
             if (sent) first = false;
             done += sent;
@@ -351,7 +368,9 @@ void UHDDevice::tx_loop() {
             std::lock_guard<std::mutex> lock(ctl_);
             if (ushim_rate(s, static_cast<int>(Dir::TX), tx_channels_[0], &rate)) return true;
         }
-        for (size_t left = static_cast<size_t>(rate * LEAD_SECONDS); left && !tx_stop_.load();) {
+        const size_t lead_samples = static_cast<size_t>(rate * LEAD_SECONDS);
+        if (first && tx_first_at_ >= 0) stamp = tx_first_at_ - static_cast<double>(lead_samples) / rate;
+        for (size_t left = lead_samples; left && !tx_stop_.load();) {
             const size_t take = std::min(left, max_samps);
             if (!send(silent, take)) return false;
             left -= take;
@@ -366,11 +385,12 @@ void UHDDevice::tx_loop() {
             hw::encode_samples(SC16, in[k].data(), n, reinterpret_cast<unsigned char*>(out[k].data()));
         if (dry && !idle && !lead()) break;
         dry = idle;
+        if (first && stamp < 0 && tx_first_at_ >= 0) stamp = tx_first_at_;
         if (!send(ptrs, n)) break;
     }
     if (!first) {   // end the burst
         size_t sent = 0;
-        ushim_tx_send(s, ptrs.data(), 0, 0.1, 0, 1, &sent);
+        ushim_tx_send(s, ptrs.data(), 0, 0.1, 0, 1, -1.0, &sent);
     }
 }
 

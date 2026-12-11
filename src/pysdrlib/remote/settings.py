@@ -11,6 +11,7 @@ class client:
     QUEUE_SECONDS = 0.5        # [s] of samples waiting past which a read that needs no more takes nothing in
     TX_FLUSH_STALL = 3.0       # seconds `stop_tx(drain=True)` waits on a server that has stopped taking what was written
     TX_DRAIN_SECONDS = 10.0    # and how much longer than a call it gives the server's radio to send what it holds
+    MEASURE_SECONDS = 4.0      # how much longer than `timeout` a server may take over each run of `measure_tx_rx_latency`
     FIND_GAIN_SECONDS = 30.0   # how much longer than `timeout` a server may take over `find_gain`
     STALL_TIMEOUT = 2.0        # seconds without samples before `read` asks the server why (RemoteDevice.stall_timeout)
     PROBE_TIMEOUT = 2.0        # seconds to wait for its answer before the server counts as gone

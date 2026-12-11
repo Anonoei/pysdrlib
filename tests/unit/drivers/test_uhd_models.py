@@ -221,7 +221,7 @@ class TestSeries:
         sdr.set_clock_source("external")
         assert sdr.device.of("set_clock_source") == [("external",)]
         assert sdr.get_setting("time_source") == "internal"
-        assert sdr.sensors() == {}
+        assert sdr.sensors() == {"clock_source": "external"}
 
     def test_streams_the_channels_asked_for(self, cls, opened):
         sdr = opened(cls, addr="a")

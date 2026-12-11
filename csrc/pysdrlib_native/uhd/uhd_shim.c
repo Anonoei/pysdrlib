@@ -403,10 +403,12 @@ int ushim_rx_time(ushim* s, int64_t* full_secs, double* frac_secs) {
     return 0;
 }
 
-int ushim_tx_send(ushim* s, const void** bufs, size_t samps, double timeout, int sob, int eob, size_t* sent) {
+int ushim_tx_send(ushim* s, const void** bufs, size_t samps, double timeout, int sob, int eob, double at, size_t* sent) {
     uhd_tx_metadata_handle md = NULL;
     *sent = 0;
-    uhd_error e = uhd_tx_metadata_make(&md, false, 0, 0.0, sob != 0, eob != 0);
+    const int timed = at >= 0;
+    const int64_t full = timed ? (int64_t)at : 0;
+    uhd_error e = uhd_tx_metadata_make(&md, timed != 0, full, timed ? at - (double)full : 0.0, sob != 0, eob != 0);
     if (!e) e = uhd_tx_streamer_send(s->tx, bufs, samps, &md, timeout, sent);
     if (e) uhd_tx_streamer_last_error(s->tx, s->err, sizeof s->err);
     if (md) uhd_tx_metadata_free(&md);

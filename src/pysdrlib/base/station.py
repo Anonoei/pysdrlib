@@ -2,6 +2,7 @@
 
 Pure: no hardware. `Device.set_level_table` and `set_station` keep these, `caps.station` shows them, and a
 server fills them from its frontends file (`pysdrlib.remote.frontends`)."""
+import datetime as _dt
 import math
 from dataclasses import dataclass
 from typing import Optional
@@ -18,6 +19,20 @@ def number(what, value) -> float:
     return float(value)
 
 
+def when(value) -> str:
+    """A date as the ISO 8601 text it is kept as: a string `datetime.fromisoformat` takes ("2026-12-01", "2026-12-01T09:30:00Z"),
+    or a `datetime` or `date`. ValueError for anything else"""
+    if isinstance(value, (_dt.datetime, _dt.date)):
+        return value.isoformat()
+    if isinstance(value, str):
+        try:
+            _dt.datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+        except ValueError:
+            raise ValueError(f"a date is ISO 8601 (2026-12-01 or 2026-12-01T09:30:00Z), not {value!r}") from None
+        return value.strip()
+    raise ValueError(f"a date is ISO 8601 text, not {value!r}")
+
+
 @dataclass(frozen=True)
 class LevelPoint:
     """One measurement of what a level in the samples is at the antenna port: dBm = dBFS + offset_db, at this receive gain
@@ -29,8 +44,10 @@ class LevelPoint:
     accuracy: Optional[float] = None
     channel: Optional[int] = None
     port: Optional[str] = None
+    date: Optional[str] = None            # when it was measured, ISO 8601 ("2026-12-01" or "2026-12-01T09:30:00Z")
+    temperature: Optional[float] = None   # the radio's chip [deg C] then, as `sensors()["temperature"]` says
 
-    KEYS = ("freq", "span", "gain_db", "offset_db", "accuracy", "channel", "port")
+    KEYS = ("freq", "span", "gain_db", "offset_db", "accuracy", "channel", "port", "date", "temperature")
 
     @classmethod
     def make(cls, table) -> "LevelPoint":
@@ -48,8 +65,13 @@ class LevelPoint:
             raise ValueError("accuracy is a standard error in dB (>= 0)")
         if channel is not None and (type(channel) is not int or channel < 0):
             raise ValueError(f"channel is a channel number (>= 0), not {channel!r}")
+        date, temperature = table.get("date"), table.get("temperature")
+        if date is not None:
+            date = when(date)
+        if temperature is not None:
+            temperature = number("temperature", temperature)
         return cls(number("freq", table["freq"]), number("span", table["span"]), gain,
-                   number("offset_db", table["offset_db"]), accuracy, channel, table.get("port"))
+                   number("offset_db", table["offset_db"]), accuracy, channel, table.get("port"), date, temperature)
 
     def fits(self, channel, freq, stages, port) -> bool:
         """Whether it holds for `channel` tuned to `freq` with the gains `stages` ({stage: dB}) on `port`"""

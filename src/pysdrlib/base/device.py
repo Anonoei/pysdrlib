@@ -159,6 +159,7 @@ class Device(_Tuning, _Gain, _Controls, _Info, _Stream, _Hooks):
         self._antenna = {}          # (direction, channel) -> name
         self._port_found = {}       # (direction, channel) -> the port the radio was on before any was selected
         self._rx_at = None          # in `_start_rx`: the device time the stream is to start at (`start_rx(at=)`)
+        self._tx_at = None          # in `_start_tx`: the same for `start_tx(at=)`
         self._queued_start = 0.0    # (monotonic) until when a timed start stays queued in the radio (`START_STAYS_QUEUED`)
         self._antenna_chosen = set()   # (direction, channel) whose port the program chose: not picked by frequency
         self._notched = False       # notches are in the driver
@@ -411,17 +412,27 @@ class Device(_Tuning, _Gain, _Controls, _Info, _Stream, _Hooks):
             self._rxstate.handed_out(self._rx_channels[0], first + len(x))
         return x
 
-    def start_tx(self, channels=None, ports=None):
+    def start_tx(self, channels=None, ports=None, at=None):
         """Start transmitting (then `write`). channels: which to transmit together (default: the last ones, at first 0).
-        ports: or the named connectors to transmit on, as `start_rx` takes"""
+        ports: or the named connectors to transmit on, as `start_rx` takes. at: the device time (`get_time`) the first
+        sample written leaves the radio at, where it can (`caps.timed_tx`, a USRP): receiving started at the same time
+        (`start_rx(at=)`) lines both up on the radio's clock. Write the samples (a burst of them, which `stop_tx(drain=True)`
+        sends whole) before `at`, or what is late goes out late; an `at` already past raises `err.InvalidValue`"""
         if self._state["tx"]:
             self._refuse_other_ports("tx", ports, channels)
             self.log.warning("Device is already transmitting!")
             return
-        self.log.trace("start_tx(%s)", channels)
+        self.log.trace("start_tx(%s, at=%s)", channels, at)
         self._ensure_open("start_tx")
         if not self.caps.channels.get("tx"):
             raise err.NotSupported(f"{type(self).NAME} can't transmit")
+        if at is not None:
+            if not self.caps.timed_tx:
+                raise err.NotSupported(f"{type(self).NAME} can't start transmitting at a time")
+            at, now = float(at), self.get_time()
+            self._finite(at, "start_tx: at")
+            if not at > now:
+                raise err.InvalidValue(f"start_tx: at={at:.3f} is not after the device's time now, {now:.3f}")
         found = []
         if ports is not None:
             found = self._resolve_ports("tx", ports, channels)
@@ -433,7 +444,11 @@ class Device(_Tuning, _Gain, _Controls, _Info, _Stream, _Hooks):
             self._tx_channels = chs
         self._select_antennas("tx", found)
         self._txstate.restart()
-        self._start_tx()
+        self._tx_at = at
+        try:
+            self._start_tx()
+        finally:
+            self._tx_at = None
         self._state["tx"] = True
     def stop_tx(self, drain=False):
         """Stop transmitting, at once: what `write` queued and the radio hasn't sent yet is dropped (up to a quarter of a
