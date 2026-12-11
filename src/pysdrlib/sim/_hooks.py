@@ -180,6 +180,8 @@ class _Hooks:
         if self._start_at is not None:   # a timed start: nothing before the time
             while not self._stop.is_set() and self._get_time() < self._start_at:
                 self._stop.wait(min(0.01, max(0.0, self._start_at - self._get_time())))
+        if self._start_at is not None and self._air_rx is not None and self.realtime:   # (it hears the air from the time it started at)
+            self._air_rx.anchor(self._start_at - self.air.latency, self._produced)   # (its first sample is the one at that time, `RxMeta.hw_time`)
         next_t = time.perf_counter()
         while not self._stop.is_set():
             if self.stalled:
@@ -270,7 +272,8 @@ class _Hooks:
 
     def _capabilities(self, caps):
         caps.hardware_time = True
-        caps.timed_start = self.air is None
+        caps.timed_start = self.air is None or self._clock == "wall"
+        caps.timed_tx = bool(self.transmit) and self.air is not None and self._clock == "wall"
         caps.channels = {"rx": self.channels, "tx": self.channels if self.transmit else 0}
         caps.full_duplex = bool(self.transmit)
         if self.transmit:
@@ -285,6 +288,7 @@ class _Hooks:
 
     # the transmit side: a sink that keeps what was written, at once or (`tx_queue`) as a radio's queue sends it
     def _start_tx(self):
+        self._tx_start = self._tx_at   # (an air's transmit channel starts at it with its first write)
         if self.tx_queue is not None:
             self._txq = TxQueue(self.tx_queue, self._tx_rate_of, self._tx_send)
     def _stop_tx(self):
@@ -323,6 +327,9 @@ class _Hooks:
         tx = self._air_tx.get(ch)
         if tx is None:
             tx = self._air_tx[ch] = self.air.tx_channel(rate, freq, self._clock, self.position, self.velocity, self.ref_ppm, self.phase_noise, self._seed)
+        if self._tx_start is not None:   # `start_tx(at=)`: this write is the first of a stream that leaves at that time
+            tx.start_at(self._tx_start)
+            self._tx_start = None
         tx.write(samples, rate, freq, scale=scale)
 
     def _keep(self, ch, x):

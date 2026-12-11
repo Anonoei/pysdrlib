@@ -89,6 +89,9 @@ Knowing less about the radio:
   falls short), "partial" or "complete" (every gap is in `RxMeta.gaps`). USRPs, the simulated radio and replays are complete.
 - `sensors()` names what every radio that has them reads the same way: `ref_locked`, `lo_locked`, `temperature` (°C) and
   `clock_source`; `caps.sensors` lists which. `get_clock_source()` reads the clock source back.
+- A simulated radio in a realtime air has `caps.timed_start` and, transmitting (`transmit=True`), `caps.timed_tx`: `start_tx(at=)`
+  puts the first sample written into the air at that time of its clock. With one sim in an air, `measure_tx_rx_latency()`
+  measures the air's `latency` (the transmitter hears itself), so a program's timed transmit-and-receive can be tested without a radio.
 - A level calibration point can carry `date` (ISO) and `temperature` (°C) of its measurement.
 - `start_tx(at=)`: a USRP's transmit stream starts at a time of its clock (`caps.timed_tx`), as `start_rx(at=)` does.
   `measure_tx_rx_latency()` transmits a burst into the receiver (a cable and attenuator) and measures the time from one to
