@@ -146,13 +146,19 @@ class _Gain:
     def tx_gain_modes(self, channel=0):
         """The transmitter's gain modes (["manual"])"""
         return list(self.caps.gain_modes[self._direction("tx", channel)])
-    def set_rx_gain_mode(self, mode, channel=0):
+    def set_rx_gain_mode(self, mode, channel=0, seconds=None, headroom_db=0.0):
         """"agc": the radio sets its own gain as it receives, "manual": the gain last set (`set_rx_gain("auto")` is another
         thing: pysdrlib measures and sets a gain once, on any radio). "track" and "track-snr" (every
         receiver with gain stages): `find_gain` (goal "clip" or "snr") searched again between reads when receiving
         starts, the channel is retuned, a read clips, or the noise floor moves and stays moved (`pysdrlib.base.track`).
-        Raises `err.NotSupported` for a mode the device lacks"""
-        return self._set_gain_mode_of("rx", mode, channel)
+        For those two, as `find_gain`'s: seconds, how long each of a search's looks is (default: 65536 samples; give it a
+        burst's period for a bursty signal), and headroom_db, how far below the gain found to stay.
+        Raises `err.NotSupported` for a mode the device lacks, `err.InvalidValue` for these with another mode"""
+        search = _track.check_search(mode, seconds, headroom_db)
+        self._set_gain_mode_of("rx", mode, channel)
+        if mode in _track.MODES:
+            self._trackers[channel] = _track.Tracker(_track.MODES[mode], *search)
+        return mode
     def set_tx_gain_mode(self, mode, channel=0):
         """The transmitter's gain mode (see `set_rx_gain_mode`)"""
         return self._set_gain_mode_of("tx", mode, channel)
@@ -173,9 +179,7 @@ class _Gain:
         radio = "manual" if d == "rx" and mode in _track.MODES else mode   # (the tracker's gain: the radio's AGC off)
         if radio != radio_now:   # only a change reaches the radio: one with no modes of its own is always in manual
             self._set_gain_mode(d, radio, channel=channel)
-        if d == "rx" and mode in _track.MODES:
-            self._trackers[channel] = _track.Tracker(_track.MODES[mode])
-        elif d == "rx":
+        if d == "rx" and mode not in _track.MODES:
             self._trackers.pop(channel, None)
         self._gain_mode[(d, channel)] = mode
         return mode
@@ -197,11 +201,15 @@ class _Gain:
             return
         self._tracking = True
         try:
-            for goal in sorted({self._trackers[ch].goal for ch in due}):
-                chs = [ch for ch in due if self._trackers[ch].goal == goal]
+            asked = {ch: (t.goal, t.seconds, t.headroom_db) for ch, t in ((ch, self._trackers[ch]) for ch in due)}
+            for goal, seconds, headroom_db in sorted(set(asked.values()), key=str):
+                chs = [ch for ch in due if asked[ch] == (goal, seconds, headroom_db)]
                 before = {ch: self.get_rx_gain_db(channel=ch) for ch in chs}
                 try:
-                    self.find_gain(channel=chs if len(chs) > 1 else chs[0], goal=goal, near=before)
+                    search = {"headroom_db": headroom_db} if headroom_db else {}
+                    if seconds:
+                        search["count"] = _track.samples(seconds, self.get_rx_sample_rate(chs[0]))
+                    self.find_gain(channel=chs if len(chs) > 1 else chs[0], goal=goal, near=before, **search)
                 except Exception as exc:   # (a search that failed is tried again after the hold, not every read)
                     self.log.warning("gain tracking: the search on channel %s failed: %s", chs, exc)
                 for ch in chs:

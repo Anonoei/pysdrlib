@@ -24,6 +24,7 @@ class RTLSDR(NativeDevice):
         freq=[Range(24_000_000, 1_766_000_000)], default_freq=100_000_000,
         rates=[Range(225_001, 300_000), Range(900_001, 3_200_000)], default_rate=2_400_000, reliable_rate=2_560_000,
         gains={"rx": {"RF": GainStage(0, 0, 50, 30)}, "tx": {}},
+        gain_modes={"rx": ["manual", "agc"], "tx": ["manual"]},
     )
     # The RTL-SDR Blog V4 (and V4L) has an upconverter that librtlsdr switches in below 28.8 MHz: HF from 500 kHz
     UPCONVERTING = (("RTLSDRBlog", "Blog V4"), ("RTLSDRBlog", "Blog V4L"))
@@ -115,7 +116,6 @@ class RTLSDR(NativeDevice):
         low, high = self.SAMPLE_RATE_GAP
         lo, hi = caps.rates[0].lo, caps.rates[-1].hi
         caps.rates = [Range(lo, low), Range(high, hi)]
-        caps.gain_modes["rx"] = ["manual", "agc"]
         try:
             tuner = self.device.tuner
             if isinstance(tuner, str):

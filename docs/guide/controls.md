@@ -111,6 +111,10 @@ The search reads samples of its own, so the next read starts later (its `RxMeta.
 change in its events. The radio's own AGC is off while tracking, and `set_rx_gain_mode("manual")` stops it. Over a
 server, the client tracks: the server's radio is set to "manual". The thresholds are in `settings.track`.
 
+A search looks at 65,536 samples at a time, which at a few MS/s is milliseconds and can miss a bursty signal.
+`set_rx_gain_mode("track", seconds=0.1, headroom_db=6)` makes each look 0.1 s and stays 6 dB below the gain found, as
+`find_gain`'s `count` and `headroom_db` do.
+
 ```python
 sdr.set_rx_gain_mode("track-snr")
 sdr.start_rx()

@@ -208,6 +208,7 @@ class B210(USRP):
         freq=[Range(50_000_000, 6_000_000_000)], default_freq=915_000_000,
         rates=[Range(200_000, 61_440_000)], default_rate=10_000_000,
         gains={"rx": {"PGA": GainStage(1, 0, 76, 40)}, "tx": {"PGA": GainStage(0.25, 0, 89.75, 40)}},
+        gain_modes={"rx": ["manual", "agc"], "tx": ["manual"]},
     )
     SAMPLE_RATE_MAX_DUAL = 30_720_000
     MASTER_CLOCK_MIN = 5_000_000
@@ -485,7 +486,6 @@ class B210(USRP):
         caps.shared = {"freq": "direction", "rate": "direction", "gain": "channel", "bandwidth": "channel", "antenna": "channel"}
         # Frequency and rates stay CAPS': UHD's own ranges include the DSP's reach beyond the frontend, and the
         # rates it lists are only those the current master clock gives
-        caps.gain_modes = {"rx": ["manual", "agc"], "tx": ["manual"]}
         return caps
 
     def _set_gain_mode(self, direction, mode, channel=0):

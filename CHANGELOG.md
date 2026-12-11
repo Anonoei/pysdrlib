@@ -51,6 +51,9 @@ Finding servers:
 
 Knowing less about the radio:
 
+- `set_rx_gain_mode("track" or "track-snr", seconds=, headroom_db=)`: how long each look of a search is, and how far below
+  the gain found to stay.
+- `capabilities()` of a radio not open lists the radio's own gain control, `"agc"` (RTL-SDR, B2xx, bladeRF).
 - `get_rx_freq_range(channel)` and `get_tx_freq_range(channel)`: the frequencies over the air the setters accept now,
   through converters, antenna ports and an offset.
 - `err.InvalidValue` is a `ValueError` too.
