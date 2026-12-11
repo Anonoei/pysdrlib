@@ -52,7 +52,7 @@ put. The simulated radios and the air model much more.
 Measuring the stream:
 
 - `tools/bench_retune.py` measures each attached radio's frequency hops and sample-rate changes: the call, how long the
-  level takes to settle, a flushed step, and a stop and start (`--device`, `--rate`, `--steps`).
+  level takes to settle, a flushed step, a `sweep` (per step, MHz a second) and a stop and start (`--device`, `--rate`, `--steps`, `--sweep-steps`).
 - `tools/bench_stream.py` measures each attached radio's stream by sample rate and by the length of its driver's USB
   transfers: start, a flushed gain step, samples from before a change that got through, read jitter, lost samples and
   CPU (`--device`, `--rates`, `--values`, `--load N`; saved per machine like the other benchmarks).

@@ -25,6 +25,10 @@ tunes), a random moment apart, and reports
 and then the sample rate: `rate` is `set_rx_sample_rate` to another rate while receiving (the time to the next samples at
 the new rate; "-": the radio refuses to change it while streaming), `restart` is stop, change, start and the first read.
 `stop` is `stop_rx` alone.
+
+`sweep` is `Device.sweep`: `--sweep-steps` frequencies, `--count` samples at each, both contiguous (steps of 80% of the
+rate, as `sweep` takes by default: `MHz/s` is the spectrum it covers a second) and 20 MHz apart across the bands. `per
+step` is what a step costs, against `ideal`, the time its samples take to arrive: the rest is the retune.
 """
 import argparse
 import random
@@ -141,6 +145,33 @@ def rate_change(sdr, rate, other):
     return out
 
 
+def sweep_cell(sdr, rate, freqs, count, repeats=2):
+    """`Device.sweep` over `freqs`, `count` samples at each: seconds per sweep (the best of `repeats`)"""
+    best = None
+    for _ in range(repeats):
+        t = time.perf_counter()
+        n = sum(1 for _ in sdr.sweep(list(freqs), count=count, timeout=10))
+        took = time.perf_counter() - t
+        best = took if best is None else min(best, took)
+    return {"seconds": best, "steps": n, "ms_step": 1e3 * best / n, "ideal_ms": 1e3 * count / rate, "mhz_s": None}
+
+
+def sweeps(sdr, rate, count, steps):
+    """[(label, result)]: a contiguous sweep (steps of 80% of the rate, as `sweep` defaults to) and one across the
+    bands (steps of 20 MHz) from 100 MHz, as many as the radio tunes"""
+    out = []
+    contiguous = [100e6 + 0.8 * rate * i for i in range(steps)]
+    wide = [100e6 + 20e6 * i for i in range(steps)]
+    for label, freqs in (("contiguous", contiguous), ("20 MHz steps", wide)):
+        freqs = [f for f in freqs if tunes(sdr, f)]
+        if len(freqs) < 4:
+            continue
+        r = sweep_cell(sdr, rate, freqs, count)
+        r["mhz_s"] = (freqs[-1] - freqs[0] + 0.8 * rate) / 1e6 / r["seconds"] if label == "contiguous" else None
+        out.append((label, r))
+    return out
+
+
 def other_rate(sdr, rate):
     caps = sdr.caps
     ranges = caps.rx_rates or caps.rates
@@ -199,6 +230,17 @@ def measure(name, opener, args, rec):
                 if r["settle_ms"] is not None:
                     rec.add(f"{key}.settle", r["settle_ms"], "ms", "lower", tol=3.0)
                     rec.add(f"{key}.leaks", r["leaks"], "steps", "lower", tol=2)
+            if args.sweep_steps:
+                sdr.stop_rx()
+                print(f"  {'sweep':>12} {'steps':>6} {'total':>8} {'per step':>9} {'ideal':>7} {'MHz/s':>7}"
+                      f"   ({args.count} samples a step)")
+                for label, r in sweeps(sdr, rate, args.count, args.sweep_steps):
+                    mhz = "" if r["mhz_s"] is None else f"{r['mhz_s']:.0f}"
+                    print(f"  {label:>12} {r['steps']:>6} {r['seconds']:6.2f} s {r['ms_step']:7.0f}ms {r['ideal_ms']:5.1f}ms {mhz:>7}",
+                          flush=True)
+                    rec.add(f"{name}.sweep.{label}", r["ms_step"], "ms", "lower")
+                sdr.start_rx()
+                sdr.read(int(rate * 0.1), timeout=10)
             other = other_rate(sdr, rate)
             if other:
                 r = rate_change(sdr, rate, other)
@@ -225,6 +267,8 @@ def main(argv=None):
     ap.add_argument("--sim", action="store_true", help="the simulated radio")
     ap.add_argument("--rate", type=float, help="MS/s the hops are measured at (default: the radio's own)")
     ap.add_argument("--steps", type=int, default=STEPS, help="hops each way per pair of frequencies")
+    ap.add_argument("--sweep-steps", type=int, default=30, help="frequencies in each `sweep` measured (0: none)")
+    ap.add_argument("--count", type=int, default=16384, help="samples `sweep` takes at each frequency")
     _bench.add_args(ap)
     args = ap.parse_args(argv)
     rec = _bench.Record("retune")
