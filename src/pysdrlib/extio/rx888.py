@@ -3,7 +3,7 @@ from ..base import convert, usb
 from ..base.caps import Capabilities, GainStage, Range, Setting
 from .. import err, units
 
-from . import lib
+from . import lib, settings
 
 class RX888(NativeDevice):
     TUNE_AT_OPEN = True
@@ -42,6 +42,10 @@ class RX888(NativeDevice):
     def __init__(self):
         super().__init__()
         self._asked = {}   # {stage: dB asked for}: what each input is given when a retune switches to it
+
+    def _start_rx(self):
+        self.device.set_transfer(settings.stream.TRANSFERS)
+        super()._start_rx()
 
     def _open(self):
         # (it comes up with no input selected and its ADC idle, streaming nothing until tuned: `TUNE_AT_OPEN`)

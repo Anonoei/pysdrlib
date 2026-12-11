@@ -383,6 +383,11 @@ void ExtIODevice::apply_gains() {
     if (if_gain_) set_rx_if_gain(*if_gain_);
 }
 
+void ExtIODevice::set_transfer(uint32_t count) {
+    if (count < 2 || count > 256) throw HardwareError(EXTIO_ERROR_INVALID_PARAM, "2 to 256 USB transfers can be in flight");
+    sddc_set_concurrent_transfers(count);   // (read when the vendor library's stream opens)
+}
+
 void ExtIODevice::set_bias_t(bool enable) {
     std::lock_guard<std::recursive_mutex> life(life_);
     RadioHandlerClass* h = require();

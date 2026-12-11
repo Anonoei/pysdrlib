@@ -182,3 +182,11 @@ def test_the_stage_setters_take_a_channel(sdr, stage):
     assert getattr(sdr, f"set_rx_{stage}_gain")(5, channel=0) == 5
     with pytest.raises(err.InvalidValue):
         getattr(sdr, f"set_rx_{stage}_gain")(5, channel=1)
+
+
+def test_a_stream_asks_for_the_transfers_the_settings_say(sdr, monkeypatch):
+    from pysdrlib.extio import settings
+    monkeypatch.setattr(settings.stream, "TRANSFERS", 32)
+    sdr.initialize(freq=7.1e6, rate=8e6)
+    sdr.start_rx()
+    assert calls(sdr, "set_transfer")[-1] == (32,)

@@ -34,6 +34,7 @@ PYBIND11_MODULE(_extio, m) {
         .def("set_rx_if_gain", &ExtIODevice::set_rx_if_gain, nogil)
         .def("rx_gain_steps", &ExtIODevice::rx_gain_steps, nogil)
         .def("set_bias_t", &ExtIODevice::set_bias_t, nogil)
+        .def("set_transfer", &ExtIODevice::set_transfer, nogil)
         .def("set_dither", &ExtIODevice::set_dither, nogil)
         .def("set_random", &ExtIODevice::set_random, nogil)
         .def("set_pga", &ExtIODevice::set_pga, nogil)

@@ -1,0 +1,32 @@
+diff -ruN a/ExtIO_sddc/Core/config.cpp b/ExtIO_sddc/Core/config.cpp
+--- a/ExtIO_sddc/Core/config.cpp
++++ b/ExtIO_sddc/Core/config.cpp
+@@ -3,6 +3,8 @@
+ 
+ bool saveADCsamplesflag = false;
+ uint32_t  adcnominalfreq = DEFAULT_ADC_FREQ; 
++uint32_t concurrentTransfers = 16;   // USB transfers in flight (the libusb handler)
++void sddc_set_concurrent_transfers(uint32_t count) { concurrentTransfers = count; }
+ uint32_t MIN_ADC_FREQ = 50000000;	   // ADC sampling frequency minimum
+ uint32_t MAX_ADC_FREQ = 140000000;	// ADC sampling frequency minimum
+ uint32_t N2_BANDSWITCH = 80000000;    // threshold 5 or 6 SR bandwidths
+diff -ruN a/ExtIO_sddc/Core/config.h b/ExtIO_sddc/Core/config.h
+--- a/ExtIO_sddc/Core/config.h
++++ b/ExtIO_sddc/Core/config.h
+@@ -79,7 +79,15 @@
+ // transferSize must be a multiple of 16 (maxBurst) * 1024 (SS packet size) = 16384
+ const uint32_t transferSize = 131072;
+ const uint32_t transferSamples = transferSize / sizeof(int16_t);
+-const uint32_t concurrentTransfers = 16;  // used to be 96, but I think it is too high
++extern uint32_t concurrentTransfers;  // used to be 96, but I think it is too high (16 unless set: config.cpp)
++// pysdrlib: how many USB transfers the libusb handler keeps in flight in the next stream (exported: a Windows DLL
++// doesn't export a variable)
++#if defined(_WIN32)
++#define SDDC_EXPORT __declspec(dllexport)
++#else
++#define SDDC_EXPORT __attribute__((visibility("default")))
++#endif
++SDDC_EXPORT void sddc_set_concurrent_transfers(uint32_t count);
+ 
+ const uint32_t DEFAULT_ADC_FREQ = 64000000;	// ADC sampling frequency
+ 
