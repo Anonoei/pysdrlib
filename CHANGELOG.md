@@ -164,6 +164,7 @@ Running a server and transmitting:
   right, 39 dB of their SNR lost), and gain tracking took them for a floor that moved, searching again and again.
   So did bursts longer than a look (the search now reads again with looks of 0.25 s, at most 4 Mi samples, which takes
   seconds), and bursts with gaps of 16 us at 20 MS/s.
+  A front end near its limit, whose floor rises by more than the gain, no longer sets it off (a B210 at 98 MHz: 4 s).
 - `find_gain`, gain `"auto"`/`"auto-clip"` and tracking passed a gain as clean while a short strong burst in a long look
   clipped: 8 clipped samples within 64 now count, whatever share of the look they are.
 - Gain tracking returned to a gain that had just clipped when its search missed the burst, over and over; it now stays

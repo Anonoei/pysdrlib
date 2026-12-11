@@ -254,9 +254,9 @@ def find_gain(dev, channel, count, max_clip, clip_level, headroom_db, confirm, t
     return found if capture is None else (found, x)
 
 def _torn(floor):
-    """Whether noise floors ({gain dB: floor}) can't be of one signal: lower at a higher gain, or risen by more than it
+    """Whether noise floors ({gain dB: floor}) can't be of one signal: lower at a higher gain, or risen by much more than it
     (looks shorter than the bursts, some in one and some between them)"""
-    return any(not -settings.gain.TORN_DB <= floor[b] - floor[a] <= (b - a) + settings.gain.TORN_DB
+    return any(not -settings.gain.TORN_DB <= floor[b] - floor[a] <= (b - a) + settings.gain.TORN_RISE_DB
                for a in floor for b in floor if b > a)
 
 def snr_gains(dev, channels, steps, ceiling, reports, set_gains, look, count, joint, knee_margin_db, max_clip,

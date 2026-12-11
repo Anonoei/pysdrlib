@@ -50,7 +50,8 @@ class gain:
     CLUSTER = 8              # this many samples clipping within CLUSTER_SPAN are a burst clipping, whatever share of a look
     CLUSTER_SPAN = 64
     BURST_DB = 6.0           # a loudest block this far over the quiet: the signal comes and goes (`find_gain(goal="snr")`)
-    TORN_DB = 6.0            # floors this far from what one signal could give along the ladder: its bursts are longer than a look
+    TORN_DB = 6.0            # a floor this far lower at a higher gain, or ...
+    TORN_RISE_DB = 10.0      # ... this far more risen than the gain: bursts longer than a look (a front end near its limit raises its floor by more than the gain: less)
     BURST_SECONDS = 0.25     # ... and `find_gain(goal="snr")` then looks this long at a time
     BURST_MOST = 1 << 22     # ... of at most this many samples
     BURST_HEADROOM_DB = 6.0  # ... and the gain stays this far under the highest that didn't clip, for a stronger one

@@ -124,6 +124,15 @@ def test_long_bursts_and_short_gaps_are_not_taken_for_the_noise_floor(rate, dura
     assert bursts_found(rate, -60, duration, period, goal="snr").gain_db == pytest.approx(66, abs=2)
 
 
+def test_floors_are_torn_only_where_one_signal_cant_give_them():
+    from pysdrlib.base.capture import _torn
+    assert not _torn({0: -101.0, 8: -98.0, 17: -91.0, 25: -83.0, 33: -75.0, 42: -65.6, 50: -50.8})   # (a B210 near its limit: 6.8 dB over)
+    assert not _torn({0: -90.0, 20: -90.0, 40: -90.0})        # (all front end noise: the floor doesn't move)
+    assert _torn({0: -60.0, 20: -90.0})                       # lower at a higher gain
+    assert _torn({0: -100.0, 20: -60.0})                      # 20 dB more than the gain
+    assert not _torn({0: -100.0})
+
+
 @pytest.mark.parametrize("goal", ["clip", "snr"])
 def test_a_burst_of_ten_samples_clipping_is_seen(goal):
     """0.005% of a look of 0.1 s: under `max_clip`, it passed at every gain"""
