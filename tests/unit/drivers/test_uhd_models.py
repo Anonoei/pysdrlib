@@ -179,7 +179,7 @@ class TestSeries:
         stage = caps.stage("rx", "RF")
         assert (stage.min, stage.max, stage.step) == (0.0, 60.0, 1.0)
         assert caps.stage("tx", "RF").max == 31.5
-        assert caps.gain_modes == {"rx": ["manual", "track", "track-snr"], "tx": ["manual"]}
+        assert caps.gain_modes == {"rx": ["manual", "track", "track-clip"], "tx": ["manual"]}
         assert caps.shared["freq"] == "channel" and caps.shared["rate"] == "direction"
         assert caps.antennas["rx"] == ["TX/RX", "RX2"] and caps.info["mboard_serial"] == "3125A1F"
         assert caps.channels == {"rx": 2, "tx": 2}

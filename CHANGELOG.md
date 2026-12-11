@@ -31,8 +31,10 @@ put. The simulated radios and the air model much more.
   publisher's, so asking for another raises too.
 - `"auto"` gain (`set_rx_gain`, `initialize`, `sweep`, `record`, `--gain`, the `gain` control) is now the least gain with
   about the best SNR, which was `"auto-snr"`. The highest gain that doesn't clip, `"auto"` before, is `"auto-clip"`, and
-  `"auto-snr"` is gone. The new `"auto"` takes more reads. `find_gain()` and the gain modes `"track"` and `"track-snr"`
-  are as before.
+  `"auto-snr"` is gone. `find_gain()` itself is as before.
+- The gain modes follow: `"track"` keeps the SNR gain up to date, which was `"track-snr"`, `"track-clip"` the highest
+  that doesn't clip, `"track"` before, and `"track-snr"` is gone. A search for SNR takes more reads than one for
+  clipping (the new `"auto"` and `"track"`).
 - The radio's own gain control is the gain mode `"agc"` (was `"auto"`).
 - A USRP's `time()` is `get_time()`, and a bladeRF's sensor names are prefixed as a USRP's are
   (`mboard.rfic_temperature`, `mboard.pll_locked`).
@@ -60,7 +62,7 @@ Knowing less about the radio:
 - `pysdrlib.get_include()`: C++ headers for a program that builds its own extension, today pysdrlib's FFT
   (`pysdrlib/fft/fft.hpp`: complex and real input, single and double precision, sizes with factors of 2, 3 and 5).
 - `RxMeta.overload` (a DDC's input at full scale) reaches a server's clients too, a few times a second.
-- `set_rx_gain_mode("track" or "track-snr", seconds=, headroom_db=)`: how long each look of a search is, and how far below
+- `set_rx_gain_mode("track" or "track-clip", seconds=, headroom_db=)`: how long each look of a search is, and how far below
   the gain found to stay.
 - `capabilities()` of a radio not open lists the radio's own gain control, `"agc"` (RTL-SDR, B2xx, bladeRF).
 - `get_rx_freq_range(channel)` and `get_tx_freq_range(channel)`: the frequencies over the air the setters accept now,
@@ -149,9 +151,9 @@ Running a server and transmitting:
 - `find_gain` and gain mode `"track"` through the software DDC (or on an RX-888) counted overload from samples still at
   the gain before, and could settle tens of dB low (a HackRF with `set_rx_lo_offset`: 54 dB where 92 was right).
   `RxMeta.overload` after a flushed change counted them too.
-- Gain modes `"track"` and `"track-snr"` didn't see a converter overloaded through the software DDC (or on an RX-888) by
+- Gain modes `"track"` and `"track-clip"` didn't see a converter overloaded through the software DDC (or on an RX-888) by
   a signal outside the band: the gain stayed where it was.
-- The help of the `gain` and `gain_mode` controls (`pysdrlib.controls`) names `track-snr`.
+- The help of the `gain` and `gain_mode` controls (`pysdrlib.controls`) names `track-clip`.
 - `find_gain(goal="snr")` on a radio with several gain stages often kept the radio's own split without comparing the
   others, and judged them by their nominal gain: a HackRF's amplifier stayed off where it was worth 10 dB of SNR.
 - A `read` of several channels reported only the overload of its first 20 ms (`RxMeta.overload`).

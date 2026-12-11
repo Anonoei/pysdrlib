@@ -301,8 +301,8 @@ class TestOverloadReadOut:
 class TestTrackingThroughTheDdc:
     """Gain tracking sees the converter overload that the DDC's output hides"""
 
-    @pytest.mark.parametrize("channels", [1, 2])
-    def test_a_signal_that_appears_outside_the_band_lowers_the_gain(self, monkeypatch, channels):
+    @pytest.mark.parametrize("channels, mode", [(1, "track"), (1, "track-clip"), (2, "track-clip"), (2, "track")])
+    def test_a_signal_that_appears_outside_the_band_lowers_the_gain(self, monkeypatch, channels, mode):
         monkeypatch.setattr(settings.track, "CLIP_HOLD", 0.0)   # (reads here come faster than real time)
         monkeypatch.setattr(settings.track, "DRIFT_DB", 200.0)  # (not by way of the floor)
         sdr = NarrowSim(channels=channels, tones=[(30e3, -40)], gain_ref=32, block_samples=8192, realtime=False)
@@ -311,7 +311,7 @@ class TestTrackingThroughTheDdc:
             sdr.initialize(freq=100e6, rate=250e3)
             target = 0 if channels == 1 else (0, 1)
             for ch in range(channels):
-                sdr.set_rx_gain_mode("track", channel=ch)
+                sdr.set_rx_gain_mode(mode, channel=ch)
             sdr.start_rx(channels=None if channels == 1 else target)
             sdr.read(20000, timeout=5, channel=target)
             before = sdr.get_rx_gain_db()

@@ -347,7 +347,7 @@ def test_a_radio_without_gain_modes_takes_back_the_mode_it_reports():
     with Sim(realtime=False) as d:
         d.open()
         d.set_rx_gain_mode(d.get_rx_gain_mode(0), 0)
-        assert d.set_rx_gain_mode("track", 0) == "track" and d.set_rx_gain_mode("manual", 0) == "manual"
+        assert d.set_rx_gain_mode("track-clip", 0) == "track-clip" and d.set_rx_gain_mode("manual", 0) == "manual"
         with pytest.raises(err.NotSupported):
             d.set_rx_gain_mode("auto", 0)
 

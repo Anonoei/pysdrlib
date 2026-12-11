@@ -105,7 +105,8 @@ two or three reads where the gain hasn't moved, instead of a bisection from the 
 
 ### Keeping the gain right while receiving
 
-`set_rx_gain_mode("track")` (or `"track-snr"`, for `goal="snr"`) keeps `find_gain` up to date while you read. Every
+`set_rx_gain_mode("track")` keeps the gain `"auto"` would set up to date while you read, and `"track-clip"` the one
+`"auto-clip"` would. Every
 receiver with gain stages has both modes. The gain is searched again between two reads:
 
 - at once when receiving starts and when the channel is retuned;
@@ -118,11 +119,11 @@ change in its events. The radio's own AGC is off while tracking, and `set_rx_gai
 server, the client tracks: the server's radio is set to "manual". The thresholds are in `settings.track`.
 
 A search looks at 65,536 samples at a time, which at a few MS/s is milliseconds and can miss a bursty signal.
-`set_rx_gain_mode("track", seconds=0.1, headroom_db=6)` makes each look 0.1 s and stays 6 dB below the gain found, as
+`set_rx_gain_mode("track-clip", seconds=0.1, headroom_db=6)` makes each look 0.1 s and stays 6 dB below the gain found, as
 `find_gain`'s `count` and `headroom_db` do.
 
 ```python
-sdr.set_rx_gain_mode("track-snr")
+sdr.set_rx_gain_mode("track")
 sdr.start_rx()
 for block in sdr.stream(65536):   # searched after the first block, then when needed
     ...

@@ -73,7 +73,7 @@ class TestGain:
 
     def test_agc_is_a_receive_gain_mode(self, sdr):
         from pysdrlib.bladerf.lib import bladerf as native
-        assert sdr.rx_gain_modes() == ["manual", "agc", "track", "track-snr"] and sdr.tx_gain_modes() == ["manual"]
+        assert sdr.rx_gain_modes() == ["manual", "agc", "track", "track-clip"] and sdr.tx_gain_modes() == ["manual"]
         sdr.set_rx_gain_mode("agc")
         sdr.set_rx_gain_mode("manual")
         assert calls(sdr, "set_rx_gain_mode")[-2:] == [(native.GAIN_MODE.DEFAULT, 0), (native.GAIN_MODE.MGC, 0)]

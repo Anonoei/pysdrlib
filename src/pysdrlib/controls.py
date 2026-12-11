@@ -113,7 +113,7 @@ def controls(dev, channel: int = 0) -> list:
     modes = dev.rx_gain_modes(ch)
     if len(modes) > 1:
         add("gain_mode", "Gain mode", "choice", _read(lambda: dev.get_rx_gain_mode(ch), modes[0]), choices=tuple(modes),
-            doc="manual (the gain set), agc (the radio's own), track and track-snr (auto-clip and auto kept up to date as the "
+            doc="manual (the gain set), agc (the radio's own), track and track-clip (auto and auto-clip kept up to date as the "
                 "signal changes)")
     ranges = caps.bandwidths["rx"]
     if ranges:

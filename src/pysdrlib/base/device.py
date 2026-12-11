@@ -181,7 +181,7 @@ class Device(_Tuning, _Gain, _Controls, _Info, _Stream, _Hooks):
         self._caps = None
         self._caps_open = False
         self._usb_speed = None      # the USB link's Mbit/s, once known (`base.usb`)
-        self._trackers = {}         # channel -> `track.Tracker` (gain mode "track" or "track-snr")
+        self._trackers = {}         # channel -> `track.Tracker` (gain mode "track" or "track-clip")
         self._tracking = False      # a tracker's search is under way (its reads aren't looked at)
         self._usb_warned = set()    # (rate, channels) the link was said to be too slow for
         self._rx_channels = (0,)    # what the receive stream carries (slot k: the k-th of them)

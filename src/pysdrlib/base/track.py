@@ -1,4 +1,4 @@
-"""`set_rx_gain_mode("track")` and `("track-snr")`: `Device.find_gain` kept up to date as the signal changes.
+"""`set_rx_gain_mode("track")` and `("track-clip")`: `Device.find_gain` kept up to date as the signal changes.
 
 A tracked channel's gain is searched again (`find_gain(goal=...)`, from the gain it has: `near=`) when:
 
@@ -25,7 +25,7 @@ from .. import err
 from . import gain as _gain
 from . import settings
 
-MODES = {"track": "clip", "track-snr": "snr"}   # gain mode -> find_gain's goal
+MODES = {"track": "snr", "track-clip": "clip"}   # gain mode -> find_gain's goal
 
 def add_modes(caps):
     """The tracking modes in `caps.gain_modes["rx"]`, for a receiver with gain stages"""

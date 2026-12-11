@@ -142,15 +142,15 @@ class _Gain:
         return spec.min, spec.max
 
     def rx_gain_modes(self, channel=0):
-        """["manual"] and, when the receiver can set its own gain, "agc"; and pysdrlib's "track" and "track-snr\""""
+        """["manual"] and, when the receiver can set its own gain, "agc"; and pysdrlib's "track" and "track-clip\""""
         return list(self.caps.gain_modes[self._direction("rx", channel)])
     def tx_gain_modes(self, channel=0):
         """The transmitter's gain modes (["manual"])"""
         return list(self.caps.gain_modes[self._direction("tx", channel)])
     def set_rx_gain_mode(self, mode, channel=0, seconds=None, headroom_db=0.0):
         """"agc": the radio sets its own gain as it receives, "manual": the gain last set (`set_rx_gain("auto")` is another
-        thing: pysdrlib measures and sets a gain once, on any radio). "track" and "track-snr" (every
-        receiver with gain stages): `find_gain` (goal "clip" or "snr") searched again between reads when receiving
+        thing: pysdrlib measures and sets a gain once, on any radio). "track" and "track-clip" (every
+        receiver with gain stages): `find_gain` (goal "snr" or "clip", as `set_rx_gain`'s "auto" and "auto-clip") searched again between reads when receiving
         starts, the channel is retuned, a read clips, or the noise floor moves and stays moved (`pysdrlib.base.track`).
         For those two, as `find_gain`'s: seconds, how long each of a search's looks is (default: 65536 samples; give it a
         burst's period for a bursty signal), and headroom_db, how far below the gain found to stay.
