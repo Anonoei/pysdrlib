@@ -213,7 +213,8 @@ class SettlingSim(NarrowSim):
     RETUNE_SAMPLES = 131072
 
     def _later(self, set_, gain, channel):
-        timer = threading.Timer(0.1, set_, (gain, channel))
+        # (inside the settling at every rate used here, 131072 samples being 65 ms at 2 MS/s, and over a block of 8192)
+        timer = threading.Timer(0.03, set_, (gain, channel))
         timer.daemon = True
         timer.start()
 
@@ -244,7 +245,7 @@ class TestFindGainThroughTheDdc:
         """The samples still at the gain before, which a flush skips, aren't the new gain's overload"""
         found = {}
         for rate in (250e3, 2e6):
-            sdr = SettlingSim(tones=[(30e3, -40), (400e3, -6)], gain_ref=32, block_samples=65536)
+            sdr = SettlingSim(tones=[(30e3, -40), (400e3, -6)], gain_ref=32, block_samples=8192)
             sdr.open()
             try:
                 sdr.initialize(freq=100e6, rate=rate)
@@ -256,7 +257,7 @@ class TestFindGainThroughTheDdc:
 
     def test_a_flushed_change_leaves_no_overload_behind(self):
         """`RxMeta.overload` of the block after one: nothing from what was skipped"""
-        sdr = SettlingSim(tones=[(30e3, -40), (400e3, 6)], gain_ref=32, block_samples=65536)
+        sdr = SettlingSim(tones=[(30e3, -40), (400e3, 6)], gain_ref=32, block_samples=8192)
         sdr.open()
         try:
             sdr.initialize(freq=100e6, rate=250e3)
