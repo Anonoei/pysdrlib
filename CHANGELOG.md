@@ -186,10 +186,13 @@ Running a server and transmitting:
 
 ### Fixed
 
-- A B210's `initialize` no longer puts a carrier on the air: the first tuning of its transmit synthesizer made a short
-  pulse (two, 11 ms apart, at the tuned frequency) even for a program that only receives. The transmitter is tuned when
-  `start_tx` starts the stream (`get_tx_freq` says the frequency asked for meanwhile). Starting a transmit stream still
-  makes that pulse, as the radio does (measured with a second B210).
+- A B2xx puts nothing on the air until `start_tx`: UHD ran the AD9361's TX quadrature calibration, which sends a tone
+  through the transmitter (a short carrier pulse, two 11 ms apart, at the tuned frequency, well above a minimum-gain
+  transmission), when the radio was opened or the transmitter first tuned (`initialize` did, for a program that only
+  receives) and each time a transmit stream started. A patch of the vendored UHD (`tools/vendor/uhd/patches`) never runs
+  it, so the transmitter's I/Q balance and LO leakage keep the chip's reset values; `PYSDRLIB_UHD_TX_CAL=auto` brings UHD's
+  calibration back. The transmitter is also tuned when `start_tx` starts the stream (`get_tx_freq` says the frequency
+  asked for meanwhile).
 
 - RTL-SDR: on a host where the first USB write while streaming stalls, a change of sample rate (or of LO offset) could
   leave the tuner's narrow filter of the old rate on, without an error: what was away from the centre was cut off.

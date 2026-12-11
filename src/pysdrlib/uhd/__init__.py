@@ -45,6 +45,16 @@ permission to use it, and replug it:
 SUBSYSTEM=="usb", ATTRS{idVendor}=="2500", MODE="0660", TAG+="uaccess"
 ```
 
+## Nothing on the air until `start_tx`
+The AD9361 calibrates its transmitter by sending a tone through it: a short carrier pulse at the transmit frequency (two,
+11 ms apart, 0.4 ms each; measured with a second B210 at the minimum transmit gain, where it stood far above the
+transmission itself). UHD does it when a transmit stream is created, when the transmitter is tuned 100 MHz or more from
+where it last calibrated, and when the radio is opened. pysdrlib's UHD (a patch of the vendored AD9361 driver) never does:
+a B2xx puts nothing on the air until `start_tx` and `write`, and a program that only receives never makes a pulse. The
+cost is that the transmitter's I/Q balance and LO leakage keep the AD9361's reset values (a mirror image and a carrier
+a few tens of dB below the signal) instead of being calibrated at each frequency. `PYSDRLIB_UHD_TX_CAL=auto` in the
+environment (read each time the calibration would run) brings UHD's own calibration back, pulses included.
+
 ## Connectors
 Names for a [frontends](../guide/frontends.md#ports) `ports` table, checked on one B210-compatible board:
 

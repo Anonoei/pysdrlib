@@ -42,6 +42,7 @@
 | `UHD_IMAGES_DIR=DIR` | USRP firmware and FPGA images of your own |
 | `BLADERF_SEARCH_DIR=DIR` | bladeRF FPGA images of your own |
 | `PYSDRLIB_IMAGES=auto` | Fetch a radio's missing images when it is opened |
+| `PYSDRLIB_UHD_TX_CAL=auto` | A B2xx runs the AD9361's TX quadrature calibration whenever UHD would (it puts a short carrier pulse on the air): see [UHD](../api/uhd.md) |
 | `PYSDRLIB_SYSTEM_LIBS=1` | Load the system's libraries before the wheel's (or names, `uhd,hackrf`) |
 | `UHD_LOG_CONSOLE_LEVEL` | UHD's console log level |
 | `PYSDRLIB_SET_<NAME>` | Written by pysdrlib beside a variable it sets itself, so a child process can tell it from yours |
