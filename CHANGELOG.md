@@ -3,7 +3,7 @@
 What changed in each release, newest first. Each release is tagged `vX.Y.Z` on GitHub, and the same version is on
 PyPI.
 
-## 0.10.0 (2026-12-10)
+## 0.10.0 (2026-12-11)
 
 A program needs to know less about which radio it has, and a radio no longer goes somewhere other than where it was
 put. The simulated radios and the air model much more.
@@ -185,6 +185,11 @@ Running a server and transmitting:
   from bladeRF 2025.10 (was 2024.05) and libhackrf from HackRF 2026.01.3 (was a commit from late 2025).
 
 ### Fixed
+
+- A B210's `initialize` no longer puts a carrier on the air: the first tuning of its transmit synthesizer made a short
+  pulse (two, 11 ms apart, at the tuned frequency) even for a program that only receives. The transmitter is tuned when
+  `start_tx` starts the stream (`get_tx_freq` says the frequency asked for meanwhile). Starting a transmit stream still
+  makes that pulse, as the radio does (measured with a second B210).
 
 - RTL-SDR: on a host where the first USB write while streaming stalls, a change of sample rate (or of LO offset) could
   leave the tuner's narrow filter of the old rate on, without an error: what was away from the centre was cut off.
