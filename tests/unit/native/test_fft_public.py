@@ -105,10 +105,8 @@ def test_out_is_filled_and_returned():
     inplace = x.copy()
     assert fft.fft(inplace, out=inplace) is inplace            # (the input itself)
     assert inplace.tobytes() == fft.fft(x).tobytes()
-    wide = np.empty((4, 1024), np.complex64)[:, ::2]          # not contiguous: the result is copied in
-    fft.fft(x, out=wide)
-    assert wide.tobytes() == fft.fft(x).tobytes()
-    for bad in (np.empty((4, 512), np.complex128), np.empty((4, 511), np.complex64), np.empty((2, 512), np.complex64), [0]):
+    for bad in (np.empty((4, 1024), np.complex64)[:, ::2],       # (not contiguous: the result is written in place or not at all)
+                np.empty((4, 512), np.complex128), np.empty((4, 511), np.complex64), np.empty((2, 512), np.complex64), [0]):
         with pytest.raises(ValueError):
             fft.fft(x, out=bad)
     with pytest.raises(ValueError):
@@ -250,9 +248,8 @@ def test_framed_out_and_noncontiguous_input():
     out = np.empty((19, 1024), np.float32)
     assert fft.framed_psd(block, 1024, 1000, out=out) is out
     assert np.array_equal(out, fft.framed_psd(block, 1024, 1000))
-    wide = np.empty((19, 2048), np.float32)[:, ::2]
-    fft.framed_psd(block, 1024, 1000, out=wide)
-    assert np.array_equal(wide, out)
+    with pytest.raises(ValueError):
+        fft.framed_psd(block, 1024, 1000, out=np.empty((19, 2048), np.float32)[:, ::2])
     every_other = signal(40000, np.complex64)[::2]
     assert np.array_equal(fft.framed_psd(every_other, 1024), fft.framed_psd(every_other.copy(), 1024))
     with pytest.raises(ValueError):
@@ -279,3 +276,121 @@ def test_the_kernels_checks_reach_python():
         _samples.fft_rows(x, np.empty_like(x), False, 1.0, 1)           # (no kernel for 100)
     with pytest.raises(ValueError):
         _samples.fft_rows(x, np.empty((3, 100), np.complex64), False, 1.0, 1)
+
+
+# ---- numpy's signature: n, axis, norm ----
+
+@pytest.mark.parametrize("dtype", [np.complex64, np.complex128])
+@pytest.mark.parametrize("n", [32, 64, 100, 128, 1000, 1200])      # (cut, as it is, padded; the kernel's sizes and not)
+@pytest.mark.parametrize("norm", [None, "backward", "ortho", "forward"])
+def test_n_cuts_or_pads_like_numpy(dtype, n, norm):
+    x = signal((3, 64), dtype, n)
+    for ours, theirs in ((fft.fft, np.fft.fft), (fft.ifft, np.fft.ifft)):
+        close(ours(x, n, norm=norm), theirs(x.astype(np.complex128), n, norm=norm), dtype)
+    r = x.real.copy()
+    close(fft.rfft(r, n, norm=norm), np.fft.rfft(r.astype(np.float64), n, norm=norm), dtype)
+    bins = signal((3, 33), dtype, n)
+    got = fft.irfft(bins, n, norm=norm)
+    want = np.fft.irfft(bins.astype(np.complex128), n, norm=norm)
+    assert got.shape == want.shape and np.linalg.norm(got - want) <= TOLERANCE[dtype] * np.linalg.norm(want)
+
+
+@pytest.mark.parametrize("axis", [0, 1, 2, -1, -2, -3])
+def test_axis_like_numpy(axis):
+    x = signal((16, 32, 24), np.complex64, 7)
+    r = np.random.default_rng(2).standard_normal((16, 32, 24)).astype(np.float32)
+    for ours, theirs in ((fft.fft, np.fft.fft), (fft.ifft, np.fft.ifft)):
+        got = ours(x, axis=axis)
+        assert got.dtype == np.complex64 and got.shape == x.shape
+        close(got, theirs(x.astype(np.complex128), axis=axis), np.complex64)
+    close(fft.rfft(r, axis=axis), np.fft.rfft(r.astype(np.float64), axis=axis), np.complex64)
+    spectra = fft.rfft(r, axis=axis)
+    back = fft.irfft(spectra, r.shape[axis], axis=axis)
+    assert back.shape == r.shape and np.linalg.norm(back - r) <= 1e-5 * np.linalg.norm(r)
+    out = np.empty((16, 32, 24), np.complex64)                     # (with out= and n=, on the axis)
+    assert fft.fft(x, axis=axis, out=out) is out
+    close(out, np.fft.fft(x.astype(np.complex128), axis=axis), np.complex64)
+    shape = list(x.shape)
+    shape[axis] = 48
+    padded = np.empty(shape, np.complex64)
+    fft.fft(x, 48, axis=axis, out=padded)
+    close(padded, np.fft.fft(x.astype(np.complex128), 48, axis=axis), np.complex64)
+
+
+def test_axis_and_n_are_checked():
+    x = signal((4, 64), np.complex64)
+    for bad in (2, -3):
+        with pytest.raises(ValueError):          # (numpy's AxisError is one)
+            fft.fft(x, axis=bad)
+    for n in (0, -4):
+        with pytest.raises(ValueError):
+            fft.fft(x, n)
+        with pytest.raises(ValueError):
+            fft.irfft(x, n)
+    with pytest.raises(ValueError):
+        fft.fft(x, 128, out=x)                   # (the wrong shape for a padded result)
+
+
+def test_double_precision_stays_double():
+    x = signal((3, 256), np.complex128)
+    assert fft.fft(x).dtype == fft.ifft(x).dtype == np.complex128
+    assert fft.rfft(x.real).dtype == np.complex128 and fft.irfft(fft.rfft(x.real), 256).dtype == np.float64
+    out = np.empty_like(x)
+    assert fft.fft(x, out=out) is out
+    with pytest.raises(ValueError):
+        fft.fft(x, out=np.empty((3, 256), np.complex64))     # (a result of single precision is not asked for)
+
+
+# ---- what a program with threads and tests of its own needs ----
+
+def test_the_threads_of_a_batch_can_be_capped(monkeypatch):
+    monkeypatch.setattr(fft.settings.fft, "THREADS", 4)
+    monkeypatch.setattr(fft, "_CPUS", 16)
+    big = (200, 1 << 20)                                    # rows, points in all
+    assert fft._threads(big[0], big[1], None) == 4
+    assert fft.set_threads(1) == 4 and fft.get_threads() == 1
+    assert fft._threads(big[0], big[1], None) == 1
+    assert fft._threads(big[0], big[1], 3) == 3             # (a call's threads= still wins)
+    with pytest.raises(ValueError):
+        fft.set_threads(0)
+    x = signal((256, 4096), np.complex64)
+    assert fft.fft(x).tobytes() == fft.fft(x, threads=4).tobytes()
+
+
+def test_the_vector_level_can_be_set_from_python(monkeypatch):
+    monkeypatch.delenv("PYSDRLIB_SIMD", raising=False)
+    x = signal((9, 960), np.complex64)
+    try:
+        fft.set_simd("generic")
+        generic = fft.fft(x).tobytes(), fft.framed_psd(x.ravel(), 960, 480).tobytes()
+        fft.set_simd(None)
+        widest = fft.fft(x).tobytes(), fft.framed_psd(x.ravel(), 960, 480).tobytes()
+    finally:
+        fft.set_simd(None)
+    assert generic == widest                                 # (the same bits at either level)
+    with pytest.raises(ValueError):
+        fft.set_simd("avx9")
+
+
+def test_without_the_extension_numpy_does_it_all(monkeypatch):
+    monkeypatch.setattr(fft, "_samples", None)
+    assert not fft.available()
+    assert fft.fits(1024) and fft.next_size(1001) == 1024            # (these are arithmetic)
+    for dtype in (np.complex64, np.complex128):
+        x = signal((3, 1024), dtype)
+        real = x.real.copy()
+        for norm in (None, "ortho", "forward"):
+            close(fft.fft(x, 900, norm=norm), np.fft.fft(x.astype(np.complex128), 900, norm=norm), dtype)
+            close(fft.ifft(x, axis=0, norm=norm), np.fft.ifft(x.astype(np.complex128), axis=0, norm=norm), dtype)
+            close(fft.rfft(real, norm=norm), np.fft.rfft(real.astype(np.float64), norm=norm), dtype)
+            close(fft.irfft(x[:, :513], norm=norm), np.fft.irfft(x[:, :513].astype(np.complex128), norm=norm), dtype)
+        assert fft.fft(x).dtype == dtype
+    out = np.empty((3, 1024), np.complex64)
+    assert fft.fft(signal((3, 1024), np.complex64), out=out) is out
+    with pytest.raises(ValueError):
+        fft.fft(signal((3, 1024), np.complex64), out=np.empty((3, 1024), np.complex128))
+    block = signal(20000, np.complex64)
+    window = np.hanning(1024).astype(np.float32)
+    got = fft.framed_psd(block, 1024, 500, window)
+    want = np.abs(reference(block, 1024, 500, window)) ** 2
+    assert np.linalg.norm(got - want) <= 1e-4 * np.linalg.norm(want)

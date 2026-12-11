@@ -74,10 +74,11 @@ Knowing less about the radio:
   takes a rate the running master clock gives where one has room, so the stream doesn't stop for a clock change.
 - `pysdrlib.get_include()`: C++ headers for a program that builds its own extension, today pysdrlib's FFT
   (`pysdrlib/fft/fft.hpp`: complex and real input, single and double precision, sizes with factors of 2, 3 and 5).
-- `pysdrlib.fft`: that FFT for a Python program's own spectra. `fft`, `ifft`, `rfft` and `irfft` take arrays of any shape and
-  do every row along the last axis in one call, with the plans kept between calls, the GIL released and a big batch
-  spread over a few threads (`settings.fft.THREADS`). A length the kernel doesn't do (`fits(n)`, `next_size(n)`) runs
-  numpy's. `framed_psd(x, nfft, hop, window)` is the spectrum analyzer's loop in one call: the power (or the complex
+- `pysdrlib.fft`: that FFT for a Python program's own spectra. `fft`, `ifft`, `rfft` and `irfft` take numpy's arguments
+  (`a, n=None, axis=-1, norm=None, out=None`) and do every row in one call, with the plans kept between calls, the GIL
+  released and a big batch spread over a few threads (`set_threads(n)` bounds them for a program with its own, 1 for
+  none). A length the kernel doesn't do (`fits(n)`, `next_size(n)`), or no compiled extension at all (`available()`), runs
+  numpy's with the same results. `set_simd("generic")` runs the build for any CPU, to compare. `framed_psd(x, nfft, hop, window)` is the spectrum analyzer's loop in one call: the power (or the complex
   spectra, or the power added over the frames) of overlapping windowed frames of one block, read where they lie, 0 Hz in
   the middle. Measured against `numpy.fft`, one 1024-point transform takes a quarter of the time and a 4096-point one a
   fifth; the framed power of a block takes an eighth, and a twentieth with four threads.

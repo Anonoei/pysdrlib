@@ -6,18 +6,24 @@
     power = fft.framed_psd(block, 4096, hop=2048, window=np.hanning(4096).astype(np.float32))
     # |FFT|^2 of every 4096-sample frame of one block of samples, 0 Hz in the middle: (frames, 4096) float32
 
-The transforms take arrays of any shape and work along the last axis, every row in one call (`numpy.fft`'s `axis=-1`).
-`complex64` (or `float32`) stays single precision; `complex128` (`float64`) is double. `norm` is numpy's:
-`None` or "backward" (the inverse scales by 1/n), "ortho" or "forward". `out=` takes the result in an array you made (C
-contiguous, of the result's type and shape; it may be the input itself for `fft` and `ifft`).
+`fft`, `ifft`, `rfft` and `irfft` are numpy's, with numpy's arguments `(a, n=None, axis=-1, norm=None, out=None)`: arrays of
+any shape, every row along `axis` in one call. `complex64` (or `float32`) stays single precision; `complex128` (`float64`)
+is double. `norm` is `None` or "backward" (the inverse scales by 1/n), "ortho" or "forward". `out=` takes the result in an
+array you made: C contiguous, of the result's exact type and shape, else ValueError (it may be the input itself for `fft`
+and `ifft`, along the last axis).
 
 - **Plans are kept**: the first call of a length makes its tables, every later call of it uses them.
 - **The GIL is released**, and a big batch is spread over `threads` threads (`None`: as many as are worth it, up to
   `settings.fft.THREADS`, counting about `settings.fft.THREAD_POINTS` points a thread; the result is the same bits for any
-  count, except `framed_psd(output="sum")`, which adds in another order).
+  count, except `framed_psd(output="sum")`, which adds in another order). A program with threads of its own bounds the
+  automatic choice with `set_threads(n)` (1: no thread beside the caller's); `threads=` in a call overrides it.
+- **The kernel's vector level** is the CPU's widest, or what `PYSDRLIB_SIMD` or `set_simd(level)` caps it to ("generic" runs
+  the build for any CPU: the same bits, to compare). It is read at each call.
 - **Any length works**: the kernel does n of 8 M points, M having no prime factors but 2, 3 and 5 (`fits(n)`; `rfft` wants
   twice such a length, `fits(n, real=True)`). Another length runs `numpy.fft` instead, a few times slower per point.
   `next_size(n)` is the nearest length up that the kernel does.
+- **Without the compiled extension** (a pure-Python install) every call runs numpy's, with the same arguments and results:
+  `available()` says which you have.
 - `irfft` has no real-input kernel of its own: it takes about as long as `ifft` of the same length.
 
 `framed_psd` is the loop of a spectrum analyzer: frames `nfft` points long, `hop` apart, read from one block of samples
@@ -31,21 +37,41 @@ import os
 import numpy as np
 
 from . import settings
-from .base.lib import samples as _samples
 
-__all__ = ["fft", "ifft", "rfft", "irfft", "framed_psd", "fits", "next_size"]
+try:
+    from .base.lib import samples as _samples
+except ImportError:   # a pure-Python install: numpy's FFT does everything
+    _samples = None
+
+__all__ = ["fft", "ifft", "rfft", "irfft", "framed_psd", "fits", "next_size", "available", "set_threads", "get_threads",
+           "set_simd"]
 
 _SINGLE, _DOUBLE = np.dtype(np.complex64), np.dtype(np.complex128)
 _CPUS = os.cpu_count() or 1
 _OUTPUTS = ("power", "sum", "complex")
+_SIMD = ("generic", "avx2", "avx512")
+
+
+def available() -> bool:
+    """Whether the compiled kernel is here (else every call runs numpy's)"""
+    return _samples is not None
 
 
 def fits(n, real=False) -> bool:
-    """Whether the kernel does `n` points (else `numpy.fft` does). real: for `rfft`, which needs an even `n`, half of which fits"""
+    """Whether the kernel does `n` points (else `numpy.fft` does): a multiple of 8 whose quotient has no prime factors but
+    2, 3 and 5. real: for `rfft`, which needs an even `n`, half of which fits"""
     n = int(n)
     if real:
-        return n % 2 == 0 and _samples.fft_fits(n // 2)
-    return _samples.fft_fits(n)
+        if n % 2:
+            return False
+        n //= 2
+    if n < 8 or n % 8:
+        return False
+    n //= 8
+    for f in (2, 3, 5):
+        while n % f == 0:
+            n //= f
+    return n == 1
 
 
 def next_size(n, real=False) -> int:
@@ -56,6 +82,32 @@ def next_size(n, real=False) -> int:
     while not fits(n, real):
         n += step
     return n
+
+
+def set_threads(n) -> int:
+    """Bound the threads a batch is spread over when `threads=` isn't given (`settings.fft.THREADS`, 4 at first) at `n`: 1
+    runs everything in the caller's thread, for a program that has its own. Returns what it was"""
+    n = int(n)
+    if n < 1:
+        raise ValueError(f"threads is at least 1, not {n}")
+    before, settings.fft.THREADS = settings.fft.THREADS, n
+    return before
+
+
+def get_threads() -> int:
+    """What `set_threads` bounds the automatic choice at"""
+    return settings.fft.THREADS
+
+
+def set_simd(level=None) -> None:
+    """Cap the kernel's vector level at "generic" (any CPU), "avx2" or "avx512" (never past the CPU's): the same as the
+    environment's PYSDRLIB_SIMD, which this sets for the process. None: the CPU's own"""
+    if level is None:
+        os.environ.pop("PYSDRLIB_SIMD", None)
+    elif level in _SIMD:
+        os.environ["PYSDRLIB_SIMD"] = level
+    else:
+        raise ValueError(f"level is one of {', '.join(_SIMD)}, or None, not {level!r}")
 
 
 def _threads(rows, points, threads) -> int:
@@ -75,7 +127,7 @@ def _scale(norm, n, inverse) -> float:
     raise ValueError(f'norm is None, "backward", "ortho" or "forward", not {norm!r}')
 
 
-def _complex(x, what="x"):
+def _complex(x, what="a"):
     """`x` as an array of complex64 (float32, complex64) or complex128 (float64, complex128)"""
     x = np.asarray(x)
     if x.dtype == _SINGLE or x.dtype == _DOUBLE:
@@ -91,113 +143,129 @@ def _real(x):
     x = np.asarray(x)
     if x.dtype == np.float32 or x.dtype == np.float64:
         return x
-    raise TypeError(f"x is real, float32 or float64, not {x.dtype} (a complex signal is `fft`'s)")
+    raise TypeError(f"a is real, float32 or float64, not {x.dtype} (a complex signal is `fft`'s)")
+
+
+def _axis(a, axis) -> int:
+    """`axis` of `a` counted from the front"""
+    if a.ndim == 0:
+        raise ValueError("a has at least one axis")
+    axis = int(axis)
+    if not -a.ndim <= axis < a.ndim:
+        raise getattr(np, "exceptions", np).AxisError(axis, a.ndim)
+    return axis % a.ndim
+
+
+def _points(a, axis, n):
+    """`a` cut or zero-padded to `n` points along `axis`"""
+    have = a.shape[axis]
+    if n < have:
+        return a[(slice(None),) * axis + (slice(0, n),)]
+    if n > have:
+        longer = np.zeros(a.shape[:axis] + (n,) + a.shape[axis + 1:], a.dtype)
+        longer[(slice(None),) * axis + (slice(0, have),)] = a
+        return longer
+    return a
 
 
 def _to(out, shape, dtype, source=None):
     """The array a result goes in: `out` (after its checks), else a new one"""
+    shape = tuple(shape)
     if out is None:
         return np.empty(shape, dtype)
-    if not isinstance(out, np.ndarray) or out.dtype != dtype or out.shape != tuple(shape) or not out.flags.writeable:
-        raise ValueError(f"out is a writable {np.dtype(dtype)} array of shape {tuple(shape)}")
+    if (not isinstance(out, np.ndarray) or out.dtype != dtype or out.shape != shape or not out.flags.writeable
+            or not out.flags.c_contiguous):
+        raise ValueError(f"out is a writable C-contiguous {np.dtype(dtype)} array of shape {shape}")
     if source is not None and np.may_share_memory(source, out):
         same = (source.__array_interface__["data"][0] == out.__array_interface__["data"][0]
                 and source.strides == out.strides and source.shape == out.shape)
         if not same:
-            raise ValueError("out overlaps x, but is not x itself")
+            raise ValueError("out overlaps the input, but is not it")
     return out
 
 
-def _rows(a, n):
-    """`a` (...,n) as the C-contiguous rows x n the kernel reads (a view where it is already)"""
-    return np.ascontiguousarray(a).reshape(-1, n)
+def _last(a, out, axis):
+    """`a` and `out` as arrays with `axis` last (views)"""
+    if axis == a.ndim - 1:
+        return a, out
+    return np.moveaxis(a, axis, -1), np.moveaxis(out, axis, -1)
 
 
-def _target(out, rows, columns):
-    """Where the kernel writes the rows of `out`: a view of it, or (not contiguous) a new array to copy from after"""
-    if out.flags.c_contiguous:
-        return out.reshape(rows, columns), True
-    return np.empty((rows, columns), out.dtype), False
-
-
-def _complex_transform(x, inverse, norm, out, threads):
-    x = _complex(x)
-    if x.ndim == 0 or x.shape[-1] < 1:
-        raise ValueError("x has at least one point along its last axis")
-    n = x.shape[-1]
-    out = _to(out, x.shape, x.dtype, x)
-    if not _samples.fft_fits(n):
-        out[...] = (np.fft.ifft if inverse else np.fft.fft)(x, norm=norm)
-        return out
-    scale = _scale(norm, n, inverse)
-    rows = x.size // n
-    source = _rows(x, n)
-    target, direct = _target(out, rows, n)
-    _samples.fft_rows(source, target, inverse, scale, _threads(rows, x.size, threads))
-    if not direct:
-        out[...] = target.reshape(x.shape)
+def _write(kernel, source, out, rows, in_columns, out_columns):
+    """Run `kernel(rows of source, rows of out)`, leaving the result in `out` (arrays with the axis last): the kernel writes
+    into it where it is contiguous, else into a new array that is copied in"""
+    contiguous = out.flags.c_contiguous
+    target = out.reshape(rows, out_columns) if contiguous else np.empty((rows, out_columns), out.dtype)
+    kernel(np.ascontiguousarray(source).reshape(rows, in_columns), target)
+    if not contiguous:
+        out[...] = target.reshape(out.shape)
     return out
 
 
-def fft(x, norm=None, out=None, threads=None):
-    """The discrete Fourier transform of every row of `x`, along its last axis (numpy's `fft`, with `axis=-1`)"""
-    return _complex_transform(x, False, norm, out, threads)
-
-
-def ifft(x, norm=None, out=None, threads=None):
-    """The inverse of `fft` (numpy's `ifft`, with `axis=-1`): scaled by 1/n unless `norm` says otherwise"""
-    return _complex_transform(x, True, norm, out, threads)
-
-
-def rfft(x, norm=None, out=None, threads=None):
-    """The transform of every row of real `x`, as the `n // 2 + 1` bins from 0 Hz up to half the sample rate (numpy's `rfft`)"""
-    x = _real(x)
-    if x.ndim == 0 or x.shape[-1] < 1:
-        raise ValueError("x has at least one point along its last axis")
-    n = x.shape[-1]
-    dtype = _SINGLE if x.dtype == np.float32 else _DOUBLE
-    shape = x.shape[:-1] + (n // 2 + 1,)
-    out = _to(out, shape, dtype)
-    if not fits(n, real=True):
-        out[...] = np.fft.rfft(x, norm=norm)
-        return out
-    rows = x.size // n
-    target, direct = _target(out, rows, n // 2 + 1)
-    _samples.rfft_rows(_rows(x, n), target, _scale(norm, n, False), _threads(rows, x.size, threads))
-    if not direct:
-        out[...] = target.reshape(shape)
-    return out
-
-
-def irfft(x, n=None, norm=None, out=None, threads=None):
-    """The inverse of `rfft`: real rows of `n` points (default `2 * (bins - 1)`) from `n // 2 + 1` bins, taking numpy's
-    `irfft` as it is: bins past those are dropped, missing ones count as zero, the imaginary parts of 0 Hz and (even n)
-    half the sample rate count for nothing"""
-    x = _complex(x)
-    if x.ndim == 0:
-        raise ValueError("x has at least one bin along its last axis")
-    bins = x.shape[-1]
-    n = 2 * (bins - 1) if n is None else int(n)
+def _length(a, axis, n, what="a"):
+    n = a.shape[axis] if n is None else int(n)
     if n < 1:
-        raise ValueError(f"irfft makes at least one point, not n={n}")
-    dtype = np.dtype(np.float32 if x.dtype == _SINGLE else np.float64)
-    shape = x.shape[:-1] + (n,)
-    out = _to(out, shape, dtype)
-    if n % 2 or not _samples.fft_fits(n):
-        out[...] = np.fft.irfft(x, n, norm=norm)
+        raise ValueError(f"invalid number of data points ({n}) specified")
+    return n
+
+
+def _complex_transform(a, n, axis, norm, out, threads, inverse):
+    a = _complex(a)
+    axis = _axis(a, axis)
+    n = _length(a, axis, n)
+    out = _to(out, a.shape[:axis] + (n,) + a.shape[axis + 1:], a.dtype, a)
+    moved, result = _last(_points(a, axis, n), out, axis)
+    if _samples is None or not fits(n):
+        result[...] = (np.fft.ifft if inverse else np.fft.fft)(moved, norm=norm)
         return out
-    want = n // 2 + 1
-    if bins > want:
-        x = x[..., :want]
-    elif bins < want:
-        padded = np.zeros(x.shape[:-1] + (want,), x.dtype)
-        padded[..., :bins] = x
-        x = padded
-    rows = x.size // want
-    target, direct = _target(out, rows, n)
-    _samples.irfft_rows(_rows(x, want), target, _scale(norm, n, True), _threads(rows, rows * n, threads))
-    if not direct:
-        out[...] = target.reshape(shape)
+    scale, rows = _scale(norm, n, inverse), moved.size // n
+    _write(lambda x, y: _samples.fft_rows(x, y, inverse, scale, _threads(rows, moved.size, threads)), moved, result, rows, n, n)
+    return out
+
+
+def fft(a, n=None, axis=-1, norm=None, out=None, threads=None):
+    """The discrete Fourier transform of every row of `a` along `axis` (numpy's `fft`), cut or zero-padded to `n` points"""
+    return _complex_transform(a, n, axis, norm, out, threads, False)
+
+
+def ifft(a, n=None, axis=-1, norm=None, out=None, threads=None):
+    """The inverse of `fft` (numpy's `ifft`): scaled by 1/n unless `norm` says otherwise"""
+    return _complex_transform(a, n, axis, norm, out, threads, True)
+
+
+def rfft(a, n=None, axis=-1, norm=None, out=None, threads=None):
+    """The transform of every row of real `a` along `axis`, as the `n // 2 + 1` bins from 0 Hz up to half the sample rate
+    (numpy's `rfft`), the rows cut or zero-padded to `n` points"""
+    a = _real(a)
+    axis = _axis(a, axis)
+    n = _length(a, axis, n)
+    dtype = _SINGLE if a.dtype == np.float32 else _DOUBLE
+    out = _to(out, a.shape[:axis] + (n // 2 + 1,) + a.shape[axis + 1:], dtype)
+    moved, result = _last(_points(a, axis, n), out, axis)
+    if _samples is None or not fits(n, real=True):
+        result[...] = np.fft.rfft(moved, norm=norm)
+        return out
+    scale, rows = _scale(norm, n, False), moved.size // n
+    _write(lambda x, y: _samples.rfft_rows(x, y, scale, _threads(rows, moved.size, threads)), moved, result, rows, n, n // 2 + 1)
+    return out
+
+
+def irfft(a, n=None, axis=-1, norm=None, out=None, threads=None):
+    """The inverse of `rfft`: real rows of `n` points (default `2 * (bins - 1)`) from `n // 2 + 1` bins along `axis`, taking
+    numpy's `irfft` as it is: bins past those are dropped, missing ones count as zero, the imaginary parts of 0 Hz and
+    (even n) half the sample rate count for nothing"""
+    a = _complex(a)
+    axis = _axis(a, axis)
+    n = _length(a, axis, 2 * (a.shape[axis] - 1) if n is None else n)
+    dtype = np.dtype(np.float32 if a.dtype == _SINGLE else np.float64)
+    out = _to(out, a.shape[:axis] + (n,) + a.shape[axis + 1:], dtype)
+    bins = n // 2 + 1
+    moved, result = _last(_points(a, axis, bins), out, axis)
+    if _samples is None or n % 2 or not fits(n):
+        result[...] = np.fft.irfft(moved, n, norm=norm)
+        return out
+    scale, rows = _scale(norm, n, True), moved.size // bins
+    _write(lambda x, y: _samples.irfft_rows(x, y, scale, _threads(rows, rows * n, threads)), moved, result, rows, bins, n)
     return out
 
 
@@ -236,16 +304,13 @@ def framed_psd(x, nfft, hop=None, window=None, *, shift=True, output="power", sc
     if not frames:
         out[...] = 0
         return out
-    if _samples.fft_fits(nfft):
+    if _samples is not None and fits(nfft):
         source = np.ascontiguousarray(x)
-        target = out if out.flags.c_contiguous else np.empty(shape, out.dtype)   # (a 1-D or 2-D array, as the kernel has it)
         n_threads = _threads(frames, frames * nfft, threads)
         if output == "complex":
-            _samples.frames_complex(source, nfft, hop, frames, window, shift, scale, target, n_threads)
+            _samples.frames_complex(source, nfft, hop, frames, window, shift, scale, out, n_threads)
         else:
-            _samples.frames_power(source, nfft, hop, frames, window, shift, output == "sum", scale, target, n_threads)
-        if target is not out:
-            out[...] = target
+            _samples.frames_power(source, nfft, hop, frames, window, shift, output == "sum", scale, out, n_threads)
         return out
     return _framed_numpy(x, nfft, hop, frames, window, shift, output, scale, out)
 
