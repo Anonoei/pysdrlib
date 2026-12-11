@@ -135,6 +135,16 @@ Hardware devices also watch their own stream each time you read. A stream that s
 
 Anything still buffered when a stall is detected is returned first.
 
+## Two radios, one start
+
+`RxGroup` starts radios on a shared clock at one instant and reads them aligned. Each block keeps its own gaps, and
+`ok` says whether they still cover the same instants. It refuses real hardware unless `allow_hardware=True`, so a test
+on simulated radios in an air never touches a radio on the bench.
+
+```python
+--8<-- "examples/group.py:group"
+```
+
 ## Streams and sweeps
 
 ```python

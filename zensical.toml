@@ -42,6 +42,7 @@ nav = [
     "api/udev.md",
     "api/info.md",
     "api/recording.md",
+    "api/group.md",
     "api/errors.md",
     "api/file.md",
     "api/remote.md",

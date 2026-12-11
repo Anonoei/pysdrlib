@@ -49,6 +49,8 @@ put. The simulated radios and the air model much more.
 
 ### Added
 
+`pysdrlib.RxGroup` (`pysdrlib.group`): two or more open radios started at one time of their shared clock (`set_time` at the PPS, `start_rx(at=T)` on each) and read aligned, with each block's gaps kept and `Aligned.ok` saying whether they still cover the same instants. It runs on simulated radios in an air, and refuses real hardware unless `allow_hardware=True`.
+
 Measuring the stream:
 
 - `tools/bench_retune.py` measures each attached radio's frequency hops and sample-rate changes: the call, how long the

@@ -39,6 +39,7 @@ API_PAGES = {
     "udev": ["pysdrlib.udev"],
     "info": ["pysdrlib.info", "pysdrlib.bench"],
     "recording": ["pysdrlib.recording", "pysdrlib.status"],
+    "group": ["pysdrlib.group"],
     "errors": ["pysdrlib.err", "pysdrlib.warn"],
     "file": ["pysdrlib.file/"],
     "remote": ["pysdrlib.remote/"],
