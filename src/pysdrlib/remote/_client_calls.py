@@ -197,6 +197,8 @@ class _Calls:
         self._remember(method, args, kwargs)
         if method in ("initialize", "set_rx_freq") and getattr(self.__dict__.get("_remote_caps"), "gain_follows_freq", False):
             self._remote_caps = None   # (its gain ranges are another frequency's now)
+        if method == "measure_tx_rx_latency":
+            self._remote_caps = None   # (the server's `caps.tx_rx_latency` is the measured one now)
         return reply.get("result")
 
     def _remember(self, method, args, kwargs):

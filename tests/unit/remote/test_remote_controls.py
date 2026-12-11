@@ -519,3 +519,16 @@ def test_close_removes_only_what_this_client_put_there():
             assert there in hosted()
             mine.close()
             assert hosted() == ["sim-0"]
+
+
+def test_a_measured_latency_reaches_the_clients_caps():
+    with Server("tcp://127.0.0.1:0", devices=["sim"], lease=0, allow_tx=True) as s:
+        d = pysdrlib.device("remote", s.endpoint, "sim", init_kwargs={"air": "remote-latency", "transmit": True, "realtime": True})
+        d.open()
+        try:
+            assert d.caps.timed_tx and not d.caps.tx_rx_latency_measured
+            d.initialize(freq=915e6, rate=1e6)
+            out = d.measure_tx_rx_latency(repeat=1)
+            assert d.caps.tx_rx_latency_measured and d.caps.tx_rx_latency == pytest.approx(out["seconds"])
+        finally:
+            d.close()
