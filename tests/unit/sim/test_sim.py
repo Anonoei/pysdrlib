@@ -414,3 +414,77 @@ class TestMisbehaving:
             live.read(4096, timeout=0.1)
         live.resume()
         live.read(4096, timeout=1.0)
+
+
+class TestTransmitQueue:
+    """`Sim(tx_queue=seconds)`: written samples go out in their time, and a stop drops the rest"""
+    RATE = 1e6
+
+    @pytest.fixture
+    def tx(self):
+        dev = pysdrlib.open("sim", transmit=True, tx_queue=5.0)
+        dev.set_tx_sample_rate(self.RATE)
+        dev.start_tx()
+        yield dev
+        if dev.state["open"]:
+            dev.close()
+
+    @staticmethod
+    def sent(dev):
+        return sum(map(len, dev.transmitted[0]))
+
+    def test_stop_drops_what_has_not_gone(self, tx):
+        assert tx.write(np.zeros(int(2 * self.RATE), np.complex64)) == int(2 * self.RATE)
+        assert tx.get_tx_stats()["pending"] > self.RATE
+        time.sleep(0.1)
+        tx.stop_tx()
+        stats = tx.get_tx_stats()
+        assert 0 < self.sent(tx) < self.RATE
+        assert stats["sent"] == self.sent(tx) and stats["pending"] == 0 and stats["written"] == int(2 * self.RATE)
+        time.sleep(0.05)
+        assert self.sent(tx) == stats["sent"]   # (nothing more, later)
+
+    def test_close_drops_too(self, tx):
+        tx.write(np.zeros(int(2 * self.RATE), np.complex64))
+        tx.close()
+        assert self.sent(tx) < self.RATE
+
+    def test_drain_sends_all_in_order_and_in_time(self, tx):
+        x = (np.arange(300_000) % 1000 / 2000).astype(np.complex64)
+        began = time.monotonic()
+        tx.write(x[:100_000])
+        tx.write(x[100_000:])
+        tx.stop_tx(drain=True)
+        assert time.monotonic() - began >= 0.25
+        np.testing.assert_array_equal(np.concatenate(tx.transmitted[0]), x)
+
+    def test_write_waits_while_full(self):
+        dev = pysdrlib.open("sim", transmit=True, tx_queue=0.1)
+        try:
+            dev.set_tx_sample_rate(self.RATE)
+            dev.start_tx()
+            x = np.zeros(int(0.5 * self.RATE), np.complex64)
+            assert dev.write(x, timeout=0.05) < len(x)
+            began = time.monotonic()
+            assert dev.write(x) == len(x)
+            assert time.monotonic() - began >= 0.3
+        finally:
+            dev.close()
+
+    def test_a_dropped_burst_never_reaches_the_air(self, tmp_path):
+        air = pysdrlib.air.Air("queued", directory=str(tmp_path))
+        dev = pysdrlib.open("sim", transmit=True, tx_queue=5.0, air=air)
+        try:
+            dev.initialize(freq=100e6, rate=self.RATE)
+            dev.start_tx()
+            dev.write(np.zeros(int(2 * self.RATE), np.complex64))
+            time.sleep(0.1)
+            dev.stop_tx()
+            assert 0 < dev._air_tx[0].index < self.RATE
+        finally:
+            dev.close()
+
+    def test_not_a_time(self):
+        for bad in (0, -1, float("inf"), float("nan")):
+            with pytest.raises(ValueError):
+                Sim(tx_queue=bad)

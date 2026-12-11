@@ -76,6 +76,8 @@ Knowing less about the radio:
 
 Antennas, the simulator and the air:
 
+- `Sim(tx_queue=seconds)` transmits as a radio does: `write` fills a queue that is sent at the transmit rate, and
+  stopping or closing without draining drops what hasn't gone.
 - An antenna can have a `tx_optimal`, the ranges transmit chains use in place of its `optimal` (frontends files and
   `base.antennas.Antenna`).
 - An `Air` has a link: `delay` and `delay_rate`, `doppler` and `doppler_rate` (phase-continuous), `phase`, and `noise`
