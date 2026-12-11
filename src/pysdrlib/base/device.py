@@ -282,7 +282,7 @@ class Device(_Tuning, _Gain, _Controls, _Info, _Stream, _Hooks):
             self._tune_freq(self.get_rx_freq(ch), "rx", ch, False)
     def initialize(self, freq=None, rate=None, rx_gain=None, tx_gain=None):
         """Tune the receiver (and the transmitter, where it has its own synthesizer) to `freq` and `rate`, and set the gains.
-        Each gain is what `set_rx_gain` takes (a fraction, `units.dB(30)` or, to receive, "auto"), None (the defaults), or
+        Each gain is what `set_rx_gain` takes (a fraction, `units.dB(30)` or, to receive, "auto" or "auto-snr"), None (the defaults), or
         a dict of stages, `{"IF": units.dB(16), "BB": 0.5}` (see `rx_gain_stages()`; a stage not named keeps the device's).
         Returns channel 0's `get_rx_context()`: the frequency, rate, gains and port in effect"""
         self.log.trace("initialize(freq=%s, rate=%s, rx_gain=%s, tx_gain=%s)", freq, rate, rx_gain, tx_gain)
