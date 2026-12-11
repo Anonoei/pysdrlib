@@ -53,7 +53,7 @@ class _Stream:
         try:
             return self._read(count, timeout, meta, channel, on_drop, latest, port)
         except err.StreamStalled as exc:
-            self._announce_stall(exc)
+            self._announce_stall(exc, None if channel is None or port is not None else channel if np.isscalar(channel) else channel[0])
             raise
 
     def _read(self, count, timeout, meta, channel, on_drop, latest, port):
@@ -148,7 +148,7 @@ class _Stream:
         try:
             m = self._read_into(out, timeout, channel)
         except err.StreamStalled as exc:
-            self._announce_stall(exc)
+            self._announce_stall(exc, channel)
             raise
         self._announce(m)
         gap_check(on_drop, out, m)
@@ -190,17 +190,23 @@ class _Stream:
             if np.isscalar(channel):
                 x = np.empty(count, dtype=np.complex64)
                 m = self._read_into(x, timeout, channel, until=until)
+                self._announce(m)
                 if self._trackers:
                     self._track_read((channel,), x[None], [m])
                 return x, m
             x, metas = self._read_aligned(count, timeout, True, tuple(channel), until=until)
+            self._announce(metas)
             if self._trackers:
                 self._track_read(tuple(channel), x, metas)
             return x, metas
         except ShortRead as short:
             if not ended[1] or not np.isscalar(channel) or short.meta is None:
                 return None
+            self._announce(short.meta)
             return short.samples, short.meta
+        except err.StreamStalled as exc:
+            self._announce_stall(exc, channel if np.isscalar(channel) else channel[0])
+            raise
     def sweep(self, start, stop=None, step=None, count=65536, timeout=None, meta=False, channel=0, repeat=False,
               offset=0.0, skip=0, on_drop=None, retries=3, gain=None):
         """Step the receiver across frequencies, yielding (frequency, samples): `count` samples at each, all received

@@ -55,8 +55,10 @@ class _Events:
         if self._listeners and self.caps.sensors:
             self._check_locks()
 
-    def _announce_stall(self, exc):
-        self._emit(RxEvent("stall", self._rx_channels[0], 0, detail=str(exc), time=time.monotonic()))
+    def _announce_stall(self, exc, channel=None):
+        """A stream stalled: `index` is the stream's next sample, where the missing ones begin"""
+        channel = self._rx_channels[0] if channel is None else channel
+        self._emit(RxEvent("stall", channel, int(self._rxstate.expected(channel)), detail=str(exc), time=time.monotonic()))
 
     def _check_locks(self):
         now = time.monotonic()

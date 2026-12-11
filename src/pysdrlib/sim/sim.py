@@ -87,9 +87,10 @@ class Sim(_Hooks, NativeDevice):
                  transmit=False, *, tones=None, noise=None, bursts=None, gain_ref=None, retune_delay=0.0, seed=None,
                  channel_db=None, air=None, adc_noise=None, dc=None, lo_leak=None, oip3=None, p1db=None, spurs=None,
                  position=(0.0, 0.0, 0.0), velocity=(0.0, 0.0, 0.0), ref_ppm=0.0, phase_noise=None, tx_iq=None, tx_lo_leak=None,
-                 tx_queue=None):
+                 tx_queue=None, stall_timeout=None):
         """
         realtime: pace delivery to the sample rate. False delivers as fast as the host allows.
+        stall_timeout: seconds without samples before `read` raises `err.StreamStalled` (None: the default; see `NativeDevice`)
         block_samples: complex samples per callback (fewer in real time at a low rate); times channels, at most 4 Mi.
         tone: tone frequency in Hz relative to center (default rate / 8).
         sample_format: layout of the raw stream the "driver" delivers (convert.SampleFormat).
@@ -145,6 +146,8 @@ class Sim(_Hooks, NativeDevice):
         self.transmitted = {ch: [] for ch in range(self.channels)}
         self._asked = None      # the channels the driver was asked for (`_set_rx_channels`)
         super().__init__()
+        if stall_timeout is not None:
+            self.stall_timeout = stall_timeout
         self.SAMPLE_FORMAT = sample_format
         self.realtime = bool(realtime)
         self.block_samples = int(block_samples)

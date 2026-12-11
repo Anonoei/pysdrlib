@@ -144,3 +144,20 @@ def test_a_radios_overload_and_stall_reach_the_group_with_its_number(pair):
         pair[0]._announce(RxMeta(index=0, count=10, freq=915e6, rate=1e6, gaps=((0, 3),)))   # (loss: the group counts it itself)
     assert [(e.kind, e.radio) for e in seen] == [("overload", 1), ("stall", 0)]
     assert not pair[0]._listeners
+
+
+def test_a_stream_announces_a_stall_with_the_index_it_stopped_at():
+    sdr = pysdrlib.device("sim", stall_timeout=0.3)
+    sdr.open()
+    sdr.initialize(freq=100e6, rate=1e6)
+    got = []
+    sdr.on_event(got.append)
+    try:
+        with pytest.raises(err.StreamStalled):
+            with sdr.stream(4096, meta=True) as rx:
+                for i, (x, m) in enumerate(rx):
+                    if i == 2:
+                        sdr.stall(1.0)
+    finally:
+        sdr.close()
+    assert [e.kind for e in got] == ["stall"] and got[0].index >= 3 * 4096
