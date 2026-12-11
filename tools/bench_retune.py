@@ -11,13 +11,16 @@ Receive only; nothing is transmitted. Each frequency hop alternates between two 
 tunes), a random moment apart, and reports
 
   call     `set_rx_freq(flush=False)` itself: how long the program waits to be told it is done
-  settle   from the call until the level of every millisecond after is within 3 dB of where it ends (the median of the
+  settle   from the call's return until the level of every millisecond after is within 3 dB of where it ends (the median of the
            steps where there was one, and the worst): how long the radio takes to show the new frequency. "-": the level
            never left where it ended, so a settling time can't be seen in it (a hop between two equal bands)
   flush    (the line above the table) what the radio declares it discards (`caps.retune_samples` and `retune_settle`) as
            a time at this rate, for comparison: less than `settle` leaks samples from the old frequency (or its
            transient); much more waits for nothing
   step     `set_rx_freq(flush=True)` until 30 ms of samples at the new frequency are read: what a sweep pays per hop
+  leak     of those flushed steps, the first millisecond against the last 10 ms of the read: how far off (worst, and in how
+           many steps 3 dB or more) the samples the flush let through were, where `settle` saw the level change: what the
+           declared discard misses. "-": the level didn't change here, so nothing to compare
 
 and then the sample rate: `rate` is `set_rx_sample_rate` to another rate while receiving (the time to the next samples at
 the new rate; "-": the radio refuses to change it while streaming), `restart` is stop, change, start and the first read.
@@ -70,7 +73,7 @@ def settle_ms(x, rate):
 
 def hop(sdr, rate, a, b, steps):
     """One pair of frequencies: {metric: value}"""
-    calls, settles, flushed = [], [], []
+    calls, settles, flushed, off = [], [], [], []
     for k in range(steps * 2):
         f = b if k % 2 == 0 else a
         time.sleep(random.uniform(0, 0.03))
@@ -88,12 +91,16 @@ def hop(sdr, rate, a, b, steps):
         sdr.read(1024, timeout=10)
         t = time.perf_counter()
         sdr.set_rx_freq(f, flush=True)
-        sdr.read(int(rate * STEP_BLOCK), timeout=10)
+        x = sdr.read(int(rate * STEP_BLOCK), timeout=10)
         flushed.append(1e3 * (time.perf_counter() - t))
+        head, tail = max(16, int(rate * BLOCK)), int(rate * 0.01)
+        off.append(abs(10 * np.log10(np.mean(np.abs(x[:head]) ** 2) + 1e-20)
+                       - 10 * np.log10(np.mean(np.abs(x[-tail:]) ** 2) + 1e-20)))
     seen = [s for s in settles if s is not None]
     return {"call_ms": float(np.median(calls)), "step_ms": float(np.median(flushed)),
             "settle_ms": float(np.median(seen)) if seen else None,
-            "settle_max_ms": max(seen) if seen else None, "seen": len(seen), "of": len(settles)}
+            "settle_max_ms": max(seen) if seen else None, "seen": len(seen), "of": len(settles),
+            "leak_db": max(off) if seen else None, "leaks": sum(o >= 3.0 for o in off) if seen else None, "steps": len(off)}
 
 
 def declared_ms(sdr, rate):
@@ -173,7 +180,7 @@ def measure(name, opener, args, rec):
             sdr.set_rx_freq(HOPS["1 MHz"][0], flush=True)
             sdr.read(int(rate * 0.3), timeout=10)
             print(f"  at {rate / 1e6:g} MS/s, the radio discards {declared_ms(sdr, rate):.0f} ms after a retune")
-            print(f"  {'hop':>8} {'call':>7} {'settle':>14} {'step':>7}")
+            print(f"  {'hop':>8} {'call':>7} {'settle':>14} {'step':>7} {'leak':>14}")
             for label, (a, b) in HOPS.items():
                 if not (tunes(sdr, a) and tunes(sdr, b)):
                     continue
@@ -183,13 +190,15 @@ def measure(name, opener, args, rec):
                     print(f"  {label:>8} failed: {type(exc).__name__}: {exc}")
                     continue
                 settle = "-" if r["settle_ms"] is None else f"{r['settle_ms']:.0f} (max {r['settle_max_ms']:.0f}) ms"
-                print(f"  {label:>8} {fmt(r['call_ms']):>7} {settle:>14} {fmt(r['step_ms']):>7}   "
+                leak = "-" if r["leak_db"] is None else f"{r['leak_db']:.1f} dB {r['leaks']}/{r['steps']}"
+                print(f"  {label:>8} {fmt(r['call_ms']):>7} {settle:>14} {fmt(r['step_ms']):>7} {leak:>14}   "
                       f"(a change of level in {r['seen']} of {r['of']})", flush=True)
                 key = f"{name}.{label}"
                 rec.add(f"{key}.call", r["call_ms"], "ms", "lower")
                 rec.add(f"{key}.step", r["step_ms"], "ms", "lower")
                 if r["settle_ms"] is not None:
                     rec.add(f"{key}.settle", r["settle_ms"], "ms", "lower", tol=3.0)
+                    rec.add(f"{key}.leaks", r["leaks"], "steps", "lower", tol=2)
             other = other_rate(sdr, rate)
             if other:
                 r = rate_change(sdr, rate, other)
