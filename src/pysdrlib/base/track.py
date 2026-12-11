@@ -3,14 +3,18 @@
 A tracked channel's gain is searched again (`find_gain(goal=...)`, from the gain it has: `near=`) when:
 
 - receiving starts, or the channel is retuned (its frequency or rate changed): at once;
-- a read clips (more than `settings.track.MAX_CLIP` of its samples): at once, at most every `settings.track.CLIP_HOLD`
-  seconds;
+- a read clips (more than `settings.track.MAX_CLIP` of the samples of any `settings.track.LOOK` of it): at once, at
+  most every `settings.track.CLIP_HOLD` seconds;
 - the converter overloads where its samples don't show it (`RxMeta.overload`, through a DDC: a strong signal outside
   the band): the same. One seen clean since the last search counts at once; one that never was (still overloaded at the
   least gain), every `settings.track.MIN_INTERVAL` seconds;
 - the noise floor (`gain.quiet_floor` of the end of a read, looked at every `settings.track.FLOOR_EVERY` seconds) has moved `settings.track.DRIFT_DB` from where it was
   after the last search, and stayed there `settings.track.HOLD` seconds (a band that got busier or quieter), at most
   every `settings.track.MIN_INTERVAL` seconds.
+
+A search after clipping may not see what clipped (a burst that comes once in a while), so the gain it ends on is held
+`settings.track.BACKOFF_DB` below the one that did, and so are later searches', until the channel is retuned, the floor
+moves, or the mode is set again.
 
 The search runs between reads, never inside one: after the `read` that saw the change, before the next. Its own reads
 take samples from the stream, so the next read starts later (its `RxMeta.index` jumps), and a gain it changed is a
@@ -20,6 +24,8 @@ tracks on the client: the server is set to "manual" and searches when asked (`fi
 The radio's own AGC is off while tracking. `set_rx_gain` doesn't stop it (the next search may move the gain again):
 `set_rx_gain_mode("manual")` does."""
 import math
+
+import numpy as np
 
 from .. import err
 from . import gain as _gain
@@ -50,6 +56,15 @@ def samples(seconds, rate):
     `settings.track.MOST`"""
     return int(min(max(seconds * rate, settings.track.LEAST), settings.track.MOST))
 
+def _clips(samples):
+    """Whether any `settings.track.LOOK` of a read clips (a long one's share of the whole would hide a burst)"""
+    parts = np.asarray(samples).view(np.float32)
+    # (nearly every read is nowhere near full scale: the least and most say so far quicker than counting)
+    if not parts.size or (parts.max() < _gain.CLIP_LEVEL and parts.min() > -_gain.CLIP_LEVEL):
+        return False
+    return any(_gain.clip_fraction(samples[max(0, end - settings.track.LOOK):end]) > settings.track.MAX_CLIP
+               for end in range(len(samples), 0, -settings.track.LOOK))
+
 class Tracker:
     """One channel's: what its last search found, and what has changed since"""
     def __init__(self, goal, seconds=None, headroom_db=0.0):
@@ -60,6 +75,13 @@ class Tracker:
         self.last = -math.inf   # when it searched
         self.looked = -math.inf   # when the floor was last computed
         self.clean = False      # the converter was seen not overloaded since it searched
+        self.ceiling = None     # the most gain [dB] after one that clipped (None: any)
+        self.tuned = None       # the (freq, rate) of the last block read
+
+    def clipped(self, gain_db):
+        """A read at `gain_db` clipped (or overloaded the converter): the gain stays below it"""
+        most = gain_db - settings.track.BACKOFF_DB
+        self.ceiling = most if self.ceiling is None else min(self.ceiling, most)
 
     def observe(self, now, samples, retuned, overload=None):
         """Why to search again after a read of `samples` (1-D, this channel's) whose `RxMeta.events` had a retune (a
@@ -67,10 +89,11 @@ class Tracker:
         if not self.started:
             return "started"
         if retuned:
+            self.ceiling = None
             return "retuned"
         tail = samples[-settings.track.LOOK:]
         held = now - self.last < settings.track.CLIP_HOLD
-        if _gain.clip_fraction(tail) > settings.track.MAX_CLIP and not held:
+        if not held and _clips(samples):
             return "clipping"
         # (a server's counts come a few times a second: those of the search's own probes can arrive after it)
         if overload is not None and not held:
@@ -93,6 +116,7 @@ class Tracker:
         if self.since is None:
             self.since = now
         if now - self.since >= settings.track.HOLD and now - self.last >= settings.track.MIN_INTERVAL:
+            self.ceiling = None
             return f"the floor moved {floor - self.floor:+.0f} dB"
         return None
 

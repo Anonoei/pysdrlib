@@ -185,6 +185,13 @@ class _Gain:
         self._gain_mode[(d, channel)] = mode
         return mode
 
+    def _hold_below(self, channel, ceiling):
+        """The tracked channel's gain, brought down to `ceiling` dB (None: any) where a search went over it"""
+        if ceiling is None or self.get_rx_gain_db(channel=channel) <= ceiling + 1e-9:
+            return
+        steps = _gain.settings_of(self.rx_gain_stages(channel))
+        self.set_rx_gain(units.dB(max([g for g in steps if g <= ceiling] or steps[:1])), channel=channel, flush=True)
+
     def _track_read(self, channels, samples, metas):
         """After a read: the tracked channels' gains searched again where it showed a reason to (`base.track`)"""
         if self._tracking:
@@ -194,7 +201,10 @@ class _Gain:
         for i, ch in enumerate(channels):
             tracker = self._trackers.get(ch)
             if tracker is not None:
-                retuned = any(e.kind in ("freq", "rate") for e in metas[i].events)
+                # (a flushed change leaves no event: what the block was received at says it too)
+                tuned, was = (metas[i].freq, metas[i].rate), tracker.tuned
+                tracker.tuned = tuned
+                retuned = any(e.kind in ("freq", "rate") for e in metas[i].events) or was not in (None, tuned)
                 why = tracker.observe(now, samples[i], retuned, metas[i].overload)
                 if why:
                     due[ch] = why
@@ -206,11 +216,16 @@ class _Gain:
             for goal, seconds, headroom_db in sorted(set(asked.values()), key=str):
                 chs = [ch for ch in due if asked[ch] == (goal, seconds, headroom_db)]
                 before = {ch: self.get_rx_gain_db(channel=ch) for ch in chs}
+                for ch in chs:
+                    if due[ch] in ("clipping", "the converter overloaded"):
+                        self._trackers[ch].clipped(before[ch])
                 try:
                     search = {"headroom_db": headroom_db} if headroom_db else {}
                     if seconds:
                         search["count"] = _track.samples(seconds, self.get_rx_sample_rate(chs[0]))
                     self.find_gain(channel=chs if len(chs) > 1 else chs[0], goal=goal, near=before, **search)
+                    for ch in chs:
+                        self._hold_below(ch, self._trackers[ch].ceiling)
                 except Exception as exc:   # (a search that failed is tried again after the hold, not every read)
                     self.log.warning("gain tracking: the search on channel %s failed: %s", chs, exc)
                 for ch in chs:

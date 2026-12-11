@@ -44,6 +44,9 @@ There are three ways to set gain, and they're meant for different code:
 - **`set_rx_gain_db(db, "...")`** sets one stage, by the device's own names (`rx_gain_stages()`). Each
   driver also keeps its own per-stage setters (`set_rx_lna_gain`, `set_rx_vga_gain`...) alongside the generic ones.
 
+A look clips when more than 0.01% of its samples do (`max_clip`), so a burst shorter than that share of a look (about
+10 us of a 0.1 s one) passes as clean, whatever the goal.
+
 `find_gain` itself sets the highest gain that doesn't clip unless given `goal="snr"` (`capture=n` also returns `n` samples received at it). For a
 bursty signal, `count` has to span a burst:
 
@@ -85,9 +88,14 @@ Gain doesn't remove DC offset or LO leakage. The search leaves the bins at DC ou
 they are. Remove them with `dc_correction`, the radio's own correction (UHD's `dc_offset_auto`), or move them out of the
 band with [`set_rx_lo_offset`](receiving.md#keeping-the-lo-out-of-the-band) (a sweep: `sweep(offset=)`). Fixed spurs of the radio's own (clocks) don't grow with gain, so
 the distortion test passes over them. The floor is the median bin of the quiet stretches of each read, so bursts
-don't raise it while there are gaps between them of 1024 samples or more (about twice that to be sure) inside a look of
+don't raise it while there are gaps between them of about 400 samples or more (20 us at 20 MS/s) inside a look of
 `count` samples. A burst longer than a look, or traffic with only shorter gaps, still reads as the floor and gets too
-little gain: give a longer `count`, or `"auto-clip"`. and the distortion test compares two pairs of reads, so a burst isn't taken for distortion. A signal
+little gain: give a longer `count`, or `"auto-clip"`.
+
+Where the signal comes and goes (its loudest 256 samples 6 dB or more over its quiet ones), `"auto"` also stays at least
+6 dB under the highest gain that didn't clip, as a later burst may be stronger than any seen.
+
+The distortion test compares two pairs of reads, so a burst isn't taken for distortion. A signal
 that is always there and fills more than half the band reads as the floor. The search allows for that: a floor that
 stops rising at the top of the gains is compression and caps the gain, and where the floor rises with the gain from
 the least gain up (a knee below every gain measured), it takes at least 12 dB over the least, as a radio's noise
@@ -115,6 +123,9 @@ receiver with gain stages has both modes. The gain is searched again between two
 - at once when a read clips (at most every half second), or the converter overloads out of sight, through a DDC
   (`RxMeta.overload`);
 - when the noise floor moves 6 dB from where it was after the last search and stays there for 2 s (at most every 5 s).
+
+A search after clipping may miss the burst that clipped, so the gain then stays 6 dB below the one that did, until a
+retune, a floor move, or the mode is set again.
 
 The search reads samples of its own, so the next read starts later (its `RxMeta.index` jumps) and carries the gain
 change in its events. The radio's own AGC is off while tracking, and `set_rx_gain_mode("manual")` stops it. Over a

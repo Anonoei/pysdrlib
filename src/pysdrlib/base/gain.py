@@ -81,29 +81,57 @@ def noise_floor(p_db, dc: int | None = None):
     floor = np.percentile(p[..., keep], 45, axis=-1)   # the median of the weakest nine tenths
     return float(floor) if p.ndim == 1 else floor
 
+def _block_power(x):
+    """The power of each `settings.gain.BLOCK` samples of 1-D `x` (a last partial block left out)"""
+    block = settings.gain.BLOCK
+    n = x.shape[-1] // block
+    blocks = x[:n * block].reshape(n, block)
+    return np.mean(blocks.real ** 2 + blocks.imag ** 2, axis=1)
+
+def _quiet_level(power):
+    """The power of the quiet: the `settings.gain.QUIET_BLOCKS`th quietest block's (so a few odd ones don't set it)"""
+    least = min(settings.gain.QUIET_BLOCKS, len(power))
+    return np.partition(power, least - 1)[least - 1]
+
 def quiet_frames(x, nfft: int | None = None):
-    """The quiet stretches of 1-D samples, end to end: of its frames (`nfft` samples, or the least multiple of it that is
-    `settings.gain.FRAME`), those within `settings.gain.QUIET_DB` of the power of the `settings.gain.QUIET_FRAMES`th
-    quietest. A steady signal keeps every frame; bursts leave the gaps between them, which must be longer than a
-    frame. All of `x` when it is under twice that many frames"""
+    """The quiet stretches of 1-D samples, end to end: of its blocks (`settings.gain.BLOCK` samples), those within
+    `settings.gain.QUIET_DB` of the power of the quiet (`_quiet_level`). A steady signal keeps all of them; bursts leave
+    the gaps between them, which must be longer than a block. Stretches of a frame (`nfft`) or more are taken alone
+    where there are enough of them, so a spectrum's frames are not pieced together. All of `x` when it is under twice
+    `settings.gain.QUIET_FRAMES` frames"""
     x = np.asarray(x)
     nfft = int(settings.gain.NFFT if nfft is None else nfft)
-    frame = nfft * max(1, math.ceil(settings.gain.FRAME / nfft))
-    least = settings.gain.QUIET_FRAMES
-    n = x.shape[-1] // frame
-    if n < 2 * least:
+    least = settings.gain.QUIET_FRAMES * nfft
+    if x.shape[-1] < 2 * least:
         return x
-    frames = x[:n * frame].reshape(n, frame)
-    power = np.mean(frames.real ** 2 + frames.imag ** 2, axis=1)
-    quiet = power <= np.partition(power, least - 1)[least - 1] * 10 ** (settings.gain.QUIET_DB / 10)
-    return frames[quiet].reshape(-1)
+    block = settings.gain.BLOCK
+    power = _block_power(x)
+    quiet = power <= _quiet_level(power) * 10 ** (settings.gain.QUIET_DB / 10)
+    if quiet.all():
+        return x
+    edges = np.flatnonzero(np.diff(np.concatenate(([False], quiet, [False])).astype(np.int8))) * block
+    runs = [x[a:a + (b - a) // nfft * nfft] for a, b in zip(edges[::2], edges[1::2]) if b - a >= nfft]
+    if sum(map(len, runs)) >= least:
+        return np.concatenate(runs)
+    return x[:len(quiet) * block].reshape(len(quiet), block)[quiet].reshape(-1)
+
+def burst_db(samples, nfft: int | None = None):
+    """How far the loudest block of 1-D `samples` stands over their quiet ones (dB): near 0 for a steady signal, the
+    height of the bursts for one that comes and goes. 0 when they are too few to say"""
+    x = np.asarray(samples)
+    nfft = int(settings.gain.NFFT if nfft is None else nfft)
+    if x.shape[-1] < 2 * settings.gain.QUIET_FRAMES * nfft:
+        return 0.0
+    power = _block_power(x)
+    return float(10 * np.log10((power.max() + 1e-30) / (_quiet_level(power) + 1e-30)))
 
 def _quiet_pieces(x, parts, nfft):
     """The `quiet_frames` of 1-D samples in up to `parts` pieces, none of them a few frames only (a spectrum of those
     reads low)"""
     q = quiet_frames(x, nfft)
     if len(q) < len(x):
-        parts = max(1, min(parts, len(q) // (settings.gain.QUIET_FRAMES * settings.gain.FRAME)))
+        frame = int(settings.gain.NFFT if nfft is None else nfft)
+        parts = max(1, min(parts, len(q) // (settings.gain.QUIET_FRAMES * frame)))
     n = len(q) // parts
     return [q] if n < 64 else [q[k * n:(k + 1) * n] for k in range(parts)]
 

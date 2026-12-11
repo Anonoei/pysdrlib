@@ -274,3 +274,38 @@ def test_bursts_are_not_a_floor_that_moved(monkeypatch):
             sdr.read(65536)
         assert asked == []
         sdr.stop_rx()
+
+
+def test_a_burst_the_search_misses_is_not_clipped_over_and_over(monkeypatch):
+    """The search after it found the gain that had just clipped, again and again"""
+    monkeypatch.setattr(settings.track, "CLIP_HOLD", 0.0)
+    monkeypatch.setattr(settings.track, "DRIFT_DB", 200.0)   # (not by way of the floor)
+    with pysdrlib.open("sim", **SIM) as sdr:
+        sdr.initialize(freq=100e6, rate=1e6)
+        sdr.set_rx_gain_mode("track-clip")
+        sdr.start_rx()
+        sdr.read(65536)
+        found = sdr.get_rx_gain_db()
+        clipping = np.ones(65536, np.complex64)
+        most = []
+        for k in range(3):   # (a read that clips, which the search's own looks don't see)
+            sdr._track_read((0,), clipping[None], [sdr.read(65536, meta=True)[1]])
+            most.append(sdr.get_rx_gain_db())
+        assert most == [found - 6, found - 12, found - 18]
+        sdr.read(65536)
+        assert sdr.get_rx_gain_db() == found - 18   # (and it stays there)
+        sdr.set_rx_freq(101e6, flush=True)
+        for _ in range(50):
+            if sdr.read(65536, meta=True)[1].events:
+                break
+        sdr.read(65536)
+        assert sdr.get_rx_gain_db() == found   # (a new frequency: the old one's bursts say nothing)
+        sdr.stop_rx()
+
+
+def test_clipping_anywhere_in_a_long_read_counts():
+    t, x = track.Tracker("clip"), np.zeros(1 << 20, np.complex64)
+    t.observe(0.0, x, False)
+    t.searched(0.0)
+    x[1000:1020] = 1   # (20 samples at its start: over the share of a look, under that of the whole read)
+    assert t.observe(10.0, x, False) == "clipping"

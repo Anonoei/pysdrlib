@@ -223,7 +223,8 @@ class _Stream:
         samples at full scale going into it too: a strong signal outside the band it keeps still overloads the converter, and
         its distortion lands inside. For a bursty signal (TDMA, WiFi, BLE...) `count` must span a burst: a window that misses
         them reads as clean. confirm: then read this many samples (default 4 * count) at the gain found, and step down
-        while that clips. headroom_db: back off this much below the gain found.
+        while that clips. headroom_db: back off this much below the gain found. What clips is more than `max_clip` of a
+        look, so a burst shorter than that share of it (10 us of a 0.1 s look at the default) passes as clean.
         Channels whose gain is one setting (`caps.shared["gain"]`) get the gain at which none clips.
         The gain mode is set to "manual" (an AGC would undo it). Starts receiving if it wasn't, and stops it again; when
         already receiving, the channels must be among `rx_channels`. The result holds while the signal stays as it was.
@@ -234,7 +235,9 @@ class _Stream:
         the gain that clips is bracketed, then bisects. Two or three reads where the result hasn't moved, instead of
         the ~log2(settings) of starting from the most gain.
 
-        goal="snr": the gain that doesn't clip is a ceiling, not the aim. Past a point more gain buys no SNR: the noise
+        goal="snr": the gain that doesn't clip is a ceiling, not the aim. Where the signal comes and goes (its loudest
+        256 samples 6 dB or more over its quiet ones), the ceiling is at least 6 dB under it, as a later burst may be
+        stronger than any seen. Past a point more gain buys no SNR: the noise
         that sets it comes from before the gain (the antenna, the front end) and grows with the signal, while what more
         gain does still grow is distortion (third-order products rise 3 dB for each dB), compression the clip test can't
         see, and LO leakage. So the noise floor is measured at gains up to the ceiling, the knee where the front end's
@@ -247,8 +250,8 @@ class _Stream:
         stops rising at the top is compression, left out of the fit and a cap on the gain; a knee below the least gain
         measured shows nothing about the least gains (where a radio's noise figure worsens), so the gain is at least
         12 dB over the least.
-        The floor is the median bin of the quiet stretches of each read (`gain.quiet_floor`: bursts with gaps of a frame,
-        1024 samples, don't raise it; `count` has to span a gap, as it has to span a burst),
+        The floor is the median bin of the quiet stretches of each read (`gain.quiet_floor`: bursts with gaps of 256
+        samples or more mostly don't raise it; `count` has to span a gap, as it has to span a burst),
         leaving DC out; a signal that is always there over more than half the band reads as the floor. Where there are
         strong signals, their own SNR is the check on the knee: if it still grows past it (a busy band, or a radio whose
         floor the model misreads), the gain goes up to where it stops (`gain.plateau`: fitted, as one read's SNR moves

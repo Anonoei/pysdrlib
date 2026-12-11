@@ -22,7 +22,8 @@ class tx:
     BLOCK = 1 << 17          # the most samples a transmit queue may take in one piece (a remote device's blocks)
 
 class track:
-    LOOK = 65536             # samples at the end of each read the tracker looks at (clipping, the floor)
+    LOOK = 65536             # samples at the end of each read the floor is taken from, and the stretches clipping is judged in
+    BACKOFF_DB = 6.0         # how far below a gain that clipped the gain stays, until a retune or a floor move
     LEAST = 4096             # fewer than this in a read: no floor from it (clipping is still looked for)
     MOST = 1 << 20           # the longest look a search takes for `set_rx_gain_mode(seconds=)` (its last is 4 times it)
     FLOOR_EVERY = 0.1        # seconds between looks at the floor (a spectrum of each read would not keep up at 10 MS/s)
@@ -42,9 +43,12 @@ class io:
 
 class gain:
     NFFT = 1024              # bins of the spectra `find_gain(goal="snr")` measures the noise floor and distortion in
-    FRAME = 1024             # samples of the frames a read's quiet stretches are picked from (`gain.quiet_frames`)
-    QUIET_FRAMES = 8         # the quiet level is the power of this quietest frame (and a read of under twice as many is used whole)
-    QUIET_DB = 1.0           # frames this far over it are quiet: a steady signal's all are, a burst's are not
+    BLOCK = 256              # samples of the blocks a read's quiet stretches are picked from (`gain.quiet_frames`)
+    QUIET_BLOCKS = 8         # the quiet level is the power of this quietest block
+    QUIET_FRAMES = 8         # frames of NFFT a spectrum of the quiet wants (a read of under twice as many is used whole)
+    QUIET_DB = 1.5           # blocks this far over it are quiet: a steady signal's all but are, a burst's are not
+    BURST_DB = 6.0           # a loudest block this far over the quiet: the signal comes and goes (`find_gain(goal="snr")`)
+    BURST_HEADROOM_DB = 6.0  # ... and the gain stays this far under the highest that didn't clip, for a stronger one
     LADDER = 7               # gains `find_gain(goal="snr")` measures the noise floor at, from the least to the ceiling
     STEP_DB = 6.0            # the least gain step its distortion test compares across (linear: 6 dB; third-order: 18)
     MAX_BACKOFF_DB = 12.0    # how far below the knee (or the ceiling) distortion may push the gain (two steps)

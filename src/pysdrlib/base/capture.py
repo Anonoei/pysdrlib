@@ -121,6 +121,7 @@ def find_gain(dev, channel, count, max_clip, clip_level, headroom_db, confirm, t
 
     dev.set_rx_overload_level(clip_level)
     seen = {}   # the input's share at full scale, for the last look (what a DDC hides: see Device.take_rx_overload)
+    bursts = dict.fromkeys(channels, 0.0)   # goal="snr": how far each channel's loudest stood over its quiet, in any look
 
     def look(n):
         """`n` samples of every channel, (channels, n), after `skip`"""
@@ -129,6 +130,9 @@ def find_gain(dev, channel, count, max_clip, clip_level, headroom_db, confirm, t
         _count_input_from_here(dev, channels, target, timeout)
         x = np.atleast_2d(dev.read(int(n), timeout=timeout, channel=target))
         seen["input"] = dev.take_rx_overload(channels)
+        if goal == "snr":
+            for ch, row in zip(channels, x):
+                bursts[ch] = max(bursts[ch], gains.burst_db(row))
         return x
 
     def over_of(x):
@@ -216,8 +220,11 @@ def find_gain(dev, channel, count, max_clip, clip_level, headroom_db, confirm, t
                 if lo[ch] < 0:
                     dev.log.warning("find_gain: channel %s clips even at the lowest gain", ch)
                 gain = clip_db[ch] = steps[ch][at[ch]]
-                if headroom_db:
-                    gain = max([g for g in steps[ch] if g <= gain - headroom_db] or [steps[ch][0]])
+                back = headroom_db
+                if goal == "snr" and bursts[ch] > settings.gain.BURST_DB:   # (a later one may be stronger than any seen)
+                    back = max(back, settings.gain.BURST_HEADROOM_DB)
+                if back:
+                    gain = max([g for g in steps[ch] if g <= gain - back] or [steps[ch][0]])
                 chosen[ch] = gain
             reports = {ch: gains.GainReport(0.0, 0.0, clip_db[ch]) for ch in channels}
             splits = {}
