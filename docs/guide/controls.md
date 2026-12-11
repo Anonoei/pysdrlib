@@ -76,7 +76,8 @@ floor the knee is fitted to is partly signal, so the knee comes too early: if th
 past it, the gain goes up to where it stops growing (fitted over the gains measured, as one read's SNR moves a dB or
 two). On a radio with several gain stages (the HackRF's RF amplifier,
 LNA and VGA), the splits of the chosen gain between them are compared, and the one with the least noise for that
-gain is kept, if it beats the radio's own split by more than 0.5 dB. Gain nearer the antenna lowers the noise figure,
+gain is kept, if it beats the radio's own split by more than 0.5 dB, twice. Each split's gain is the one the strong
+signals show, as a stage gives more or less than it says (the HackRF's 11 dB amplifier about 14). Gain nearer the antenna lowers the noise figure,
 but where the antenna's own noise dominates (a busy band) it buys nothing, and there the radio's own, more linear,
 split stays. `report.stages_db` is the split set; a later `set_rx_gain` puts the radio's own split back.
 
@@ -94,6 +95,10 @@ grow with the gain) are listed in `report.spurs_hz`.
 Measured against the SNR of a real signal, locked and measured with RPPS (the PSS of an LTE cell, 2026-12-08): on a
 B210 the SNR goal set 22-30 dB where the clip goal set 55-65, for the same SNR within 0.6 dB; on an RTL-SDR 3-14 dB
 against 21-28, within 0.6 dB.
+
+On a HackRF, against a grid of its three stages' settings, by the SNR of the weak signals in five bands (98-885 MHz,
+2026-12-11): the SNR goal came within 1.8 dB of the best setting, and the clip goal, which leaves the amplifier off, as
+far as 9.5 dB short.
 
 `sweep(gain="auto")` (or `"auto-snr"`) starts each step's search from the gain the last one found (`find_gain(near=)`):
 two or three reads where the gain hasn't moved, instead of a bisection from the most gain.

@@ -149,6 +149,8 @@ Running a server and transmitting:
 - Gain modes `"track"` and `"track-snr"` didn't see a converter overloaded through the software DDC (or on an RX-888) by
   a signal outside the band: the gain stayed where it was.
 - The help of the `gain` and `gain_mode` controls (`pysdrlib.controls`) names `auto-snr` and `track-snr`.
+- `find_gain(goal="snr")` on a radio with several gain stages often kept the radio's own split without comparing the
+  others, and judged them by their nominal gain: a HackRF's amplifier stayed off where it was worth 10 dB of SNR.
 - A `read` of several channels reported only the overload of its first 20 ms (`RxMeta.overload`).
 - A server that could not start (its port taken, say) could hang the program later, in Python's garbage collector.
 - A HackRF whose sample rate was changed straight after `start_rx` stalled, or delivered a fifth of the rate, until

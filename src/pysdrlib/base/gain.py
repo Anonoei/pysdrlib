@@ -233,11 +233,12 @@ def compression(p_low, p_high, step_db, bins):
         return None
     return float(step_db - np.median(np.asarray(p_high)[bins] - np.asarray(p_low)[bins]))
 
-def splits_near(stages, total, most: int = 8):
+def splits_near(stages, total, most: int = 8, at_most: bool = False):
     """Ways a direction's stages ({name: GainStage}, in signal order) can make `total` dB, for comparing their noise:
     each setting of the stages before the last (nearer the antenna), with the last (nearest the ADC) making up the rest,
     kept when the sum is within 1 dB (or half the last stage's step) of `total`. At most `most`, spread from the least
-    gain ahead of the last stage to the most. A list of {name: gain}, the least front gain first; [] for one stage"""
+    gain ahead of the last stage to the most. at_most: none that makes more than `total`. A list of {name: gain}, the
+    least front gain first; [] for one stage"""
     names = list(stages)
     if len(names) < 2:
         return []
@@ -245,8 +246,9 @@ def splits_near(stages, total, most: int = 8):
     tol = max(1.0, resolution(stages[names[-1]]) / 2) + 1e-9
     found = {}
     for front in itertools.product(*(stage_values(stages[n]) for n in names[:-1])):
-        rest = min(last, key=lambda v: abs(sum(front) + v - total))
-        if abs(sum(front) + rest - total) <= tol:
+        fits = [v for v in last if not at_most or sum(front) + v <= total + 1e-9]
+        rest = min(fits, key=lambda v: abs(sum(front) + v - total), default=None)
+        if rest is not None and abs(sum(front) + rest - total) <= tol:
             found[front] = dict(zip(names, (*front, rest)))
     order = sorted(found, key=lambda f: (sum(f), tuple(-v for v in f)))
     if len(order) > most:

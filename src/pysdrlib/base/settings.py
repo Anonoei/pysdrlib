@@ -53,6 +53,7 @@ class gain:
     SPUR_RISE = 0.3          # a bin over the floor that grows less than this share of the gain: a spur of the radio's own
     SPLITS = 12              # splits of the gain chosen between the stages that are compared (radios with several stages)
     SPLIT_TOL_DB = 0.5       # how close to the quietest split another may be and win by having less gain in front
+    SPLIT_TRUST_DB = 6.0     # how far from its nominal gain a split's strong signals may show it before they are not believed
 
 class station:
     GAIN_SLACK = 0.05        # dB two gains may differ and still be the same one (a level calibration's point)

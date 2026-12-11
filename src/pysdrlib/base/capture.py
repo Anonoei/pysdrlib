@@ -415,7 +415,9 @@ def snr_gains(dev, channels, steps, ceiling, reports, set_gains, look, count, jo
         else:
             chosen.update({ch: below[ch] for ch in down})
     final = measure(chosen)
-    splits = {} if joint else best_split(dev, channels, chosen, look, count, max_clip, clip_level, reports)
+    if not joint:
+        set_gains(chosen)   # (a cached `measure` leaves the radio where it last was: `best_split` starts from its split)
+    splits = {} if joint else best_split(dev, channels, look, count, max_clip, clip_level, reports)
     for ch in channels:
         post, pre, slope = models[ch]
         g, p = final[ch]
@@ -439,22 +441,38 @@ def snr_gains(dev, channels, steps, ceiling, reports, set_gains, look, count, jo
     return {ch: splits[ch][1] if ch in splits else chosen[ch] for ch in channels}, \
         {ch: split for ch, (split, _, _) in splits.items()}
 
-def best_split(dev, channels, chosen, look, count, max_clip, clip_level, reports):
-    """Of the ways each channel's stages can make its gain (`gains.splits_near`), the one with the least noise for the
-    gain (the floor less the gain: the noise referred to the antenna), among those that don't clip or add gain. The
+def best_split(dev, channels, look, count, max_clip, clip_level, reports):
+    """Of the ways each channel's stages can make the gain they are set to (`gains.splits_near`), none more than the
+    radio's own split of it makes, the one with the least noise for the gain (the floor less the gain: the noise
+    referred to the antenna), among those that don't clip. The gain is the one the strong signals show, against the
+    radio's own split (a stage gives more or less than it says: an 11 dB amplifier about 14), or the nominal
+    one where there are none. The
     radio's own split stays unless it is noisier than that by more than `settings.gain.SPLIT_TOL_DB`; then, of the
-    splits within the tolerance of the quietest, the one with the least gain ahead of the last stage (the most linear).
+    splits within the tolerance of the quietest, the one with the least gain ahead of the last stage (the most linear),
+    if it is quieter again when both are read afresh.
     Gain in the stages nearer the antenna lowers the noise figure until the antenna's own noise dominates (a busy
     band): there it buys nothing, and the radio's split stays. As that is the shape of it (in order of gain in front, the
     noise falls, then holds), the ends are read and the rest bisected: about 6 reads of `count` for 12 candidates.
     Fills in reports' `split_db`. {channel: (split, total dB, psd)} for the channels whose split is to change"""
     own = {ch: dev.get_rx_gains_db(channel=ch) for ch in channels}
-    candidates = {ch: [own[ch]] + [c for c in gains.splits_near(dev.rx_gain_stages(ch), chosen[ch], settings.gain.SPLITS)
-                                    if c != own[ch]] for ch in channels}
+    # (none that adds gain: it would look quieter for it where noise after the gain dominates)
+    candidates = {ch: [own[ch]] + [c for c in gains.splits_near(dev.rx_gain_stages(ch), sum(own[ch].values()),
+                                                                settings.gain.SPLITS, at_most=True) if c != own[ch]]
+                  for ch in channels}
     if all(len(c) < 2 for c in candidates.values()):
         return {}
     tried = {ch: {} for ch in channels}   # index -> (noise referred to the antenna [dB], split, total, psd)
     tol = settings.gain.SPLIT_TOL_DB
+    ref = {}   # channel -> (its own split's psd, the strong signals' bins in it)
+
+    def gain_over_own(ch, k, p):
+        """dB more gain than the radio's own split that candidate `k`, read as `p`, has"""
+        nominal = float(sum(candidates[ch][k].values()) - sum(own[ch].values()))
+        p0, bins = ref[ch]
+        if len(bins) < 3:
+            return nominal
+        shown = float(np.median(p[bins] - p0[bins]))
+        return shown if abs(shown - nominal) <= settings.gain.SPLIT_TRUST_DB else nominal   # (else the signals changed)
 
     def run(want):
         """Read with each channel's candidate `want[ch]` (an index; the others at their own split) and keep the
@@ -464,14 +482,16 @@ def best_split(dev, channels, chosen, look, count, max_clip, clip_level, reports
                 dev.set_rx_gain_db(db, stage, channel=ch, flush=True)
         x = np.atleast_2d(look(count))
         over = getattr(look, "over_of", lambda x: gains.clip_fraction(x, clip_level))(x)   # (the input's too, with a DDC)
-        p, floor = gains.quiet_psd(x), np.atleast_1d(gains.quiet_floor(x))
+        p, floor = np.atleast_2d(gains.quiet_psd(x)), np.atleast_1d(gains.quiet_floor(x))
         for i, ch in enumerate(channels):
             if ch in want:
                 k = want[ch]
                 total = float(sum(candidates[ch][k].values()))
-                # (one that adds gain would look quieter for it where noise after the gain dominates: not one to compare)
-                if k == 0 or (over[i] <= max_clip and total <= tried[ch][0][2] + 1e-9):
-                    tried[ch][k] = (float(floor[i]) - total, candidates[ch][k], total, p[i])
+                if k == 0:
+                    ref[ch] = (p[i], gains.signal_bins(p[i], float(floor[i])))
+                if k == 0 or over[i] <= max_clip:
+                    noise_db = float(floor[i]) - sum(own[ch].values()) - gain_over_own(ch, k, p[i])
+                    tried[ch][k] = (noise_db, candidates[ch][k], total, p[i])
 
     def quietest(ch):
         return min(t[0] for t in tried[ch].values())
@@ -481,12 +501,16 @@ def best_split(dev, channels, chosen, look, count, max_clip, clip_level, reports
     # between (in order of gain in front, the noise falls and then holds)
     several = [ch for ch in channels if len(candidates[ch]) > 1]
     run({ch: 0 for ch in several})
-    run({ch: len(candidates[ch]) - 1 for ch in several})
+    top = {ch: len(candidates[ch]) - 1 for ch in several}
+    run(top)
+    while True:   # one that clips doesn't count: the next with less gain in front
+        again = {ch: top[ch] - 1 for ch in several if top[ch] not in tried[ch] and top[ch] > 1}
+        if not again:
+            break
+        top.update(again)
+        run(again)
     lo = {ch: 0 for ch in several if tried[ch][0][0] > quietest(ch) + tol}   # (index 0 is the own: none of the rest)
-    hi = {ch: len(candidates[ch]) - 1 for ch in lo}
-    for ch in lo:   # the top didn't count (it clips, or adds gain): the quietest is another; every one is a candidate
-        if hi[ch] not in tried[ch]:
-            hi[ch] = len(candidates[ch])
+    hi = {ch: top[ch] for ch in lo}
     while True:
         mid = {ch: (lo[ch] + hi[ch]) // 2 for ch in lo if hi[ch] - lo[ch] > 1}
         if not mid:
@@ -497,17 +521,25 @@ def best_split(dev, channels, chosen, look, count, max_clip, clip_level, reports
                 hi[ch] = k
             else:
                 lo[ch] = k
-    found = {}
+    front = lambda ch, k: sum(list(candidates[ch][k].values())[:-1])
+    picked = {}   # channel -> the candidate to change to
     for ch in several:
-        mine, least = tried[ch][0][0], quietest(ch)
-        if mine <= least + tol:
-            reports[ch].split_db = 0.0
-            continue
-        front = lambda split: sum(list(split.values())[:-1])
-        noise_db, split, total, p = min((t for t in tried[ch].values() if t[0] <= least + tol),
-                                        key=lambda t: (front(t[1]), t[0]))
-        reports[ch].split_db = mine - noise_db
-        found[ch] = (split, total, p)
+        reports[ch].split_db = 0.0
+        least = quietest(ch)
+        if tried[ch][0][0] > least + tol:
+            picked[ch] = min((k for k, t in tried[ch].items() if t[0] <= least + tol),
+                             key=lambda k: (front(ch, k), tried[ch][k][0]))
+    found = {}
+    if picked:   # again, against a fresh read of the radio's own: a signal that changed between two reads is not a quieter split
+        for ch, k in picked.items():
+            del tried[ch][k]
+        run(dict.fromkeys(picked, 0))
+        run(picked)
+    for ch, k in picked.items():
+        if k in tried[ch] and tried[ch][0][0] - tried[ch][k][0] > tol:
+            _, split, total, p = tried[ch][k]
+            reports[ch].split_db = tried[ch][0][0] - tried[ch][k][0]
+            found[ch] = (split, total, p)
     return found
 
 def checked_capture(dev, found, count, max_clip, clip_level, timeout, skip, multi):

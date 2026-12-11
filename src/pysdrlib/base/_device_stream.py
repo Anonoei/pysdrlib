@@ -254,7 +254,8 @@ class _Stream:
         a dB or two). Spurs of the radio's own (clocks, the ADC: they don't grow with the gain) are left out of that,
         and listed in `report`'s `spurs_hz`. On a radio with several
         stages, the splits of the gain chosen are compared, and the one with the least noise for the gain kept, if
-        it beats the radio's own split by over 0.5 dB (`capture.best_split`: gain nearer the antenna lowers the
+        it beats the radio's own split by over 0.5 dB, twice, by the gain the strong signals show (`capture.best_split`:
+        gain nearer the antenna lowers the
         noise figure, where the antenna's noise doesn't dominate); the split set is `report`'s `stages_db`. A later
         `set_rx_gain` puts the radio's own split back. DC offset and LO leakage don't go with gain: `report`'s `dc_db` says how
         strong they are, and `dc_correction` (or the radio's own, or tuning off the signal: `sweep(offset=)`)

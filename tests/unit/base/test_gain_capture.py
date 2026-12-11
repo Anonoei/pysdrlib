@@ -3,6 +3,7 @@ import numpy as np
 import pytest
 
 import pysdrlib
+from pysdrlib.base.caps import GainStage
 from pysdrlib import clip_fraction, units
 
 SIM = {"tones": [(100e3, -10)], "gain_ref": 30, "realtime": False}
@@ -227,7 +228,7 @@ def test_the_quietest_split_moves_gain_forward():
     from pysdrlib.base import capture
     dev = Staged({"A": 0, "B": 40})
     reports = {0: gains.GainReport(0, 0, 40)}
-    found = capture.best_split(dev, (0,), {0: 40}, dev.look, 65536, 1e-4, 0.98, reports)
+    found = capture.best_split(dev, (0,), dev.look, 65536, 1e-4, 0.98, reports)
     split, total, _ = found[0]
     assert split["A"] == 30 and total == 40 and reports[0].split_db > 10
 
@@ -236,7 +237,7 @@ def test_a_split_within_the_tolerance_stays_the_radios():
     from pysdrlib.base import capture
     dev = Staged({"A": 30, "B": 10})   # already the quietest
     reports = {0: gains.GainReport(0, 0, 40)}
-    assert capture.best_split(dev, (0,), {0: 40}, dev.look, 65536, 1e-4, 0.98, reports) == {}
+    assert capture.best_split(dev, (0,), dev.look, 65536, 1e-4, 0.98, reports) == {}
     assert reports[0].split_db == 0.0
 
 
@@ -246,8 +247,58 @@ def test_a_split_that_adds_gain_is_not_quieter():
     dev.look = lambda n, s=dev: np.atleast_2d((1e-3 * (s.rng.standard_normal(n) + 1j * s.rng.standard_normal(n)))
                                               .astype(np.complex64))   # noise after every stage: no split helps
     reports = {0: gains.GainReport(0, 0, 39)}
-    found = capture.best_split(dev, (0,), {0: 39}, dev.look, 65536, 1e-4, 0.98, reports)
+    found = capture.best_split(dev, (0,), dev.look, 65536, 1e-4, 0.98, reports)
     assert all(sum(split.values()) <= 39 for split, _, _ in found.values())
+
+
+def test_the_radios_split_making_less_than_asked_does_not_hide_the_quieter_ones():
+    """A HackRF's own split of 55 dB makes 54: splits making 55 were read, then not compared, and the amp stayed off"""
+    from pysdrlib.base import capture
+    dev = Staged({"A": 0, "B": 39})
+    reports = {0: gains.GainReport(0, 0, 40)}
+    found = capture.best_split(dev, (0,), dev.look, 65536, 1e-4, 0.98, reports)
+    split, total, _ = found[0]
+    assert split["A"] == 30 and total == 39 and reports[0].split_db > 10
+
+
+def test_the_most_gain_in_front_clipping_leaves_the_others_to_try():
+    from pysdrlib.base import capture
+    dev = Staged({"A": 0, "B": 40})
+    look = lambda n: np.ones((1, n), np.complex64) if dev.gains["A"] == 30 else dev.look(n)
+    reports = {0: gains.GainReport(0, 0, 40)}
+    found = capture.best_split(dev, (0,), look, 65536, 1e-4, 0.98, reports)
+    assert found[0][0]["A"] == 20
+
+
+def test_a_stage_that_gives_more_than_it_says_is_judged_by_the_signals():
+    """A HackRF's 11 dB amplifier gives about 14: by the nominal gain it looked noisier than leaving it off"""
+    from pysdrlib.base import capture
+    dev = Staged({"A": 0, "B": 40})
+
+    def look(n):
+        a = dev.gains["A"] * 1.4   # (what A really gives: 14 dB of its 10)
+        b = dev.gains["B"]
+        sigma = np.sqrt((10 ** ((a + b - 80) / 10) + 10 ** ((b - 80) / 10)) / 2)
+        noise = sigma * (dev.rng.standard_normal(n) + 1j * dev.rng.standard_normal(n))
+        tones = sum(np.exp(2j * np.pi * f * np.arange(n)) for f in (0.1, 0.2, -0.3))
+        return np.atleast_2d(noise + 10 ** ((a + b - 60) / 20) * tones).astype(np.complex64)
+
+    dev.rx_gain_stages = lambda ch: {"A": GainStage(10, 0, 10), "B": GainStage(1, 0, 40)}
+    reports = {0: gains.GainReport(0, 0, 40)}
+    found = capture.best_split(dev, (0,), look, 65536, 1e-4, 0.98, reports)
+    # (10 dB more in A: 1.2 dB noisier by the nominal gain, 2.8 dB better SNR where it gives 14)
+    assert found[0][0]["A"] == 10
+
+
+def test_a_split_that_wins_only_once_is_not_taken():
+    """Traffic that comes and goes between reads looks like a quieter split, once"""
+    from pysdrlib.base import capture
+    dev = Staged({"A": 30, "B": 10})   # already the quietest
+    reads = []
+    look = lambda n: (reads.append(n), dev.look(n) * (4 if len(reads) == 1 else 1))[1]   # (the own: louder, once)
+    reports = {0: gains.GainReport(0, 0, 40)}
+    assert capture.best_split(dev, (0,), look, 65536, 1e-4, 0.98, reports) == {}
+    assert reports[0].split_db == 0.0
 
 
 def test_the_split_search_bisects():
@@ -257,9 +308,9 @@ def test_the_split_search_bisects():
     reads = []
     look = lambda n: (reads.append(n), dev.look(n))[1]
     reports = {0: gains.GainReport(0, 0, 40)}
-    found = capture.best_split(dev, (0,), {0: 40}, look, 65536, 1e-4, 0.98, reports)
+    found = capture.best_split(dev, (0,), look, 65536, 1e-4, 0.98, reports)
     # (A 30 is the quietest; 28 and 26 are within 0.5 dB of it, with less gain in front)
-    assert 26 <= found[0][0]["A"] <= 30 and len(reads) <= 7
+    assert 26 <= found[0][0]["A"] <= 30 and len(reads) <= 9   # (the last two: the winner and the own, again)
 
 
 def test_every_hackrf_total_is_tried_with_the_amp_on_and_off():
