@@ -61,9 +61,20 @@ def test_real_input_makes_complex_in_the_same_precision():
     assert fft.fft(r.astype(np.float32)).dtype == np.complex64
     assert fft.fft(r).dtype == np.complex128
     with pytest.raises(TypeError):
-        fft.fft(np.arange(64))
+        fft.fft(np.array(["a"] * 64))
     with pytest.raises(TypeError):
         fft.rfft(signal(64, np.complex64))
+
+
+@pytest.mark.parametrize("dtype", [np.int8, np.int16, np.int32, np.int64, np.uint8, np.uint16, np.bool_, np.float16])
+@pytest.mark.parametrize("n", [64, 100])           # (the kernel's, and numpy's)
+def test_integers_bool_and_half_floats_are_numpys(dtype, n):
+    x = (np.random.default_rng(n).integers(0, 100, (3, n))).astype(dtype)
+    for ours, theirs in ((fft.fft, np.fft.fft), (fft.ifft, np.fft.ifft), (fft.rfft, np.fft.rfft)):
+        got, want = ours(x), theirs(x)
+        assert got.dtype == want.dtype and got.shape == want.shape, (ours.__name__, dtype)
+        tolerance = 1e-3 if dtype is np.float16 else 1e-5      # (numpy rounds half precision as it likes)
+        assert np.linalg.norm(got - want) <= tolerance * max(np.linalg.norm(want), 1), (ours.__name__, dtype)
 
 
 def test_inverse_undoes_forward():
@@ -266,7 +277,7 @@ def test_framed_arguments_are_checked():
     with pytest.raises(ValueError):
         fft.framed_psd(block, 0)
     with pytest.raises(TypeError):
-        fft.framed_psd(np.arange(4096), 1024)
+        fft.framed_psd(np.array(["a"] * 4096), 1024)
 
 
 def test_the_kernels_checks_reach_python():

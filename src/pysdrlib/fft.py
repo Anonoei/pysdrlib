@@ -128,22 +128,28 @@ def _scale(norm, n, inverse) -> float:
 
 
 def _complex(x, what="a"):
-    """`x` as an array of complex64 (float32, complex64) or complex128 (float64, complex128)"""
+    """`x` as an array of complex64 (float16, float32, complex64) or complex128 (the rest: float64, integers, bool), as
+    numpy's FFT takes them"""
     x = np.asarray(x)
     if x.dtype == _SINGLE or x.dtype == _DOUBLE:
         return x
-    if x.dtype == np.float32:
+    if x.dtype == np.float32 or x.dtype == np.float16:
         return x.astype(_SINGLE)
-    if x.dtype == np.float64:
+    if x.dtype == np.float64 or x.dtype.kind in "biu":
         return x.astype(_DOUBLE)
-    raise TypeError(f"{what} is float32, float64, complex64 or complex128, not {x.dtype}")
+    raise TypeError(f"{what} is a number (float, integer, bool or complex), not {x.dtype}")
 
 
 def _real(x):
+    """`x` as a float32 (float16, float32) or float64 (float64, integers, bool) array"""
     x = np.asarray(x)
     if x.dtype == np.float32 or x.dtype == np.float64:
         return x
-    raise TypeError(f"a is real, float32 or float64, not {x.dtype} (a complex signal is `fft`'s)")
+    if x.dtype == np.float16:
+        return x.astype(np.float32)
+    if x.dtype.kind in "biu":
+        return x.astype(np.float64)
+    raise TypeError(f"a is real (float, integer or bool), not {x.dtype} (a complex signal is `fft`'s)")
 
 
 def _axis(a, axis) -> int:
