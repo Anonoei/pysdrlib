@@ -5,7 +5,7 @@ from ..base import convert
 from ..base.caps import Capabilities, GainStage, Range
 from .. import err
 
-from . import lib
+from . import lib, settings
 
 class RTLSDR(NativeDevice):
     TUNE_AT_OPEN = True
@@ -78,6 +78,7 @@ class RTLSDR(NativeDevice):
         self._rate_changed(chosen)
         return chosen
     def _start_rx(self):
+        self.device.set_transfer(settings.rtlsdr.TRANSFER_SECONDS, settings.rtlsdr.TRANSFERS)
         super()._start_rx()
         transfer = self.device.transfer_samples
         if isinstance(transfer, int) and transfer > 0:

@@ -26,6 +26,7 @@ PYBIND11_MODULE(_rtl_sdr, m) {
 
     hw::bind_device<RTLSDRDevice>(m, "device")
         // tuning
+        .def("set_transfer", &RTLSDRDevice::set_transfer, nogil)
         .def("set_freq", &RTLSDRDevice::set_freq, nogil)
         .def("set_sample_rate", &RTLSDRDevice::set_sample_rate, nogil)
         .def("set_freq_correction", &RTLSDRDevice::set_freq_correction, nogil)
