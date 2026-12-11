@@ -33,6 +33,9 @@ class Publisher:
         self._seq = 0                           # numbers the blocks sent (a client sees a gap as blocks lost) ...
         self._notice_seq = 0                    # ... and, apart, the shared-memory notices
         self._sent_discard = 0                  # the device's flush point last sent to clients (see `take_changes`)
+        self._sent_settle = None                # ... and its settling
+        self._sent_overload, self._overload_at = {}, 0.0   # ... and its converter's full-scale counts, and when
+        self._overloading = False               # (the last sent had new ones: one more says that they stopped)
         self._change_seq = 0                    # numbers the stream changes
         self._changes = []                      # ... taken from the device, not yet published (guarded by `lock`)
         self._starting = None                   # how a new stream starts, until a change has said so (see `new_stream`)
@@ -156,6 +159,7 @@ class Publisher:
         self._ends = {}
         self._changes = []
         self._sent_discard = 0   # the device's flush point
+        self._sent_settle, self._sent_overload, self._overload_at, self._overloading = None, {}, 0.0, False
         self._device_streams = self.device.stream_number
         self._starting = self.device.stream_start()
 
@@ -169,14 +173,30 @@ class Publisher:
             return None
         taken = self.device.take_stream_changes()
         events, stamps, discard = taken.events, taken.stamps, taken.discard
-        if start is None and not events and not stamps and discard == self._sent_discard:
+        settle, overload = taken.settle, self._overload_news(taken.overload)
+        if (start is None and not events and not stamps and discard == self._sent_discard and overload is None
+                and settle == self._sent_settle):
             return None
         self._starting = None
-        self._sent_discard = discard
+        self._sent_discard, self._sent_settle = discard, settle
         self._change_seq += 1
-        change = protocol.change(self._change_seq, events, discard, self._stream_gen, start, stamps)
+        change = protocol.change(self._change_seq, events, discard, self._stream_gen, start, stamps, settle, overload)
         self._changes.append(change)
         return change
+
+    def _overload_news(self, counts):
+        """The converter's full-scale counts, when clients should have them again: some arrived (or have just stopped),
+        or counting began or ended. At most every `settings.publisher.OVERLOAD_EVERY` seconds. None: nothing to say"""
+        now = time.monotonic()
+        if now - self._overload_at < settings.publisher.OVERLOAD_EVERY:
+            return None
+        self._overload_at = now
+        before = self._sent_overload
+        more = any(over != before.get(ch, (0, 0))[0] for ch, (over, _) in counts.items())
+        if counts.keys() == before.keys() and not more and not self._overloading:
+            return None
+        self._sent_overload, self._overloading = counts, more
+        return counts
 
     # --- publishing (pump thread) --- #
     def _publish_changes(self, changes):

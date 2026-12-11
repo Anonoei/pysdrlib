@@ -69,6 +69,46 @@ class TestControls:
             sdr.ddc_bandwidth = 2
 
 
+class TestOverload:
+    """`RxMeta.overload` over a server: the converter's full-scale samples, which the server's DDC takes"""
+
+    @pytest.fixture
+    def loud(self, server):
+        host = server.endpoint.removeprefix("tcp://")
+        init = {"tones": [(30e3, -40), (400e3, 6)], "gain_ref": 32}
+        sdr = pysdrlib.open(f"{host}/sim", init_kwargs=init)
+        sdr.initialize(freq=100e6, rate=250e3)
+        yield sdr
+        if sdr.state["open"]:
+            sdr.close()
+
+    def read_until(self, sdr, want, seconds=10.0):
+        end = time.monotonic() + seconds
+        while True:
+            meta = sdr.read(20000, timeout=5, meta=True)[1]
+            if want(meta.overload):
+                return meta.overload
+            assert time.monotonic() < end, f"overload stayed {meta.overload}"
+
+    def test_it_comes_with_the_stream_and_goes(self, loud):
+        loud.start_rx()
+        self.read_until(loud, lambda o: o is not None and o > 0.05)
+        loud.set_rx_gain(pysdrlib.units.dB(0), flush=True)
+        self.read_until(loud, lambda o: o == 0.0)
+
+    def test_none_without_a_ddc(self, loud):
+        loud.set_rx_sample_rate(2e6)   # (the hardware's own)
+        loud.start_rx()
+        for _ in range(10):
+            assert loud.read(100_000, timeout=5, meta=True)[1].overload is None
+
+    def test_the_settling_is_the_servers(self, server, loud):
+        loud.start_rx()
+        loud.read(20000, timeout=5)
+        worker = next(iter(server.workers.values()))
+        assert loud._settle_samples() == worker.device._settle_samples()
+
+
 class TestTaps:
     def test_a_tap_is_a_device_of_its_own(self, server, sdr):
         with sdr.open_rx_tap(offset=200e3, rate=100e3) as tap:

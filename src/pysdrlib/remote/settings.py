@@ -49,6 +49,7 @@ class worker:
 
 class publisher:
     SHM_SECONDS = 0.25      # a shared-memory ring holds this much of the stream at the device's highest rate
+    OVERLOAD_EVERY = 0.2   # [s] how often clients are told the converter's full-scale counts, while there is news
     BATCH_SECONDS = 0.002   # the stream is published in blocks of about this long (the latency a client sees, and no less)
     MIN_BATCH = 1024        # ... but not smaller than this many samples
     MAX_WAIT = 0.01         # a block that has not filled by then is published as it is

@@ -352,15 +352,21 @@ def unpack_notice(header: bytes, payload):
         raise err.ProtocolError("not a shared-memory notice")
     return seq, timestamp, channel, index, count, bytes(payload).decode()
 
-def change(seq: int, events, discard: int, gen: int, start=None, stamps=()) -> dict:
+def change(seq: int, events, discard: int, gen: int, start=None, stamps=(), settle=None, overload=None) -> dict:
     """A change to the receive stream (see the module docs): `events` are (index, kind, value, channel) as `Device`
     records them, `stamps` are (index, seconds, channel) readings of the radio's clock, `discard` the stream index before which samples are settling or flushed, `seq` numbers the changes of
     a device (a client applies each once: it may get one both in a reply and on the stream). gen: the number of the stream
-    it changes; start: how that stream starts, in the first change of one (see the module docs)"""
+    it changes; start: how that stream starts, in the first change of one (see the module docs). settle: how many samples
+    after a change may still be settling, as the server counts them; overload: {channel: [over, total]}, the converter's
+    samples at full scale counted so far where a DDC took them ({}: none counted)"""
     out = {"seq": int(seq), "events": [list(e) for e in events], "stamps": [list(s) for s in stamps],
            "discard": int(discard), "gen": int(gen)}
     if start is not None:
         out["start"] = start
+    if settle is not None:
+        out["settle"] = int(settle)
+    if overload is not None:
+        out["overload"] = {str(ch): [int(over), int(total)] for ch, (over, total) in overload.items()}
     return out
 
 def pack_event(timestamp: float, change: dict):

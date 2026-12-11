@@ -424,6 +424,11 @@ class _Stream:
         if self.spectrum_inversion and self.get_rx_inverted(channel):
             np.conjugate(out, out=out)
 
+    def _rx_overload_counts(self):
+        """{channel: (over, total)}: the converter's samples at full scale counted so far, where a DDC takes them (what a
+        server sends its clients for their `take_rx_overload`). {}: none counted"""
+        return {}
+
     def _meta(self, first, count, channel, gaps, discarded):
         meta = self._rxstate.meta(first, count, channel, gaps, discarded, rate=self._now_rate, freq=self._now_freq,
                                   position=lambda: self._read_position(self._slot(channel)))

@@ -381,7 +381,7 @@ class _Tuning:
         is to be skipped. For who passes the stream on with `read_available`, which reports none of them
         (`pysdrlib.remote`); `read` is the way to receive"""
         events, stamps = self._rxstate.take_changes()
-        return StreamChanges(events, stamps, self._rxstate.discard)
+        return StreamChanges(events, stamps, self._rxstate.discard, self._settle_samples(), self._rx_overload_counts())
 
     @property
     def stream_number(self) -> int:

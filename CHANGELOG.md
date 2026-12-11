@@ -55,6 +55,7 @@ Knowing less about the radio:
   longer in the middle of the stream. The hardware runs faster and the software DDC brings the stream back.
 - `pysdrlib.get_include()`: C++ headers for a program that builds its own extension, today pysdrlib's FFT
   (`pysdrlib/fft/fft.hpp`: single and double precision, sizes with factors of 2, 3 and 5).
+- `RxMeta.overload` (a DDC's input at full scale) reaches a server's clients too, a few times a second.
 - `set_rx_gain_mode("track" or "track-snr", seconds=, headroom_db=)`: how long each look of a search is, and how far below
   the gain found to stay.
 - `capabilities()` of a radio not open lists the radio's own gain control, `"agc"` (RTL-SDR, B2xx, bladeRF).

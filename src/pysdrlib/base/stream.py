@@ -126,8 +126,8 @@ class RxMeta:
     whole block being at the new setting, while one made after a flush is)
     overload: with a software DDC (or the RX-888's own), the share of its input at full scale since the previous read of the
     channel, which its output can't show: a strong signal outside the band it keeps still overloads the converter, and the
-    distortion lands inside. None: no DDC, the samples are the input (`gain.clip_fraction`); the first block after a change
-    made with flush; or a remote device's
+    distortion lands inside. None: no DDC, the samples are the input (`gain.clip_fraction`), or the first block after a
+    change made with flush. A remote device's is the server's count, sent a few times a second
     hw_time: the radio's own clock at the first sample (seconds; UHD's device time, a replayed recording's time), for
     devices that timestamp their samples; None otherwise. Unlike `time` it has no host jitter, and two radios
     sharing a clock reference and a time (GPS, PPS) agree on it
@@ -187,10 +187,14 @@ class RxMeta:
 @dataclass
 class StreamChanges:
     """What `Device.take_stream_changes` gives: events [(index, kind, value, channel)], the settings changed along the
-    stream; stamps [(index, seconds, channel)], the radio's clock; discard, the index before which to skip"""
+    stream; stamps [(index, seconds, channel)], the radio's clock; discard, the index before which to skip. And two figures
+    as they are now: settle, how many samples after a change may still be settling; overload {channel: (over, total)},
+    the converter's samples at full scale counted so far where a DDC takes them ({}: none counted)"""
     events: list
     stamps: list
     discard: int
+    settle: int = 0
+    overload: dict = field(default_factory=dict)
 
 def check_on_drop(on_drop):
     if on_drop not in (None, "raise"):

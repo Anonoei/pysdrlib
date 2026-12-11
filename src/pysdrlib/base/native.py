@@ -78,7 +78,6 @@ class NativeDevice(Device):
         self._taps = []            # the `RxTap`s open
         self._overload_seen = {}   # (who, slot) -> the input counted at full scale when `take_rx_overload` last looked
         self._ddc_lag = None       # ((rates, filter), the samples the DDC holds): `_in_flight`
-        self._overload_warned = False
 
     @property
     def stall_timeout(self):
@@ -315,6 +314,13 @@ class NativeDevice(Device):
         set_level = getattr(self.device, "set_rx_overload_level", None)   # (a fake of an older extension has none)
         if set_level is not None:
             set_level(float(level))
+
+    def _rx_overload_counts(self):
+        counts = getattr(self.device, "rx_overload", None)
+        if counts is None or not (self._ddc_rate or type(self).DDC_IN_DEVICE):
+            return {}
+        found = {ch: counts(slot) for slot, ch in enumerate(self._rx_channels)}
+        return {ch: tuple(now) for ch, now in found.items() if now is not None}
 
     def take_rx_overload(self, channels, who="find_gain"):
         counts = getattr(self.device, "rx_overload", None)
