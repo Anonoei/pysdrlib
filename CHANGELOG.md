@@ -51,6 +51,8 @@ Finding servers:
 
 Knowing less about the radio:
 
+- `set_rx_lo_offset(hz)` keeps the radio's LO away from the frequency received, out of the band: LO leakage and DC are no
+  longer in the middle of the stream. The hardware runs faster and the software DDC brings the stream back.
 - `set_rx_gain_mode("track" or "track-snr", seconds=, headroom_db=)`: how long each look of a search is, and how far below
   the gain found to stay.
 - `capabilities()` of a radio not open lists the radio's own gain control, `"agc"` (RTL-SDR, B2xx, bladeRF).

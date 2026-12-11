@@ -46,6 +46,14 @@ class TestControls:
         sdr.read(40000, timeout=5)
         assert abs(peak(sdr.read(20000, timeout=5), 250e3)) < 500
 
+    def test_the_lo_offset_leaves_the_stream_where_it_is(self, sdr):
+        sdr.start_rx()
+        sdr.read(20000, timeout=5)
+        assert sdr.set_rx_lo_offset(400e3) == 400e3 == sdr.get_rx_lo_offset()
+        assert sdr.get_rx_freq() == 100e6 and sdr.get_rx_sample_rate() == 250e3
+        x, m = sdr.read(40000, timeout=5, meta=True)
+        assert m.freq == 100e6 and m.rate == 250e3
+
     def test_notch_gain_and_filter(self, sdr):
         assert [tuple(n) for n in sdr.add_rx_notch(100.2e6, 2e3)] == [(100.2e6, 2e3)]   # (lists over the wire)
         assert sdr.set_rx_digital_gain(6.0) == 6.0 and sdr.get_rx_digital_gain() == 6.0

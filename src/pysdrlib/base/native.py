@@ -148,6 +148,10 @@ class NativeDevice(Device):
         on = bool(on) and bool(type(self).DDC)
         if on == self._ddc_on:
             return
+        if not on and self._lo_offset:
+            if self._state["open"]:
+                self.set_rx_lo_offset(0.0)
+            self._lo_offset = 0.0
         self._ddc_on = on
         self._caps = None   # (`caps.rx_rates` follows)
         if not on and self._ddc_rate and self._state["open"]:
@@ -159,8 +163,26 @@ class NativeDevice(Device):
         lo, hi = min(r.lo for r in caps.rates), max(r.hi for r in caps.rates)
         return [_caps.Range(max(settings.native.DDC_MIN_RATE, lo / DDC_FACTORS[-1]), hi)]
 
+    def _rx_lo_source(self, rate, offset):
+        if not self._ddc_on or type(self).DDC_IN_DEVICE:
+            return super()._rx_lo_source(rate, offset)   # (raises: no DDC)
+        need = (offset + rate / 2) / settings.native.OFFSET_USABLE
+        rates, most = self.caps.rates, self.caps.max_rate(len(self._rx_channels))
+        if not rates or need > most:
+            return None
+        for k in DDC_FACTORS:   # (a multiple of the stream's rate is the DDC's cheapest work)
+            if need <= rate * k <= most and _caps.contains(rates, rate * k):
+                return rate * k
+        if _caps.contains(rates, need):
+            return need
+        return min((r.lo for r in rates if need <= r.lo <= most), default=None)
+
     def _rx_ddc_for(self, rate):
         rates = self.caps.rates
+        if self._ddc_on and self._lo_offset:
+            source = self._rx_lo_source(rate, abs(self._lo_offset))
+            if source is not None:
+                return source
         if not self._ddc_on or _caps.contains(rates, rate):
             return None
         for k in DDC_FACTORS:
@@ -275,6 +297,10 @@ class NativeDevice(Device):
     def _check_rx_offset(self):
         """After a rate change: the offset the DDC has now is held to what it allows (or taken off), and given to it again"""
         limit = self._rx_offset_limit() or 0.0
+        if self._lo_offset:   # (the radio is moved to suit, after the rate is in: `_place_lo`)
+            if abs(self._rx_offset) <= limit + 1e-6:
+                self._set_rx_shift(self._rx_shift())
+            return
         if abs(self._rx_offset) > limit + 1e-6:
             held = math.copysign(limit, self._rx_offset)
             warn.InvalidValue(f"{type(self).NAME}: the offset {self._rx_offset:,.0f} Hz is more than the DDC at this rate "

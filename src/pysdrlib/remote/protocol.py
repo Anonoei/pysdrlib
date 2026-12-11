@@ -134,7 +134,7 @@ MAX_BLOCK_SAMPLES = 131072
 REMOTE_METHODS = frozenset("""
     initialize start_rx stop_rx start_tx stop_tx get_tx_stats get_caps get_rx_context
     set_rx_sample_rate set_tx_sample_rate get_rx_sample_rate get_tx_sample_rate
-    set_rx_freq set_tx_freq get_rx_freq get_tx_freq get_rx_inverted set_rx_offset get_rx_offset get_rx_offset_range set_rx_digital_gain get_rx_digital_gain
+    set_rx_freq set_tx_freq get_rx_freq get_tx_freq get_rx_inverted set_rx_offset get_rx_offset get_rx_offset_range set_rx_lo_offset get_rx_lo_offset set_rx_digital_gain get_rx_digital_gain
     add_rx_notch remove_rx_notch get_rx_notches
     set_freq_correction get_freq_correction get_freq_correction_accuracy set_level_calibration get_level_calibration
     set_rx_gain set_tx_gain get_rx_gain get_tx_gain set_rx_gain_db set_tx_gain_db get_rx_gain_db get_tx_gain_db

@@ -521,6 +521,78 @@ class TestNotchAndDigitalGain:
         assert not sdr.get_level_calibration()["holds"]
 
 
+class TestLoOffset:
+    """`set_rx_lo_offset`: the radio tuned away from what is received, and run fast enough for the DDC to bring it back"""
+
+    @pytest.fixture
+    def sdr(self):
+        sdr = NarrowSim(tones=[(1.5e6, -20)], block_samples=65536)   # (1.5 MHz above wherever the hardware is tuned)
+        sdr.open()
+        sdr.initialize(freq=100e6, rate=2e6)
+        yield sdr
+        sdr.close()
+
+    def state(self, sdr):
+        """(frequency received, rate received, the hardware's tuning, the hardware's rate)"""
+        return sdr.get_rx_freq(), sdr.get_rx_sample_rate(), sdr._sim_cf, sdr._rx_rate
+
+    def test_the_radio_moves_and_runs_faster_and_the_stream_stays(self, sdr):
+        assert sdr.set_rx_lo_offset(1.5e6) == 1.5e6 == sdr.get_rx_lo_offset()
+        assert self.state(sdr) == (100e6, 2e6, 98.5e6, 8e6)
+        sdr.start_rx()
+        y = sdr.read(40000, timeout=5)[20000:]
+        freq = np.fft.fftfreq(len(y), 1 / 2e6)[np.argmax(np.abs(np.fft.fft(y * np.hanning(len(y)))))]
+        assert abs(freq) < 500   # (what is 1.5 MHz above the LO is the centre of the stream)
+
+    def test_it_can_be_set_while_receiving(self, sdr):
+        sdr.start_rx()
+        sdr.read(20000, timeout=5)
+        sdr.set_rx_lo_offset(1.5e6, flush=True)
+        x, m = sdr.read(20000, timeout=5, meta=True)
+        assert m.freq == 100e6 and m.rate == 2e6 and len(x) == 20000
+
+    def test_below_too(self, sdr):
+        sdr.set_rx_lo_offset(-1.5e6)
+        assert self.state(sdr) == (100e6, 2e6, 101.5e6, 8e6)
+
+    def test_it_holds_across_a_retune_and_a_rate_change(self, sdr):
+        sdr.set_rx_lo_offset(1.5e6)
+        sdr.set_rx_freq(200e6)
+        assert self.state(sdr) == (200e6, 2e6, 198.5e6, 8e6)
+        sdr.set_rx_sample_rate(1e6)
+        assert self.state(sdr)[:3] == (200e6, 1e6, 198.5e6) and sdr.get_rx_lo_offset() == 1.5e6
+
+    def test_nought_puts_it_back(self, sdr):
+        sdr.set_rx_lo_offset(1.5e6)
+        assert sdr.set_rx_lo_offset(0) == 0
+        assert self.state(sdr) == (100e6, 2e6, 100e6, 2e6) and sdr.get_rx_offset() == 0
+
+    def test_one_with_no_room_changes_nothing(self, sdr):
+        with pytest.raises(err.InvalidValue, match="no rate"):
+            sdr.set_rx_lo_offset(4e6)
+        assert self.state(sdr) == (100e6, 2e6, 100e6, 2e6) and sdr.get_rx_lo_offset() == 0
+
+    def test_a_rate_with_no_room_brings_the_lo_in_until_one_has_it(self, sdr):
+        sdr.set_rx_lo_offset(1.5e6)
+        with pytest.warns(UserWarning, match="room for the LO"):
+            sdr.set_rx_sample_rate(8e6)
+        assert sdr.get_rx_freq() == 100e6 and sdr._sim_cf == 100e6 - sdr.get_rx_lo_offset()
+        sdr.set_rx_sample_rate(2e6)
+        assert self.state(sdr) == (100e6, 2e6, 98.5e6, 8e6)
+
+    def test_set_rx_offset_replaces_it(self, sdr):
+        sdr.set_rx_lo_offset(1.5e6)
+        sdr.set_rx_offset(1e6)
+        assert sdr.get_rx_lo_offset() == 0 and sdr.get_rx_offset() == 1e6 and sdr.get_rx_freq() == 99.5e6
+
+    def test_turning_the_ddc_off_puts_the_lo_back(self, sdr):
+        sdr.set_rx_lo_offset(1.5e6)
+        sdr.ddc = False
+        assert self.state(sdr) == (100e6, 2e6, 100e6, 2e6)
+        with pytest.raises(err.NotSupported):
+            sdr.set_rx_lo_offset(1.5e6)
+
+
 def test_strict_offset_error_does_not_claim_a_clamp():
     sdr = NarrowSim(block_samples=65536)
     sdr.open()
