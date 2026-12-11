@@ -16,6 +16,7 @@ from .. import err, units, warn
 from . import caps as _caps
 from .device import Device
 from . import settings
+from .lib import _samples
 from .watchdog import StreamStats, Watchdog
 
 # The decimations a DDC gets from the hardware's rate to one it doesn't make, as tried (the hardware at rate * k): whole,
@@ -76,6 +77,7 @@ class NativeDevice(Device):
         self._ddc_rejection = settings.native.DDC_REJECTION   # (`ddc_rejection`)
         self._taps = []            # the `RxTap`s open
         self._overload_seen = {}   # (who, slot) -> the input counted at full scale when `take_rx_overload` last looked
+        self._ddc_lag = None       # ((rates, filter), the samples the DDC holds): `_in_flight`
         self._overload_warned = False
 
     @property
@@ -328,6 +330,16 @@ class NativeDevice(Device):
             self._overload_seen[(who, slot)] = tuple(now)
             shares.append(over / total if total > 0 else 0.0)
         return shares
+
+    def _in_flight(self):
+        if not self._ddc_rate:
+            return super()._in_flight()
+        # The hardware's samples in transit, and what the DDC holds (a block and its filter's delay), at the stream's rate
+        key = (self._rx_rate, self._stream_rate, self._ddc_bandwidth, self._ddc_rejection)
+        if self._ddc_lag is None or self._ddc_lag[0] != key:
+            ddc = _samples.Ddc(float(key[0]), float(key[1]), False, key[2] / 2, key[3])
+            self._ddc_lag = (key, ddc.delay + sum(ddc.fft_sizes[:1]))
+        return math.ceil((self.caps.retune_samples + self._ddc_lag[1]) * self._stream_rate / self._rx_rate)
 
     @property
     def _rx_rate(self):

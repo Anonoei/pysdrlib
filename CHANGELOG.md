@@ -134,6 +134,9 @@ Running a server and transmitting:
 
 ### Fixed
 
+- After a flushed retune or gain change through the software DDC, the samples in transit were skipped at the stream's
+  rate, not the hardware's: a HackRF read at 48 kS/s waited 2.75 s (now 0.15 s). A read of a few samples after a flush
+  skipped them a few at a time.
 - `find_gain` and gain mode `"track"` through the software DDC (or on an RX-888) counted overload from samples still at
   the gain before, and could settle tens of dB low (a HackRF with `set_rx_lo_offset`: 54 dB where 92 was right).
   `RxMeta.overload` after a flushed change counted them too.
