@@ -41,15 +41,15 @@ def add_modes(caps):
     return caps
 
 def check_search(mode, seconds, headroom_db):
-    """(seconds or None, headroom_db) as `set_rx_gain_mode` takes them: only a tracking mode searches"""
-    if (seconds is not None or headroom_db) and mode not in MODES:
+    """(seconds or None, headroom_db or None) as `set_rx_gain_mode` takes them: only a tracking mode searches"""
+    if (seconds is not None or headroom_db is not None) and mode not in MODES:
         raise err.InvalidValue(f"set_rx_gain_mode: seconds and headroom_db are a tracking mode's ({', '.join(MODES)}), "
                                f"not {mode!r}'s")
     if seconds is not None and not (math.isfinite(seconds) and seconds > 0):
         raise err.InvalidValue(f"set_rx_gain_mode: seconds is more than 0, not {seconds!r}")
-    if not (math.isfinite(headroom_db) and headroom_db >= 0):
+    if headroom_db is not None and not (math.isfinite(headroom_db) and headroom_db >= 0):
         raise err.InvalidValue(f"set_rx_gain_mode: headroom_db is 0 or more, not {headroom_db!r}")
-    return None if seconds is None else float(seconds), float(headroom_db)
+    return None if seconds is None else float(seconds), None if headroom_db is None else float(headroom_db)
 
 def samples(seconds, rate):
     """`find_gain`'s count for looks of `seconds` at `rate`: no fewer than a floor can be taken from, no more than
@@ -67,7 +67,7 @@ def _clips(samples):
 
 class Tracker:
     """One channel's: what its last search found, and what has changed since"""
-    def __init__(self, goal, seconds=None, headroom_db=0.0):
+    def __init__(self, goal, seconds=None, headroom_db=None):
         self.goal, self.seconds, self.headroom_db = goal, seconds, headroom_db
         self.started = False    # it has searched since tracking began
         self.floor = None       # the floor seen after it (dB per bin)

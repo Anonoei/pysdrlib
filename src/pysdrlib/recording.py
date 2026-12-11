@@ -116,7 +116,7 @@ def _signals_held():
         signum, frame = pending[0]
         before[signum](signum, frame)
 
-def record(sdr, path, fmt=None, *, samples=None, seconds=None, size=None, gain=None, headroom_db=0.0,
+def record(sdr, path, fmt=None, *, samples=None, seconds=None, size=None, gain=None, headroom_db=None,
            channel=0, timeout=5.0, sigmf=None, extra=None, description=None,
            progress=None) -> Recording:
     """Record `channel` of an opened, configured device to `path`, until the first of `samples`, `seconds` or `size` (the
@@ -128,7 +128,8 @@ def record(sdr, path, fmt=None, *, samples=None, seconds=None, size=None, gain=N
     recordings, `capture.cu8` keeps the samples there with `capture.cu8.sigmf-meta` beside them (see `FileSink`). extra: more SigMF global fields, and description: what the recording is, both as
     `FileSink`'s.
     gain: as `set_rx_gain` takes it: a fraction of the gain range, `units.dB(30)`, or "auto" (`find_gain(goal="snr")` on the
-    signal there is now, below the most that doesn't clip less `headroom_db`; "auto-clip": that most, less `headroom_db`). None: the gain stays.
+    signal there is now, below the most that doesn't clip less `headroom_db`; "auto-clip": that most, less `headroom_db`;
+    `headroom_db` None: 6 dB where the signal comes and goes, as `find_gain`'s). None: the gain stays.
     timeout: seconds the radio may be late with samples.
 
     channel: one, or several (a sequence), received together into a file each: "cap.sigmf" becomes cap-ch0.sigmf,

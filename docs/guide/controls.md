@@ -47,6 +47,10 @@ There are three ways to set gain, and they're meant for different code:
 A look clips when more than 0.01% of its samples do (`max_clip`), so a burst shorter than that share of a look (about
 10 us of a 0.1 s one) passes as clean, whatever the goal.
 
+Where the signal comes and goes (its loudest 256 samples 6 dB or more over its quiet ones), every search stays 6 dB
+under the highest gain that didn't clip, as a later burst may be stronger than any seen: `"auto"`, `"auto-clip"`,
+tracking and `find_gain`. `headroom_db` says how far instead, and `headroom_db=0` gets the highest there is.
+
 `find_gain` itself sets the highest gain that doesn't clip unless given `goal="snr"` (`capture=n` also returns `n` samples received at it). For a
 bursty signal, `count` has to span a burst:
 
@@ -91,9 +95,6 @@ the distortion test passes over them. The floor is the median bin of the quiet s
 don't raise it while there are gaps between them of about 400 samples or more (20 us at 20 MS/s) inside a look of
 `count` samples. A burst longer than a look, or traffic with only shorter gaps, still reads as the floor and gets too
 little gain: give a longer `count`, or `"auto-clip"`.
-
-Where the signal comes and goes (its loudest 256 samples 6 dB or more over its quiet ones), `"auto"` also stays at least
-6 dB under the highest gain that didn't clip, as a later burst may be stronger than any seen.
 
 The distortion test compares two pairs of reads, so a burst isn't taken for distortion. A signal
 that is always there and fills more than half the band reads as the floor. The search allows for that: a floor that

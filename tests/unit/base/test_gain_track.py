@@ -309,3 +309,17 @@ def test_clipping_anywhere_in_a_long_read_counts():
     t.searched(0.0)
     x[1000:1020] = 1   # (20 samples at its start: over the share of a look, under that of the whole read)
     assert t.observe(10.0, x, False) == "clipping"
+
+
+@pytest.mark.parametrize("mode", ["track", "track-clip"])
+def test_tracking_leaves_room_over_bursts_without_being_asked(mode):
+    bursts = [{"offset": 0, "level": -40, "period": 5e-3, "duration": 1e-3, "symbol_rate": 2e6 / 1.35}]
+    with pysdrlib.open("sim", bursts=bursts, tones=[], noise=-150, gain_ref=30, adc_noise=-80, seed=1, realtime=False,
+                       sample_format="cf32") as sdr:
+        sdr.initialize(freq=100e6, rate=2e6)
+        most = sdr.find_gain(headroom_db=0, report=True).gain_db
+        sdr.set_rx_gain_mode(mode)
+        sdr.start_rx()
+        sdr.read(65536)
+        assert sdr.get_rx_gain_db() == pytest.approx(most - 6, abs=1)
+        sdr.stop_rx()

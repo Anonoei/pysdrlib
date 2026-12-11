@@ -129,7 +129,8 @@ it), and the device stays hosted afterwards. A type (`radiohost/hackrf`) is open
 
 `-c 0,1` records several channels, a file each, and `--antenna TX/RX,RX2` puts each on its antenna port (one name: all of them). `--gain` is a fraction of the gain range, decibels (`30dB`), `auto` or `auto-clip`: [`find_gain`](controls.md) measures
 the signal present before recording starts, and sets the least gain with about the best SNR (`auto`) or the highest that
-doesn't clip (`auto-clip`), keeping `--headroom` dB below clipping. A burst that misses that measurement isn't seen. Every recording has its metadata beside it; `--no-sigmf` writes the samples alone.
+doesn't clip (`auto-clip`), keeping `--headroom` dB below clipping (6 where the signal comes and goes, else 0, unless
+given). A burst that misses that measurement isn't seen. Every recording has its metadata beside it; `--no-sigmf` writes the samples alone.
 
 While it records, a line on stderr shows the time, samples, size, progress, the newest block's peak level, and what
 was clipped or lost. It shows on a terminal; `--status` writes it every 5 s elsewhere, and `--no-status` turns it off.

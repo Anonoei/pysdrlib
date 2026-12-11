@@ -18,8 +18,8 @@ other programs expect them, with cap.cu8.sigmf-meta beside it. `--no-sigmf` writ
 first of `-n`, `-t` and `--size` (the sample file's size) when given. `--gain` is a fraction of the gain range, decibels
 (`30dB`), `auto` or `auto-clip`: `Device.find_gain` measures the signal there is before recording starts. `auto` sets the
 least gain with about the best SNR (`goal="snr"`): past the point where the front end's noise takes over, more gain only
-adds distortion. `auto-clip` sets the highest gain that doesn't clip, less `--headroom` dB. A burst that misses the
-measurement isn't seen, so with `auto-clip` leave headroom for one.
+adds distortion. `auto-clip` sets the highest gain that doesn't clip. Both stay `--headroom` dB under clipping (6 where
+the signal comes and goes, else 0, unless given). A burst that misses the measurement isn't seen.
 
 `-c 0,1` records several channels together, a file each. `--freq` and `--gain` apply to each (`auto` is found for
 each); `--set` calls its setter without a channel, so it changes channel 0.

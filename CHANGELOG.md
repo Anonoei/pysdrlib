@@ -36,6 +36,8 @@ put. The simulated radios and the air model much more.
   that doesn't clip, `"track"` before, and `"track-snr"` is gone. A search for SNR takes more reads than one for
   clipping (the new `"auto"` and `"track"`).
 - The radio's own gain control is the gain mode `"agc"` (was `"auto"`).
+- Where the signal comes and goes, every gain search (`find_gain`, `"auto"`, `"auto-clip"`, tracking) now stays 6 dB under
+  the highest gain that didn't clip. `headroom_db` defaults to None for that (it was 0); `headroom_db=0` is the highest.
 - A USRP's `time()` is `get_time()`, and a bladeRF's sensor names are prefixed as a USRP's are
   (`mboard.rfic_temperature`, `mboard.pll_locked`).
 - A `Sim` given a `seed` makes different (equally random) noise than before. The air and `Sim` need the `_samples`
@@ -160,7 +162,6 @@ Running a server and transmitting:
   right, 39 dB of their SNR lost), and gain tracking took them for a floor that moved, searching again and again.
 - Gain tracking returned to a gain that had just clipped when its search missed the burst, over and over; it now stays
   6 dB below it until a retune or a floor move. And it looked for clipping only in the last 65,536 samples of a read.
-- `find_gain(goal="snr")` stays at least 6 dB under the highest gain that didn't clip where the signal comes and goes.
 - Gain tracking didn't search again after a retune with `flush=True`.
 - A `read` of several channels reported only the overload of its first 20 ms (`RxMeta.overload`).
 - A server that could not start (its port taken, say) could hang the program later, in Python's garbage collector.

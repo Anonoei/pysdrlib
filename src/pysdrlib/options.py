@@ -226,8 +226,8 @@ def add_tuning_args(parser, settings: bool = True):
                              "with about the best SNR for the signal there is now, or `auto-clip`: the highest gain at "
                              "which it doesn't clip")
     parser.add_argument("--headroom", type=units.parse_db, metavar="DB",
-                        help="with --gain auto-clip: set this many dB below the gain found (auto: keep at least this far "
-                             "below the most that doesn't clip)")
+                        help="with --gain auto or auto-clip: stay this many dB below the most that doesn't clip (default: "
+                             "6 where the signal comes and goes, else 0)")
     parser.add_argument("--antenna", type=_names, metavar="NAME[,NAME]",
                         help="receive antenna port, kept whatever the frequency: one for every channel, or one per "
                              "channel in order (TX/RX,RX2). Default: on each channel the port whose antenna is best at "
@@ -343,7 +343,7 @@ def tune(dev, args, channels=(0,), timeout: float = 5.0, say: Optional[Callable]
     from .recording import gain_timeout
     if say is not None:
         say("auto gain: measuring ...")
-    found = dev.find_gain(channel=channels if len(channels) > 1 else channels[0], headroom_db=_get(args, "headroom", 0.0),
+    found = dev.find_gain(channel=channels if len(channels) > 1 else channels[0], headroom_db=_get(args, "headroom"),
                           timeout=gain_timeout(dev, channels[0], timeout), goal="clip" if gain == "auto-clip" else "snr")
     found = found if len(channels) > 1 else {channels[0]: found}
     if say is not None:

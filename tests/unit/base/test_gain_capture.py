@@ -116,8 +116,15 @@ def test_snr_goal_leaves_room_over_a_signal_that_comes_and_goes():
     for found_in, margin in (({"tones": [(100e3, -40)]}, 0), ({"bursts": bursts}, 6)):
         with pysdrlib.open("sim", **{**kw, **found_in}) as sdr:
             sdr.initialize(freq=100e6, rate=2e6)
-            r = sdr.find_gain(goal="snr", report=True)
-            assert r.gain_db == pytest.approx(r.clip_db - margin, abs=1)
+            for goal in ("snr", "clip"):
+                r = sdr.find_gain(goal=goal, report=True)
+                assert r.gain_db == pytest.approx(r.clip_db - margin, abs=1), goal
+            for word in ("auto", "auto-clip"):
+                sdr.set_rx_gain(word)
+                assert sdr.get_rx_gain_db() == pytest.approx(r.clip_db - margin, abs=1), word
+            for headroom in (0, 12):   # (said: exactly that)
+                r = sdr.find_gain(report=True, headroom_db=headroom)
+                assert r.gain_db == pytest.approx(r.clip_db - headroom, abs=1)
 
 
 def test_a_steady_signal_keeps_every_frame_and_bursts_leave_the_gaps():
