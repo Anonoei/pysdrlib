@@ -165,6 +165,8 @@ Running a server and transmitting:
   each, so fewer is faster. The tuner's I2C repeater stays on while streaming (a patch of the vendored librtlsdr: each
   turn on or off cost two transfers, and every tuner call made one of each), and the transfer that takes the control
   endpoint's stall after it was idle is skipped when it was just used.
+- An RX-888 stops in 4 ms (was about 490) and changes its sample rate in 24 (was 420): its statistics thread slept half a
+  second at a time, and stopping waited for it (a patch of the vendored core).
 - In a source checkout `pysdrlib build` also compiles pysdrlib's own extensions in place, those whose sources changed.
 - The air's mixing, and the simulated radios' noise, tones and receiver flaws, are C++ with the GIL released, vectorized
   (AVX2, AVX-512: the CPU picks, and `PYSDRLIB_SIMD` caps it), all giving the same bits for any block size: about 5x

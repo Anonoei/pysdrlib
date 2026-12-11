@@ -389,7 +389,9 @@ void RadioHandlerClass::CaculateStats()
 			
 		}
 #else
-		std::this_thread::sleep_for(0.5s);
+		// (in slices: Stop() joins this thread, and a half second's sleep was all of that wait)
+		for (int slice = 0; slice < 100 && run; slice++)
+			std::this_thread::sleep_for(5ms);
 #endif
 	}
 	return;
