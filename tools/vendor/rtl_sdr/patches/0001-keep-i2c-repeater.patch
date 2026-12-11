@@ -1,0 +1,58 @@
+diff -ruN a/librtlsdr/include/rtl-sdr.h b/librtlsdr/include/rtl-sdr.h
+--- a/librtlsdr/include/rtl-sdr.h	2026-12-11 09:48:44.059459239 -1000
++++ b/librtlsdr/include/rtl-sdr.h	2026-12-11 09:48:44.061595584 -1000
+@@ -293,6 +293,16 @@
+ RTLSDR_API int rtlsdr_set_agc_mode(rtlsdr_dev_t *dev, int on);
+ 
+ /*!
++ * pysdrlib: leave the tuner's I2C repeater on between tuner calls (each turn on or off is two control transfers, and
++ * every tuner call makes one of each). Turning it off again when `keep` is 0.
++ *
++ * \param dev the device handle given by rtlsdr_open()
++ * \param keep 1 to keep the repeater on, 0 to let tuner calls turn it off
++ * \return 0 on success
++ */
++RTLSDR_API int rtlsdr_set_keep_i2c_repeater(rtlsdr_dev_t *dev, int keep);
++
++/*!
+  * Enable or disable the direct sampling mode. When enabled, the IF mode
+  * of the RTL2832 is activated, and rtlsdr_set_center_freq() will control
+  * the IF-frequency of the DDC, which can be used to tune from 0 to 28.8 MHz
+diff -ruN a/librtlsdr/src/librtlsdr.c b/librtlsdr/src/librtlsdr.c
+--- a/librtlsdr/src/librtlsdr.c	2026-12-11 09:48:44.059895168 -1000
++++ b/librtlsdr/src/librtlsdr.c	2026-12-11 09:48:44.062066099 -1000
+@@ -98,6 +98,9 @@
+ 	enum rtlsdr_async_status async_status;
+ 	int async_cancel;
+ 	int use_zerocopy;
++	/* pysdrlib: the tuner's I2C repeater as last set (0: not known, 1: off, 2: on), and whether to leave it on */
++	int i2c_repeater;
++	int keep_i2c_repeater;
+ 	/* rtl demod context */
+ 	uint32_t rate; /* Hz */
+ 	uint32_t rtl_xtal; /* Hz */
+@@ -574,7 +577,23 @@
+ 
+ void rtlsdr_set_i2c_repeater(rtlsdr_dev_t *dev, int on)
+ {
+-	rtlsdr_demod_write_reg(dev, 1, 0x01, on ? 0x18 : 0x10, 1);
++	/* pysdrlib: each toggle is two control transfers (the write and the dummy read after it), and a tuner call
++	 * toggles on and off around itself: a repeater already as asked is left, and one asked off stays on while kept */
++	if (!on && dev->keep_i2c_repeater && dev->i2c_repeater == 2)
++		return;
++	if (dev->i2c_repeater == (on ? 2 : 1))
++		return;
++	dev->i2c_repeater = rtlsdr_demod_write_reg(dev, 1, 0x01, on ? 0x18 : 0x10, 1) ? 0 : (on ? 2 : 1);   /* (a lost write: not known) */
++}
++
++int rtlsdr_set_keep_i2c_repeater(rtlsdr_dev_t *dev, int keep)
++{
++	if (!dev)
++		return -1;
++	dev->keep_i2c_repeater = keep;
++	if (!keep && dev->i2c_repeater == 2)
++		rtlsdr_set_i2c_repeater(dev, 0);
++	return 0;
+ }
+ 
+ int rtlsdr_set_fir(rtlsdr_dev_t *dev)

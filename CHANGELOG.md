@@ -161,6 +161,10 @@ Running a server and transmitting:
 
 - An RTL-SDR changes gain and gets fresh samples in about half the time (its USB transfers are about 5 ms, not 55 ms
   at 2.4 MS/s, and a gain change sends half as much): a gain search there takes about 2 s, not 3 to 6.
+- An RTL-SDR retunes in about 48 ms (was 66) and a sweep step takes 61 ms (was 90): its USB control transfers are about 4 ms
+  each, so fewer is faster. The tuner's I2C repeater stays on while streaming (a patch of the vendored librtlsdr: each
+  turn on or off cost two transfers, and every tuner call made one of each), and the transfer that takes the control
+  endpoint's stall after it was idle is skipped when it was just used.
 - In a source checkout `pysdrlib build` also compiles pysdrlib's own extensions in place, those whose sources changed.
 - The air's mixing, and the simulated radios' noise, tones and receiver flaws, are C++ with the GIL released, vectorized
   (AVX2, AVX-512: the CPU picks, and `PYSDRLIB_SIMD` caps it), all giving the same bits for any block size: about 5x

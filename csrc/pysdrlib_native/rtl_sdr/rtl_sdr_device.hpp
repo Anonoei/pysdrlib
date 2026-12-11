@@ -76,6 +76,7 @@ private:
     void stop_stream();
 
     std::mutex stream_mutex_;
+    std::atomic<int64_t> last_control_{0};   // (steady clock, ns) when the last control transfers ended: see past_stall
     std::thread reader_;
     std::atomic<bool> running_{false};
     std::atomic<uint32_t> transfer_samples_{0};

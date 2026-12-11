@@ -293,6 +293,16 @@ RTLSDR_API int rtlsdr_set_testmode(rtlsdr_dev_t *dev, int on);
 RTLSDR_API int rtlsdr_set_agc_mode(rtlsdr_dev_t *dev, int on);
 
 /*!
+ * pysdrlib: leave the tuner's I2C repeater on between tuner calls (each turn on or off is two control transfers, and
+ * every tuner call makes one of each). Turning it off again when `keep` is 0.
+ *
+ * \param dev the device handle given by rtlsdr_open()
+ * \param keep 1 to keep the repeater on, 0 to let tuner calls turn it off
+ * \return 0 on success
+ */
+RTLSDR_API int rtlsdr_set_keep_i2c_repeater(rtlsdr_dev_t *dev, int keep);
+
+/*!
  * Enable or disable the direct sampling mode. When enabled, the IF mode
  * of the RTL2832 is activated, and rtlsdr_set_center_freq() will control
  * the IF-frequency of the DDC, which can be used to tune from 0 to 28.8 MHz
