@@ -26,6 +26,15 @@ template <class F> int past_stall(rtlsdr_dev_t* dev, F call) {
     int result = call();
     return result == USB_PIPE_STALL ? call() : result;
 }
+
+// librtlsdr's own transfers are 256 KiB, 55 ms at 2.4 MS/s, and a change takes two of them to show: here one holds
+// about 10 ms, in the sizes below, with as many on the way as give about the same buffering
+constexpr double TRANSFER_SECONDS = 0.01;
+constexpr uint32_t TRANSFER_STEP = 16384, TRANSFER_MOST = 65536, TRANSFERS = 64;   // (bytes, bytes, count)
+uint32_t transfer_bytes(uint32_t rate) {
+    auto bytes = static_cast<uint32_t>(rate * 2.0 * TRANSFER_SECONDS);
+    return std::clamp((bytes + TRANSFER_STEP - 1) / TRANSFER_STEP * TRANSFER_STEP, TRANSFER_STEP, TRANSFER_MOST);
+}
 }
 
 uint32_t rtlsdr_device_count() { return rtlsdr_get_device_count(); }
@@ -60,6 +69,7 @@ void RTLSDRDevice::open(uint32_t index) {
                             "rtlsdr_open failed: no permission to use the USB device (check your udev rules), "
                             "or something else is using it");
     handle_ = dev;
+    manual_ = false;
 }
 
 void RTLSDRDevice::open_by_serial(const std::string& serial) {
@@ -94,8 +104,10 @@ void RTLSDRDevice::start_rx() {
     if (reader_.joinable()) reader_.join();   // a stream that ended by itself
     rtlsdr_check(rtlsdr_reset_buffer(dev), "rtlsdr_reset_buffer");
     running_ = true;
-    reader_ = std::thread([this, dev] {
-        rtlsdr_read_async(dev, &RTLSDRDevice::rx_trampoline, this, 0, 0);   // blocks until cancelled
+    uint32_t length = transfer_bytes(rtlsdr_get_sample_rate(dev));
+    transfer_samples_ = length / 2;
+    reader_ = std::thread([this, dev, length] {
+        rtlsdr_read_async(dev, &RTLSDRDevice::rx_trampoline, this, TRANSFERS, length);   // blocks until cancelled
         running_ = false;
     });
 }
@@ -168,7 +180,10 @@ double RTLSDRDevice::set_rx_rf_gain(double gain_db) {
     double nearest = *std::min_element(steps.begin(), steps.end(), [&](double a, double b) {
         return std::fabs(a - gain_db) < std::fabs(b - gain_db);
     });
-    rtlsdr_check(past_stall(dev, [&] { return rtlsdr_set_tuner_gain_mode(dev, 1); }), "rtlsdr_set_tuner_gain_mode");
+    if (!manual_) {   // (a control transfer takes ms: only when it changes anything)
+        rtlsdr_check(past_stall(dev, [&] { return rtlsdr_set_tuner_gain_mode(dev, 1); }), "rtlsdr_set_tuner_gain_mode");
+        manual_ = true;
+    }
     int tenths = static_cast<int>(std::lround(nearest * 10));
     rtlsdr_check(past_stall(dev, [&] { return rtlsdr_set_tuner_gain(dev, tenths); }), "rtlsdr_set_tuner_gain");
     return nearest;
@@ -177,7 +192,9 @@ double RTLSDRDevice::set_rx_rf_gain(double gain_db) {
 void RTLSDRDevice::set_agc(bool enable) {
     std::lock_guard<std::recursive_mutex> life(life_);
     rtlsdr_dev_t* dev = require();
+    manual_ = false;   // (until it is known to have worked)
     rtlsdr_check(past_stall(dev, [&] { return rtlsdr_set_tuner_gain_mode(dev, enable ? 0 : 1); }), "rtlsdr_set_tuner_gain_mode");
+    manual_ = !enable;
 }
 
 void RTLSDRDevice::set_bias_t(bool enable) {

@@ -38,7 +38,8 @@ PYBIND11_MODULE(_rtl_sdr, m) {
         // queries
         .def("gains", &RTLSDRDevice::gains, nogil)
         .def_property_readonly("tuner", py::cpp_function(&RTLSDRDevice::tuner, nogil))
-        .def("usb_strings", &RTLSDRDevice::usb_strings, nogil);
+        .def("usb_strings", &RTLSDRDevice::usb_strings, nogil)
+        .def_property_readonly("transfer_samples", &RTLSDRDevice::transfer_samples);
 
     m.def("device_count", [] { return rtlsdr_device_count(); });
     m.def("device_info", &rtlsdr_device_info);   // (name, manufacturer, product, serial)

@@ -33,10 +33,10 @@ class RTLSDR(NativeDevice):
     CAN_TRANSMIT = False
     DUPLEX = False
     SAMPLE_FORMAT = convert.UINT8 # the RTL2832U delivers interleaved unsigned 8-bit I/Q, offset binary
-    TRANSFER_SAMPLES = 131072   # librtlsdr's transfers, 256 KiB: over half a second at the lowest rates
-    # After a retune: up to two of librtlsdr's 256 KiB transfers (131072 samples each) were filled before it,
-    # and the tuner's PLL takes a few milliseconds
-    RETUNE_SAMPLES = 2 * 131072
+    TRANSFER_SAMPLES = 32768   # the most one USB transfer holds (64 KiB; about 10 ms of samples is what is asked for)
+    # After a retune: up to two transfers were filled before it (`caps.retune_samples` is the stream's own, from
+    # `_start_rx` on), and the tuner's PLL takes a few milliseconds
+    RETUNE_SAMPLES = 2 * 32768
     RETUNE_SETTLE = 0.005
 
     device: lib.rtl_sdr.device   # the extension's device (None until `open`)
@@ -77,6 +77,11 @@ class RTLSDR(NativeDevice):
             chosen = actual
         self._rate_changed(chosen)
         return chosen
+    def _start_rx(self):
+        super()._start_rx()
+        transfer = self.device.transfer_samples
+        if isinstance(transfer, int) and transfer > 0:
+            self.caps.retune_samples = 2 * transfer
     def _set_rx_freq(self, freq, channel=0):
         self.device.set_freq(int(freq))
 

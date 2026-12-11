@@ -16,6 +16,9 @@
   `set_agc(True)` (or `set_rx_gain_mode("agc")`) lets the tuner choose instead, until a gain is set
 - Bias-T (RTL-SDR Blog V3 and V4 only), frequency correction in ppm (`set_freq_correction`)
 - `open(serial_number=None, index=0)` picks a dongle when several are attached
+- Samples arrive in USB transfers of about 10 ms (sized to the rate when receiving starts), so a `flush` or a change
+  made with `flush=True` waits about 25 ms plus the change itself. Each USB control transfer takes some ms (9 on one
+  host: a gain change there is 44 ms, a gain search about 2 s)
 - On some hosts USB stalls the first control transfer after a pause while samples stream (`LIBUSB_ERROR_PIPE`, -9;
   an RTL-SDR Blog V4 in an LXC container, after about a second, every time). The driver retries a gain, frequency,
   rate, correction or bias-T change once, so only librtlsdr's own log (`rtlsdr_demod_write_reg failed with -9`) shows it

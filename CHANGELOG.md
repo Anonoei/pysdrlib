@@ -129,6 +129,8 @@ Running a server and transmitting:
 
 ### Changed
 
+- An RTL-SDR changes gain and gets fresh samples in about half the time (its USB transfers are about 10 ms, not 55 ms
+  at 2.4 MS/s, and a gain change sends half as much): a gain search there takes about 2 s, not 3 to 6.
 - In a source checkout `pysdrlib build` also compiles pysdrlib's own extensions in place, those whose sources changed.
 - The air's mixing, and the simulated radios' noise, tones and receiver flaws, are C++ with the GIL released, vectorized
   (AVX2, AVX-512: the CPU picks, and `PYSDRLIB_SIMD` caps it), all giving the same bits for any block size: about 5x

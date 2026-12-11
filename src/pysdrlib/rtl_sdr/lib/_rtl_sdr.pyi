@@ -122,6 +122,9 @@ class device:
     def rx_slots(self) -> int:
         ...
     @property
+    def transfer_samples(self) -> int:
+        ...
+    @property
     def tuner(self) -> str:
         ...
 def device_count() -> int:

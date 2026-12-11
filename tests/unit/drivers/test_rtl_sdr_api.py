@@ -22,6 +22,14 @@ def calls(sdr, name):
     return sdr.device.of(name)
 
 
+def test_a_flush_waits_for_the_streams_own_transfers(sdr):
+    sdr.initialize(freq=100e6, rate=2.4e6)
+    assert sdr.caps.retune_samples == RTLSDR.RETUNE_SAMPLES   # (not streaming yet: the most)
+    sdr.device.transfer_samples = 24576   # (what the extension says of the stream it started)
+    sdr.start_rx()
+    assert sdr.caps.retune_samples == 2 * 24576
+
+
 class TestSampleRate:
     def test_rates_in_the_gap_are_made_by_the_ddc_from_a_multiple(self, sdr):
         sdr.device.calls.clear()   # (what `open` asked for)
