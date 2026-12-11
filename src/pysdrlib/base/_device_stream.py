@@ -247,7 +247,8 @@ class _Stream:
         stops rising at the top is compression, left out of the fit and a cap on the gain; a knee below the least gain
         measured shows nothing about the least gains (where a radio's noise figure worsens), so the gain is at least
         12 dB over the least.
-        The floor is the median bin of the quietest part of each read (`gain.quiet_floor`: bursts don't raise it),
+        The floor is the median bin of the quiet stretches of each read (`gain.quiet_floor`: bursts with gaps of a frame,
+        1024 samples, don't raise it; `count` has to span a gap, as it has to span a burst),
         leaving DC out; a signal that is always there over more than half the band reads as the floor. Where there are
         strong signals, their own SNR is the check on the knee: if it still grows past it (a busy band, or a radio whose
         floor the model misreads), the gain goes up to where it stops (`gain.plateau`: fitted, as one read's SNR moves

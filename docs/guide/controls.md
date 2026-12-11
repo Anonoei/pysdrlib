@@ -84,8 +84,10 @@ split stays. `report.stages_db` is the split set; a later `set_rx_gain` puts the
 Gain doesn't remove DC offset or LO leakage. The search leaves the bins at DC out, and `report.dc_db` says how strong
 they are. Remove them with `dc_correction`, the radio's own correction (UHD's `dc_offset_auto`), or move them out of the
 band with [`set_rx_lo_offset`](receiving.md#keeping-the-lo-out-of-the-band) (a sweep: `sweep(offset=)`). Fixed spurs of the radio's own (clocks) don't grow with gain, so
-the distortion test passes over them. The floor is the median bin of the quietest part of each read, so bursts
-don't raise it, and the distortion test compares two pairs of reads, so a burst isn't taken for distortion. A signal
+the distortion test passes over them. The floor is the median bin of the quiet stretches of each read, so bursts
+don't raise it while there are gaps between them of 1024 samples or more (about twice that to be sure) inside a look of
+`count` samples. A burst longer than a look, or traffic with only shorter gaps, still reads as the floor and gets too
+little gain: give a longer `count`, or `"auto-clip"`. and the distortion test compares two pairs of reads, so a burst isn't taken for distortion. A signal
 that is always there and fills more than half the band reads as the floor. The search allows for that: a floor that
 stops rising at the top of the gains is compression and caps the gain, and where the floor rises with the gain from
 the least gain up (a knee below every gain measured), it takes at least 12 dB over the least, as a radio's noise

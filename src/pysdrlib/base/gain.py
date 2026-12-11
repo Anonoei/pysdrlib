@@ -81,25 +81,49 @@ def noise_floor(p_db, dc: int | None = None):
     floor = np.percentile(p[..., keep], 45, axis=-1)   # the median of the weakest nine tenths
     return float(floor) if p.ndim == 1 else floor
 
+def quiet_frames(x, nfft: int | None = None):
+    """The quiet stretches of 1-D samples, end to end: of its frames (`nfft` samples, or the least multiple of it that is
+    `settings.gain.FRAME`), those within `settings.gain.QUIET_DB` of the power of the `settings.gain.QUIET_FRAMES`th
+    quietest. A steady signal keeps every frame; bursts leave the gaps between them, which must be longer than a
+    frame. All of `x` when it is under twice that many frames"""
+    x = np.asarray(x)
+    nfft = int(settings.gain.NFFT if nfft is None else nfft)
+    frame = nfft * max(1, math.ceil(settings.gain.FRAME / nfft))
+    least = settings.gain.QUIET_FRAMES
+    n = x.shape[-1] // frame
+    if n < 2 * least:
+        return x
+    frames = x[:n * frame].reshape(n, frame)
+    power = np.mean(frames.real ** 2 + frames.imag ** 2, axis=1)
+    quiet = power <= np.partition(power, least - 1)[least - 1] * 10 ** (settings.gain.QUIET_DB / 10)
+    return frames[quiet].reshape(-1)
+
+def _quiet_pieces(x, parts, nfft):
+    """The `quiet_frames` of 1-D samples in up to `parts` pieces, none of them a few frames only (a spectrum of those
+    reads low)"""
+    q = quiet_frames(x, nfft)
+    if len(q) < len(x):
+        parts = max(1, min(parts, len(q) // (settings.gain.QUIET_FRAMES * settings.gain.FRAME)))
+    n = len(q) // parts
+    return [q] if n < 64 else [q[k * n:(k + 1) * n] for k in range(parts)]
+
 def quiet_floor(samples, parts: int = 8, nfft: int | None = None):
-    """The `noise_floor` of `samples` (full scale +-1; (channels, n): each channel's) in their quietest of `parts`
-    pieces: noise is there all the time, while a burst (or anything else that comes and goes) raises the floor of the
-    pieces it is in"""
+    """The `noise_floor` of `samples` (full scale +-1; (channels, n): each channel's) in their quiet stretches
+    (`quiet_frames`), the least over `parts` pieces of those: noise is there all the time, while a burst (or anything
+    else that comes and goes) raises the floor of the frames it is in"""
     x = np.asarray(samples)
-    n = x.shape[-1] // parts
-    if n < 64:
-        return noise_floor(psd(x, nfft))
-    floors = [noise_floor(psd(x[..., k * n:(k + 1) * n], nfft)) for k in range(parts)]
-    return np.min(floors, axis=0) if x.ndim > 1 else float(min(floors))
+    if x.ndim > 1:
+        return np.array([quiet_floor(row, parts, nfft) for row in x])
+    return float(min(noise_floor(psd(p, nfft)) for p in _quiet_pieces(x, parts, nfft)))
 
 def quiet_psd(samples, parts: int = 8, nfft: int | None = None):
-    """The `psd` of what is there all the time: each bin's least over `parts` pieces of `samples`. A burst (and
-    distortion it makes) is not in it, and a modulated signal's bins move less than in one psd"""
+    """The `psd` of what is there all the time: each bin's least over `parts` pieces of the quiet stretches of `samples`
+    (`quiet_frames`). A burst (and distortion it makes) is not in it, and a modulated signal's bins move less than in
+    one psd"""
     x = np.asarray(samples)
-    n = x.shape[-1] // parts
-    if n < 64:
-        return psd(x, nfft)
-    return np.min([psd(x[..., k * n:(k + 1) * n], nfft) for k in range(parts)], axis=0)
+    if x.ndim > 1:
+        return np.array([quiet_psd(row, parts, nfft) for row in x])
+    return np.min([psd(p, nfft) for p in _quiet_pieces(x, parts, nfft)], axis=0)
 
 def dc_level(p_db, dc: int | None = None):
     """How far the strongest bin within `dc_width` of DC stands over the `noise_floor` (dB): DC offset and LO leakage.

@@ -94,6 +94,32 @@ def test_snr_goal_stops_at_the_knee_with_the_snr_of_the_most_gain():
         assert not r.nonlinear_hz and len(r.floor_db) >= 5
 
 
+def qpsk_bursts(on, every):
+    """Bursts filling FLAWED's band at 2 MS/s"""
+    return [{"offset": 0, "level": -60, "period": every, "duration": on, "symbol_rate": 2e6 / 1.35}]
+
+
+@pytest.mark.parametrize("on, every", [(0.5e-3, 10e-3), (0.5e-3, 5e-3), (1e-3, 2e-3)])
+def test_frequent_bursts_are_not_taken_for_the_noise_floor(on, every):
+    """Every eighth of a read held one, so the floor was the bursts': 20-32 dB where 66 is right, losing them 39 dB"""
+    with pysdrlib.open("sim", **{**FLAWED, "tones": [], "bursts": qpsk_bursts(on, every)}) as sdr:
+        sdr.initialize(freq=100e6, rate=2e6)
+        sdr.set_rx_gain("auto")
+        assert sdr.get_rx_gain_db() == pytest.approx(66, abs=2)
+
+
+def test_a_steady_signal_keeps_every_frame_and_bursts_leave_the_gaps():
+    rng = np.random.default_rng(0)
+    noise = (0.01 * (rng.standard_normal(1 << 17) + 1j * rng.standard_normal(1 << 17))).astype(np.complex64)
+    assert len(gains.quiet_frames(noise)) == len(noise)
+    x = noise.copy()
+    for at in range(0, len(x), 4096):   # (half of it, 20 dB up: gaps of two frames)
+        x[at:at + 2048] *= 10
+    quiet = gains.quiet_frames(x)
+    assert len(quiet) == len(x) // 2 and gains.quiet_floor(x) == pytest.approx(gains.quiet_floor(noise), abs=0.5)
+    assert np.mean(gains.quiet_psd(x)) == pytest.approx(np.mean(gains.quiet_psd(noise)), abs=1.5)
+
+
 def test_snr_goal_steps_down_out_of_distortion():
     # IM3 = 3 (g - 90) dBFS at 130+30 and 100-30 kHz: well over the floor at the knee, under it ~8 dB lower
     with pysdrlib.open("sim", **FLAWED, oip3=0) as sdr:

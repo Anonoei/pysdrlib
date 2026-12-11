@@ -255,3 +255,22 @@ def test_an_overload_still_counting_the_search_does_not_start_another():
     t.searched(3.0)                                  # still overloaded after it (as at the least gain)
     assert t.observe(4.0, x, False, 0.3) is None
     assert "overload" in t.observe(3.0 + settings.track.MIN_INTERVAL, x, False, 0.3)
+
+
+def test_bursts_are_not_a_floor_that_moved(monkeypatch):
+    for name in ("HOLD", "MIN_INTERVAL", "FLOOR_EVERY"):
+        monkeypatch.setattr(settings.track, name, 0.0)   # (reads here are faster than the radio's)
+    bursts = [{"offset": 0, "level": -60, "period": 5e-3, "duration": 0.5e-3, "symbol_rate": 2e6 / 1.35}]
+    with pysdrlib.open("sim", bursts=bursts, tones=[], noise=-110, gain_ref=30, adc_noise=-80, seed=1, realtime=False,
+                       sample_format="cf32") as sdr:
+        sdr.initialize(freq=100e6, rate=2e6)
+        sdr.set_rx_gain_mode("track")
+        sdr.start_rx()
+        sdr.read(65536)
+        asked = []
+        find = sdr.find_gain
+        monkeypatch.setattr(sdr, "find_gain", lambda **k: (asked.append(k), find(**k))[1])
+        for _ in range(30):
+            sdr.read(65536)
+        assert asked == []
+        sdr.stop_rx()

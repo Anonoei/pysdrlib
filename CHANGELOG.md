@@ -156,6 +156,8 @@ Running a server and transmitting:
 - The help of the `gain` and `gain_mode` controls (`pysdrlib.controls`) names `track-clip`.
 - `find_gain(goal="snr")` on a radio with several gain stages often kept the radio's own split without comparing the
   others, and judged them by their nominal gain: a HackRF's amplifier stayed off where it was worth 10 dB of SNR.
+- `find_gain(goal="snr")` took frequent bursts for the noise floor and set far too little gain (20 dB where 66 was
+  right, 39 dB of their SNR lost), and gain tracking took them for a floor that moved, searching again and again.
 - A `read` of several channels reported only the overload of its first 20 ms (`RxMeta.overload`).
 - A server that could not start (its port taken, say) could hang the program later, in Python's garbage collector.
 - A HackRF whose sample rate was changed straight after `start_rx` stalled, or delivered a fifth of the rate, until

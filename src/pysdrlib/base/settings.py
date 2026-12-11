@@ -42,6 +42,9 @@ class io:
 
 class gain:
     NFFT = 1024              # bins of the spectra `find_gain(goal="snr")` measures the noise floor and distortion in
+    FRAME = 1024             # samples of the frames a read's quiet stretches are picked from (`gain.quiet_frames`)
+    QUIET_FRAMES = 8         # the quiet level is the power of this quietest frame (and a read of under twice as many is used whole)
+    QUIET_DB = 1.0           # frames this far over it are quiet: a steady signal's all are, a burst's are not
     LADDER = 7               # gains `find_gain(goal="snr")` measures the noise floor at, from the least to the ceiling
     STEP_DB = 6.0            # the least gain step its distortion test compares across (linear: 6 dB; third-order: 18)
     MAX_BACKOFF_DB = 12.0    # how far below the knee (or the ceiling) distortion may push the gain (two steps)
