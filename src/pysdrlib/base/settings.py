@@ -19,6 +19,7 @@ class lifetime:
 class tx:
     CHUNK = 16384            # samples a multi-channel write queues per channel at a time (so no channel's queue starves another)
     STALL = 1.0              # seconds a write's queue may take nothing before it is stalled, for a device with no `stall_timeout`
+    CAL_SPAN = 100e6         # Hz a transmit frequency may move from the one calibrated at before `tx_quality="clean"` calibrates again
     BLOCK = 1 << 17          # the most samples a transmit queue may take in one piece (a remote device's blocks)
 
 class track:

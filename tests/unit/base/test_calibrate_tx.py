@@ -53,3 +53,52 @@ def test_a_usrp_calibrates_only_when_asked(make_sdr, spec):
 def test_the_caps_field_travels():
     c = Capabilities("loop", tx_calibration=True)
     assert from_json(c.json()).tx_calibration and not without_tx(c).tx_calibration
+
+
+def test_quiet_is_the_default_and_start_tx_never_calibrates(sdr, spec):
+    assert sdr.get_tx_quality() == "quiet"
+    if not sdr.caps.tx_calibration:
+        return
+    ran = []
+    sdr._calibrate_tx = lambda ch: ran.append(ch)
+    sdr.set_tx_freq(915e6)
+    sdr.start_tx(); sdr.stop_tx()
+    assert ran == []
+
+
+def test_clean_calibrates_at_a_start_far_from_the_last_calibration(sdr, spec):
+    if not sdr.caps.tx_calibration:
+        return
+    ran = []
+    sdr._calibrate_tx = lambda ch: ran.append(ch)
+    assert sdr.set_tx_quality("clean") == "clean"
+    sdr.set_tx_freq(915e6)
+    sdr.start_tx(); sdr.stop_tx()
+    sdr.start_tx(); sdr.stop_tx()                 # the same frequency: still calibrated
+    sdr.set_tx_freq(915.05e6)
+    sdr.start_tx(); sdr.stop_tx()                 # within 100 MHz
+    assert ran == [0]
+    sdr.set_tx_freq(433e6)
+    sdr.start_tx(); sdr.stop_tx()
+    assert ran == [0, 0] and sdr.status()["tx_calibrated"] == 433e6
+
+
+def test_a_quality_is_quiet_or_clean(sdr):
+    with pytest.raises(err.InvalidValue):
+        sdr.set_tx_quality("loud")
+
+
+def test_clean_changes_nothing_on_a_radio_without_a_calibration(sdr, spec):
+    if sdr.caps.tx_calibration or not sdr.caps.channels.get("tx"):
+        return
+    sdr.set_tx_quality("clean")
+    sdr.set_tx_freq(sdr.caps.default_freq)
+    sdr.start_tx(); sdr.stop_tx()
+    assert sdr.status()["tx_calibrated"] is None
+
+
+def test_status_is_the_same_dict_on_every_radio(sdr, spec):
+    s = sdr.status()
+    assert {"open", "rx", "tx", "rx_freq", "tx_freq", "clock_source", "ref_locked", "lo_locked", "temperature", "time",
+            "tx_calibrated", "tx_quality", "dc_correction", "settings"} <= set(s)
+    assert s["open"] and not s["rx"] and not s["tx"]

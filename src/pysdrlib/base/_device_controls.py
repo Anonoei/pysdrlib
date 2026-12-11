@@ -1,6 +1,6 @@
 """`Device`'s filter, antenna, clock, sensors and device-specific settings"""
 from .. import err
-from . import capture as _capture
+from . import capture as _capture, settings
 
 
 class _Controls:
@@ -194,6 +194,62 @@ class _Controls:
             raise err.InvalidValue("calibrate_tx: set the transmit frequency first (it calibrates where the transmitter is tuned)")
         self.log.info("calibrate_tx(%s)", channel)
         self._calibrate_tx(channel)
+        self._tx_calibrated[channel] = self.get_tx_freq(channel)
+    def status(self):
+        """What the radio is doing and how it is kept, one dict the same on every radio (a key it has no meaning for is
+        None). Cheap enough to poll, and never changes the radio:
+
+        - open, rx, tx (bool): the stream states
+        - rx_freq, rx_rate (channel 0), tx_freq, tx_rate: where it is tuned (None: not set)
+        - clock_source: the reference in use (`get_clock_source`); ref_locked, lo_locked, temperature: the standard sensors
+          (`sensors`), None where the radio doesn't report them
+        - time: the device's clock (None without one)
+        - tx_calibrated: the frequency (Hz) the transmitter was last calibrated at, or None (not by `calibrate_tx`, or not
+          calibratable: `caps.tx_calibration`); tx_quality: `get_tx_quality`
+        - dc_correction: the software DC removal; settings: the radio's own tracking and similar settings, by name
+          (`settings`)"""
+        out = {"open": self._state["open"], "rx": self._state["rx"], "tx": self._state["tx"],
+               "tx_quality": self.tx_quality, "dc_correction": self.dc_correction,
+               "tx_calibrated": self._tx_calibrated.get(self._tx_channels[0]), "clock_source": None,
+               "rx_freq": None, "rx_rate": None, "tx_freq": None, "tx_rate": None,
+               "ref_locked": None, "lo_locked": None, "temperature": None, "time": None, "settings": {}}
+        if not self._state["open"]:
+            return out
+        out["clock_source"] = self.get_clock_source()
+        if self.caps.channels.get("rx"):
+            out["rx_freq"], out["rx_rate"] = self.get_rx_freq(), self.get_rx_sample_rate()
+        if self.caps.channels.get("tx"):
+            out["tx_freq"], out["tx_rate"] = self.get_tx_freq(), self.get_tx_sample_rate()
+        if self.caps.hardware_time:
+            out["time"] = self.get_time()
+        if self.caps.sensors:
+            have = self.sensors()
+            for key in ("ref_locked", "lo_locked", "temperature"):
+                out[key] = have.get(key)
+        for name in self.settings():
+            out["settings"][name] = self.get_setting(name)
+        return out
+    def set_tx_quality(self, quality):
+        """How the transmitter is kept: "quiet" (the default) puts nothing on the air but what you write: `start_tx` never
+        calibrates, so a radio that has a calibration (`caps.tx_calibration`) transmits with its reset I/Q balance (an image
+        about 36 dB down, on a B210). "clean" calibrates it at the first `start_tx` at a frequency 100 MHz or more from the
+        last calibration (`calibrate_tx`), so every transmission is as pure as the radio makes it, at the price of a carrier
+        pulse (a few ms, before the first sample) at that `start_tx`. A radio without a calibration is the same either way"""
+        if quality not in ("quiet", "clean"):
+            raise err.InvalidValue(f"tx_quality is 'quiet' or 'clean', not {quality!r}")
+        self.tx_quality = quality
+        return quality
+    def get_tx_quality(self):
+        """`set_tx_quality`'s setting"""
+        return self.tx_quality
+    def _calibrate_for_quality(self):
+        """At `start_tx`: calibrate the transmitters in use that `tx_quality="clean"` finds out of date"""
+        if self.tx_quality != "clean" or not self.caps.tx_calibration:
+            return
+        for ch in self._tx_channels:
+            freq, at = self.get_tx_freq(ch), self._tx_calibrated.get(ch)
+            if freq is not None and (at is None or abs(freq - at) >= settings.tx.CAL_SPAN):
+                self.calibrate_tx(ch)
     def measure_tx_rx_latency(self, burst_seconds=0.002, repeat=3, timeout=10.0):
         """Measure the time from a sample leaving the transmitter (at a time of the radio's clock: `start_tx(at=)`) to the same
         sample in what the receiver reads (`RxMeta.hw_time`'s clock), and keep it in `caps.tx_rx_latency` (seconds, with

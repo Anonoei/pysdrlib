@@ -32,3 +32,10 @@ def test_remote_radios_start_together(pair):
         got = g.read(20_000)
     assert [len(x) for x in got.samples] == [20_000, 20_000]
     assert all(m.hw_time is not None and abs(m.hw_time - t) < 1e-3 for m in got.meta)
+
+
+def test_status_and_tx_quality_reach_the_hosted_radio(pair):
+    assert pair[0].set_tx_quality("clean") == "clean"
+    assert pair[0].get_tx_quality() == "clean" and pair[1].get_tx_quality() == "quiet"
+    s = pair[0].status()
+    assert s["tx_quality"] == "clean" and s["rx_rate"] == 1e6
