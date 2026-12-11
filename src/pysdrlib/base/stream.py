@@ -126,7 +126,8 @@ class RxMeta:
     whole block being at the new setting, while one made after a flush is)
     overload: with a software DDC (or the RX-888's own), the share of its input at full scale since the previous read of the
     channel, which its output can't show: a strong signal outside the band it keeps still overloads the converter, and the
-    distortion lands inside. None: no DDC, the samples are the input (`gain.clip_fraction`), or a remote device's
+    distortion lands inside. None: no DDC, the samples are the input (`gain.clip_fraction`); the first block after a change
+    made with flush; or a remote device's
     hw_time: the radio's own clock at the first sample (seconds; UHD's device time, a replayed recording's time), for
     devices that timestamp their samples; None otherwise. Unlike `time` it has no host jitter, and two radios
     sharing a clock reference and a time (GPS, PPS) agree on it

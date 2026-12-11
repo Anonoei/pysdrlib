@@ -1,11 +1,12 @@
 """pysdrlib's DDC (csrc/pysdrlib_native/include/dsp/ddc.hpp): the engine, the receive queue it sits in front of, and a
 device's rates through it (on the simulator)"""
 import dataclasses
+import threading
 
 import numpy as np
 import pytest
 
-from pysdrlib import err
+from pysdrlib import err, units
 from pysdrlib.base.caps import Range
 from pysdrlib.base.lib import _samples
 from pysdrlib.sim import Sim
@@ -207,6 +208,22 @@ class TestDevice:
 
 
 
+class SettlingSim(NarrowSim):
+    """A gain change takes a while to show, as a HackRF's does: the samples until then are still at the gain before"""
+    RETUNE_SAMPLES = 131072
+
+    def _later(self, set_, gain, channel):
+        timer = threading.Timer(0.1, set_, (gain, channel))
+        timer.daemon = True
+        timer.start()
+
+    def _set_rx_if_gain(self, gain, channel=0):
+        self._later(super()._set_rx_if_gain, gain, channel)
+
+    def _set_rx_bb_gain(self, gain, channel=0):
+        self._later(super()._set_rx_bb_gain, gain, channel)
+
+
 class TestFindGainThroughTheDdc:
     """The ADC's overload is the input's: a signal outside the band the DDC keeps clips it all the same"""
 
@@ -222,6 +239,34 @@ class TestFindGainThroughTheDdc:
             finally:
                 sdr.close()
         assert found[250e3] == found[2e6] < 45   # (not the most gain there is: 102 dB)
+
+    def test_what_a_gain_change_discards_is_not_counted(self):
+        """The samples still at the gain before, which a flush skips, aren't the new gain's overload"""
+        found = {}
+        for rate in (250e3, 2e6):
+            sdr = SettlingSim(tones=[(30e3, -40), (400e3, -6)], gain_ref=32, block_samples=65536)
+            sdr.open()
+            try:
+                sdr.initialize(freq=100e6, rate=rate)
+                sdr.find_gain(count=65536)
+                found[rate] = sdr.get_rx_gain_db()
+            finally:
+                sdr.close()
+        assert abs(found[250e3] - found[2e6]) <= 1   # (a step: not the 13 dB the samples at the gain before cost)
+
+    def test_a_flushed_change_leaves_no_overload_behind(self):
+        """`RxMeta.overload` of the block after one: nothing from what was skipped"""
+        sdr = SettlingSim(tones=[(30e3, -40), (400e3, 6)], gain_ref=32, block_samples=65536)
+        sdr.open()
+        try:
+            sdr.initialize(freq=100e6, rate=250e3)
+            sdr.start_rx()
+            assert sdr.read(20000, timeout=5, meta=True)[1].overload > 0.05
+            sdr.set_rx_gain(units.dB(0), flush=True)
+            assert not sdr.read(20000, timeout=5, meta=True)[1].overload   # (the first block since)
+            assert sdr.read(20000, timeout=5, meta=True)[1].overload == 0.0
+        finally:
+            sdr.close()
 
 
 class TestOverloadReadOut:

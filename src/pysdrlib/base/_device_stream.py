@@ -409,6 +409,9 @@ class _Stream:
         seen = self.take_rx_overload((channel,), "read")
         if seen is None:
             return meta
+        if channel in self._overload_stale:   # (the count takes in what a flushed change skipped, at the setting before)
+            self._overload_stale.discard(channel)
+            return meta
         if seen[0] > settings.native.OVERLOAD_WARN and not self._overload_warned:
             self._overload_warned = True
             self.log.warning("the converter is overloaded: %.2g%% of its samples are at full scale (a strong signal, maybe "
@@ -439,6 +442,7 @@ class _Stream:
             for slot in range(len(self._rx_channels)):
                 self._rx_flush(slot=slot)
             self._rxstate.discard_before(total + self._settle_samples())
+            self._overload_stale = set(self._rx_channels)
 
     def _tuned(self, kind, value, dirs, channel, flush, at=None):
         """Record a frequency or rate for every (direction, channel) it changed, per caps.shared[kind]: "channel" (just

@@ -134,6 +134,9 @@ Running a server and transmitting:
 
 ### Fixed
 
+- `find_gain` and gain mode `"track"` through the software DDC (or on an RX-888) counted overload from samples still at
+  the gain before, and could settle tens of dB low (a HackRF with `set_rx_lo_offset`: 54 dB where 92 was right).
+  `RxMeta.overload` after a flushed change counted them too.
 - A server that could not start (its port taken, say) could hang the program later, in Python's garbage collector.
 - A HackRF whose sample rate was changed straight after `start_rx` stalled, or delivered a fifth of the rate, until
   stopped and started again.
