@@ -5,7 +5,7 @@ from ..base import convert
 from ..base.caps import Capabilities, GainStage, Range
 from .. import err
 
-from . import lib
+from . import lib, settings
 
 # The analog baseband filter bandwidths [Hz] the MAX2837 has
 BASEBAND_FILTERS = (
@@ -18,7 +18,7 @@ BASEBAND_FILTERS = (
 class HackRF(NativeDevice):
     TUNE_AT_OPEN = True
     NAME = "HackRF"
-    TX_IN_FLIGHT = 5 * 131072   # libhackrf's four USB transfers, and one for the radio's own buffer
+    TX_IN_FLIGHT = 5 * 131072   # libhackrf's four USB transfers, and one for the radio's own buffer (`_set_transfers`: the stream's)
     TX_TAIL_SECONDS = 0.02
     FIRST_SAMPLES_WAIT = 0.5   # the longest a rate change waits for a stream that has just started to deliver
     CLIENT_OPEN_ARGS = ("serial", "serial_number")
@@ -142,9 +142,18 @@ class HackRF(NativeDevice):
 
     # --- transmit --- #
     # HackRF is half-duplex: one synthesizer and one data path, so it receives or transmits, never both at once.
+    def _set_transfers(self):
+        """The USB transfers of the stream about to start (`settings.stream`), and what depends on them: the samples one
+        holds are what a retune leaves from before it, and the transmit queue is that many deep (and one of the radio's own)"""
+        self.device.set_transfer(settings.stream.TRANSFERS, settings.stream.TRANSFER_BYTES)
+        samples = settings.stream.TRANSFER_BYTES // 2
+        self.caps.retune_samples = samples
+        self.TX_IN_FLIGHT = (settings.stream.TRANSFERS + 1) * samples
+
     def _start_rx(self):
         if self.state["tx"]:
             raise err.Busy(f"{type(self).NAME} is half-duplex: stop_tx() before start_rx()")
+        self._set_transfers()
         self._switch_amp("rx", self._amp["rx"])
         super()._start_rx()
         self._starting = True
@@ -152,5 +161,6 @@ class HackRF(NativeDevice):
     def _start_tx(self):
         if self.state["rx"]:
             raise err.Busy(f"{type(self).NAME} is half-duplex: stop_rx() before start_tx()")
+        self._set_transfers()
         self._switch_amp("tx", self._amp["tx"])
         super()._start_tx()

@@ -2241,6 +2241,15 @@ extern ADDAPI size_t ADDCALL hackrf_get_transfer_buffer_size(hackrf_device* devi
 extern ADDAPI uint32_t ADDCALL hackrf_get_transfer_queue_depth(hackrf_device* device);
 
 /**
+ * Set the USB transfer queue of the next stream (pysdrlib's addition to libhackrf): `count` transfers (at least 2) of
+ * `buffer_size` bytes each (a multiple of 512). The defaults are 4 of 262144. Not while streaming.
+ * @return HACKRF_SUCCESS, HACKRF_ERROR_INVALID_PARAM or HACKRF_ERROR_BUSY
+ * @ingroup library
+ */
+extern ADDAPI int ADDCALL
+hackrf_set_transfer_queue(hackrf_device* device, uint32_t count, uint32_t buffer_size);
+
+/**
  * Read board revision of device
  * 
  * Requires USB API version 0x0106 or above!

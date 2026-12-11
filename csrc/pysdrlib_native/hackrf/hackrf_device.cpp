@@ -97,6 +97,11 @@ int HackRFDevice::rx_trampoline(hackrf_transfer* transfer) {
     return self->dispatch_rx(transfer->buffer, static_cast<size_t>(transfer->valid_length));
 }
 
+void HackRFDevice::set_transfer(uint32_t count, uint32_t bytes) {
+    std::lock_guard<std::recursive_mutex> life(life_);
+    hackrf_check(hackrf_set_transfer_queue(require(), count, bytes), "hackrf_set_transfer_queue");
+}
+
 void HackRFDevice::start_rx() {
     std::lock_guard<std::recursive_mutex> life(life_);
     if (tx_active_.load()) throw HardwareError(HACKRF_ERROR_BUSY, "HackRF is transmitting (half-duplex): stop_tx() first");

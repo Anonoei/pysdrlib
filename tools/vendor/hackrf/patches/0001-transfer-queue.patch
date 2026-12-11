@@ -1,0 +1,217 @@
+diff -ruN a/libhackrf/src/hackrf.c b/libhackrf/src/hackrf.c
+--- a/libhackrf/src/hackrf.c
++++ b/libhackrf/src/hackrf.c
+@@ -132,8 +132,8 @@
+ 	HACKRF_HW_SYNC_MODE_ON = 1,
+ } hackrf_hw_sync_mode;
+ 
+-#define TRANSFER_COUNT        4
+-#define TRANSFER_BUFFER_SIZE  262144
++#define TRANSFER_COUNT        4      /* the default of hackrf_set_transfer_queue */
++#define TRANSFER_BUFFER_SIZE  262144 /* (the same) */
+ #define DEVICE_BUFFER_SIZE    32768
+ #define USB_MAX_SERIAL_LENGTH 32
+ 
+@@ -148,7 +148,9 @@
+ 	void* rx_ctx;
+ 	void* tx_ctx;
+ 	volatile bool do_exit;
+-	unsigned char buffer[TRANSFER_COUNT * TRANSFER_BUFFER_SIZE];
++	uint32_t transfer_count;       /* USB transfers in the queue (hackrf_set_transfer_queue) */
++	uint32_t transfer_buffer_size; /* bytes in each */
++	unsigned char* buffer;         /* transfer_count * transfer_buffer_size, allocated with the transfers */
+ 	bool transfers_setup;           /* true if the USB transfers have been setup */
+ 	pthread_mutex_t transfer_lock;  /* must be held to cancel or restart transfers */
+ 	volatile int active_transfers;  /* number of active transfers */
+@@ -240,7 +242,7 @@
+ 		// while we're in the middle of trying to cancel them all.
+ 		pthread_mutex_lock(&device->transfer_lock);
+ 
+-		for (transfer_index = 0; transfer_index < TRANSFER_COUNT;
++		for (transfer_index = 0; transfer_index < device->transfer_count;
+ 		     transfer_index++) {
+ 			if (device->transfers[transfer_index] != NULL) {
+ 				libusb_cancel_transfer(device->transfers[transfer_index]);
+@@ -268,13 +270,13 @@
+ 	}
+ }
+ 
+-static int free_transfers(hackrf_device* device)
++static void release_transfers(hackrf_device* device)
+ {
+ 	uint32_t transfer_index;
+ 
+ 	if (device->transfers != NULL) {
+ 		// libusb_close() should free all transfers referenced from this array.
+-		for (transfer_index = 0; transfer_index < TRANSFER_COUNT;
++		for (transfer_index = 0; transfer_index < device->transfer_count;
+ 		     transfer_index++) {
+ 			if (device->transfers[transfer_index] != NULL) {
+ 				libusb_free_transfer(device->transfers[transfer_index]);
+@@ -284,6 +286,13 @@
+ 		free(device->transfers);
+ 		device->transfers = NULL;
+ 	}
++	free(device->buffer);
++	device->buffer = NULL;
++}
++
++static int free_transfers(hackrf_device* device)
++{
++	release_transfers(device);
+ 
+ 	libusb_free_transfer(device->flush_transfer);
+ 
+@@ -295,15 +304,22 @@
+ 	if (device->transfers == NULL) {
+ 		uint32_t transfer_index;
+ 		device->transfers = (struct libusb_transfer**) calloc(
+-			TRANSFER_COUNT,
++			device->transfer_count,
+ 			sizeof(struct libusb_transfer*));
+ 		if (device->transfers == NULL) {
+ 			return HACKRF_ERROR_NO_MEM;
+ 		}
+ 
+-		memset(device->buffer, 0, TRANSFER_COUNT * TRANSFER_BUFFER_SIZE);
++		device->buffer = (unsigned char*) calloc(
++			device->transfer_count,
++			device->transfer_buffer_size);
++		if (device->buffer == NULL) {
++			free(device->transfers);
++			device->transfers = NULL;
++			return HACKRF_ERROR_NO_MEM;
++		}
+ 
+-		for (transfer_index = 0; transfer_index < TRANSFER_COUNT;
++		for (transfer_index = 0; transfer_index < device->transfer_count;
+ 		     transfer_index++) {
+ 			device->transfers[transfer_index] = libusb_alloc_transfer(0);
+ 			if (device->transfers[transfer_index] == NULL) {
+@@ -314,8 +330,8 @@
+ 				device->transfers[transfer_index],
+ 				device->usb_device,
+ 				0,
+-				&device->buffer[transfer_index * TRANSFER_BUFFER_SIZE],
+-				TRANSFER_BUFFER_SIZE,
++				&device->buffer[transfer_index * device->transfer_buffer_size],
++				device->transfer_buffer_size,
+ 				NULL,
+ 				device,
+ 				0);
+@@ -357,13 +373,13 @@
+ 	// transfers were made ready to submit at this stage.
+ 
+ 	if (endpoint_address == TX_ENDPOINT_ADDRESS) {
+-		for (transfer_index = 0; transfer_index < TRANSFER_COUNT;
++		for (transfer_index = 0; transfer_index < device->transfer_count;
+ 		     transfer_index++) {
+ 			hackrf_transfer transfer = {
+ 				.device = device,
+ 				.buffer = device->transfers[transfer_index]->buffer,
+-				.buffer_length = TRANSFER_BUFFER_SIZE,
+-				.valid_length = TRANSFER_BUFFER_SIZE,
++				.buffer_length = device->transfer_buffer_size,
++				.valid_length = device->transfer_buffer_size,
+ 				.rx_ctx = device->rx_ctx,
+ 				.tx_ctx = device->tx_ctx,
+ 			};
+@@ -379,7 +395,7 @@
+ 
+ 	} else {
+ 		// For RX, all transfers are already ready for use.
+-		ready_transfers = TRANSFER_COUNT;
++		ready_transfers = device->transfer_count;
+ 	}
+ 
+ 	// Now everything is ready, go ahead and submit the ready transfers. We must hold
+@@ -410,7 +426,7 @@
+ 		// We should only continue streaming if all transfers were made ready
+ 		// and submitted above. Otherwise, set streaming to false so that the
+ 		// libusb completion callback won't submit further transfers.
+-		device->streaming = (ready_transfers == TRANSFER_COUNT);
++		device->streaming = (ready_transfers == device->transfer_count);
+ 		device->transfers_setup = true;
+ 
+ 		// If we're not continuing streaming, follow up with a flush if needed.
+@@ -743,6 +759,8 @@
+ 
+ 	lib_device->usb_device = usb_device;
+ 	lib_device->transfers = NULL;
++	lib_device->transfer_count = TRANSFER_COUNT;
++	lib_device->transfer_buffer_size = TRANSFER_BUFFER_SIZE;
+ 	lib_device->callback = NULL;
+ 	lib_device->transfer_thread_started = false;
+ 	lib_device->streaming = false;
+@@ -2123,7 +2141,7 @@
+ 	hackrf_transfer transfer = {
+ 		.device = device,
+ 		.buffer = usb_transfer->buffer,
+-		.buffer_length = TRANSFER_BUFFER_SIZE,
++		.buffer_length = device->transfer_buffer_size,
+ 		.valid_length = usb_transfer->actual_length,
+ 		.rx_ctx = device->rx_ctx,
+ 		.tx_ctx = device->tx_ctx};
+@@ -3170,8 +3188,7 @@
+  */
+ size_t ADDCALL hackrf_get_transfer_buffer_size(hackrf_device* device)
+ {
+-	(void) device;
+-	return TRANSFER_BUFFER_SIZE;
++	return device->transfer_buffer_size;
+ }
+ 
+ /**
+@@ -3180,8 +3197,31 @@
+  */
+ uint32_t ADDCALL hackrf_get_transfer_queue_depth(hackrf_device* device)
+ {
+-	(void) device;
+-	return TRANSFER_COUNT;
++	return device->transfer_count;
++}
++
++/**
++ * Set the USB transfer queue of the next stream: `count` transfers of `buffer_size` bytes (a multiple of 512).
++ * pysdrlib's addition. Only while not streaming.
++ */
++int ADDCALL hackrf_set_transfer_queue(hackrf_device* device, uint32_t count, uint32_t buffer_size)
++{
++	if (count < 2 || buffer_size < 512 || buffer_size % 512 != 0) {
++		return HACKRF_ERROR_INVALID_PARAM;
++	}
++	if (device->transfers != NULL) {
++		if (device->transfers_setup || device->streaming) {
++			return HACKRF_ERROR_BUSY;
++		}
++		if (count == device->transfer_count && buffer_size == device->transfer_buffer_size) {
++			return HACKRF_SUCCESS;
++		}
++		release_transfers(device);
++	}
++	device->transfer_count = count;
++	device->transfer_buffer_size = buffer_size;
++	/* (the transfers are allocated when the device is opened, and a stream expects them) */
++	return allocate_transfers(device) == HACKRF_SUCCESS ? HACKRF_SUCCESS : HACKRF_ERROR_NO_MEM;
+ }
+ 
+ int ADDCALL hackrf_board_rev_read(hackrf_device* device, uint8_t* value)
+diff -ruN a/libhackrf/src/hackrf.h b/libhackrf/src/hackrf.h
+--- a/libhackrf/src/hackrf.h
++++ b/libhackrf/src/hackrf.h
+@@ -2241,6 +2241,15 @@
+ extern ADDAPI uint32_t ADDCALL hackrf_get_transfer_queue_depth(hackrf_device* device);
+ 
+ /**
++ * Set the USB transfer queue of the next stream (pysdrlib's addition to libhackrf): `count` transfers (at least 2) of
++ * `buffer_size` bytes each (a multiple of 512). The defaults are 4 of 262144. Not while streaming.
++ * @return HACKRF_SUCCESS, HACKRF_ERROR_INVALID_PARAM or HACKRF_ERROR_BUSY
++ * @ingroup library
++ */
++extern ADDAPI int ADDCALL
++hackrf_set_transfer_queue(hackrf_device* device, uint32_t count, uint32_t buffer_size);
++
++/**
+  * Read board revision of device
+  * 
+  * Requires USB API version 0x0106 or above!
