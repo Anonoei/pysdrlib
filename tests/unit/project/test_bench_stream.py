@@ -50,7 +50,7 @@ def test_the_sweep_keeps_to_what_the_vendor_library_takes(driver):
             assert s.BUFFER_SAMPLES % 1024 == 0 and 2 <= s.IN_FLIGHT < s.BUFFERS
         if driver == "hackrf":
             s = module.stream
-            assert s.TRANSFER_BYTES % 512 == 0 and s.TRANSFERS >= 2
+            assert s.RX_TRANSFER_BYTES % 512 == 0 and s.RX_TRANSFERS >= 2
         if driver == "rtl_sdr":
             assert module.rtlsdr.TRANSFERS >= 2 and module.rtlsdr.TRANSFER_SECONDS > 0
 

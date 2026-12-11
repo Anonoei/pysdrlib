@@ -25,7 +25,7 @@ A driver's transfer length is what its `settings.py` says (`stream`, `transport`
 transfers each driver lets it sweep:
 
   rtl_sdr  seconds of samples in a USB transfer (librtlsdr's own are 55 ms at 2.4 MS/s), with about 0.6 s of them in flight
-  hackrf   bytes in a USB transfer (pysdrlib's libhackrf patch; upstream's are 4 of 256 KiB), about 1 MiB in flight
+  hackrf   bytes in a receive USB transfer (pysdrlib's libhackrf patch; upstream's are 4 of 256 KiB), 1 MiB in flight
   bladerf  samples in a stream buffer (libbladeRF), about 2 M samples of them in all
   extio    USB transfers in flight (the RX-888's are 128 KiB each: 1 ms of its ADC, a length its DSP is built on)
   uhd      bytes in a receive frame (device argument `recv_frame_size`: a USB B2xx)
@@ -70,8 +70,8 @@ def _rtl(s, ms):
     s.rtlsdr.TRANSFERS = int(min(1000, max(8, 600 / ms)))
 
 def _hackrf(s, kib):
-    s.stream.TRANSFER_BYTES = int(kib * 1024)
-    s.stream.TRANSFERS = max(2, int(1024 // kib))
+    s.stream.RX_TRANSFER_BYTES = int(kib * 1024)
+    s.stream.RX_TRANSFERS = max(2, int(1024 // kib))
 
 def _bladerf(s, k):
     samples = int(k * 1024)

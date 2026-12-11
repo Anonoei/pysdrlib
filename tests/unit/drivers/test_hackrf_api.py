@@ -261,9 +261,16 @@ def test_a_radio_open_here_keeps_its_serial_in_find(sdr, monkeypatch):
 
 def test_a_stream_asks_for_the_transfers_the_settings_say(sdr, monkeypatch):
     from pysdrlib.hackrf import settings
-    monkeypatch.setattr(settings.stream, "TRANSFERS", 8)
-    monkeypatch.setattr(settings.stream, "TRANSFER_BYTES", 65536)
+    monkeypatch.setattr(settings.stream, "RX_TRANSFERS", 8)
+    monkeypatch.setattr(settings.stream, "RX_TRANSFER_BYTES", 65536)
     sdr.initialize(freq=100e6, rate=10e6)
     sdr.start_rx()
     assert calls(sdr, "set_transfer")[-1] == (8, 65536)
-    assert sdr.caps.retune_samples == 32768 and sdr.TX_IN_FLIGHT == 9 * 32768
+    assert sdr.caps.retune_samples == 32768
+
+
+def test_transmit_keeps_the_transfers_it_had(sdr):
+    sdr.initialize(freq=100e6, rate=10e6)
+    sdr.start_tx()
+    assert calls(sdr, "set_transfer")[-1] == (4, 262144)
+    assert sdr.TX_IN_FLIGHT == 5 * 131072
