@@ -166,6 +166,7 @@ class RxMeta:
     events: tuple = ()
     hw_time: Optional[float] = None
     gain_db: Optional[float] = None   # the total gain the block was received at, where the reader says (`sweep`)
+    ref_locked: Optional[bool] = None  # the reference clock was locked when the block was read, as the radio last said (checked every `settings.events.LOCK_CHECK` s; False: part of the block may be off frequency; None: not known, or not asked: a remote device asks only while someone listens, `on_event`)
     overload: Optional[float] = None  # the share of the converter's samples at full scale since the last read, where a DDC took them (see below)
 
     @property

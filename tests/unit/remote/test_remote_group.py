@@ -47,3 +47,20 @@ def test_events_work_on_a_remote_radio(pair):
     pair[0].on_event(seen.append)
     pair[0]._announce(RxMeta(index=0, count=10, freq=915e6, rate=1e6, gaps=((0, 4),)))
     assert [(e.kind, e.missing) for e in seen] == [("loss", 4)]
+
+
+def test_a_remote_asks_about_locks_only_while_someone_listens(pair, monkeypatch):
+    from pysdrlib.base import settings
+    monkeypatch.setattr(settings.events, "LOCK_CHECK", 0.0)
+    r = pair[0]
+    r.start_rx()
+    try:
+        assert r.read(2000, meta=True)[1].ref_locked is None   # (nobody listening: not asked)
+        seen = []
+        r.on_event(seen.append)
+        r.read(2000)
+        r.set_locked(ref=False)
+        _, m = r.read(2000, meta=True)
+        assert m.ref_locked is False and [e.kind for e in seen] == ["unlocked"]
+    finally:
+        r.stop_rx()

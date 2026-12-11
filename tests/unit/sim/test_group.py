@@ -161,3 +161,27 @@ def test_a_stream_announces_a_stall_with_the_index_it_stopped_at():
     finally:
         sdr.close()
     assert [e.kind for e in got] == ["stall"] and got[0].index >= 3 * 4096
+
+
+def test_a_simulated_lock_and_overload_reach_meta_and_events(monkeypatch):
+    from pysdrlib.base import settings
+    monkeypatch.setattr(settings.events, "LOCK_CHECK", 0.0)
+    sdr = pysdrlib.device("sim", realtime=False)
+    sdr.open()
+    sdr.initialize(freq=100e6, rate=1e6)
+    got = []
+    sdr.on_event(got.append)
+    sdr.start_rx()
+    try:
+        x, m = sdr.read(1000, meta=True)
+        assert m.ref_locked is True
+        sdr.set_locked(ref=False)
+        x, m = sdr.read(1000, meta=True)
+        assert m.ref_locked is False
+        sdr.set_locked(ref=True)
+        sdr.overload(0.4)
+        x, m = sdr.read(1000, meta=True)
+        assert m.ref_locked is True and m.overload == 0.4
+        assert [e.kind for e in got] == ["unlocked", "overload", "locked"] or [e.kind for e in got] == ["unlocked", "locked", "overload"]
+    finally:
+        sdr.close()

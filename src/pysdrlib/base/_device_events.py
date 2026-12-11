@@ -13,7 +13,8 @@ class _Events:
     def _init_events(self):
         self.events = collections.deque(maxlen=settings.events.KEEP)   # the newest `RxEvent`s, the newest last (`on_event`)
         self._listeners = []
-        self._ref_locked = None     # the last lock state heard (None: not asked yet)
+        self._lock_state = None     # whether everything was locked at the last ask (None: not asked yet)
+        self._ref_now = None        # the reference's lock at the last ask: `RxMeta.ref_locked`
         self._lock_asked = 0.0      # time.monotonic() the locks were last asked about
 
     def on_event(self, callback):
@@ -52,15 +53,28 @@ class _Events:
                 self._emit(RxEvent("loss", m.channel, m.index, m.dropped, hw_time=m.hw_time, time=m.time))
             if m.overload is not None and m.overload > settings.events.OVERLOAD:
                 self._emit(RxEvent("overload", m.channel, m.index, value=m.overload, hw_time=m.hw_time, time=m.time))
-        if self._listeners and self.caps.sensors:
-            self._check_locks()
+        if self._listeners:
+            self._refresh_locks()
 
     def _announce_stall(self, exc, channel=None):
         """A stream stalled: `index` is the stream's next sample, where the missing ones begin"""
         channel = self._rx_channels[0] if channel is None else channel
         self._emit(RxEvent("stall", channel, int(self._rxstate.expected(channel)), detail=str(exc), time=time.monotonic()))
 
-    def _check_locks(self):
+    def _lock_polling(self):
+        """Whether to ask the radio about its locks now and then, for `RxMeta.ref_locked` (a remote device: only while someone listens, as each ask is a message to the server)"""
+        return True
+
+    def _refresh_locks(self):
+        """Ask the radio whether it is locked (at most every `settings.events.LOCK_CHECK` seconds), keep the answer for
+        `RxMeta.ref_locked`, and report a change as an event to the listeners"""
+        if not (self._listeners or self._lock_polling()):
+            return
+        try:
+            if not self.caps.sensors:
+                return
+        except Exception:   # (not open enough to say)
+            return
         now = time.monotonic()
         if now - self._lock_asked < settings.events.LOCK_CHECK:
             return
@@ -72,9 +86,10 @@ class _Events:
         locks = {k: have.get(k) for k in ("ref_locked", "lo_locked")}
         if all(v is None for v in locks.values()):
             return
+        self._ref_now = locks["ref_locked"]
         state = all(v is not False for v in locks.values())
-        if self._ref_locked is not None and state != self._ref_locked:
+        if self._lock_state is not None and state != self._lock_state:
             lost = [k for k, v in locks.items() if v is False]
             self._emit(RxEvent("locked" if state else "unlocked", self._rx_channels[0], 0, time=now,
                                detail=", ".join(lost) if lost else "locks regained"))
-        self._ref_locked = state
+        self._lock_state = state

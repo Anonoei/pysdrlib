@@ -292,6 +292,9 @@ class _Samples:
             raise _Restarted
 
     @_rx_synced
+    def _lock_polling(self):
+        return False   # (a message to the server each time: only while someone listens, `on_event`)
+
     def _meta(self, first, count, channel, gaps, discarded):
         return super()._meta(first, count, channel, gaps, discarded)   # (not while another thread starts a new stream)
 
