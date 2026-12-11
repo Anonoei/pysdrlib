@@ -23,7 +23,7 @@ class HackRF(NativeDevice):
     FIRST_SAMPLES_WAIT = 0.5   # the longest a rate change waits for a stream that has just started to deliver
     CLIENT_OPEN_ARGS = ("serial", "serial_number")
     CAPS = Capabilities(
-        driver="",
+        driver="", loss_detection="rate_only",
         freq=[Range(1_000_000, 6_000_000_000)], default_freq=900_000_000,
         rates=[Range(2_000_000, 20_000_000)], default_rate=10_000_000,
         gains={

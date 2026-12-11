@@ -16,7 +16,7 @@ class RX888(NativeDevice):
     # -25..33; VHF: tuner 0..49.6 and -4.7..40.8). These are the outer limits across inputs, what is known before opening;
     # open, `caps` has the active input's own (`gain_follows_freq`).
     CAPS = Capabilities(
-        driver="",
+        driver="", loss_detection="rate_only",
         freq=[Range(10_000, 1_750_000_000)], default_freq=10_000_000,
         rates=[Range(10_000, 32_000_000)], default_rate=8_000_000,
         gains={"rx": {"RF": GainStage(0, -32, 50, 0), "IF": GainStage(0, -25, 41, 0)}, "tx": {}},

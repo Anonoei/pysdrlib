@@ -9,6 +9,7 @@ driver refines it for the unit that is attached (a tuner's real gain steps, the 
     caps.rx_rates             # [Range]: the receive rates, where they are more (pysdrlib's DDC makes the rest); [] if not
     caps.gains["rx"]          # {stage name: GainStage}, names as the device calls them
     caps.settings             # {name: Setting}: the device's own controls (sdr.set_setting(name, value))
+    caps.loss_detection       # how much of what is lost `RxMeta.gaps` and `stats.missing` can show: LOSS_DETECTION
 """
 import copy
 import math
@@ -16,6 +17,15 @@ from dataclasses import dataclass, field, asdict
 from typing import Any, Optional
 
 DIRECTIONS = ("rx", "tx")
+
+# What `Capabilities.loss_detection` says of the samples a receive stream loses (an overrun of the radio's or the host's
+# buffers, a USB or network drop), weakest first:
+LOSS_DETECTION = (
+    "none",        # nothing: a loss goes unseen
+    "rate_only",   # `stats.missing` notices that fewer samples arrived than the rate needs (over a window, with no place)
+    "partial",     # `RxMeta.gaps` places most losses (the radio's timestamps or a counter), some go unseen
+    "complete",    # every loss shows in `RxMeta.gaps` (the radio's timestamps or a source that can't lose any)
+)
 
 @dataclass(frozen=True)
 class GainStage:
@@ -321,6 +331,11 @@ class Capabilities:
     reliable_rate: Optional[float] = None
     hardware_time: bool = False    # it has a clock: `get_time`/`set_time`, and `RxMeta.hw_time`
     timed_start: bool = False      # `start_rx(at=)`: a stream's first sample at a time of that clock
+    timed_tx: bool = False         # `start_tx(at=)`: a stream's first sample leaves at a time of that clock
+    # seconds from a transmitted sample's time to the same sample's in the receive stream, on a radio that does both at once with
+    # the antenna ports looped back (`Device.measure_tx_rx_latency`; None: not measured)
+    tx_rx_latency: Optional[float] = None
+    loss_detection: str = "none"   # how much of the samples a receive stream loses it can show: see LOSS_DETECTION
     default_freq: Optional[float] = None                # what set_rx_freq() with no value sets
     default_rate: Optional[float] = None
     bandwidths: dict = field(default_factory=lambda: {"rx": [], "tx": []})   # [Range] Hz of analog filter
@@ -373,6 +388,9 @@ class Capabilities:
             "reliable_rate": self.reliable_rate,
             "hardware_time": self.hardware_time,
             "timed_start": self.timed_start,
+            "timed_tx": self.timed_tx,
+            "tx_rx_latency": self.tx_rx_latency,
+            "loss_detection": self.loss_detection,
             "freq": ranges(self.freq),
             "rates": ranges(self.rates),
             "rx_rates": ranges(self.rx_rates),
@@ -403,6 +421,8 @@ def without_tx(caps):
     out = copy.copy(caps)
     out.channels = {**caps.channels, "tx": 0}
     out.full_duplex = False
+    out.timed_tx = False
+    out.tx_rx_latency = None
     out.chains = [ch for ch in caps.chains if ch.direction != "tx"]
     return out
 
@@ -420,6 +440,9 @@ def from_json(obj) -> Capabilities:
         reliable_rate=obj.get("reliable_rate"),
         hardware_time=obj.get("hardware_time", False),
         timed_start=obj.get("timed_start", False),
+        timed_tx=obj.get("timed_tx", False),
+        tx_rx_latency=obj.get("tx_rx_latency"),
+        loss_detection=obj.get("loss_detection", "none"),
         freq=ranges(obj["freq"]),
         rates=ranges(obj["rates"]),
         rx_rates=ranges(obj.get("rx_rates", [])),

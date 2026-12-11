@@ -48,7 +48,7 @@ class BladeRF(MultiChannelNativeDevice):
     # The receive gain range depends on the frequency (libbladeRF clamps to it): 1 to 77 dB below 1.3 GHz, -4 to 71 up to
     # 4 GHz, -10 to 62 above. The transmit gain is the attenuator's: -89 (libbladeRF takes whole dB) to 0 dB
     CAPS = Capabilities(
-        driver="",
+        driver="", loss_detection="partial",
         freq=[Range(70_000_000, 6_000_000_000)], default_freq=915_000_000,
         rates=[Range(520_834, 61_440_000)], default_rate=10_000_000,
         gains={"rx": {"FULL": GainStage(1, -10, 77, 30)}, "tx": {"DSA": GainStage(1, -89, 0, -60)}},

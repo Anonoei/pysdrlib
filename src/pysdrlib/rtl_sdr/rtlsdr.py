@@ -20,7 +20,7 @@ class RTLSDR(NativeDevice):
     # Tuner gain in dB. It moves in uneven steps (R820T: 0, 0.9, 1.4, 2.7, ... 49.6), which the driver snaps to the
     # nearest of (the real table is read once open).
     CAPS = Capabilities(
-        driver="",
+        driver="", loss_detection="rate_only",
         freq=[Range(24_000_000, 1_766_000_000)], default_freq=100_000_000,
         rates=[Range(225_001, 300_000), Range(900_001, 3_200_000)], default_rate=2_400_000, reliable_rate=2_560_000,
         gains={"rx": {"RF": GainStage(0, 0, 50, 30)}, "tx": {}},
