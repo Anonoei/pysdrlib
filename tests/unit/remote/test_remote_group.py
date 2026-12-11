@@ -1,0 +1,34 @@
+"""RxGroup over a server: remote simulated radios (wall clock), over the socket and over shared memory"""
+import pytest
+
+zmq = pytest.importorskip("zmq")
+
+import pysdrlib
+from pysdrlib.group import RxGroup
+from pysdrlib.remote import Server
+
+
+@pytest.fixture
+def pair(tmp_path, transport):
+    with Server(f"ipc://{tmp_path}/g", devices=["sim", "sim"], lease=0) as s:
+        radios = [pysdrlib.device("remote", s.endpoint, "sim", transport=transport) for _ in range(2)]
+        for r in radios:
+            r.open()
+            r.initialize(freq=915e6, rate=1e6)
+        yield radios
+        for r in radios:
+            if r.state["open"]:
+                r.close()
+
+
+def test_a_hosted_simulation_is_not_hardware(pair):
+    from pysdrlib import group
+    assert not any(group._is_hardware(d) for d in pair)
+
+
+def test_remote_radios_start_together(pair):
+    with RxGroup(pair) as g:
+        t = g.start(lead=0.6)
+        got = g.read(20_000)
+    assert [len(x) for x in got.samples] == [20_000, 20_000]
+    assert all(m.hw_time is not None and abs(m.hw_time - t) < 1e-3 for m in got.meta)

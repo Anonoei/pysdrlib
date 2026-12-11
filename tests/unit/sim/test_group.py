@@ -79,3 +79,55 @@ def test_stop_ends_the_streams(pair):
     assert not any(d.state["rx"] for d in pair)
     with pytest.raises(err.Busy):
         g.read(10)
+
+
+def test_seconds_reads_each_radios_time(pair):
+    pair[1].set_rx_sample_rate(2e6)
+    with RxGroup(pair) as g:
+        g.start(lead=0.3)
+        got = g.read(seconds=0.02)
+    assert [len(x) for x in got.samples] == [20_000, 40_000]
+    with pytest.raises(err.InvalidValue):
+        got.stack()
+
+
+def test_stack_joins_equal_blocks(pair):
+    with RxGroup(pair) as g:
+        g.start(lead=0.3)
+        assert g.read(1000).stack().shape == (2, 1000)
+        with pytest.raises(err.InvalidValue):
+            g.read()
+
+
+def test_losses_are_events_and_counts(pair):
+    seen = []
+    with RxGroup(pair) as g:
+        g.on_event(seen.append)
+        g.start(lead=0.3)
+        got = g.read(1000)
+        lossy = [got.meta[0], replace(got.meta[1], gaps=((10, 7),))]
+        g._report(g._aligned(got.samples, lossy))
+    assert g.lost == [0, 7] and [(e.kind, e.radio, e.missing) for e in seen] == [("loss", 1, 7)]
+    assert list(g.events) == seen
+
+
+def test_misalignment_is_an_event_and_a_bad_callback_is_skipped(pair):
+    seen = []
+    with RxGroup(pair) as g:
+        g.on_event(lambda e: 1 / 0)
+        g.on_event(seen.append)
+        g.start(lead=0.3)
+        got = g.read(1000)
+        late = [got.meta[0], replace(got.meta[1], hw_time=got.meta[1].hw_time + 1e-3)]
+        g._report(g._aligned(got.samples, late))
+    assert [e.kind for e in seen] == ["misaligned"] and seen[0].offset == pytest.approx(1e-3, abs=1e-6)
+
+
+def test_resync_starts_again_together(pair):
+    with RxGroup(pair) as g:
+        t1 = g.start(lead=0.2)
+        g.read(1000)
+        g.lost[0] = 5
+        t2 = g.resync(lead=0.2)
+        got = g.read(1000)
+    assert t2 > t1 and g.lost == [0, 0] and got.ok

@@ -16,18 +16,28 @@ first block is `T`.
 belong to, and `Aligned.ok` says whether the blocks still cover the same instants (a radio that lost samples is behind the
 others by what it lost, and each block's `hw_time` and `index` show it). Nothing is dropped or padded to hide a loss.
 
+Losses and misalignments are also *events*: `group.events` (the newest 100), `group.lost` (samples each radio lost since
+`start`) to poll, and `@group.on_event` to be called, in the thread that read (the group has no thread of its own). After
+one, `resync()` stops every radio and starts them together again. `read(seconds=)` takes each radio's own count for a time
+(radios at different rates), `Aligned.stack()` joins blocks of one shape into `(radios, n)`.
+
 A group refuses a radio that is real hardware unless `allow_hardware=True`: a program that tests its alignment on simulated
 radios in an air (`open("sim", air=...)`: no hardware) changes nothing in a radio on the bench by mistake. The group never
 transmits.
 """
+import collections
 import time
 from dataclasses import dataclass
 from typing import Optional
 
-from . import err, settings
+import numpy as np
 
-__all__ = ["RxGroup", "Aligned"]
+from . import err, logger, settings
 
+__all__ = ["RxGroup", "Aligned", "GroupEvent"]
+
+
+log = logger.new("group")
 
 
 @dataclass
@@ -46,12 +56,43 @@ class Aligned:
     def __len__(self):
         return len(self.samples)
 
+    def stack(self):
+        """The blocks as one array, `(radios, n)` (`(radios, channels, n)` for several channels). Raises `err.InvalidValue`
+        when their shapes differ (radios at different rates: read `seconds=` and take them one by one)"""
+        if len({x.shape for x in self.samples}) != 1:
+            raise err.InvalidValue(f"the blocks differ in shape: {[x.shape for x in self.samples]}")
+        return np.stack(self.samples)
+
+
+@dataclass(frozen=True)
+class GroupEvent:
+    """Something `RxGroup.read` found: kind "loss" (radio `radio` lost `missing` samples, at stream index `index`) or
+    "misaligned" (a block started `offset` seconds from the first radio's: `missing` is 0); `hw_time` of the block it was
+    found in"""
+    kind: str
+    radio: int
+    index: int
+    missing: int
+    hw_time: Optional[float]
+    offset: Optional[float] = None
+
 
 def _is_hardware(dev) -> bool:
+    """Whether `dev` is a radio (else a simulated, replayed or network stream that needs none). A remote device is what its
+    server hosts: caps.driver is the hosted class's name, matched against the drivers that open with no radio"""
     from . import _registry
     parts = type(dev).__module__.split(".")
     package = parts[1] if len(parts) > 1 else parts[0]
-    return _registry.needs_hardware(package)
+    if package != "remote":
+        return _registry.needs_hardware(package)
+    for name in _registry.ls():
+        if not _registry.needs_hardware(name):
+            try:
+                if _registry.get(name).Device.NAME == dev.caps.driver:
+                    return False
+            except Exception:
+                continue
+    return True
 
 
 class RxGroup:
@@ -75,6 +116,9 @@ class RxGroup:
         self.start_time: Optional[float] = None
         self.channels = None
         self._started = False
+        self.events = collections.deque(maxlen=settings.group.EVENTS)   # `GroupEvent`s, the newest last (poll it, or `on_event`)
+        self.lost = [0] * len(self.devices)   # samples each radio has lost since `start`
+        self._listeners = []
 
     # ------------------------------------------------------------------ start and stop
     def start(self, at=None, lead=None, channels=None):
@@ -116,7 +160,22 @@ class RxGroup:
                 d.stop_rx()
             raise
         self.start_time, self.channels, self._started = t, channels, True
+        self.lost = [0] * len(self.devices)
         return t
+
+    def on_event(self, callback):
+        """Call `callback(GroupEvent)` for every loss or misalignment `read` finds, in the thread that read (there is none
+        of its own: a callback that blocks holds the next read; one that raises is logged and skipped). Returns `callback`,
+        so it also decorates"""
+        self._listeners.append(callback)
+        return callback
+
+    def resync(self, at=None, lead=None):
+        """Stop every radio and start them all again together (`start`: the same channels), after a loss or a misalignment.
+        Returns the new start time. The counts in `lost` start again; `events` is kept"""
+        channels = self.channels
+        self.stop()
+        return self.start(at=at, lead=lead, channels=channels)
 
     def stop(self):
         """Stop every radio's receive stream"""
@@ -126,21 +185,47 @@ class RxGroup:
         self._started = False
 
     # ------------------------------------------------------------------ read
-    def read(self, n, timeout=None) -> Aligned:
+    def read(self, n=None, timeout=None, *, seconds=None) -> Aligned:
         """`n` samples of every radio (channel 0 of each, or `channels` of `start`: then each block is `(len, n)`), after the
-        start. `timeout` (default: the wait for the start, plus `n` at the lowest rate, plus a second)"""
+        start. `seconds=` instead of `n`: each radio's samples for that time at its own rate (blocks of different lengths
+        for radios at different rates). `timeout` (default: the wait for the start, plus the read's time, plus a second).
+        A loss or misalignment is added to `events`, counted in `lost` and given to the `on_event` callbacks"""
         if not self._started:
             raise err.Busy("RxGroup.read: start() first")
+        if (n is None) == (seconds is None):
+            raise err.InvalidValue("RxGroup.read: give n or seconds=")
+        rates = [d.get_rx_sample_rate() for d in self.devices]
+        counts = [max(1, round(seconds * r)) if seconds is not None else int(n) for r in rates]
         if timeout is None:
-            rate = min(d.get_rx_sample_rate() for d in self.devices)
             wait = max(0.0, self.start_time - max(d.get_time() for d in self.devices))
-            timeout = wait + n / rate + 1.0
+            timeout = wait + max(c / r for c, r in zip(counts, rates)) + 1.0
         samples, metas = [], []
-        for d in self.devices:
-            x, m = d.read(n, timeout=timeout, meta=True)
+        for d, count in zip(self.devices, counts):
+            x, m = d.read(count, timeout=timeout, meta=True)
             samples.append(x)
             metas.append(m)
-        return self._aligned(samples, metas)
+        got = self._aligned(samples, metas)
+        self._report(got)
+        return got
+
+    def _report(self, got):
+        found = []
+        for i, m in enumerate(got.meta):
+            first = m[0] if isinstance(m, (list, tuple)) else m
+            for _, missing in first.gaps:
+                self.lost[i] += missing
+            if first.gaps:
+                found.append(GroupEvent("loss", i, first.index, first.dropped, first.hw_time))
+            offset = got.offsets[i]
+            if i and offset is not None and abs(offset) > settings.group.SAMPLE_TOLERANCE / first.rate:
+                found.append(GroupEvent("misaligned", i, first.index, 0, first.hw_time, offset))
+        for e in found:
+            self.events.append(e)
+            for callback in self._listeners:
+                try:
+                    callback(e)
+                except Exception:
+                    log.exception("RxGroup: an on_event callback raised")
 
     def _aligned(self, samples, metas) -> Aligned:
         firsts = [m[0] if isinstance(m, (list, tuple)) else m for m in metas]

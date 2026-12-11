@@ -49,7 +49,7 @@ put. The simulated radios and the air model much more.
 
 ### Added
 
-`pysdrlib.RxGroup` (`pysdrlib.group`): two or more open radios started at one time of their shared clock (`set_time` at the PPS, `start_rx(at=T)` on each) and read aligned, with each block's gaps kept and `Aligned.ok` saying whether they still cover the same instants. It runs on simulated radios in an air, and refuses real hardware unless `allow_hardware=True`.
+`pysdrlib.RxGroup` (`pysdrlib.group`): two or more open radios started at one time of their shared clock (`set_time` at the PPS, `start_rx(at=T)` on each) and read aligned, with each block's gaps kept and `Aligned.ok` saying whether they still cover the same instants. It runs on simulated radios in an air or hosted by a server, and refuses real hardware unless `allow_hardware=True`. Losses and misalignments are `GroupEvent`s (`events`, `lost`, `on_event`), `resync()` starts the radios again together, and `read(seconds=)` and `Aligned.stack()` read radios at different rates and join blocks.
 
 Measuring the stream:
 
