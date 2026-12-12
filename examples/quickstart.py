@@ -16,5 +16,14 @@ sdr.stop_rx()
 sdr.close()
 # --8<-- [end:read]
 
+# --8<-- [start:with]
+with pysdrlib.open("sim") as sdr:          # closed for you at the end of the block, whatever happens in it
+    sdr.initialize(freq=100e6, rate=2e6)
+    with sdr.stream(65536) as blocks:      # receiving starts here and stops at the end of the block
+        for n, block in enumerate(blocks):     # blocks of exactly 65536 complex64 samples
+            if n == 2:
+                break
+# --8<-- [end:with]
+
 print(x.dtype, x.shape)
 assert x.dtype == "complex64" and x.shape == (65536,)

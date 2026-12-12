@@ -13,6 +13,13 @@ Every radio has the same calls. The examples here run on the simulated radio (`"
 --8<-- "examples/quickstart.py:read"
 ```
 
+A radio is a context manager: `with pysdrlib.open(...) as sdr:` closes it at the end of the block (and `close()` on one
+already closed does nothing). `sdr.stream(n)` starts receiving for its block and stops after it:
+
+```python
+--8<-- "examples/quickstart.py:with"
+```
+
 - `pysdrlib.open` takes a driver name (`serial=` picks the unit), a `DeviceInfo`, a target string
   (`"hackrf@<serial>"`, `"radiohost/hackrf-0"`: see `pysdrlib.targets`), and returns the device opened.
 - `pysdrlib.device("rtl_sdr", ...)` makes one without opening it; its arguments go to the class (`sdr.open()` next).
