@@ -127,7 +127,7 @@ jobs:
         run: python3 tools/release_sources.py "$TAG" wheels
 
   # The release's image (docker/Dockerfile) installs from PyPI, so it can only be built now: tested, then pushed to
-  # ghcr.io/<owner>/pysdrlib as the version and (a release that isn't a pre-release) latest, for amd64 and arm64
+  # ghcr.io/<owner>/pysdrlib and docker.io/anonoei/pysdrlib as the version and (a release that isn't a pre-release) latest, for amd64 and arm64
   release-image:
     needs: [pypi-publish]
     runs-on: ubuntu-latest
@@ -165,11 +165,18 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
       - name: Image tags
         id: meta
         uses: docker/metadata-action@v5
         with:
-          images: ghcr.io/${{ github.repository }}
+          images: |
+            ghcr.io/${{ github.repository }}
+            docker.io/anonoei/pysdrlib
           tags: |
             type=raw,value=${{ env.VERSION }}
             type=raw,value=latest,enable=${{ !github.event.release.prerelease }}

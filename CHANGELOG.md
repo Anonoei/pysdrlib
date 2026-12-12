@@ -3,6 +3,13 @@
 What changed in each release, newest first. Each release is tagged `vX.Y.Z` on GitHub, and the same version is on
 PyPI.
 
+## Unreleased
+
+### Added
+
+- The release workflow pushes the server image to Docker Hub (`anonoei/pysdrlib`) as well as ghcr.io: the same tags, one build
+  (the repository's `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` secrets log in).
+
 ## 0.10.0 (2026-12-11)
 
 A program needs to know less about which radio it has, and a radio no longer goes somewhere other than where it was

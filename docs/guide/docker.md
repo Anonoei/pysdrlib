@@ -43,7 +43,7 @@ before the container opens it.
 
 ## The image
 
-Each release's image is published to `ghcr.io/anonoei/pysdrlib` (tags `X.Y.Z` and `latest`, for amd64 and arm64):
+Each release's image is published to `ghcr.io/anonoei/pysdrlib` and `anonoei/pysdrlib` on Docker Hub (tags `X.Y.Z` and `latest`, for amd64 and arm64):
 `docker run --rm ghcr.io/anonoei/pysdrlib info`. `docker compose` builds the same image from the `Dockerfile` the first time
 (`--build-arg PYSDRLIB_VERSION=X.Y.Z` for another release).
 
