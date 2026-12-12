@@ -34,11 +34,16 @@ class Watchdog:
     - stalled: no samples for `stall_timeout` seconds (from `start`, if none ever arrive). Set it to None
       to disable the watchdog.
     - missing: over each window of at least `window` seconds, samples received fall short of
-      `rate * elapsed` by more than `tolerance` of it, beyond two chunks of slack (chunks arrive whole).
+      `rate * elapsed` by more than `tolerance` of it, beyond two chunks of slack (chunks arrive whole). A smaller
+      loss shows too (more than `step` of the window, and the same beyond the chunks of slack) when it is a step:
+      the window before it and the one after it are not short, yet what came in since is still short of the rate
+      (a host that was late catches up; a transfer the radio lost does not). A stream that is slow all the time
+      (a clock a few percent off) is not a step.
     """
-    def __init__(self, stall_timeout=1.0, tolerance=0.1, window=0.25, clock=time.monotonic):
+    def __init__(self, stall_timeout=1.0, tolerance=0.1, window=0.25, clock=time.monotonic, step=0.02):
         self.stall_timeout = stall_timeout
         self.tolerance = tolerance
+        self.step = step
         self.window = window
         self._clock = clock
         self._lock = threading.Lock()
@@ -56,6 +61,8 @@ class Watchdog:
             self._stalled = self._short = False
             self._max_chunk = 0
             self._win_t, self._win_n = None, 0   # opened by the first chunk
+            self._was_small = False
+            self._cand = None                    # a step's window (shortfall, time, count) until the next window says
             self._held = 0
             self._changed = float("-inf")        # when the stream was last reconfigured: chunks from before don't count
 
@@ -89,6 +96,7 @@ class Watchdog:
         self._last = max(self._changed, self._not_before)   # (a timed start not yet due stays so)
         self._stalled = False
         self._win_t, self._win_n = None, 0
+        self._cand = None
 
     def feed(self, n):
         """`n` samples arrived (called from the driver's thread)"""
@@ -137,16 +145,29 @@ class Watchdog:
         self._stalls += new_stall
         if self._stalled and not stalled:   # resumed: the gap is not a rate shortfall
             self._win_t, self._win_n = None, 0
+            self._cand = None
         self._stalled = stalled
         missing = start = 0
         if not stalled and self._win_t is not None and now - self._win_t >= self.window:
             expected = self._rate * (now - self._win_t)
             short = expected - (self._samples - self._win_n) - 2 * self._max_chunk
+            small = short > self.step * expected
             if short > self.tolerance * expected:
                 missing = int(short)
+                self._cand = None
+            elif self._cand is not None:   # the window after a short one: the loss is a step if it has not been made up
+                lost, since_t, since_n = self._cand
+                self._cand = None
+                if not small:
+                    left = self._rate * (now - since_t) - (self._samples - since_n) - 2 * self._max_chunk
+                    if left > 0.7 * lost:
+                        missing = int(lost)
+            elif small and not (self._short or self._was_small):   # a window short after one that was not: maybe a step
+                self._cand = (short, self._win_t, self._win_n)
+            if missing:
                 self._missing += missing
                 start = not self._short
-            self._short = missing > 0
+            self._short, self._was_small = missing > 0, small
             self._win_t, self._win_n = now, self._samples
         if not (stalled or new_stall or missing):
             return QUIET

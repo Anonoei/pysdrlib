@@ -22,7 +22,8 @@ DIRECTIONS = ("rx", "tx")
 # buffers, a USB or network drop), weakest first:
 LOSS_DETECTION = (
     "none",        # nothing: a loss goes unseen
-    "rate_only",   # `stats.missing` notices that fewer samples arrived than the rate needs (over a window, with no place)
+    "rate_only",   # `stats.missing` notices that fewer samples arrived than the rate needs (over a window, with no place; a
+                   # transfer lost on its own shows too, once a window later, when what came in never made it up)
     "partial",     # `RxMeta.gaps` places most losses (the radio's timestamps or a counter), some go unseen
     "complete",    # every loss shows in `RxMeta.gaps` (the radio's timestamps or a source that can't lose any)
 )

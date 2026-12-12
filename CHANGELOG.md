@@ -70,6 +70,10 @@ put. The simulated radios and the air model much more.
   (`tx_pipeline`), so the first sample written leaves then. A USRP is as before, to the sample.
   Over a server the client finds the server's clock (`sync_clock()`, an NTP-style exchange; the new `time` op) and puts
   `at` in it, and its timeout allows for the wait.
+- Loss detection of a radio with only the rate to go by (`loss_detection="rate_only"`: HackRF, RTL-SDR, RX-888, TCP and
+  UDP I/Q) sees a lost transfer too: a shortfall of 2% of a window, not just 10%, counts when the window after it is
+  not short and the stream has not made it up, so a late host that catches up, and a clock a few percent off, are not
+  reported. The shortfall is still counted (`stats.missing`), not placed.
 - `set_tx_freq`, `set_tx_gain`, `set_tx_gain_db` and each transmit stage's `set_tx_<stage>_gain` take `after_queued=True`: they wait until the samples already
   written have gone out (as `stop_tx(drain=True)` does) before the change, which otherwise lands ahead of them.
 - `logger.attempt(log, call, default, what)`: `call()`, or `default` where it raises, logged at debug with its
