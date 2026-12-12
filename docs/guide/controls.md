@@ -195,6 +195,12 @@ write the burst before the time, and `stop_tx(drain=True)` sends it whole. With 
 transmits**: choose a frequency you may use and a low gain. On the simulator, one in an
 [air](simulating.md) hears itself, so it runs with no radio.
 
+A radio with no clock starts by the computer's, early by what its start takes. `pysdrlib calibrate latency rx RADIO` measures that
+for a receive start, and `latency tx` (with a radio that has a clock to see the burst by, its transmitter heard by its receiver)
+for a transmit start by the computer's clock; `--save frontends.json` puts the figure in the radio's entry
+(`rx_start_latency`, `tx_start_latency`), so a server starts every stream as exactly as the one after it. `pysdrlib calibrate tx RADIO`
+calibrates a transmitter (`calibrate_tx`).
+
 Radios that share a reference and a PPS (`set_clock_source("external")`, the `time_source` setting) and are given the same
 time with `set_time(0.0, at_pps=True)` receive the same instants after `start_rx(at=...)`.
 

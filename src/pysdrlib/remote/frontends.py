@@ -23,6 +23,7 @@ just ask for the over-the-air frequency they want (see `choose`, `pysdrlib.base.
         // "level": [{"freq": 433e6, "span": 20e6, "gain_db": 40, "offset_db": -52.5, "accuracy": 1, "date": "2026-12-01", "temperature": 31.5}],   // `set_level_table`; date: ISO 8601, temperature: deg C
         // "calibrated": "2026-12-01, against a signal generator", "notes": "...", "location": "roof",
         // "max_input_dbm": -15,               // these four are only told (`caps.station`)
+        // "rx_start_latency": 0.0012, "tx_start_latency": -0.0004,   // seconds a start by the computer's clock is made early by (`pysdrlib calibrate latency`)
         // "rx_order": [1, 0],               // a radio whose streams of two channels come back swapped (`Device.set_rx_order`)
         // "ports": {                        // name its connectors, and chains refer to them (`caps.Port`): channel (default 0),
         //   "RX2": {"channel": 0, "rx": "RX2"},                      // and the driver's antenna each way (true: none to pick)
@@ -61,20 +62,22 @@ read as JSON, unless its name ends in `.toml`; one that is not valid JSON is tri
 (`[antenna.MYLPDA]`, `[[radio]]`, `[[radio.chain]]`). Whole examples, and what to watch for: the guide
 *Antennas and converters*.
 """
+import contextlib
 import copy
 import glob
 import json
 import tomllib
 from pathlib import Path
 
-from .. import devices
+from .. import devices, err
 from ..base import antennas as _antennas
 from ..base import caps as _caps
 from ..base import station as _station
 
 _ANTENNA_KEYS = {"usable", "optimal", "tx_optimal", "doc", "kind", "size", "length", "impedance", "notes"}
 _RADIO_KEYS = {"driver", "serial", "label", "chain", "ports", "rx_order", "description", "ppm", "ppm_accuracy", "clock_source",
-               "bias_t", "rx_antenna", "tx_antenna", "settings", "level", "calibrated", "notes", "location", "max_input_dbm", "tx"}
+               "bias_t", "rx_antenna", "tx_antenna", "settings", "level", "calibrated", "notes", "location", "max_input_dbm", "tx",
+               "rx_start_latency", "tx_start_latency"}
 _PORT_KEYS = {"channel", "rx", "tx"}
 _CHAIN_KEYS = {"direction", "port", "channel", "antenna", "lo", "invert", "lo_accuracy", "polarization", "usable", "optimal",
                "name", "gain_db", "azimuth", "elevation", "height", "notes"}
@@ -168,6 +171,7 @@ class Frontends:
 def _profile(radio):
     """The checked values of an entry's keys that a server applies to the radio, or tells of it"""
     out = {k: radio[k] for k in ("ppm", "ppm_accuracy", "max_input_dbm") if k in radio}
+    out.update({k: radio[k] for k in ("rx_start_latency", "tx_start_latency") if k in radio})
     out = {k: _station.number(k, v) for k, v in out.items()}
     if "ppm_accuracy" in out and ("ppm" not in out or out["ppm_accuracy"] < 0):
         raise ValueError("ppm_accuracy goes with ppm, and is 0 or more")
@@ -223,6 +227,9 @@ def apply_to(device, profile):
     info = {k: profile[k] for k in _station.INFO_KEYS if k in profile}
     if info:
         device.set_station(**info)
+    if "rx_start_latency" in profile or "tx_start_latency" in profile:
+        with contextlib.suppress(err.NotSupported):   # (a radio that starts by its own clock has none to give)
+            device.set_start_latency(rx=profile.get("rx_start_latency"), tx=profile.get("tx_start_latency"))
     if "bias_t" in profile:   # last: nothing above failed
         device.set_bias_t(profile["bias_t"])
 

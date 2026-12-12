@@ -11,6 +11,7 @@
 | `pysdrlib bench` | How fast this machine converts each sample format and how fast `record` can write each to a drive |
 | `pysdrlib ls` | The radios attached to this machine, and those on its USB bus that couldn't be used; `--servers` adds what pysdrlib servers have, with the target of each |
 | `pysdrlib completion bash` | A shell completion script (bash, zsh) |
+| `pysdrlib calibrate latency rx\|tx\|loopback TARGET [--save FILE]`, `calibrate tx TARGET` | [Measure a radio's start latency, calibrate its transmitter](calibrating.md) |
 | `pysdrlib reset TARGET [--force]` | [USB-reset a stuck radio](troubleshooting.md#a-radio-isnt-found) (Linux) |
 | `pysdrlib build [DRIVER...] [--all] [--force]` | Show or build [vendor libraries](installing.md#vendor-libraries); in a source checkout, compile the extensions too |
 | `pysdrlib update` | Install the latest release |

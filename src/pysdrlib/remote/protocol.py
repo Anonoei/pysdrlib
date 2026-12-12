@@ -145,13 +145,13 @@ REMOTE_METHODS = frozenset("""
     rx_antennas tx_antennas rx_antenna_info tx_antenna_info set_rx_antenna set_tx_antenna get_rx_antenna get_tx_antenna
     clock_sources set_clock_source get_clock_source set_bias_t settings set_setting get_setting
     get_chains get_ports get_rx_ports get_tx_ports get_rx_order
-    sensors get_time set_time get_rx_freq_range get_tx_freq_range measure_tx_rx_latency calibrate_tx set_tx_quality get_tx_quality status
+    sensors get_time set_time get_rx_freq_range get_tx_freq_range measure_tx_rx_latency measure_tx_start_latency measure_rx_start_latency set_start_latency get_start_latency calibrate_tx set_tx_quality get_tx_quality status
 """.split())
 
 # Never run for a client: lifecycle is C2's job, samples are streamed, `find` looks at the server's machine and network,
 # `sweep` is a generator (run client side), and what is between the radio and the air is the operator's (its frontends file)
 LOCAL_METHODS = frozenset("""
-    find open close start_rx_at start_tx_at get_samples read read_into read_available wait_available stream flush write sweep
+    find open close start_rx_at start_tx_at host_clock_starts get_samples read read_into read_available wait_available stream flush write sweep
     on_event off_event set_description set_station disable_tx set_level_table set_chains set_rx_chain set_tx_chain set_ports set_rx_order stream_start take_stream_changes set_rx_overload_level take_rx_overload open_rx_tap
 """.split())
 

@@ -411,7 +411,7 @@ class NativeDevice(Device):
                            "start after it (or close and open the device)")
         # before the device starts, so its startup counts (a timed start: from the time it is for)
         self._watchdog.start(self._stream_rate, delay=max(wait, queued))
-        self._learn_rx = True
+        self._learn_rx = at is None   # (a start the radio times waits for its time: that is not how long it takes to start)
         if host is None:
             self._start_stream(at)
         else:
@@ -442,7 +442,7 @@ class NativeDevice(Device):
             finally:
                 self._rx_host_delay = None
         else:
-            lead = self.tx_pipeline()["in_flight"] + self._start_lead["tx"]
+            lead = self.tx_pipeline(self._tx_channels[0])["in_flight"] + self._start_lead["tx"]
             self._tx_hold = max(0.0, at - time.time() - lead)
             try:
                 self._start_tx()
@@ -461,6 +461,43 @@ class NativeDevice(Device):
         except err.Error as exc:
             self.log.debug("start calibration failed: %s", exc)
         self._rxstate.reset()
+    @property
+    def tx_start_latency(self):
+        """Seconds a transmit start by the computer's clock is made early by, over what the vendor library and USB hold
+        (`tx_pipeline`): 0 until `measure_tx_start_latency` finds it, or `set_start_latency` (a `frontends.json` entry's
+        `tx_start_latency`) says. May be negative: a radio that sends before the queue is released"""
+        return self._start_lead["tx"]
+    def measure_rx_start_latency(self, repeat=8, timeout=5.0):
+        """Start the receive stream `repeat` times and find how long it takes from the call to its first sample, and keep
+        the median as `rx_start_latency` (a start by the computer's clock is made that early: `start_rx(at=)` on a radio with no clock).
+        It needs no antenna. Returns {"seconds", "spread" (of the runs), "runs", "rate"}"""
+        self._ensure_open("measure_rx_start_latency")
+        if self._state["rx"]:
+            raise err.Busy("stop receiving first: the measurement runs its own streams")
+        runs = []
+        for _ in range(int(repeat)):
+            self.start_rx()
+            try:
+                self.read(1, timeout=timeout)
+                first = getattr(self.device, "rx_start_latency", None)
+                first = first(0) if first is not None else None
+                if first is not None and self._stream_rate:
+                    runs.append(min(max(first[0] - first[1] / self._stream_rate, 0.0), settings.native.START_LATENCY_MAX))
+            finally:
+                self.stop_rx()
+        if not runs:
+            raise err.NotSupported(f"{type(self).NAME} didn't say when its stream began")
+        seconds = float(np.median(runs))
+        self._start_lead["rx"] = seconds
+        return {"seconds": seconds, "spread": float(max(runs) - min(runs)), "runs": [float(r) for r in runs],
+                "rate": float(self._stream_rate)}
+    def set_start_latency(self, rx=None, tx=None):
+        """Tell the radio how long its starts by the computer's clock take, as measured before (`rx_start_latency`,
+        `tx_start_latency`), so the first start is as exact as later ones. None leaves one as it is"""
+        for direction, value in (("rx", rx), ("tx", tx)):
+            if value is not None:
+                self._finite(float(value), f"{direction}_start_latency")
+                self._start_lead[direction] = float(value)
     @property
     def rx_start_latency(self):
         """Seconds a receive stream takes from `start_rx` to its first sample, as the last start measured it (None before

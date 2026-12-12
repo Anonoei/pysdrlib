@@ -81,11 +81,15 @@ Each call of `Device` below, as the generic code behaves (a driver's page says w
 | `get_rx_antenna` |  | `InvalidValue` |  |
 | `get_rx_bandwidth` |  | `InvalidValue` |  |
 | `get_setting` |  | `NotSupported` |  |
+| `get_start_latency` |  |  |  |
 | `get_time` |  | `NotOpen`, `NotSupported` |  |
 | `get_tx_antenna` |  | `InvalidValue` |  |
 | `get_tx_bandwidth` |  | `InvalidValue` |  |
 | `get_tx_quality` |  |  |  |
-| `measure_tx_rx_latency` | `timeout` | `Busy`, `Dropped`, `InvalidValue`, `Lost`, `NotOpen`, `NotStreaming`, `NotSupported`, `StreamStalled`, `Timeout` |  |
+| `host_clock_starts` |  |  |  |
+| `measure_rx_start_latency` | `timeout` | `NotSupported` |  |
+| `measure_tx_rx_latency` | `timeout` | `Busy`, `InvalidValue`, `NotOpen`, `NotSupported` |  |
+| `measure_tx_start_latency` | `timeout` | `Busy`, `InvalidValue`, `NotOpen`, `NotSupported` |  |
 | `rx_antenna_info` |  | `InvalidValue` |  |
 | `rx_antennas` |  | `InvalidValue` |  |
 | `sensors` |  | `InvalidValue`, `NotOpen` |  |
@@ -94,6 +98,7 @@ Each call of `Device` below, as the generic code behaves (a driver's page says w
 | `set_rx_antenna` |  | `InvalidValue`, `Lost`, `NotOpen`, `NotSupported`, `StreamStalled` | yes |
 | `set_rx_bandwidth` |  | `InvalidValue`, `Lost`, `NotOpen`, `NotSupported`, `StreamStalled` | yes |
 | `set_setting` |  | `InvalidValue`, `NotOpen`, `NotSupported` |  |
+| `set_start_latency` |  | `NotSupported` |  |
 | `set_time` |  | `InvalidValue`, `NotOpen`, `NotSupported` |  |
 | `set_tx_antenna` |  | `InvalidValue`, `Lost`, `NotOpen`, `NotSupported`, `StreamStalled` | yes |
 | `set_tx_bandwidth` |  | `InvalidValue`, `Lost`, `NotOpen`, `NotSupported`, `StreamStalled` | yes |

@@ -70,6 +70,14 @@ put. The simulated radios and the air model much more.
   (`tx_pipeline`), so the first sample written leaves then. A USRP is as before, to the sample.
   Over a server the client finds the server's clock (`sync_clock()`, an NTP-style exchange; the new `time` op) and puts
   `at` in it, and its timeout allows for the wait.
+- `pysdrlib calibrate latency rx|tx|loopback` measures what a radio takes once, so that nothing has to be learned at the
+  first start: `rx` (any radio) how long a receive start takes to its first sample (`measure_rx_start_latency`), `tx`
+  (a radio with a clock, its transmitter heard by its receiver) how early a transmit start by the computer's clock
+  releases the queue (`measure_tx_start_latency`; measured on a B210 through a server: a start by the
+  computer's clock leaves 2.15 ms after the queue is released, within 0.04 ms between runs), and `loopback` the transmit-to-receive time.
+  `--save FILE` puts the figure in the radio's entry of a `frontends.json` (`rx_start_latency`, `tx_start_latency`, seconds),
+  which a server applies at every open (`set_start_latency(rx=, tx=)`; a client reads them with `rx_start_latency` and
+  `tx_start_latency`, and `--save` finds a family's entry such as `uhd` for a `b210`); `pysdrlib calibrate tx` is `calibrate_tx`.
 - Loss detection of a radio with only the rate to go by (`loss_detection="rate_only"`: HackRF, RTL-SDR, RX-888, TCP and
   UDP I/Q) sees a lost transfer too: a shortfall of 2% of a window, not just 10%, counts when the window after it is
   not short and the stream has not made it up, so a late host that catches up, and a clock a few percent off, are not

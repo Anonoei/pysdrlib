@@ -182,6 +182,7 @@ class Device(_Tuning, _Gain, _Controls, _Info, _Stream, _Events, _Hooks):
         self._port_found = {}       # (direction, channel) -> the port the radio was on before any was selected
         self._rx_at = None          # in `_start_rx`: the device time the stream is to start at (`start_rx(at=)`)
         self._tx_at = None          # in `_start_tx`: the same for `start_tx(at=)`
+        self._tx_by_host = False    # `measure_tx_start_latency`: `start_tx(at=)` by the computer's clock, on a radio that has its own
         self._queued_start = 0.0    # (monotonic) until when a timed start stays queued in the radio (`START_STAYS_QUEUED`)
         self._antenna_chosen = set()   # (direction, channel) whose port the program chose: not picked by frequency
         self._notched = False       # notches are in the driver
@@ -465,9 +466,9 @@ class Device(_Tuning, _Gain, _Controls, _Info, _Stream, _Events, _Hooks):
         self._ensure_open("start_tx")
         if not self.caps.channels.get("tx"):
             raise err.NotSupported(f"{type(self).NAME} can't transmit")
-        soft = at is not None and not self.caps.timed_tx
+        soft = at is not None and (self._tx_by_host or not self.caps.timed_tx)
         if at is not None:
-            at = self._check_start_time(at, "start_tx", self.caps.timed_tx)
+            at = self._check_start_time(at, "start_tx", not soft)
         found = []
         if ports is not None:
             found = self._resolve_ports("tx", ports, channels)

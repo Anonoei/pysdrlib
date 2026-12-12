@@ -182,8 +182,10 @@ class _Calls:
             args, kwargs, lead = self._start_by_server_clock(method, args, kwargs)
             if lead > 0:
                 extra["wait"] = self.timeout + lead
-        if method == "measure_tx_rx_latency":   # a few runs, each a second or two of timed streams
+        if method in ("measure_tx_rx_latency", "measure_tx_start_latency"):   # a few runs, each a second or two of timed streams
             extra["wait"] = self.timeout + settings.client.MEASURE_SECONDS * kwargs.get("repeat", 3)
+        if method == "measure_rx_start_latency":
+            extra["wait"] = self.timeout + kwargs.get("repeat", 8)
         if method == "find_gain":   # many reads: seconds at a low sample rate (goal="snr": three times as many)
             extra["wait"] = self.timeout + settings.client.FIND_GAIN_SECONDS * (3 if kwargs.get("goal") == "snr" else 1)
         try:
@@ -201,7 +203,7 @@ class _Calls:
         self._remember(method, args, kwargs)
         if method in ("initialize", "set_rx_freq") and getattr(self.__dict__.get("_remote_caps"), "gain_follows_freq", False):
             self._remote_caps = None   # (its gain ranges are another frequency's now)
-        if method == "measure_tx_rx_latency":
+        if method in ("measure_tx_rx_latency", "measure_tx_start_latency"):
             self._remote_caps = None   # (the server's `caps.tx_rx_latency` is the measured one now)
         return reply.get("result")
 
@@ -237,17 +239,23 @@ class _Calls:
         """(args, kwargs, lead): a start `at` a time of this computer's clock, put in the server's (a radio with no clock of
         its own starts by its computer's: `Device.start_rx`), and the seconds until then, which the call takes to return"""
         at = kwargs.get("at", args[2] if len(args) > 2 else None)
+        if at is None:
+            return args, kwargs, 0.0
         timed = self.caps.timed_start if method == "start_rx" else self.caps.timed_tx
-        if at is None or timed:   # (a USRP returns at once: the start is queued in the radio, and `at` is its clock's)
+        if timed:   # (a USRP returns at once: the start is queued in the radio, and `at` is its clock's)
             return args, kwargs, 0.0
         try:
             at = float(at)
         except (TypeError, ValueError):
             return args, kwargs, 0.0
+        try:
+            offset = self.clock_offset
+        except (err.ProtocolError, err.Timeout, zmq.ZMQError, OSError):   # (the server's clock is not known now: no offset, as for its first start)
+            offset = self.__dict__.get("_clock", {}).get("offset", 0.0)
         if len(args) > 2:
-            args = [*args[:2], at + self.clock_offset, *args[3:]]
+            args = [*args[:2], at + offset, *args[3:]]
         else:
-            kwargs = {**kwargs, "at": at + self.clock_offset}
+            kwargs = {**kwargs, "at": at + offset}
         return args, kwargs, at - time.time()
 
     def _remember(self, method, args, kwargs):
@@ -390,12 +398,25 @@ class _Calls:
         self.set_setting("ddc_bandwidth", share)
 
     @property
+    def rx_start_latency(self):
+        """The hosted radio's `rx_start_latency`"""
+        return self._call("get_start_latency")["rx"]
+    @property
+    def tx_start_latency(self):
+        """The hosted radio's `tx_start_latency`"""
+        return self._call("get_start_latency")["tx"]
+
+    @property
     def ddc_rejection(self) -> float:
         """The `ddc_rejection` setting of the hosted radio (see `NativeDevice.ddc_rejection`)"""
         return self.get_setting("ddc_rejection")
     @ddc_rejection.setter
     def ddc_rejection(self, db):
         self.set_setting("ddc_rejection", db)
+
+    def tx_pipeline(self, channel=0) -> dict:
+        """As `Device.tx_pipeline`, of the hosted radio (its delays, not this class's)"""
+        return self._call("tx_pipeline", channel)
 
     def __getattr__(self, name):
         # Only reached when normal lookup fails: device-specific methods of the hosted device

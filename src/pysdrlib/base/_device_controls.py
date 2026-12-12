@@ -1,4 +1,6 @@
 """`Device`'s filter, antenna, clock, sensors and device-specific settings"""
+import contextlib
+
 from .. import err
 from . import capture as _capture, settings
 
@@ -265,6 +267,49 @@ class _Controls:
         quietest run's correlation peak over its floor), "freq"}"""
         self._ensure_open("measure_tx_rx_latency")
         return _capture.measure_tx_rx_latency(self, burst_seconds, repeat, timeout)
+    @contextlib.contextmanager
+    def host_clock_starts(self):
+        """While inside, `start_tx(at=)` takes the computer's clock even on a radio with a clock of its own, as a radio with
+        none does: how `measure_tx_start_latency` sees what such a start does (a radio with none always starts that way)"""
+        before, self._tx_by_host = self._tx_by_host, True
+        try:
+            yield self
+        finally:
+            self._tx_by_host = before
+    @property
+    def tx_start_latency(self):
+        """Seconds a transmit start by the computer's clock is made early by (`measure_tx_start_latency`, or a
+        `frontends.json` entry's `tx_start_latency`); None on a radio that doesn't start that way here"""
+        return None
+    @property
+    def rx_start_latency(self):
+        """Seconds a receive stream takes from `start_rx` to its first sample, as the last start measured it: what a start by
+        the computer's clock is made early by (None: not known, or not a start that way)"""
+        return None
+    def get_start_latency(self) -> dict:
+        """{"rx": `rx_start_latency`, "tx": `tx_start_latency`} (what a client asks a server for)"""
+        return {"rx": self.rx_start_latency, "tx": self.tx_start_latency}
+    def set_start_latency(self, rx=None, tx=None):
+        """Tell the radio how long its starts by the computer's clock take (`rx_start_latency`, `tx_start_latency`: seconds,
+        as `pysdrlib calibrate latency` measured them), so the first start is as exact as later ones"""
+        raise err.NotSupported(f"{type(self).NAME} starts by its own clock or the vendor library: no start latency to give")
+    def measure_rx_start_latency(self, repeat=8, timeout=5.0):
+        """Start the receive stream `repeat` times and find how long it takes from the call to its first sample, and keep
+        the median as `rx_start_latency`. It needs no antenna. Returns {"seconds", "spread" (of the runs), "runs", "rate"}"""
+        raise err.NotSupported(f"{type(self).NAME} doesn't time its receive starts")
+    def measure_tx_start_latency(self, burst_seconds=0.002, repeat=5, timeout=10.0):
+        """Measure how early a transmit start by the computer's clock (what a radio with no clock of its own does for
+        `start_tx(at=)`) has to release the queue for its first sample to leave at the time asked, and keep it as
+        `tx_start_latency` (a radio that has a clock to see the burst by and starts by the host here: the same call on
+        its siblings without one starts the same way). Run once per radio, then put the figure in its `frontends.json` entry
+        (`"tx_start_latency"`) so a server applies it at every open. Needs what `measure_tx_rx_latency` does (the receiver
+        hears the transmitter), and **transmits** the same way; it measures the transmit-to-receive time first if
+        `caps.tx_rx_latency_measured` isn't set.
+
+        Returns {"seconds" (the lead now in effect), "error" (how late the burst was before it), "spread" (of the runs),
+        "runs", "clock_error" (the computer's and the radio's clocks, as far as they were compared), "peak_db", "rate", "freq"}"""
+        self._ensure_open("measure_tx_start_latency")
+        return _capture.measure_tx_start_latency(self, burst_seconds, repeat, timeout)
     def _need_clock(self, what):
         self._ensure_open(what)
         if not self.caps.hardware_time:
