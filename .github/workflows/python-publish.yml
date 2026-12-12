@@ -125,3 +125,23 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.release.tag_name }}
         run: python3 tools/release_sources.py "$TAG" wheels
+
+  # The release's image (docker/Dockerfile) installs from PyPI, so it can only be built now
+  release-image:
+    needs: [pypi-publish]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v6
+
+      # (PyPI takes a few minutes to offer what was just uploaded)
+      - name: Build the image
+        run: |
+          for attempt in $(seq 10); do
+            docker build -t pysdrlib docker && exit 0
+            sleep 60
+          done
+          exit 1
+
+      - run: docker run --rm pysdrlib info

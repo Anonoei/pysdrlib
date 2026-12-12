@@ -155,6 +155,21 @@ jobs:
           docker run --rm -v "$PWD:/src:ro" python:3.12-slim sh -c \
             'pip install -q /src/wheelhouse/*.whl && cd /tmp && python /src/tools/check_bundled.py'
 
+  # The image built from the checkout (docker/Dockerfile.source), which also checks that every radio's library loads in
+  # it. The release's image installs from PyPI, so python-publish.yml builds that one, once there is a release
+  docker:
+    name: Docker image
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+      - name: Check the compose files
+        run: |
+          docker compose -f docker/compose.yaml config -q
+          docker compose -f docker/compose.yaml -f docker/compose.source.yaml config -q
+      - run: docker compose -f docker/compose.yaml -f docker/compose.source.yaml build
+      - run: docker run --rm pysdrlib:source info
+
   docs:
     # Same build as deploy-docs (strict), so a broken docstring cross-reference or snippet path fails the pull request
     name: Docs build

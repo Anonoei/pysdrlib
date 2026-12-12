@@ -73,7 +73,7 @@ restart after changing them (this disconnects clients, and a client opened with 
 
 ## In Docker
 
-The repository has a `Dockerfile` and a `compose.yaml` for a server in a container: see [Docker](docker.md).
+The repository's `docker/` folder has Dockerfiles and a `compose.yaml` for a server in a container: see [Docker](docker.md).
 
 ## Monitoring
 

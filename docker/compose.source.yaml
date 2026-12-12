@@ -1,0 +1,7 @@
+# This checkout in place of the release:  docker compose -f compose.yaml -f compose.source.yaml up -d --build
+services:
+  pysdrlib:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.source
+    image: pysdrlib:source

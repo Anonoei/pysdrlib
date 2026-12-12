@@ -27,6 +27,8 @@ Releases are published by CI from a GitHub release tagged `vX.Y.Z`, and the site
 `main`. Between releases the version is the next one's `.devN` (`0.8.1.dev0`), so a server or `discover` shows a build
 from dev for what it is: `tools/builder.py -v f -r` makes it the release (`0.8.1`), and after the release
 `-v p -r` (or `m`, `M`) opens the next (`0.8.2.dev0`). CI refuses to publish a version that doesn't match the tag.
+A release also changes the version `docker/Dockerfile` installs, by hand: the tests fail until it matches. The Tests
+workflow builds `docker/Dockerfile.source`, and the release workflow `docker/Dockerfile` once PyPI has the release.
 
 ## Build requirements
 

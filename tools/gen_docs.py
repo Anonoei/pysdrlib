@@ -88,6 +88,11 @@ def api_stub(pkg, target):
     return f"::: {name}\n    options:\n      show_submodules: true\n      members: [{', '.join(members)}]\n{more}"
 
 
+def named(page):
+    """Front matter titling an API page: with none, the site capitalizes the file's name ("Uhd", "Rtl sdr")"""
+    return f"---\ntitle: {page}\n---\n\n"
+
+
 def api_pages(pkg):
     """docs/api/<page>.md for every API_PAGES entry, and the index (docs/api/ is generated: gitignored)"""
     out = DOCS / "api"
@@ -95,7 +100,7 @@ def api_pages(pkg):
     out.mkdir(parents=True)
     rows = []
     for page, targets in API_PAGES.items():
-        (out / f"{page}.md").write_text("\n".join(api_stub(pkg, t) for t in targets))
+        (out / f"{page}.md").write_text(named(page) + "\n".join(api_stub(pkg, t) for t in targets))
         for t in targets:
             name = t.rstrip("/")
             obj = pkg if name == "pysdrlib" else pkg[name.removeprefix("pysdrlib.")]

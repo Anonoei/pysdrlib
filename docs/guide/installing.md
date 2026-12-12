@@ -17,7 +17,7 @@ libbladeRF...): pysdrlib uses the one your system has, or builds the copy that s
 ```
 pysdrlib build              # where each driver's library is: installed, built before, or missing
 pysdrlib build hackrf       # build one
-pysdrlib build --all        # build every one that is missing
+pysdrlib build --all        # build every one that is missing, or built from older sources
 ```
 
 Importing a driver never builds anything by itself. Without its library it fails with a message that says to run the
@@ -29,7 +29,7 @@ It compiles as many files at once as there are processors and memory for (1 GiB 
 `find()` only asks the drivers whose library is there.
 
 A Linux wheel from PyPI (x86_64 and aarch64) carries every one of these libraries built, so there is nothing to build
-or install: `pysdrlib build` shows them as `bundled`. A Windows wheel carries them too, (on Windows, only the HackRF's
+or install: `pysdrlib build` shows them as `bundled`. A Windows wheel carries them too (on Windows, only the HackRF's
 receive has been tried on a radio, and an X300/X310 is reached over Ethernet, not PCIe). Windows needs Microsoft's
 [Visual C++ Redistributable](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist), which most PCs have;
 a radio there needs the WinUSB driver bound to it,

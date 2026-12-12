@@ -135,3 +135,4 @@ pysdrlib info                     # this installation: libraries, udev, radios, 
 | Remote semantics: ownership, need/want, shm, relay, wire formats | `pysdrlib.remote` |
 | File formats, SigMF, replay | `pysdrlib.file`, `pysdrlib.base.formats` |
 | How to use it, with code | `docs/guide/` (installing, receiving, controls, transmitting, files, remote, server, docker, frontends, simulating, custom-drivers, troubleshooting, reference) |
+| Running a server in Docker | `docker/` (the release image, one built from the checkout, compose files) and `docs/guide/docker.md` |
