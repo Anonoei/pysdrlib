@@ -209,10 +209,11 @@ class RxGroup:
         found = []
         for i, m in enumerate(got.meta):
             first = m[0] if isinstance(m, (list, tuple)) else m
-            for _, missing in first.gaps:
+            for offset, missing in first.gaps:
                 self.lost[i] += missing
-            if first.gaps:
-                found.append(RxEvent("loss", first.channel, first.index, first.dropped, hw_time=first.hw_time, time=first.time, radio=i))
+                at = first.index_at(offset) if 0 < offset < first.count else first.index
+                found.append(RxEvent("loss", first.channel, at, missing, value=offset, hw_time=first.hw_time,
+                                     time=first.time, radio=i))
             offset = got.offsets[i]
             if i and offset is not None and abs(offset) > settings.group.SAMPLE_TOLERANCE / first.rate:
                 found.append(RxEvent("misaligned", first.channel, first.index, value=offset, hw_time=first.hw_time, time=first.time, radio=i))

@@ -25,7 +25,8 @@ class _Events:
         - "freq", "rate", "gain", "bandwidth", "antenna", "reconnect"...: a setting changed (or a remote device's link was made
           again) at stream index `index`: the same facts as `RxMeta.events`, with the setting's new value in `value`, so one
           listener hears everything about the stream
-        - "loss": samples were lost in or before a block (`missing` of them, at stream index `index`)
+        - "loss": samples were lost (`missing` of them), one event for each gap of `RxMeta.gaps`: `index` is the first sample after
+          it, `value` its offset in the block
         - "overload": a block's converter reached full scale (`value`: the share of samples there, `RxMeta.overload`, over
           `settings.events.OVERLOAD`)
         - "stall": the stream stopped delivering (`err.StreamStalled`, raised after the event; the reason is `detail`)
@@ -64,8 +65,9 @@ class _Events:
     def _announce(self, metas):
         """After a read: the events its blocks' `RxMeta` and the radio's locks carry"""
         for m in metas if isinstance(metas, list) else [metas]:
-            if m.gaps:
-                self._emit(RxEvent("loss", m.channel, m.index, m.dropped, hw_time=m.hw_time, time=m.time))
+            for offset, missing in m.gaps:   # each gap where it is: `index` is the first sample after it
+                at = m.index_at(offset) if 0 < offset < m.count else m.index
+                self._emit(RxEvent("loss", m.channel, at, missing, value=offset, hw_time=m.hw_time, time=m.time))
             for e in m.events:   # a setting that changed inside the block (`RxMeta.events`), at its sample's stream index
                 at = m.index_at(e.offset) if 0 <= e.offset < m.count else m.index
                 self._emit(RxEvent(e.kind, e.channel, at, value=e.value, hw_time=m.hw_time, time=m.time))

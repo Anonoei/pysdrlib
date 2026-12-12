@@ -87,3 +87,10 @@ def test_kinds_picks_what_a_listener_hears(sdr, spec):
     sdr.off_event(rest.append)
     sdr._announce(_meta(sdr, gaps=((0, 2),)))
     assert len(rest) == 1 and len(every) == 3
+
+
+def test_each_gap_is_its_own_loss_event_placed_after_it(sdr, spec):
+    seen = []
+    sdr.on_event(seen.append, kinds={"loss"})
+    sdr._announce(_meta(sdr, index=1000, count=100, gaps=((0, 5), (20, 7), (60, 3))))
+    assert [(e.index, e.missing, e.value) for e in seen] == [(1000, 5, 0), (1000 + 20 + 7, 7, 20), (1000 + 60 + 10, 3, 60)]
