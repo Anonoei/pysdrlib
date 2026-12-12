@@ -53,49 +53,11 @@ PYBIND11_MODULE(_bladerf, m) {
     device
         // tuning, per channel: every call takes the channel
         .def("set_transfer", &BladeRFDevice::set_transfer, py::arg("buffers"), py::arg("samples"), py::arg("in_flight"), nogil)
-        .def("set_rx_rate", [](BladeRFDevice& d, double v, size_t c) { return d.set_rate(Dir::RX, v, c); }, py::arg("rate"), py::arg("channel") = 0, nogil)
-        .def("set_tx_rate", [](BladeRFDevice& d, double v, size_t c) { return d.set_rate(Dir::TX, v, c); }, py::arg("rate"), py::arg("channel") = 0, nogil)
-        .def("get_rx_rate", [](BladeRFDevice& d, size_t c) { return d.rate(Dir::RX, c); }, py::arg("channel") = 0, nogil)
-        .def("get_tx_rate", [](BladeRFDevice& d, size_t c) { return d.rate(Dir::TX, c); }, py::arg("channel") = 0, nogil)
-        .def("rx_rate_range", [](BladeRFDevice& d, size_t c) { return d.rate_range(Dir::RX, c); }, py::arg("channel") = 0, nogil)
-        .def("tx_rate_range", [](BladeRFDevice& d, size_t c) { return d.rate_range(Dir::TX, c); }, py::arg("channel") = 0, nogil)
-        .def("set_rx_freq", [](BladeRFDevice& d, uint64_t v, size_t c) { d.set_freq(Dir::RX, v, c); }, py::arg("freq"), py::arg("channel") = 0, nogil)
-        .def("set_tx_freq", [](BladeRFDevice& d, uint64_t v, size_t c) { d.set_freq(Dir::TX, v, c); }, py::arg("freq"), py::arg("channel") = 0, nogil)
-        .def("get_rx_freq", [](BladeRFDevice& d, size_t c) { return d.freq(Dir::RX, c); }, py::arg("channel") = 0, nogil)
-        .def("get_tx_freq", [](BladeRFDevice& d, size_t c) { return d.freq(Dir::TX, c); }, py::arg("channel") = 0, nogil)
-        .def("rx_freq_range", [](BladeRFDevice& d, size_t c) { return d.freq_range(Dir::RX, c); }, py::arg("channel") = 0, nogil)
-        .def("tx_freq_range", [](BladeRFDevice& d, size_t c) { return d.freq_range(Dir::TX, c); }, py::arg("channel") = 0, nogil)
 
         // gain: stages by libbladeRF's names ("full" receive, "dsa" transmit), whole dB
-        .def("set_rx_gain_stage", [](BladeRFDevice& d, const std::string& s, int v, size_t c) { d.set_gain_stage(Dir::RX, s, v, c); }, py::arg("stage"), py::arg("gain"), py::arg("channel") = 0, nogil)
-        .def("set_tx_gain_stage", [](BladeRFDevice& d, const std::string& s, int v, size_t c) { d.set_gain_stage(Dir::TX, s, v, c); }, py::arg("stage"), py::arg("gain"), py::arg("channel") = 0, nogil)
-        .def("get_rx_gain_stage", [](BladeRFDevice& d, const std::string& s, size_t c) { return d.gain_stage(Dir::RX, s, c); }, py::arg("stage"), py::arg("channel") = 0, nogil)
-        .def("get_tx_gain_stage", [](BladeRFDevice& d, const std::string& s, size_t c) { return d.gain_stage(Dir::TX, s, c); }, py::arg("stage"), py::arg("channel") = 0, nogil)
-        .def("rx_gain_stage_range", [](BladeRFDevice& d, const std::string& s, size_t c) { return d.gain_stage_range(Dir::RX, s, c); }, py::arg("stage"), py::arg("channel") = 0, nogil)
-        .def("tx_gain_stage_range", [](BladeRFDevice& d, const std::string& s, size_t c) { return d.gain_stage_range(Dir::TX, s, c); }, py::arg("stage"), py::arg("channel") = 0, nogil)
-        .def("rx_gain_stages", [](BladeRFDevice& d, size_t c) { return d.gain_stages(Dir::RX, c); }, py::arg("channel") = 0, nogil)
-        .def("tx_gain_stages", [](BladeRFDevice& d, size_t c) { return d.gain_stages(Dir::TX, c); }, py::arg("channel") = 0, nogil)
         .def("set_rx_gain_mode", [](BladeRFDevice& d, bladerf_gain_mode mode, size_t c) { d.set_gain_mode(Dir::RX, mode, c); }, py::arg("mode"), py::arg("channel") = 0, nogil)
         .def("get_rx_gain_mode", [](BladeRFDevice& d, size_t c) { return static_cast<bladerf_gain_mode>(d.gain_mode(Dir::RX, c)); }, py::arg("channel") = 0, nogil)
 
-        .def("set_rx_bandwidth", [](BladeRFDevice& d, double v, size_t c) { return d.set_bandwidth(Dir::RX, v, c); }, py::arg("bandwidth"), py::arg("channel") = 0, nogil)
-        .def("set_tx_bandwidth", [](BladeRFDevice& d, double v, size_t c) { return d.set_bandwidth(Dir::TX, v, c); }, py::arg("bandwidth"), py::arg("channel") = 0, nogil)
-        .def("get_rx_bandwidth", [](BladeRFDevice& d, size_t c) { return d.bandwidth(Dir::RX, c); }, py::arg("channel") = 0, nogil)
-        .def("get_tx_bandwidth", [](BladeRFDevice& d, size_t c) { return d.bandwidth(Dir::TX, c); }, py::arg("channel") = 0, nogil)
-        .def("rx_bandwidth_range", [](BladeRFDevice& d, size_t c) { return d.bandwidth_range(Dir::RX, c); }, py::arg("channel") = 0, nogil)
-        .def("tx_bandwidth_range", [](BladeRFDevice& d, size_t c) { return d.bandwidth_range(Dir::TX, c); }, py::arg("channel") = 0, nogil)
-        .def("set_rx_bias_tee", [](BladeRFDevice& d, bool v, size_t c) { d.set_bias_tee(Dir::RX, v, c); }, py::arg("enable"), py::arg("channel") = 0, nogil)
-        .def("get_rx_bias_tee", [](BladeRFDevice& d, size_t c) { return d.bias_tee(Dir::RX, c); }, py::arg("channel") = 0, nogil)
-        .def("set_tx_bias_tee", [](BladeRFDevice& d, bool v, size_t c) { d.set_bias_tee(Dir::TX, v, c); }, py::arg("enable"), py::arg("channel") = 0, nogil)
-        .def("get_tx_bias_tee", [](BladeRFDevice& d, size_t c) { return d.bias_tee(Dir::TX, c); }, py::arg("channel") = 0, nogil)
-        .def("num_rx_channels", [](BladeRFDevice& d) { return d.num_channels(Dir::RX); }, nogil)
-        .def("num_tx_channels", [](BladeRFDevice& d) { return d.num_channels(Dir::TX); }, nogil)
-        .def("get_rx_rf_port", [](BladeRFDevice& d, size_t c) { return d.rf_port(Dir::RX, c); }, py::arg("channel") = 0, nogil)
-        .def("get_tx_rf_port", [](BladeRFDevice& d, size_t c) { return d.rf_port(Dir::TX, c); }, py::arg("channel") = 0, nogil)
-        .def("rx_rf_ports", [](BladeRFDevice& d, size_t c) { return d.rf_ports(Dir::RX, c); }, py::arg("channel") = 0, nogil)
-        .def("tx_rf_ports", [](BladeRFDevice& d, size_t c) { return d.rf_ports(Dir::TX, c); }, py::arg("channel") = 0, nogil)
-        .def("set_rx_rf_port", [](BladeRFDevice& d, const std::string& p, size_t c) { d.set_rf_port(Dir::RX, p, c); }, py::arg("port"), py::arg("channel") = 0, nogil)
-        .def("set_tx_rf_port", [](BladeRFDevice& d, const std::string& p, size_t c) { d.set_rf_port(Dir::TX, p, c); }, py::arg("port"), py::arg("channel") = 0, nogil)
 
         // board
         .def("set_clock_select", &BladeRFDevice::set_clock_select, nogil)
@@ -116,6 +78,27 @@ PYBIND11_MODULE(_bladerf, m) {
         .def("rx_lost", &BladeRFDevice::rx_lost)
         .def("rx_error", &BladeRFDevice::rx_error);
     hw::bind_tx(device);   // transmit: complex64 in, the transmit thread encodes it
+
+    // per direction: the receive and the transmit control from one call
+    hw::def_dirs<Dir>(device, "set_%_rate", &BladeRFDevice::set_rate, py::arg("rate"), hw::channel_arg());
+    hw::def_dirs<Dir>(device, "get_%_rate", &BladeRFDevice::rate, hw::channel_arg());
+    hw::def_dirs<Dir>(device, "%_rate_range", &BladeRFDevice::rate_range, hw::channel_arg());
+    hw::def_dirs<Dir>(device, "set_%_freq", &BladeRFDevice::set_freq, py::arg("freq"), hw::channel_arg());
+    hw::def_dirs<Dir>(device, "get_%_freq", &BladeRFDevice::freq, hw::channel_arg());
+    hw::def_dirs<Dir>(device, "%_freq_range", &BladeRFDevice::freq_range, hw::channel_arg());
+    hw::def_dirs<Dir>(device, "set_%_gain_stage", &BladeRFDevice::set_gain_stage, py::arg("stage"), py::arg("gain"), hw::channel_arg());
+    hw::def_dirs<Dir>(device, "get_%_gain_stage", &BladeRFDevice::gain_stage, py::arg("stage"), hw::channel_arg());
+    hw::def_dirs<Dir>(device, "%_gain_stage_range", &BladeRFDevice::gain_stage_range, py::arg("stage"), hw::channel_arg());
+    hw::def_dirs<Dir>(device, "%_gain_stages", &BladeRFDevice::gain_stages, hw::channel_arg());
+    hw::def_dirs<Dir>(device, "set_%_bandwidth", &BladeRFDevice::set_bandwidth, py::arg("bandwidth"), hw::channel_arg());
+    hw::def_dirs<Dir>(device, "get_%_bandwidth", &BladeRFDevice::bandwidth, hw::channel_arg());
+    hw::def_dirs<Dir>(device, "%_bandwidth_range", &BladeRFDevice::bandwidth_range, hw::channel_arg());
+    hw::def_dirs<Dir>(device, "set_%_bias_tee", &BladeRFDevice::set_bias_tee, py::arg("enable"), hw::channel_arg());
+    hw::def_dirs<Dir>(device, "get_%_bias_tee", &BladeRFDevice::bias_tee, hw::channel_arg());
+    hw::def_dirs<Dir>(device, "num_%_channels", &BladeRFDevice::num_channels);
+    hw::def_dirs<Dir>(device, "get_%_rf_port", &BladeRFDevice::rf_port, hw::channel_arg());
+    hw::def_dirs<Dir>(device, "%_rf_ports", &BladeRFDevice::rf_ports, hw::channel_arg());
+    hw::def_dirs<Dir>(device, "set_%_rf_port", &BladeRFDevice::set_rf_port, py::arg("port"), hw::channel_arg());
 
     // ---- module functions ---- //
     m.def("init", [] {});   // nothing to initialise: libbladeRF needs no global setup (kept so devices call init() like the others)

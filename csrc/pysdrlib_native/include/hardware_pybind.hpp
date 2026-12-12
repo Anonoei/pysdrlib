@@ -307,6 +307,33 @@ py::class_<Device> bind_device(py::module_& m, const char* name) {
         }, py::arg("slot") = 0);
 }
 
+// The `channel=0` argument of a per-channel control
+inline auto channel_arg() { return py::arg("channel") = 0; }
+
+// Controls that come in a receive and a transmit form (`set_rx_rate`, `set_tx_rate`), over a member
+// `R (Device::*)(Dir, Args...)` taking the direction first: one call binds both, with the GIL released (a control may
+// wait for a stream). `name` has a '%' where "rx" or "tx" goes ("set_%_rate"); `extra` are the arguments' py::arg()s,
+// `channel_arg()` last. `Dir` is the driver's enum with RX and TX.
+//
+//     hw::def_dirs<Dir>(device, "set_%_rate", &MyDevice::set_rate, py::arg("rate"), hw::channel_arg());
+template <typename Dir, typename Cls, typename Fn, typename Device, typename... Args, typename... Extra>
+void def_dirs_impl(Cls& cls, const std::string& name, Fn fn, const Extra&... extra) {
+    for (Dir dir : {Dir::RX, Dir::TX}) {
+        std::string n = name;
+        n.replace(n.find('%'), 1, dir == Dir::RX ? "rx" : "tx");
+        cls.def(n.c_str(), [dir, fn](Device& d, Args... a) { return (d.*fn)(dir, a...); }, extra...,
+                py::call_guard<py::gil_scoped_release>());
+    }
+}
+template <typename Dir, typename Cls, typename R, typename Device, typename... Args, typename... Extra>
+void def_dirs(Cls& cls, const std::string& name, R (Device::*fn)(Dir, Args...), const Extra&... extra) {
+    def_dirs_impl<Dir, Cls, decltype(fn), Device, Args...>(cls, name, fn, extra...);
+}
+template <typename Dir, typename Cls, typename R, typename Device, typename... Args, typename... Extra>
+void def_dirs(Cls& cls, const std::string& name, R (Device::*fn)(Dir, Args...) const, const Extra&... extra) {
+    def_dirs_impl<Dir, Cls, decltype(fn), Device, Args...>(cls, name, fn, extra...);
+}
+
 // The transmit side every transmitting device shares (HardwareDevice's queues): bind it to a class from bind_device
 //     auto dev = hw::bind_device<MyDevice>(m, "device"); ...; hw::bind_tx(dev);
 template <typename Device>
