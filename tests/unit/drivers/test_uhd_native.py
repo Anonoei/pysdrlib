@@ -3,6 +3,7 @@ transmit queue under it, built over a stand-in for the UHD shim (fake_uhd/shim.c
 with the C++ compiler, so it takes a while; skipped without one, without pybind11, and on Windows.
 """
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -72,6 +73,18 @@ def test_scenario(built, name):
 
 def test_close_waits_for_a_control_call(built):
     assert "USE-AFTER-FREE" not in run(built, "close_waits_for_a_control_call")
+
+
+def test_a_timed_transmit_stamps_its_first_send(built):
+    """The first send carries the time asked less the silence that goes ahead of the samples (12 ms), and no other does"""
+    log = run(built, "a_timed_transmit_starts_at_the_time")
+    asked = float(re.search(r"ASKED (\S+)", log).group(1))
+    first, sends = re.search(r"TX first_at=(\S+) timed_sends=(\d+)", log).groups()
+    assert float(first) == pytest.approx(asked - 0.012, abs=1e-5) and int(sends) == 1
+
+
+def test_an_untimed_transmit_has_no_time(built):
+    assert "first_at" not in run(built, "an_untimed_transmit_carries_no_time")
 
 
 def test_a_partial_send_is_finished(built):

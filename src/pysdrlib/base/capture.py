@@ -80,6 +80,68 @@ def sweep(dev, start, stop, step, count, timeout, meta, channel, repeat, offset,
 AUTO = {"auto": "snr", "auto-clip": "clip"}
 GOALS = ("clip", "snr")
 
+def measure_tx_rx_latency(dev, burst_seconds, repeat, timeout):
+    """`Device.measure_tx_rx_latency`: a known burst transmitted at a time of the radio's clock and found in what it receives, `repeat`
+    times; the time from one to the other, with how far the runs differ"""
+    caps = dev.caps
+    if not (caps.timed_tx and caps.timed_start and caps.full_duplex):
+        raise err.NotSupported(f"{type(dev).NAME} can't transmit and receive at once on one clock (caps.timed_tx, timed_start, full_duplex)")
+    if dev.state["rx"] or dev.state["tx"]:
+        raise err.Busy("stop receiving and transmitting first: the measurement runs its own streams")
+    rx, tx = dev.rx_channels[0], dev.tx_channels[0]
+    rate = dev.get_rx_sample_rate(rx)
+    if abs(dev.get_tx_sample_rate(tx) - rate) > 1e-6 * rate:
+        dev.set_tx_sample_rate(rate, tx)
+    n = max(256, int(round(float(burst_seconds) * rate)))
+    rng = np.random.default_rng(1)
+    amplitude = settings.latency.BURST_AMPLITUDE
+    burst = (amplitude * (rng.choice([-1.0, 1.0], n) + 1j * rng.choice([-1.0, 1.0], n))).astype(np.complex64)
+    count = int(round((settings.latency.TX_AFTER + settings.latency.TRAIL) * rate)) + n
+    size = 1 << int(count + n - 1).bit_length()
+    reference = np.conj(np.fft.fft(burst, size))
+    found, ratios = [], []
+    for _ in range(int(repeat)):
+        now = dev.get_time()
+        start_rx = now + settings.latency.RX_AHEAD
+        start_tx = start_rx + settings.latency.TX_AFTER
+        dev.start_rx(at=start_rx)
+        try:
+            dev.start_tx(at=start_tx)
+            try:
+                dev.write(burst, timeout=timeout)
+                dev.stop_tx(drain=True)
+            except BaseException:
+                if dev.state["tx"]:
+                    dev.stop_tx()
+                raise
+            x, meta = dev.read(count, timeout=timeout, meta=True)
+        finally:
+            dev.stop_rx()
+        if meta.hw_time is None:
+            raise err.NotSupported(f"{type(dev).NAME} gives no time of its clock with its samples (RxMeta.hw_time)")
+        if meta.gaps:
+            raise err.Dropped(f"{sum(g[1] for g in meta.gaps):,} samples were lost during the measurement: run it again")
+        magnitude = np.abs(np.fft.ifft(np.fft.fft(x, size) * reference))[:count]
+        k = int(np.argmax(magnitude))
+        floor = float(np.median(magnitude))
+        ratio = float(magnitude[k]) / floor if floor > 0 else float("inf")
+        if not ratio >= settings.latency.PEAK_RATIO:
+            raise err.NotSupported(f"the burst wasn't found in what was received (its correlation stands {ratio:.1f} times above the "
+                                   f"median, {settings.latency.PEAK_RATIO:g} needed): connect the transmitter to the receiver, "
+                                   f"or raise the transmit gain or the receive gain")
+        shift = 0.0
+        if 0 < k < count - 1:   # (the peak's place between two samples)
+            a, b, c = float(magnitude[k - 1]), float(magnitude[k]), float(magnitude[k + 1])
+            if a - 2 * b + c:
+                shift = 0.5 * (a - c) / (a - 2 * b + c)
+        found.append(meta.hw_time + (k + shift) / rate - start_tx)
+        ratios.append(ratio)
+    seconds = float(np.median(found))
+    caps.tx_rx_latency, caps.tx_rx_latency_measured = seconds, True
+    return {"seconds": seconds, "samples": seconds * rate, "rate": float(rate), "spread": float(max(found) - min(found)),
+            "runs": [float(f) for f in found], "peak_db": 20 * math.log10(min(ratios)), "freq": dev.get_rx_freq(rx)}
+
+
 def _count_input_from_here(dev, channels, target, timeout):
     """Start counting a DDC's input at full scale (`take_rx_overload`) past what the last change's flush skips: what
     arrives until then is still at the setting before. (Nothing to do without a DDC)"""

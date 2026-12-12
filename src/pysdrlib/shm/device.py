@@ -34,7 +34,7 @@ class ShmDevice(NativeDevice):
     NAME = "Shared-memory stream"
     CLIENT_OPEN_ARGS = ("serial", "serial_number")
     CAPS = Capabilities(
-        driver="",
+        driver="", loss_detection="partial",
         freq=[Range(0, 1e12)], default_freq=100_000_000,
         rates=[Range(1, 1e10)], default_rate=2_000_000,
         gains={"rx": {}, "tx": {}},

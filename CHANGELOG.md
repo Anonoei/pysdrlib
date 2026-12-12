@@ -51,6 +51,8 @@ put. The simulated radios and the air model much more.
 
 Measuring the stream:
 
+- `tools/bench_retune.py` measures each attached radio's frequency hops and sample-rate changes: the call, how long the
+  level takes to settle, a flushed step, a `sweep` (per step, MHz a second) and a stop and start (`--device`, `--rate`, `--steps`, `--sweep-steps`).
 - `tools/bench_stream.py` measures each attached radio's stream by sample rate and by the length of its driver's USB
   transfers: start, a flushed gain step, samples from before a change that got through, read jitter, lost samples and
   CPU (`--device`, `--rates`, `--values`, `--load N`; saved per machine like the other benchmarks).
@@ -74,6 +76,23 @@ Knowing less about the radio:
   takes a rate the running master clock gives where one has room, so the stream doesn't stop for a clock change.
 - `pysdrlib.get_include()`: C++ headers for a program that builds its own extension, today pysdrlib's FFT
   (`pysdrlib/fft/fft.hpp`: complex and real input, single and double precision, sizes with factors of 2, 3 and 5).
+- `pysdrlib.fft`: that FFT for a Python program's own spectra. `fft`, `ifft`, `rfft` and `irfft` take numpy's arguments
+  (`a, n=None, axis=-1, norm=None, out=None`) and do every row in one call, with the plans kept between calls, the GIL
+  released and a big batch spread over a few threads (`set_threads(n)` bounds them for a program with its own, 1 for
+  none). A length the kernel doesn't do (`fits(n)`, `next_size(n)`), or no compiled extension at all (`available()`), runs
+  numpy's with the same results. `set_simd("generic")` runs the build for any CPU, to compare. `framed_psd(x, nfft, hop, window)` is the spectrum analyzer's loop in one call: the power (or the complex
+  spectra, or the power added over the frames) of overlapping windowed frames of one block, read where they lie, 0 Hz in
+  the middle. Measured against `numpy.fft`, one 1024-point transform takes a quarter of the time and a 4096-point one a
+  fifth; the framed power of a block takes an eighth, and a twentieth with four threads.
+- `framed_psd(output="db", floor=)`: the power in dB (the floor keeps an empty bin finite).
+- `caps.loss_detection`: what a program can see of the samples a receive stream loses: "none", "rate_only" (the rate
+  falls short), "partial" or "complete" (every gap is in `RxMeta.gaps`). USRPs, the simulated radio and replays are complete.
+- `sensors()` names what every radio that has them reads the same way: `ref_locked`, `lo_locked`, `temperature` (°C) and
+  `clock_source`; `caps.sensors` lists which. `get_clock_source()` reads the clock source back.
+- A level calibration point can carry `date` (ISO) and `temperature` (°C) of its measurement.
+- `start_tx(at=)`: a USRP's transmit stream starts at a time of its clock (`caps.timed_tx`), as `start_rx(at=)` does.
+  `measure_tx_rx_latency()` transmits a burst into the receiver (a cable and attenuator) and measures the time from one to
+  the other, kept in `caps.tx_rx_latency` (seconds; `caps.tx_rx_latency_measured`).
 - `RxMeta.overload` (a DDC's input at full scale) reaches a server's clients too, a few times a second.
 - `set_rx_gain_mode("track" or "track-clip", seconds=, headroom_db=)`: how long each look of a search is, and how far below
   the gain found to stay.
@@ -142,6 +161,12 @@ Running a server and transmitting:
 
 - An RTL-SDR changes gain and gets fresh samples in about half the time (its USB transfers are about 5 ms, not 55 ms
   at 2.4 MS/s, and a gain change sends half as much): a gain search there takes about 2 s, not 3 to 6.
+- An RTL-SDR retunes in about 48 ms (was 66) and a sweep step takes 61 ms (was 90): its USB control transfers are about 4 ms
+  each, so fewer is faster. The tuner's I2C repeater stays on while streaming (a patch of the vendored librtlsdr: each
+  turn on or off cost two transfers, and every tuner call made one of each), and the transfer that takes the control
+  endpoint's stall after it was idle is skipped when it was just used.
+- An RX-888 stops in 4 ms (was about 490) and changes its sample rate in 24 (was 420): its statistics thread slept half a
+  second at a time, and stopping waited for it (a patch of the vendored core).
 - In a source checkout `pysdrlib build` also compiles pysdrlib's own extensions in place, those whose sources changed.
 - The air's mixing, and the simulated radios' noise, tones and receiver flaws, are C++ with the GIL released, vectorized
   (AVX2, AVX-512: the CPU picks, and `PYSDRLIB_SIMD` caps it), all giving the same bits for any block size: about 5x

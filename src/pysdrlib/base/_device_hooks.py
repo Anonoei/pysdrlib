@@ -242,6 +242,14 @@ class _Hooks:
     def _sensors(self, channel):
         """{name: value} of the sensors, for `sensors`"""
         return {}
+    def _standard_sensors(self, raw, channel):
+        """The facts `sensors` gives under the same names on every radio, from `raw` (what `_sensors` gave) and the radio:
+        {"ref_locked": bool, "lo_locked": bool, "temperature": deg C, "clock_source": str}, whichever it knows. Declare them in
+        `caps.sensors`"""
+        return {}
+    def _get_clock_source(self):
+        """The reference in use, as the hardware says (default: the one last selected)"""
+        return self._clock_source
     def _get_time(self):
         """The device's time [s] (`caps.hardware_time`)"""
         raise NotImplementedError

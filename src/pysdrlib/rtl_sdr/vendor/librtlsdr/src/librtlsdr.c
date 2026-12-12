@@ -98,6 +98,9 @@ struct rtlsdr_dev {
 	enum rtlsdr_async_status async_status;
 	int async_cancel;
 	int use_zerocopy;
+	/* pysdrlib: the tuner's I2C repeater as last set (0: not known, 1: off, 2: on), and whether to leave it on */
+	int i2c_repeater;
+	int keep_i2c_repeater;
 	/* rtl demod context */
 	uint32_t rate; /* Hz */
 	uint32_t rtl_xtal; /* Hz */
@@ -574,7 +577,23 @@ void rtlsdr_set_gpio_output(rtlsdr_dev_t *dev, uint8_t gpio)
 
 void rtlsdr_set_i2c_repeater(rtlsdr_dev_t *dev, int on)
 {
-	rtlsdr_demod_write_reg(dev, 1, 0x01, on ? 0x18 : 0x10, 1);
+	/* pysdrlib: each toggle is two control transfers (the write and the dummy read after it), and a tuner call
+	 * toggles on and off around itself: a repeater already as asked is left, and one asked off stays on while kept */
+	if (!on && dev->keep_i2c_repeater && dev->i2c_repeater == 2)
+		return;
+	if (dev->i2c_repeater == (on ? 2 : 1))
+		return;
+	dev->i2c_repeater = rtlsdr_demod_write_reg(dev, 1, 0x01, on ? 0x18 : 0x10, 1) ? 0 : (on ? 2 : 1);   /* (a lost write: not known) */
+}
+
+int rtlsdr_set_keep_i2c_repeater(rtlsdr_dev_t *dev, int keep)
+{
+	if (!dev)
+		return -1;
+	dev->keep_i2c_repeater = keep;
+	if (!keep && dev->i2c_repeater == 2)
+		rtlsdr_set_i2c_repeater(dev, 0);
+	return 0;
 }
 
 int rtlsdr_set_fir(rtlsdr_dev_t *dev)

@@ -8,7 +8,7 @@ import pysdrlib
 from pysdrlib.base.lib import _samples
 
 # every size of the radices it has (2, 3, 4, 5, 8), those 8 doesn't divide evenly into blocks of eight, and big ones
-SIZES = [n for n in range(8, 1000, 8) if _samples._fft_fits(n)] + [2880, 4096, 8192, 8640, 9216, 65536]
+SIZES = [n for n in range(8, 1000, 8) if _samples.fft_fits(n)] + [2880, 4096, 8192, 8640, 9216, 65536]
 
 
 def signal(n, dtype):
@@ -69,7 +69,7 @@ def test_ddc_agrees_with_and_without_avx2(monkeypatch, fin, fout, real):
 
 
 def test_sizes():
-    assert [n for n in range(1, 130) if _samples._fft_fits(n)] == [8, 16, 24, 32, 40, 48, 64, 72, 80, 96, 120, 128]
+    assert [n for n in range(1, 130) if _samples.fft_fits(n)] == [8, 16, 24, 32, 40, 48, 64, 72, 80, 96, 120, 128]
     with pytest.raises(ValueError):
         _samples._fft(np.zeros(56, np.complex64))   # (7 x 8)
 

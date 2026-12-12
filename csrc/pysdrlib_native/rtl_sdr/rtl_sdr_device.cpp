@@ -21,10 +21,20 @@ void rtlsdr_check(int result, const char* what) {
 // that still reports one (all are safe to repeat) is retried
 namespace {
 constexpr int USB_PIPE_STALL = -9;
-template <class F> int past_stall(rtlsdr_dev_t* dev, F call) {
-    rtlsdr_set_agc_mode(dev, 0);
+// The control endpoint stalls its first transfer after it has been idle (measured on a V4: every call 0.3 s or more
+// after the last, never one 50 ms after), and the transfer lost can be one of a tuner call's own. A harmless one goes
+// first to take it (two control transfers, 8 ms) unless the endpoint was just used
+constexpr int64_t STALL_IDLE_NS = 50'000'000;
+int64_t now_ns() {
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+template <class F> int past_stall(rtlsdr_dev_t* dev, std::atomic<int64_t>& last, F call) {
+    if (now_ns() - last.load() > STALL_IDLE_NS)
+        rtlsdr_set_agc_mode(dev, 0);
     int result = call();
-    return result == USB_PIPE_STALL ? call() : result;
+    if (result == USB_PIPE_STALL) result = call();
+    last = now_ns();
+    return result;
 }
 
 // librtlsdr's own transfers are 256 KiB, 55 ms at 2.4 MS/s, and a change takes two of them to show: a stream asks for
@@ -103,6 +113,7 @@ void RTLSDRDevice::start_rx() {
         throw HardwareError(RTLSDR_ERROR_BUSY, "RTL-SDR is already streaming");
     if (reader_.joinable()) reader_.join();   // a stream that ended by itself
     rtlsdr_check(rtlsdr_reset_buffer(dev), "rtlsdr_reset_buffer");
+    rtlsdr_set_keep_i2c_repeater(dev, 1);   // (pysdrlib's librtlsdr: a retune is then 11 control transfers, not 15)
     running_ = true;
     uint32_t length = transfer_bytes(rtlsdr_get_sample_rate(dev), transfer_seconds_), count = transfers_;
     transfer_samples_ = length / 2;
@@ -137,6 +148,7 @@ void RTLSDRDevice::stop_stream() {
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
     reader_.join();
+    if (handle_) rtlsdr_set_keep_i2c_repeater(handle_, 0);
 }
 
 void RTLSDRDevice::set_freq(uint64_t freq_hz) {
@@ -144,14 +156,14 @@ void RTLSDRDevice::set_freq(uint64_t freq_hz) {
     rtlsdr_dev_t* dev = require();
     if (freq_hz > std::numeric_limits<uint32_t>::max())
         throw HardwareError(RTLSDR_ERROR_INVALID_PARAM, "frequency is out of range for RTL-SDR");
-    rtlsdr_check(past_stall(dev, [&] { return rtlsdr_set_center_freq(dev, static_cast<uint32_t>(freq_hz)); }),
+    rtlsdr_check(past_stall(dev, last_control_, [&] { return rtlsdr_set_center_freq(dev, static_cast<uint32_t>(freq_hz)); }),
                  "rtlsdr_set_center_freq");
 }
 
 double RTLSDRDevice::set_sample_rate(double rate_hz) {
     std::lock_guard<std::recursive_mutex> life(life_);
     rtlsdr_dev_t* dev = require();
-    int result = past_stall(dev, [&] { return rtlsdr_set_sample_rate(dev, static_cast<uint32_t>(std::llround(rate_hz))); });
+    int result = past_stall(dev, last_control_, [&] { return rtlsdr_set_sample_rate(dev, static_cast<uint32_t>(std::llround(rate_hz))); });
     if (result == -EINVAL)
         throw HardwareError(RTLSDR_ERROR_INVALID_PARAM,
                             "RTL-SDR sample rate must be 225,001-300,000 or 900,001-3,200,000 Hz");
@@ -162,7 +174,7 @@ double RTLSDRDevice::set_sample_rate(double rate_hz) {
 void RTLSDRDevice::set_freq_correction(int ppm) {
     std::lock_guard<std::recursive_mutex> life(life_);
     rtlsdr_dev_t* dev = require();
-    int result = past_stall(dev, [&] { return rtlsdr_set_freq_correction(dev, ppm); });
+    int result = past_stall(dev, last_control_, [&] { return rtlsdr_set_freq_correction(dev, ppm); });
     if (result == -2) return;   // already set to this
     rtlsdr_check(result, "rtlsdr_set_freq_correction");
 }
@@ -189,11 +201,11 @@ double RTLSDRDevice::set_rx_rf_gain(double gain_db) {
         return std::fabs(a - gain_db) < std::fabs(b - gain_db);
     });
     if (!manual_) {   // (a control transfer takes ms: only when it changes anything)
-        rtlsdr_check(past_stall(dev, [&] { return rtlsdr_set_tuner_gain_mode(dev, 1); }), "rtlsdr_set_tuner_gain_mode");
+        rtlsdr_check(past_stall(dev, last_control_, [&] { return rtlsdr_set_tuner_gain_mode(dev, 1); }), "rtlsdr_set_tuner_gain_mode");
         manual_ = true;
     }
     int tenths = static_cast<int>(std::lround(nearest * 10));
-    rtlsdr_check(past_stall(dev, [&] { return rtlsdr_set_tuner_gain(dev, tenths); }), "rtlsdr_set_tuner_gain");
+    rtlsdr_check(past_stall(dev, last_control_, [&] { return rtlsdr_set_tuner_gain(dev, tenths); }), "rtlsdr_set_tuner_gain");
     return nearest;
 }
 
@@ -201,14 +213,14 @@ void RTLSDRDevice::set_agc(bool enable) {
     std::lock_guard<std::recursive_mutex> life(life_);
     rtlsdr_dev_t* dev = require();
     manual_ = false;   // (until it is known to have worked)
-    rtlsdr_check(past_stall(dev, [&] { return rtlsdr_set_tuner_gain_mode(dev, enable ? 0 : 1); }), "rtlsdr_set_tuner_gain_mode");
+    rtlsdr_check(past_stall(dev, last_control_, [&] { return rtlsdr_set_tuner_gain_mode(dev, enable ? 0 : 1); }), "rtlsdr_set_tuner_gain_mode");
     manual_ = !enable;
 }
 
 void RTLSDRDevice::set_bias_t(bool enable) {
     std::lock_guard<std::recursive_mutex> life(life_);
     rtlsdr_dev_t* dev = require();
-    rtlsdr_check(past_stall(dev, [&] { return rtlsdr_set_bias_tee(dev, enable ? 1 : 0); }), "rtlsdr_set_bias_tee");
+    rtlsdr_check(past_stall(dev, last_control_, [&] { return rtlsdr_set_bias_tee(dev, enable ? 1 : 0); }), "rtlsdr_set_bias_tee");
 }
 
 std::string RTLSDRDevice::tuner() const {

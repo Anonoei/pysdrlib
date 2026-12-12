@@ -185,7 +185,8 @@ def test_transmit_queue_is_sized_for_the_transmit_rate():
         TX_BUFFER_SECONDS = 0.25
         tx_channels = (0,)
         _rx_rate = 1e6
-        device = type("Native", (), {"set_tx_buffer": lambda self, n: sized.append(n), "start_tx": lambda self: None})()
+        _tx_at = None
+        device = type("Native", (), {"set_tx_buffer": lambda self, n: sized.append(n), "start_tx": lambda self: None, "start_tx_at": lambda self, t: None})()
 
         def get_tx_sample_rate(self, channel):
             return 4e6

@@ -1,0 +1,14 @@
+diff -ruN a/ExtIO_sddc/Core/RadioHandler.cpp b/ExtIO_sddc/Core/RadioHandler.cpp
+--- a/ExtIO_sddc/Core/RadioHandler.cpp	2026-12-11 09:54:35.079302777 -1000
++++ b/ExtIO_sddc/Core/RadioHandler.cpp	2026-12-11 09:54:35.085852039 -1000
+@@ -389,7 +389,9 @@
+ 			
+ 		}
+ #else
+-		std::this_thread::sleep_for(0.5s);
++		// (in slices: Stop() joins this thread, and a half second's sleep was all of that wait)
++		for (int slice = 0; slice < 100 && run; slice++)
++			std::this_thread::sleep_for(5ms);
+ #endif
+ 	}
+ 	return;

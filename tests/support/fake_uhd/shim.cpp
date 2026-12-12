@@ -24,6 +24,8 @@ struct ushim {
     bool unaligned = false, burst = false;
     double multi_rate = 0;   // of the last stream of several channels
     long long tx_samples = 0, tx_wrong = 0;
+    double tx_first_at = -1;   // the time the first send was given (negative: none)
+    long long tx_timed_sends = 0;
 };
 
 static long setting(const char* name) { const char* v = std::getenv(name); return v ? std::atol(v) : 0; }
@@ -135,10 +137,16 @@ int ushim_rx_time(ushim* s, int64_t* full, double* frac) { *full = s->last_full;
 int ushim_tx_open(ushim*, const size_t*, size_t, size_t* max) { *max = 2000; return 0; }
 void ushim_tx_close(ushim* s) {   // what arrived: the test sends I = 1 + sample number % 999
     if (s->tx_samples) std::fprintf(stderr, "TX samples=%lld wrong=%lld\n", s->tx_samples, s->tx_wrong);
+    if (s->tx_first_at >= 0 || s->tx_timed_sends) std::fprintf(stderr, "TX first_at=%.6f timed_sends=%lld\n", s->tx_first_at, s->tx_timed_sends);
     s->tx_samples = s->tx_wrong = 0;
+    s->tx_first_at = -1;
+    s->tx_timed_sends = 0;
 }
-int ushim_tx_send(ushim* s, const void** bufs, size_t n, double, int, int, size_t* sent) {
+int ushim_tx_send(ushim* s, const void** bufs, size_t n, double, int, int, double at, size_t* sent) {
     nap(0.001);
+    if (at >= 0) {
+        if (!s->tx_timed_sends++) s->tx_first_at = at;
+    }
     if (setting("FAKE_TXFAIL") && ++s->tx_calls > setting("FAKE_TXFAIL")) return 21;
     const size_t part = static_cast<size_t>(setting("FAKE_TXPART"));
     *sent = part && part < n ? part : n;

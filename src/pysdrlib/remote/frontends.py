@@ -20,7 +20,7 @@ just ask for the over-the-air frequency they want (see `choose`, `pysdrlib.base.
         // "rx_antenna": "RX2",                // selected at open and kept (left out: by frequency); a list: one per channel. Also "tx_antenna"
         // "settings": {"dc_offset": true},    // the driver's (`settings()`)
         // "tx": false,                        // don't transmit with this radio (`disable_tx`)
-        // "level": [{"freq": 433e6, "span": 20e6, "gain_db": 40, "offset_db": -52.5, "accuracy": 1}],   // `set_level_table`
+        // "level": [{"freq": 433e6, "span": 20e6, "gain_db": 40, "offset_db": -52.5, "accuracy": 1, "date": "2026-12-01", "temperature": 31.5}],   // `set_level_table`; date: ISO 8601, temperature: deg C
         // "calibrated": "2026-12-01, against a signal generator", "notes": "...", "location": "roof",
         // "max_input_dbm": -15,               // these four are only told (`caps.station`)
         // "rx_order": [1, 0],               // a radio whose streams of two channels come back swapped (`Device.set_rx_order`)

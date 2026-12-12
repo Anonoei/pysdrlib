@@ -123,3 +123,55 @@ def test_a_server_sets_up_what_it_opens(tmp_path):
         assert [w.endswith("f.json: [[radio]] #2") for w in server.unmatched_frontends()] == [True]
     finally:
         server.stop()
+
+
+# ---- when a calibration was measured, and how warm the radio was ----
+
+def test_a_level_calibration_says_when_and_at_what_temperature(sim):
+    sim.initialize(freq=100e6, rate=1e6)
+    got = sim.set_level_calibration(-40.0, accuracy=0.5, date="2026-12-01T09:30:00Z", temperature=31.5)
+    assert got["date"] == "2026-12-01T09:30:00Z" and got["temperature"] == 31.5 and got["holds"]
+    assert sim.get_level_calibration()["date"] == "2026-12-01T09:30:00Z"
+
+
+def test_a_calibration_made_now_has_todays_date_and_the_sensors_temperature(sim, monkeypatch):
+    import datetime
+    sim.initialize(freq=100e6, rate=1e6)
+    got = sim.set_level_calibration(-40.0)
+    made = datetime.datetime.fromisoformat(got["date"].replace("Z", "+00:00"))
+    assert abs((datetime.datetime.now(datetime.timezone.utc) - made).total_seconds()) < 5
+    assert got["temperature"] is None                                   # (a simulated radio has no thermometer)
+    monkeypatch.setattr(type(sim), "sensors", lambda self, channel=0: {"temperature": 44.25})
+    sim.caps.sensors = ("temperature",)
+    assert sim.set_level_calibration(-40.0)["temperature"] == 44.25     # (the radio's chip, when it reports it)
+    assert sim.set_level_calibration(-40.0, temperature=20.0)["temperature"] == 20.0
+
+
+@pytest.mark.parametrize("date", ["yesterday", "2026-13-01", 20261201, ""])
+def test_a_date_is_iso(sim, date):
+    sim.initialize(freq=100e6, rate=1e6)
+    with pytest.raises(ValueError):
+        sim.set_level_calibration(-40.0, date=date)
+
+
+def test_a_date_may_be_a_datetime(sim):
+    import datetime
+    sim.initialize(freq=100e6, rate=1e6)
+    when = datetime.datetime(2026, 12, 1, 9, 30)
+    assert sim.set_level_calibration(-40.0, date=when)["date"] == "2026-12-01T09:30:00"
+    for bad in ("hot", float("nan"), True):
+        with pytest.raises(ValueError):
+            sim.set_level_calibration(-40.0, temperature=bad)
+
+
+def test_a_level_table_point_carries_them_too(sim):
+    sim.initialize(freq=433e6, rate=2e6)
+    gain = sim.get_rx_gains_db()
+    sim.set_level_table([{"freq": 433e6, "span": 20e6, "gain_db": dict(gain), "offset_db": -52.5, "accuracy": 1,
+                          "date": "2026-12-01", "temperature": 30.0}])
+    got = sim.get_level_calibration()
+    assert got["date"] == "2026-12-01" and got["temperature"] == 30.0 and got["offset_db"] == -52.5
+    sim.set_level_table([{"freq": 433e6, "span": 20e6, "gain_db": dict(gain), "offset_db": -52.5}])
+    assert sim.get_level_calibration()["date"] is None and sim.get_level_calibration()["temperature"] is None
+    with pytest.raises(ValueError):
+        sim.set_level_table([{"freq": 433e6, "span": 20e6, "gain_db": 10, "offset_db": 0, "date": "later"}])

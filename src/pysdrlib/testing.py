@@ -24,6 +24,7 @@ from pathlib import Path
 from . import devices
 from .base import convert
 from .base import gain as _gain
+from .base.caps import LOSS_DETECTION
 from .base.device import Device
 from .base.native import NativeDevice
 
@@ -78,6 +79,8 @@ def check_driver(cls) -> list:
         add(ERROR, "CAPS", "is not set (a Capabilities with the device's limits and gain stages)")
         return problems
     _check_limits(caps, add)
+    if caps.loss_detection not in LOSS_DETECTION:
+        add(ERROR, "CAPS", f"loss_detection is one of {', '.join(LOSS_DETECTION)}, not {caps.loss_detection!r}")
     _check_gain(cls, caps, add)
     _check_settings(cls, add)
     _check_signatures(cls, add)

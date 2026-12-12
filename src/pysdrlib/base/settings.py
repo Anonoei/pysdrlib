@@ -68,5 +68,12 @@ class gain:
     SPLIT_TOL_DB = 0.5       # how close to the quietest split another may be and win by having less gain in front
     SPLIT_TRUST_DB = 6.0     # how far from its nominal gain a split's strong signals may show it before they are not believed
 
+class latency:
+    RX_AHEAD = 1.0           # seconds ahead of now that `measure_tx_rx_latency`'s receive stream starts (a timed start wants a second)
+    TX_AFTER = 0.5           # ... and that the burst leaves after the receive stream starts
+    TRAIL = 0.3              # seconds read past the burst
+    PEAK_RATIO = 8.0         # how far above the correlation's median the burst's peak must stand for it to be found
+    BURST_AMPLITUDE = 0.5    # of full scale, per I and Q: the burst's level (the transmit gain is the caller's)
+
 class station:
     GAIN_SLACK = 0.05        # dB two gains may differ and still be the same one (a level calibration's point)

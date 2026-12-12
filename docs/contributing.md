@@ -156,7 +156,7 @@ length is a setting (`tools/bench_stream.py` measures them). Never edit a snapsh
 ## Benchmarks
 
 The benchmarks are `tools/bench_*.py`, each one a question, as in RPPS and pyspecan. They all run on the simulated
-radio, but for `bench_overhead.py --hardware` and `bench_stream.py`, which run on the radios attached:
+radio, but for `bench_overhead.py --hardware`, `bench_stream.py` and `bench_retune.py`, which run on the radios attached:
 
 | Benchmark | Measures |
 | --- | --- |
@@ -167,6 +167,7 @@ radio, but for `bench_overhead.py --hardware` and `bench_stream.py`, which run o
 | `bench_remote.py` | What a client receives from a server, over the socket and shared memory: unpaced, and at 20 MS/s |
 | `bench_open.py` | `import pysdrlib`, the command, `find()` and opening a radio, cold and warm |
 | `bench_stream.py` | **Radios** (receive only): each attached radio's stream by sample rate and by the length of its driver's USB transfers (what a driver's `settings.py` says): start, a flushed gain step, samples from before a change that got through, read jitter, lost samples and CPU (`--device`, `--rates`, `--values`, `--load N`, `--no-sweep`, `--sim`) |
+| `bench_retune.py` | **Radios** (receive only): a change of frequency (the call, how long the level takes to settle, a flushed step, samples that leaked through the flush), a `sweep` (per step and MHz a second) and the sample rate (running, and a stop and start), against what the radio declares it discards (`--device`, `--rate`, `--steps`, `--sim`). A signal that varies on its own reads as a leak: measure on a quiet or steady band |
 | `bench_vs_numpy.py` | The C++ against the numpy oracles in `tests/support/reference/` |
 
 Timings differ between machines, so each benchmark keeps its results in `.benchmarks/<bench>/` (gitignored), through

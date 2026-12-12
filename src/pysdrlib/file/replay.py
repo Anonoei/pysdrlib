@@ -58,7 +58,7 @@ class Replay(NativeDevice):
     CLIENT_OPEN_ARGS = ()
     REMOTE_METHODS = ("seek",)
     CAPS = Capabilities(
-        driver="",
+        driver="", loss_detection="complete",
         freq=[Range(0, 1e12)], default_freq=100_000_000,
         rates=[Range(1, 1e10)], default_rate=2_000_000,
         gains={"rx": {}, "tx": {}},

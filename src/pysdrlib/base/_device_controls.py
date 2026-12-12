@@ -1,5 +1,6 @@
 """`Device`'s filter, antenna, clock, sensors and device-specific settings"""
 from .. import err
+from . import capture as _capture
 
 
 class _Controls:
@@ -138,8 +139,9 @@ class _Controls:
         self._clock_source = name
         return name
     def get_clock_source(self):
-        """The reference clock last selected (None: never set)"""
-        return self._clock_source
+        """The reference clock in use, as the hardware says it where it can (`caps.sensors` has "clock_source"), else the one
+        last selected (None: never set)"""
+        return self._get_clock_source() if self._state["open"] else self._clock_source
 
     def set_bias_t(self, bias):
         """Set bias-t"""
@@ -151,10 +153,17 @@ class _Controls:
     # ------------------------------------------------------------------ sensors and the device's clock
     def sensors(self, channel=0):
         """{name: value} of what the radio measures of itself and a channel ({}: nothing). Names are the radio's own,
-        after "mboard.", "rx." or "tx.": mboard.ref_locked, rx.lo_locked, rx.rssi"""
+        after "mboard.", "rx." or "tx.": mboard.ref_locked, rx.lo_locked, rx.rssi. And, where the hardware reports them, the same
+        three facts under the same names on every radio (`caps.sensors` lists the ones this radio gives):
+
+        - ref_locked (bool): the reference clock is locked (to the external one, or the GPS's, when it is used)
+        - lo_locked (bool): the synthesizers in use are locked: the receiver's, and the transmitter's while transmitting
+        - temperature (float, deg C): the radio's chip
+        - clock_source (str): the reference in use, as the hardware says it (`get_clock_source`)"""
         self._ensure_open("sensors")
         self._check_channel("rx", channel)
-        return self._sensors(channel)
+        raw = self._sensors(channel)
+        return {**raw, **self._standard_sensors(raw, channel)}
     def get_time(self):
         """The device's time [s]. Raises `err.NotSupported` for a radio without a clock (`caps.hardware_time`)"""
         self._need_clock("get_time")
@@ -165,6 +174,21 @@ class _Controls:
         self._need_clock("set_time")
         self._finite(float(seconds), "Time")
         self._set_time(float(seconds), bool(at_pps))
+    def measure_tx_rx_latency(self, burst_seconds=0.002, repeat=3, timeout=10.0):
+        """Measure the time from a sample leaving the transmitter (at a time of the radio's clock: `start_tx(at=)`) to the same
+        sample in what the receiver reads (`RxMeta.hw_time`'s clock), and keep it in `caps.tx_rx_latency` (seconds, with
+        `caps.tx_rx_latency_measured` True). It holds for the sample rate it is measured at, and depends little on anything
+        else. A radio that transmits and receives at once and has a clock (`caps.timed_tx`): a USRP.
+
+        The receiver has to hear the transmitter: a cable with an attenuator, or an antenna beside another. **This
+        transmits** a random burst of `burst_seconds` (an eight-hundredth of the transmit gain's range is plenty; the gain
+        is the one set), `repeat` times, on the tuned frequency: choose a frequency you may use, and a gain you set low
+        first. Raises `err.NotSupported` if the burst isn't heard (the message says how loud it stood).
+
+        Returns {"seconds", "samples" (at "rate"), "rate", "spread" (seconds the runs differ by), "runs", "peak_db" (the
+        quietest run's correlation peak over its floor), "freq"}"""
+        self._ensure_open("measure_tx_rx_latency")
+        return _capture.measure_tx_rx_latency(self, burst_seconds, repeat, timeout)
     def _need_clock(self, what):
         self._ensure_open(what)
         if not self.caps.hardware_time:

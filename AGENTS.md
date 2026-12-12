@@ -13,6 +13,7 @@ public signatures in one file).
 | `pysdrlib/__init__.py` | Re-exports: `find`, `open`, `capabilities`, `device`, `register`, `discover`, `record`, `require`, `Device`, `DeviceInfo`, `Radio`, `Recording`, `Capabilities`, `Range`, `Setting`, `Chain`, `SampleFormat`, `sample_format`, `clip_fraction`, `RxMeta`, `RxContext`, `Event`, `File`, `FileSink`, `PreRoll`, `Formats`, `get_include`, `err`, `warn` |
 | `devices.py` | The driver registry (`ls`, `get`, family names such as `uhd` (`families`, `resolve`); entry points `pysdrlib.drivers`), `find`, `open`, `device`, `register`, `DeviceInfo`; the registry's code is `_registry.py` |
 | `images.py` | `pysdrlib images`: pinned FPGA/firmware downloads (update with a vendored UHD or libbladeRF bump) |
+| `fft.py` | `pysdrlib.fft`: the FFT of `include/pysdrlib/fft` for Python (batches, plans kept, threads, `framed_psd`); its loops are `csrc/pysdrlib_native/include/dsp/fft_batch.hpp`, bound in `samples_pybind.cpp` |
 | `units.py` | Frequencies, counts, times, sizes and dB as people write them (`Quantity`, `parse_*`, `format`), public for downstream |
 | `recording.py`, `status.py` | `pysdrlib.record` (what `pysdrlib record` runs); the progress line. Both public |
 | `err.py`, `warn.py`, `logger.py` | pysdrlib's exceptions, warnings and loggers |
@@ -95,7 +96,7 @@ pytest -n auto                    # in parallel (what CI runs): skips are fine, 
 PYSDRLIB_HW=1 pytest              # plus hardware tests, each skipping if its radio is absent
 PYSDRLIB_HW=1 PYSDRLIB_TX=1 pytest  # plus the ones that transmit (marked `transmit`)
 pytest -m benchmark               # timing checks (deselected by default)
-python tools/bench_read.py --check  # benchmarks: tools/bench_*.py (overhead, kernels, read, files, remote, open, stream: a radio's transfers by rate); --update-baseline first
+python tools/bench_read.py --check  # benchmarks: tools/bench_*.py (overhead, kernels, read, files, remote, open, stream: a radio's transfers by rate, retune: its frequency and rate changes); --update-baseline first
 python tools/dev/api_check.py     # the generic API on a real radio, by eye (tools/dev: hardware check scripts)
 pysdrlib build [DRIVER|--all]     # compile the extensions (a checkout), then vendor libraries: status, or build
 python examples/quickstart.py     # every example runs on the simulated radio

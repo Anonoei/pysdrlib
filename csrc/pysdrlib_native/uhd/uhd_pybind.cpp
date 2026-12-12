@@ -86,6 +86,7 @@ PYBIND11_MODULE(_uhd, m) {
 
         // motherboard
         .def("start_rx_at", &UHDDevice::start_rx_at, py::arg("seconds"), py::call_guard<py::gil_scoped_release>())
+        .def("start_tx_at", &UHDDevice::start_tx_at, py::arg("seconds"), py::call_guard<py::gil_scoped_release>())
         .def("pause_rx", &UHDDevice::pause_rx, nogil)
         .def("resume_rx", &UHDDevice::resume_rx, nogil)
         .def("set_master_clock_rate", &UHDDevice::set_master_clock_rate, nogil)

@@ -60,7 +60,7 @@ class Sim(_Hooks, NativeDevice):
     CLIENT_OPEN_ARGS = ("serial", "serial_number", "index") + CLIENT_INIT_ARGS
     REMOTE_METHODS = ("configure", "set_tone", "set_position", "set_reference", "get_tone", "drop", "stall", "resume", "disconnect", "reset_stats")
     CAPS = Capabilities(
-        driver="",
+        driver="", loss_detection="complete",
         freq=[Range(1, 10_000_000_000)], default_freq=100_000_000,
         rates=[Range(1_000, 200_000_000)], default_rate=10_000_000,
         gains={"rx": {"IF": GainStage(1, 0, 40, 16), "BB": GainStage(2, 0, 62, 16)}, "tx": {}},

@@ -97,3 +97,35 @@ def test_a_new_rate_before_a_timed_start_is_not_a_stall(change):
         sdr.start_rx(at=sdr.get_time() + 0.6)
         change(sdr)
         assert len(sdr.read(1000, timeout=3.0)) == 1000
+
+
+def test_a_usrp_starts_transmitting_at_the_time(make_sdr, spec):
+    sdr = make_sdr()
+    sdr.open()
+    if spec.driver != "b210":
+        assert not sdr.caps.timed_tx
+        if sdr.caps.channels.get("tx"):
+            with pytest.raises(err.NotSupported):
+                sdr.start_tx(at=1.0)
+        return
+    assert sdr.caps.timed_tx
+    sdr.device._returns["time_now"] = lambda: 10.0
+    for past in (9.0, 10.0):
+        with pytest.raises(err.InvalidValue):
+            sdr.start_tx(at=past)
+    with pytest.raises(err.InvalidValue):
+        sdr.start_tx(at=float("nan"))
+    assert not sdr.state["tx"]
+    sdr.start_tx(at=12.5)
+    assert sdr.device.of("start_tx_at")[-1] == (12.5,) and not sdr.device.of("start_tx")
+    sdr.stop_tx()
+    sdr.start_tx()
+    assert sdr.device.of("start_tx")
+    sdr.close()
+
+
+def test_a_server_that_does_not_transmit_has_no_timed_transmit():
+    from pysdrlib.base import caps as _caps
+    caps = _caps.Capabilities(driver="x", channels={"rx": 1, "tx": 1}, timed_tx=True, tx_rx_latency=1e-6, full_duplex=True)
+    quiet = _caps.without_tx(caps)
+    assert not quiet.timed_tx and quiet.tx_rx_latency is None

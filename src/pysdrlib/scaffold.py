@@ -84,6 +84,9 @@ class @CLASS@(NativeDevice):
     # GainStage(step, min, max, default). A transmitter adds a "tx" dict and sets CAN_TRANSMIT.
     CAPS = Capabilities(
         driver="",
+        # TODO: what the radio lets a program see of samples it loses: "none", "rate_only" (only that fewer arrived than the
+        # rate needs), "partial" (most losses placed, by a timestamp or counter) or "complete" (see caps.LOSS_DETECTION)
+        loss_detection="none",
         freq=[Range(1_000_000, 6_000_000_000)], default_freq=100_000_000,
         rates=[Range(250_000, 20_000_000)], default_rate=2_000_000,
         gains={"rx": {"MAIN": GainStage(1, 0, 40, 20)}, "tx": {}},
@@ -148,6 +151,9 @@ class @CLASS@(_Device):
     # GainStage(step, min, max, default). A transmitter adds a "tx" dict and sets CAN_TRANSMIT.
     CAPS = Capabilities(
         driver="",
+        # TODO: what the radio lets a program see of samples it loses: "none", "rate_only" (only that fewer arrived than the
+        # rate needs), "partial" (most losses placed, by a timestamp or counter) or "complete" (see caps.LOSS_DETECTION)
+        loss_detection="none",
         freq=[Range(1_000_000, 6_000_000_000)], default_freq=100_000_000,
         rates=[Range(250_000, 20_000_000)], default_rate=2_000_000,
         gains={"rx": {"MAIN": GainStage(1, 0, 40, 20)}, "tx": {}},

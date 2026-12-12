@@ -42,6 +42,8 @@ public:
     // between is put into them as lost samples, so readers see a gap. stop_rx in between ends it
     // start_rx, with the first sample at `seconds` of the device's time
     void start_rx_at(double seconds);
+    // start_tx, with the first sample leaving at `seconds` of the device's time
+    void start_tx_at(double seconds);
     void pause_rx();
     void resume_rx();
     void stop_rx() override;
@@ -112,6 +114,8 @@ private:
     double rx_multi_rate_ = 0.0;   // the rate of the last one of several channels
     bool rx_paused_ = false;                    // (under life_)
     double rx_start_at_ = -1;                   // the device time the next stream starts at (negative: now); under life_
+    double tx_start_at_ = -1;                   // ... the next transmit stream (under life_), kept for its thread in tx_first_at_
+    double tx_first_at_ = -1;
     std::atomic<bool> rx_resuming_{false};      // the next stream continues the last: count what went by
     // Where the last stream got to (the receive thread's; read by the next one, after a join)
     std::chrono::steady_clock::time_point rx_last_delivery_{};

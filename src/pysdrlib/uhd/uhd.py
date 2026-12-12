@@ -4,7 +4,7 @@ import threading
 import weakref
 
 from ..base.native import MultiChannelNativeDevice
-from ..base import convert
+from ..base import convert, sensors as _sensors
 from ..base.caps import Capabilities, GainStage, Range, Setting
 from .. import err, warn
 
@@ -149,7 +149,11 @@ class USRP(MultiChannelNativeDevice):
         caps.bandwidths = {"rx": [Range(*d.rx_bandwidth_range(0))], "tx": [Range(*d.tx_bandwidth_range(0))]}
         caps.antennas = {"rx": list(d.rx_antennas(0)), "tx": list(d.tx_antennas(0))}
         caps.clock_sources = list(d.clock_sources())
-        caps.hardware_time = caps.timed_start = True
+        caps.hardware_time = caps.timed_start = caps.timed_tx = True
+        try:   # which of `sensors`' standard readings this unit gives: those it does now
+            caps.sensors = tuple(self._standard_sensors(self._sensors(0), 0))
+        except Exception:   # noqa: BLE001 (a sensor that can't be read is not offered)
+            caps.sensors = ("clock_source",)
         caps.info.update({k: v for k, v in d.info().items() if v})
         if "mboard_serial" in caps.info:
             caps.info["serial"] = caps.info["mboard_serial"]   # the name every driver gives it (`find`'s too)
@@ -168,6 +172,8 @@ class USRP(MultiChannelNativeDevice):
 
     def _set_clock_source(self, name):
         self.device.set_clock_source(name)
+    def _get_clock_source(self):
+        return self.device.get_clock_source()
 
     # --- settings --- #
     def _set_time_source(self, name):
@@ -180,6 +186,21 @@ class USRP(MultiChannelNativeDevice):
         out = {f"mboard.{k}": v for k, v in self.device.mboard_sensors().items()}
         out.update({f"rx.{k}": v for k, v in self.device.rx_sensors(channel).items()})
         out.update({f"tx.{k}": v for k, v in self.device.tx_sensors(channel).items()})
+        return out
+    def _standard_sensors(self, raw, channel):
+        """ref_locked from the motherboard's sensor, lo_locked from the receiver's (and the transmitter's while transmitting),
+        temperature from the RF chip's (or the board's), and the clock source the hardware reports"""
+        out = {"clock_source": self.device.get_clock_source()}
+        ref = _sensors.flag(raw.get("mboard.ref_locked"))
+        if ref is not None:
+            out["ref_locked"] = ref
+        locks = [_sensors.flag(raw.get(name)) for name in ("rx.lo_locked", *(("tx.lo_locked",) if self._state["tx"] else ()))]
+        locks = [lock for lock in locks if lock is not None]
+        if locks:
+            out["lo_locked"] = all(locks)
+        temperature = _sensors.celsius(_sensors.first(raw, ("rx.temp", "tx.temp", "mboard.temp")))
+        if temperature is not None:
+            out["temperature"] = temperature
         return out
     def _get_time(self):
         return self.device.time_now()
@@ -209,7 +230,7 @@ class B210(USRP):
     # 61.44 MS/s with one channel, 30.72 MS/s with two (USB 3 carries sc16 at that rate). The gain is the AD9361 PGA,
     # the only gain the B210 exposes through UHD
     CAPS = Capabilities(
-        driver="",
+        driver="", loss_detection="complete",
         freq=[Range(50_000_000, 6_000_000_000)], default_freq=915_000_000,
         rates=[Range(200_000, 61_440_000)], default_rate=10_000_000,
         gains={"rx": {"PGA": GainStage(1, 0, 76, 40)}, "tx": {"PGA": GainStage(0.25, 0, 89.75, 40)}},
@@ -609,7 +630,7 @@ class X310(_XSeries):
     MODEL = "USRP X300/X310"
     # Placeholders until open() reads the daughterboards': 10 MHz - 6 GHz is a UBX's range
     CAPS = Capabilities(
-        driver="",
+        driver="", loss_detection="complete",
         freq=[Range(10_000_000, 6_000_000_000)], default_freq=100_000_000,
         rates=[Range(100_000, 200_000_000)], default_rate=10_000_000,
         gains={"rx": {"RF": GainStage(0.5, 0, 31.5, 15)}, "tx": {"RF": GainStage(0.5, 0, 31.5, 15)}},
@@ -634,7 +655,7 @@ class X410(_XSeries):
     DRIVER = "x410"
     MODEL = "USRP X410"
     CAPS = Capabilities(
-        driver="",
+        driver="", loss_detection="complete",
         freq=[Range(1_000_000, 7_200_000_000)], default_freq=100_000_000,
         rates=[Range(100_000, 400_000_000)], default_rate=10_000_000,
         gains={"rx": {"RF": GainStage(1, 0, 60, 30)}, "tx": {"RF": GainStage(1, 0, 60, 30)}},
