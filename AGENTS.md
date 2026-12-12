@@ -15,6 +15,7 @@ public signatures in one file).
 | `images.py` | `pysdrlib images`: pinned FPGA/firmware downloads (update with a vendored UHD or libbladeRF bump) |
 | `fft.py` | `pysdrlib.fft`: the FFT of `include/pysdrlib/fft` for Python (batches, plans kept, threads, `framed_psd`); its loops are `csrc/pysdrlib_native/include/dsp/fft_batch.hpp`, bound in `samples_pybind.cpp` |
 | `units.py` | Frequencies, counts, times, sizes and dB as people write them (`Quantity`, `parse_*`, `format`), public for downstream |
+| `group.py` | `RxGroup`: radios started at one time of a shared clock, read aligned (refuses hardware unless told to) |
 | `recording.py`, `status.py` | `pysdrlib.record` (what `pysdrlib record` runs); the progress line. Both public |
 | `err.py`, `warn.py`, `logger.py` | pysdrlib's exceptions, warnings and loggers |
 | `settings.py`, `<package>/settings.py` | Tuning values, a class a module (`docs/contributing.md`, Settings) |

@@ -19,6 +19,7 @@ class lifetime:
 class tx:
     CHUNK = 16384            # samples a multi-channel write queues per channel at a time (so no channel's queue starves another)
     STALL = 1.0              # seconds a write's queue may take nothing before it is stalled, for a device with no `stall_timeout`
+    CAL_SPAN = 100e6         # Hz a transmit frequency may move from the one calibrated at before `tx_quality="clean"` calibrates again
     BLOCK = 1 << 17          # the most samples a transmit queue may take in one piece (a remote device's blocks)
 
 class track:
@@ -77,3 +78,10 @@ class latency:
 
 class station:
     GAIN_SLACK = 0.05        # dB two gains may differ and still be the same one (a level calibration's point)
+
+class events:
+    KEEP = 100          # the events `Device.events` keeps (the newest)
+    OVERLOAD = 0.001    # the share of a block's samples at full scale that is an "overload" event
+    TX_CHECK = 0.25     # seconds between reading the transmit counts for "underrun" events (a message to a remote server), while someone listens
+    TRIGGER_CHECK = 0.25  # seconds the least between asking the radio about its locks for a reason (a stream start, a setting changed, a loss)
+    LOCK_CHECK = 2.0    # seconds between asking a radio whether it is locked, on a timer: only while a listener wants lock events (`Device.on_event`)

@@ -61,7 +61,7 @@ class Sim(_Hooks, NativeDevice):
                         "position", "velocity", "ref_ppm", "phase_noise", "tx_iq", "tx_lo_leak",
                         "tx_queue")
     CLIENT_OPEN_ARGS = ("serial", "serial_number", "index") + CLIENT_INIT_ARGS
-    REMOTE_METHODS = ("configure", "set_tone", "set_position", "set_reference", "get_tone", "drop", "stall", "resume", "disconnect", "reset_stats")
+    REMOTE_METHODS = ("configure", "set_tone", "set_position", "set_reference", "get_tone", "drop", "stall", "resume", "disconnect", "reset_stats", "set_locked", "overload")
     CAPS = Capabilities(
         driver="", loss_detection="complete",
         freq=[Range(1, 10_000_000_000)], default_freq=100_000_000,
@@ -87,9 +87,10 @@ class Sim(_Hooks, NativeDevice):
                  transmit=False, *, tones=None, noise=None, bursts=None, gain_ref=None, retune_delay=0.0, seed=None,
                  channel_db=None, air=None, adc_noise=None, dc=None, lo_leak=None, oip3=None, p1db=None, spurs=None,
                  position=(0.0, 0.0, 0.0), velocity=(0.0, 0.0, 0.0), ref_ppm=0.0, phase_noise=None, tx_iq=None, tx_lo_leak=None,
-                 tx_queue=None):
+                 tx_queue=None, stall_timeout=None):
         """
         realtime: pace delivery to the sample rate. False delivers as fast as the host allows.
+        stall_timeout: seconds without samples before `read` raises `err.StreamStalled` (None: the default; see `NativeDevice`)
         block_samples: complex samples per callback (fewer in real time at a low rate); times channels, at most 4 Mi.
         tone: tone frequency in Hz relative to center (default rate / 8).
         sample_format: layout of the raw stream the "driver" delivers (convert.SampleFormat).
@@ -139,12 +140,16 @@ class Sim(_Hooks, NativeDevice):
         self._tx_written = {}   # tx channel -> samples written
         self._tx_gain = {}      # tx channel -> PA gain (dB)
         self._tx_kept = {}      # tx channel -> samples in `transmitted`
+        self._lock_flags = {"ref_locked": True, "lo_locked": True}   # (`set_locked`)
+        self._forced_overload = None   # (`overload`)
         self._tx_dropped = {}   # tx channel -> samples a stop dropped from the queue
         self._txq = None        # the transmit queue, while transmitting through one
         self.tx_queue = self._tx_seconds(tx_queue)
         self.transmitted = {ch: [] for ch in range(self.channels)}
         self._asked = None      # the channels the driver was asked for (`_set_rx_channels`)
         super().__init__()
+        if stall_timeout is not None:
+            self.stall_timeout = stall_timeout
         self.SAMPLE_FORMAT = sample_format
         self.realtime = bool(realtime)
         self.block_samples = int(block_samples)
@@ -314,6 +319,30 @@ class Sim(_Hooks, NativeDevice):
         """Stop delivering, for `seconds` (None: until `resume`). The samples the radio would have delivered meanwhile
         are lost (a gap), as a real one overflows while nobody takes its transfers"""
         self._stall_until = float("inf") if seconds is None else time.monotonic() + float(seconds)
+
+    def set_locked(self, ref=None, lo=None):
+        """Make the radio report its reference (`ref`) or synthesizers (`lo`) locked (True) or not (False), as `sensors` and
+        so `RxMeta.ref_locked` and the "unlocked"/"locked" events say (None: leave as it is; both start locked)"""
+        for name, value in (("ref_locked", ref), ("lo_locked", lo)):
+            if value is not None:
+                self._lock_flags[name] = bool(value)
+
+    def overload(self, share=1.0):
+        """The next block read reports `share` of its samples at full scale (`RxMeta.overload`, an "overload" event), as
+        if a strong signal outside the band overloaded the converter"""
+        self._forced_overload = float(share)
+
+    def take_rx_overload(self, channels, who="find_gain"):
+        if self._forced_overload is not None and who == "read":
+            share, self._forced_overload = self._forced_overload, None
+            return [share] * len(channels)
+        return super().take_rx_overload(channels, who)
+
+    def _sensors(self, channel):
+        return {}
+
+    def _standard_sensors(self, raw, channel):
+        return dict(self._lock_flags)
 
     def resume(self):
         """End a `stall`"""

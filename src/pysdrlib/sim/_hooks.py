@@ -272,8 +272,11 @@ class _Hooks:
 
     def _capabilities(self, caps):
         caps.hardware_time = True
+        caps.sensors = ("ref_locked", "lo_locked")
         caps.timed_start = self.air is None or self._clock == "wall"
         caps.timed_tx = bool(self.transmit) and self.air is not None and self._clock == "wall"
+        if caps.timed_tx:
+            caps.tx_rx_latency = self.air.latency   # nominal: what the air itself adds (`measure_tx_rx_latency` finds the rest)
         caps.channels = {"rx": self.channels, "tx": self.channels if self.transmit else 0}
         caps.full_duplex = bool(self.transmit)
         if self.transmit:

@@ -79,7 +79,7 @@ def test_time_and_a_timed_start_over_a_server():
         sdr.open()
         try:
             sdr.initialize(freq=100e6, rate=1e6)
-            assert sdr.caps.timed_start and sdr.sensors() == {}
+            assert sdr.caps.timed_start and sdr.sensors() == {"ref_locked": True, "lo_locked": True}
             sdr.set_time(50.0)
             sdr.start_rx(at=sdr.get_time() + 0.3)
             x, m = sdr.read(1000, timeout=3.0, meta=True)

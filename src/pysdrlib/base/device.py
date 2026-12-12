@@ -44,6 +44,7 @@ from ._device_gain import _Gain
 from ._device_controls import _Controls
 from ._device_info import _Info
 from ._device_stream import _Stream
+from ._device_events import _Events
 from ._device_hooks import _Hooks
 
 def _stage_setter(cls, direction, stage, spec, name):
@@ -65,7 +66,7 @@ def _stage_setter(cls, direction, stage, spec, name):
     _gain.GENERATED_SETTERS.add(setter)
     return setter
 
-class Device(_Tuning, _Gain, _Controls, _Info, _Stream, _Hooks):
+class Device(_Tuning, _Gain, _Controls, _Info, _Stream, _Events, _Hooks):
     """The interface every driver implements. Use `pysdrlib.open` or `pysdrlib.device` to get one; see the module
     docs (`pysdrlib.base.device`) for an overview.
 
@@ -150,6 +151,9 @@ class Device(_Tuning, _Gain, _Controls, _Info, _Stream, _Hooks):
         self.strict = False         # out-of-range values raise err.InvalidValue instead of being clamped
         self.dc_correction = False  # remove the DC offset (a slow running mean) from what `read` returns
         self.spectrum_inversion = False   # put a mirrored spectrum right: conjugate what `read` returns of such a channel
+        self._init_events()
+        self.tx_quality = "quiet"   # see `set_tx_quality`
+        self._tx_calibrated = {}    # tx channel -> the frequency its transmitter was last calibrated at (`calibrate_tx`)
         self._ppm = 0.0
         self._ppm_accuracy = None   # how well _ppm is known [ppm] (None: not known)
         self._level_cal = {}        # rx channel -> level calibration (see set_level_calibration)
@@ -369,6 +373,7 @@ class Device(_Tuning, _Gain, _Controls, _Info, _Stream, _Hooks):
             self._rx_channels = chs
         self._select_antennas("rx", found)   # after the channels: a driver that refuses those has had nothing switched
         self._rxstate.reset()
+        self._lock_fresh = True
         for ch in self._rx_channels:   # what the stream starts at: a block from before a later change keeps saying so
             d = self._direction("rx", ch)
             self._rxstate.starts_at("freq", ch, self._tuning.get(("freq", d, ch), self._now_freq))
@@ -443,7 +448,9 @@ class Device(_Tuning, _Gain, _Controls, _Info, _Stream, _Hooks):
                 self._set_tx_channels(chs)
             self._tx_channels = chs
         self._select_antennas("tx", found)
+        self._calibrate_for_quality()
         self._txstate.restart()
+        self._tx_underruns = 0
         self._tx_at = at
         try:
             self._start_tx()

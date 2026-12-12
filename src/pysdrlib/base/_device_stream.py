@@ -50,6 +50,13 @@ class _Stream:
         counted in `RxMeta.discarded`, not as gaps. A remote viewer learns of its controller's changes from the stream,
         so a read made as one is still on its way returns samples from before it, and `RxMeta.freq` says so"""
         check_on_drop(on_drop)
+        try:
+            return self._read(count, timeout, meta, channel, on_drop, latest, port)
+        except err.StreamStalled as exc:
+            self._announce_stall(exc, None if channel is None or port is not None else channel if np.isscalar(channel) else channel[0])
+            raise
+
+    def _read(self, count, timeout, meta, channel, on_drop, latest, port):
         if port is not None:
             channel = self._port_channels(port, channel)
         elif channel is None:
@@ -58,12 +65,14 @@ class _Stream:
             self._skip_to_latest(int(count), (channel,) if np.isscalar(channel) else tuple(channel))
         if not np.isscalar(channel):
             out, metas = self._read_aligned(int(count), timeout, True, tuple(channel))
+            self._announce(metas)
             gap_check(on_drop, out, metas)
             if self._trackers:
                 self._track_read(tuple(channel), out, metas)
             return (out, metas) if meta else out
         out = np.empty(int(count), dtype=np.complex64)
         m = self._read_into(out, timeout, channel)
+        self._announce(m)
         gap_check(on_drop, out, m)
         if self._trackers:
             self._track_read((channel,), out[None], [m])
@@ -136,7 +145,12 @@ class _Stream:
         check_on_drop(on_drop)
         if out.dtype != np.complex64 or not out.flags.c_contiguous:
             raise TypeError("read_into needs a contiguous complex64 array")
-        m = self._read_into(out, timeout, channel)
+        try:
+            m = self._read_into(out, timeout, channel)
+        except err.StreamStalled as exc:
+            self._announce_stall(exc, channel)
+            raise
+        self._announce(m)
         gap_check(on_drop, out, m)
         if self._trackers:
             self._track_read((channel,), out[None], [m])
@@ -176,17 +190,23 @@ class _Stream:
             if np.isscalar(channel):
                 x = np.empty(count, dtype=np.complex64)
                 m = self._read_into(x, timeout, channel, until=until)
+                self._announce(m)
                 if self._trackers:
                     self._track_read((channel,), x[None], [m])
                 return x, m
             x, metas = self._read_aligned(count, timeout, True, tuple(channel), until=until)
+            self._announce(metas)
             if self._trackers:
                 self._track_read(tuple(channel), x, metas)
             return x, metas
         except ShortRead as short:
             if not ended[1] or not np.isscalar(channel) or short.meta is None:
                 return None
+            self._announce(short.meta)
             return short.samples, short.meta
+        except err.StreamStalled as exc:
+            self._announce_stall(exc, channel if np.isscalar(channel) else channel[0])
+            raise
     def sweep(self, start, stop=None, step=None, count=65536, timeout=None, meta=False, channel=0, repeat=False,
               offset=0.0, skip=0, on_drop=None, retries=3, gain=None):
         """Step the receiver across frequencies, yielding (frequency, samples): `count` samples at each, all received
@@ -439,6 +459,10 @@ class _Stream:
     def _meta(self, first, count, channel, gaps, discarded):
         meta = self._rxstate.meta(first, count, channel, gaps, discarded, rate=self._now_rate, freq=self._now_freq,
                                   position=lambda: self._read_position(self._slot(channel)))
+        self._refresh_locks(trigger=self._lock_fresh or bool(meta.gaps or meta.events))
+        self._lock_fresh = False
+        if self._ref_now is not None:
+            meta = dataclasses.replace(meta, ref_locked=self._ref_now)
         seen = self.take_rx_overload((channel,), "read")
         if seen is None:
             return meta
@@ -534,10 +558,16 @@ class _Stream:
             slots = [self._tx_channels.index(c) for c in chans]
         except ValueError:
             raise err.InvalidValue(f"channels {chans}: start_tx(channels=...) has {self._tx_channels}") from None
-        return self._txstate.write(x, slots, timeout, put=self._tx_write, check=self._tx_check,
-                                   transmitting=lambda: self._state["tx"], gone=self._tx_gone, stall=self.stall_timeout,
-                                   rate=lambda: self.get_tx_sample_rate(self._tx_channels[slots[0]]) or self._now_rate,
-                                   name=type(self).NAME)
+        try:
+            queued = self._txstate.write(x, slots, timeout, put=self._tx_write, check=self._tx_check,
+                                         transmitting=lambda: self._state["tx"], gone=self._tx_gone, stall=self.stall_timeout,
+                                         rate=lambda: self.get_tx_sample_rate(self._tx_channels[slots[0]]) or self._now_rate,
+                                         name=type(self).NAME)
+        except err.StreamStalled as exc:
+            self._announce_tx_stall(exc)
+            raise
+        self._announce_tx()
+        return queued
 
     def _tx_gone(self, exc):
         """A transmit stream stalled: raise err.Lost instead of `exc` when the device is known to be gone"""

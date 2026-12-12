@@ -135,6 +135,28 @@ Hardware devices also watch their own stream each time you read. A stream that s
 
 Anything still buffered when a stall is detected is returned first.
 
+To be told instead of checking each block, `sdr.on_event(callback)` calls it with an `RxEvent` for a loss, an overload, a
+stall (before the exception) and a lock lost or regained (`unlocked`, `locked`). It runs in the thread that called `read`,
+so there is nothing to synchronise. `sdr.events` keeps the newest hundred to poll, and an `RxGroup` forwards its radios'
+events with `radio` set.
+
+```python
+--8<-- "examples/events.py:events"
+```
+
+The same listener hears a transmit stream's `underrun` and `tx_stall`. Events are found while reading or writing, so a program that does neither hears nothing. `RxMeta.events` carries the setting kinds with the samples too (`SETTING_KINDS`): a
+program that reads them passes `kinds=` to skip them here.
+
+## Two radios, one start
+
+`RxGroup` starts radios on a shared clock at one instant and reads them aligned. Each block keeps its own gaps, and
+`ok` says whether they still cover the same instants. It refuses real hardware unless `allow_hardware=True`, so a test
+on simulated radios in an air never touches a radio on the bench.
+
+```python
+--8<-- "examples/group.py:group"
+```
+
 ## Streams and sweeps
 
 ```python

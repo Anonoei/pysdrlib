@@ -223,7 +223,14 @@ def joined(m, more):
     gaps = m.gaps + tuple((at + m.count, n) for at, n in more.gaps)
     events = m.events + tuple(dataclasses.replace(e, offset=e.offset + m.count) for e in more.events)
     return dataclasses.replace(m, count=m.count + more.count, gaps=gaps, events=events,
-                               discarded=m.discarded + more.discarded, overload=_overload_of(m, more))
+                               discarded=m.discarded + more.discarded, overload=_overload_of(m, more),
+                               ref_locked=_both(m.ref_locked, more.ref_locked))
+
+def _both(a, b):
+    """Whether a lock held through two blocks: False if either lost it, None if neither was known"""
+    if a is False or b is False:
+        return False
+    return None if a is None and b is None else True
 
 def _overload_of(m, more):
     """The `overload` of two blocks as one: by their lengths (None: neither counted any)"""
@@ -264,7 +271,7 @@ def realigned(m, early, tail):
     events += tuple(dataclasses.replace(e, offset=e.offset + kept) for e in tail.events)
     later = (index - m.index) / m.rate if m.rate else 0.0
     return RxMeta(index=index, count=m.count, channel=m.channel, freq=now["freq"], rate=now["rate"], gaps=gaps,
-                  discarded=m.discarded + early + tail.discarded, events=events,
+                  discarded=m.discarded + early + tail.discarded, events=events, ref_locked=_both(m.ref_locked, tail.ref_locked),
                   time=None if m.time is None else m.time + later,
                   hw_time=None if m.hw_time is None else m.hw_time + later,
                   overload=_overload_of(dataclasses.replace(m, count=kept), dataclasses.replace(tail, count=early)))

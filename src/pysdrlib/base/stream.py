@@ -25,6 +25,28 @@ class Event:
     value: object
     channel: int = 0
 
+# What `RxMeta.events` carries (a setting that changed inside a block, a remote device's link made again): `Device.on_event` hears
+# these too, as `RxEvent`s of the same kinds; a program that reads them from the blocks lists the other kinds in `kinds=`
+SETTING_KINDS = frozenset({"freq", "rate", "gain", "bandwidth", "antenna", "reconnect"})
+
+@dataclass(frozen=True)
+class RxEvent:
+    """Something a receive stream (or a group of them) reported: `Device.on_event`, `Device.events`.
+    kind: "loss", "overload", "stall", "unlocked", "locked", a setting that changed inside the block (`RxMeta.events`: "freq", "rate", "gain", ...; `value` is the new setting), and a group's "misaligned" (`RxGroup`); channel, index: where in
+    the stream (the first sample of the block it was found in); missing: samples lost ("loss": one event for each gap, `index` the first sample after it and `value` its offset in the block); value: the share of the block's
+    samples at full scale ("overload"), or the seconds a block was off the first radio's ("misaligned"); detail: the reason
+    in words (a stall's, which lock); hw_time / time: the radio's clock and `time.monotonic()` at the block; radio: which
+    radio of a group (None: a lone device's)"""
+    kind: str
+    channel: int
+    index: int
+    missing: int = 0
+    value: Optional[float] = None
+    detail: str = ""
+    hw_time: Optional[float] = None
+    time: Optional[float] = None
+    radio: Optional[int] = None
+
 @dataclass(frozen=True)
 class RxContext:
     """How one receive channel's samples came to be: what a recording keeps so a reader can place them over the air
@@ -148,6 +170,7 @@ class RxMeta:
     events: tuple = ()
     hw_time: Optional[float] = None
     gain_db: Optional[float] = None   # the total gain the block was received at, where the reader says (`sweep`)
+    ref_locked: Optional[bool] = None  # the reference clock was locked when the block was read, as the radio last said (checked every `settings.events.LOCK_CHECK` s; False: part of the block may be off frequency; None: not known, or not asked: a remote device asks only while someone listens, `on_event`)
     overload: Optional[float] = None  # the share of the converter's samples at full scale since the last read, where a DDC took them (see below)
 
     @property

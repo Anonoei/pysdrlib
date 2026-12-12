@@ -49,6 +49,20 @@ put. The simulated radios and the air model much more.
 
 ### Added
 
+`TxGroup` (`pysdrlib.group`): `RxGroup` for transmitting: two or more radios `start_tx(at=T)` together, `write` a block to each, `stop(drain=)`. It sends only what is written and refuses hardware unless allowed.
+
+Transmit events: `on_event` hears "underrun" (samples of silence sent for want of writing, found while writing) and "tx_stall" (before `write` raises `err.StreamStalled`). A remote device's reference lock now comes with the stream (`RxMeta.ref_locked` is set without listening, and "unlocked"/"locked" are announced at the next read). The radio's locks are never polled on a timer for it: a server looks when a stream starts or a setting changes.
+
+`FileSink` annotates a stretch whose reference clock was not locked (`RxMeta.ref_locked`: label "unlocked", from the block it was first seen not locked through the one it was locked again, or the end).
+
+`RxMeta.ref_locked`: whether the reference clock was locked when a block was read, as the radio last said (the hardware gives no notice of a lock, so the radio is asked when something may have changed it: a stream starting, a setting changed, samples lost, and a server sends it with the stream; and on a 2 s timer only while a listener wants lock events). The simulated radio has `set_locked(ref=, lo=)` and `overload(share)` to make a lock change and an overload on demand, and takes `stall_timeout`.
+
+`Device.on_event(callback)` (and `off_event`, and `Device.events`, the newest 100): what a receive stream reports as `RxEvent`s, called in the thread that read: "loss" (samples lost: one event for each gap, placed at the first sample after it), "overload" (a converter at full scale), a setting changed inside a block (`"freq"`, `"rate"`, `"gain"`, `"reconnect"`...: what `RxMeta.events` carries, at its stream index), "stall" (before `err.StreamStalled` is raised) and "unlocked"/"locked" (the reference or synthesizers: asked on triggers, and on a timer only while a listener wants these kinds). `on_event(callback, kinds=)` hears only those kinds (a program that reads `RxMeta.events` skips `SETTING_KINDS`, which it has with its samples). An `RxGroup` forwards its radios' events with `radio` set, and adds "misaligned".
+
+`Device.status()`: one dict of what a radio is doing and how it is kept (streams, tuning, clock, locks, temperature, time, when its transmitter was calibrated, its tracking settings), the same keys on every radio. `set_tx_quality("clean")` makes `start_tx` calibrate the transmitter where the radio has a calibration (`caps.tx_calibration`) and it is 100 MHz or more from the last one, at the price of a carrier pulse at that start; the default, "quiet", never does (`calibrate_tx()` stays for doing it on purpose).
+
+`pysdrlib.RxGroup` (`pysdrlib.group`): two or more open radios started at one time of their shared clock (`set_time` at the PPS, `start_rx(at=T)` on each) and read aligned, with each block's gaps kept and `Aligned.ok` saying whether they still cover the same instants. It runs on simulated radios in an air or hosted by a server, and refuses real hardware unless `allow_hardware=True`. Losses and misalignments are `RxEvent`s (`events`, `lost`, `on_event`), `resync()` starts the radios again together, and `read(seconds=)` and `Aligned.stack()` read radios at different rates and join blocks.
+
 Measuring the stream:
 
 - `tools/bench_retune.py` measures each attached radio's frequency hops and sample-rate changes: the call, how long the

@@ -82,6 +82,8 @@ class _Samples:
             self._overload_stale = set(self._overload_counts)
         if "settle" in change:
             self._server_settle = int(change["settle"])
+        if "ref_locked" in change:
+            self._set_ref_lock(bool(change["ref_locked"]))
         if "overload" in change:
             counts = {int(ch): tuple(now) for ch, now in change["overload"].items()}
             self._overload_live = {ch for ch, (over, _) in counts.items()
@@ -292,6 +294,11 @@ class _Samples:
             raise _Restarted
 
     @_rx_synced
+    def _refresh_locks(self, trigger=False):
+        # (the server says what moved its reference lock, with the stream: `_set_ref_lock`, so no message for a trigger)
+        if not trigger:
+            super()._refresh_locks(False)
+
     def _meta(self, first, count, channel, gaps, discarded):
         return super()._meta(first, count, channel, gaps, discarded)   # (not while another thread starts a new stream)
 

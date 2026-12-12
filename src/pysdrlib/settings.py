@@ -18,3 +18,10 @@ class bench:
 class fft:
     THREADS = 4            # the most threads a batch of transforms (`pysdrlib.fft`) is spread over
     THREAD_POINTS = 65536  # points of work that make a thread worth starting (a batch of fewer runs in the caller's thread)
+
+class group:
+    LEAD = 2.0               # seconds from the latest clock to the start time of `RxGroup.start`, when `at` isn't given
+    CLOCK_AGREE = 1e-3       # seconds the radios' clocks may differ before the start is refused
+    PPS_WAIT = 1.2           # seconds to let a PPS edge set the radios' time (one edge a second)
+    SAMPLE_TOLERANCE = 0.5   # samples: how far apart two blocks' first instants may be and still be "the same"
+    EVENTS = 100             # the events `RxGroup.events` keeps (the newest)

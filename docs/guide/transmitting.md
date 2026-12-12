@@ -45,6 +45,8 @@ puts a short carrier pulse on the air, which nothing asked for at a stream start
 LO leakage are as the chip was reset. For a transmission whose spectral purity matters, call `calibrate_tx()` after
 `set_tx_freq` (and after a retune of 100 MHz or more); it raises `err.NotSupported` on a radio without one.
 
+To have it done for you, `sdr.set_tx_quality("clean")` calibrates at the first `start_tx` at a frequency 100 MHz or more from the last calibration. That start puts the calibration's carrier pulse on the air, which the default, `"quiet"`, never does. `sdr.status()` says when it was last calibrated (`tx_calibrated`), what the clock is locked to, and the rest of how the radio is kept.
+
 ## At a time
 
 A radio with a clock (`caps.timed_tx`: a USRP, and a simulated radio in an air) starts transmitting at a time of it:
@@ -61,3 +63,9 @@ A radio with a clock (`caps.timed_tx`: a USRP, and a simulated radio in an air) 
 
 Without a radio, transmit into a [file](files.md#transmitting-into-a-file) or the [simulator](simulating.md). A
 [remote radio](remote.md) transmits the same way when you control it. Each radio's page says what has been measured.
+
+## Several radios at one time
+
+`TxGroup([a, b])` is `RxGroup` for transmitting: `start()` puts the radios on one time and calls `start_tx(at=T)` on each,
+`write([x_a, x_b])` queues each radio's samples, and `stop(drain=True)` sends them and stops. It transmits only what you
+write, refuses real hardware unless `allow_hardware=True`, and needs `caps.timed_tx` on every radio.

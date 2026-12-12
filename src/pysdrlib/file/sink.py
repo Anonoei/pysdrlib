@@ -192,6 +192,7 @@ class FileSink:
         self.captures = [(0, self.freq)]   # (first sample, frequency) (SigMF)
         self.annotations = []
         self._last_index = None            # the stream index after the last RxMeta written
+        self._unlocked = None              # the annotation of the stretch whose reference was not locked, while it goes on
         self._rate_warned = False
         if self._rate_from_meta:
             self.rate, self._rate_from_meta = None, False
@@ -268,6 +269,13 @@ class FileSink:
         # (a gap inside the block moves the index on too: it isn't a jump before the next one. One at offset 0 is before
         # meta.index, already counted above)
         self._last_index = meta.index + meta.count + sum(n for offset, n in meta.gaps if offset)
+        if meta.ref_locked is False and self._unlocked is None:
+            self._unlocked = {"core:sample_start": self.count, "core:label": "unlocked",
+                              "core:comment": "the reference clock was not locked"}
+            self.annotations.append(self._unlocked)
+        elif meta.ref_locked is True and self._unlocked is not None:
+            self._unlocked["core:sample_count"] = self.count - self._unlocked["core:sample_start"]
+            self._unlocked = None
 
     def missing(self, count):
         """Record that `count` samples are missing here, before what is written next: counted in `lost` and, in a SigMF
@@ -291,7 +299,8 @@ class FileSink:
         """Append samples (a 1-D array-like) in the sink's format.
 
         meta: the `RxMeta` a device's `read(..., meta=True)` returned with them: the rate, frequency, retunes and lost
-        samples are recorded (in the SigMF metadata).
+        samples are recorded (in the SigMF metadata), and so is a stretch whose reference clock was not locked (`RxMeta.ref_locked` False, from the
+        block where it was last seen locked or first seen not: a lock is asked every few seconds, so a shorter loss may not show).
         Values outside the format's range raise ValueError unless the sink was made with `clip=True`.
         """
         if self.f is None:
@@ -373,6 +382,8 @@ class FileSink:
         extra = {**self.extra, **({"core:hw": self.hw} if self.hw else {})}
         if self.description is not None:
             extra["core:description"] = self.description
+        if self._unlocked is not None:   # (still unlocked at the end: through the last sample)
+            self._unlocked["core:sample_count"] = self.count - self._unlocked["core:sample_start"]
         annotations = sorted(self.annotations, key=lambda a: a["core:sample_start"])   # (as SigMF wants them)
         _sigmf.write(self.path, self.fmt, self.rate, captures, self._datetime, annotations, extra, self.context, self.digital_gain,
                      meta_path=self.meta_path, dataset=self._dataset)
