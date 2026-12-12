@@ -14,6 +14,8 @@ class client:
     MEASURE_SECONDS = 4.0      # how much longer than `timeout` a server may take over each run of `measure_tx_rx_latency`
     FIND_GAIN_SECONDS = 30.0   # how much longer than `timeout` a server may take over `find_gain`
     STALL_TIMEOUT = 2.0        # seconds without samples before `read` asks the server why (RemoteDevice.stall_timeout)
+    CLOCK_ROUNDS = 8           # exchanges `sync_clock` makes (the quickest, least delayed, sets the offset)
+    CLOCK_MAX_AGE = 60.0       # seconds an offset of the server's clock is used before a timed start finds it again
     PROBE_TIMEOUT = 2.0        # seconds to wait for its answer before the server counts as gone
     RECONNECT_SECONDS = 60.0   # how long `RemoteDevice(reconnect=True)` tries to reach the server again before err.Lost
     RECONNECT_FIRST = 0.5      # seconds before its second try, doubling ...

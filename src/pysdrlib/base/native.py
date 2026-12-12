@@ -68,6 +68,10 @@ class NativeDevice(Device):
         self._rx_base = 0          # stream index of the queue's sample 0 (the queue restarts when the rate changes)
         self._read_at = {}         # slot -> (`_rx_position`) as the last read of it left it, for its RxMeta
         self._timed_until = 0.0    # (monotonic) when the stream's timed start is due (`start_rx(at=)`; 0: not timed)
+        self._start_lead = {"rx": None, "tx": 0.0}   # seconds a start takes to the first sample (learned: `rx_start_latency`)
+        self._rx_host_delay = None  # seconds to the start of a stream started by the computer's clock (`start_rx(at=)`)
+        self._tx_hold = None        # ... and to the first sample of a transmit stream (`start_tx(at=)`)
+        self._learn_rx = False      # the next samples read say how long the start took
         self._ddc_rate = None      # the receive rate the DDC makes (None: no DDC)...
         self._ddc_source = None    # ... from the hardware's
         self._ddc_logged = None    # (source, rate) of the DDC last logged
@@ -399,17 +403,83 @@ class NativeDevice(Device):
         self._rate_changed()
         self.device.reset_rx_stats()
         at, now = self._rx_at, time.monotonic()
-        wait = 0.0 if at is None else max(0.0, at - self.get_time())
+        host = self._rx_host_delay   # (by the computer's clock: the wait is the extension's, to the microsecond)
+        wait = host or 0.0 if at is None else max(0.0, at - self.get_time())
         queued = max(0.0, self._queued_start - now)   # an earlier timed start, which this stream waits behind
         if at is not None and wait < queued:
             raise err.Busy(f"{type(self).NAME}: a start stopped before its time is still queued, {queued:.1f} s from now: "
                            "start after it (or close and open the device)")
         # before the device starts, so its startup counts (a timed start: from the time it is for)
         self._watchdog.start(self._stream_rate, delay=max(wait, queued))
-        self._start_stream(at)
-        self._timed_until = 0.0 if at is None else now + wait
+        self._learn_rx = True
+        if host is None:
+            self._start_stream(at)
+        else:
+            self._start_after(host)
+        self._timed_until = now + wait if at is not None or host is not None else 0.0
         if at is not None and type(self).START_STAYS_QUEUED:
             self._queued_start = now + wait
+    def _start_after(self, delay):
+        """Start the extension's receive stream `delay` seconds from now: the extension waits (without the GIL, to the
+        microsecond), unless a driver starts its stream itself (`_start_stream`, the simulated radio)"""
+        start = getattr(self.device, "start_rx_after", None)
+        if start is not None and type(self)._start_stream is NativeDevice._start_stream:
+            start(float(delay))
+        else:
+            self._wait_until(time.time() + delay)
+            self._start_stream(None)
+    def _start_by_host(self, direction, at):
+        """Start `direction` so its first sample is at `at` of the computer's clock: receiving a start early by what the
+        radio took to deliver samples last time (`rx_start_latency`), transmitting by holding the queue back until
+        `at` less what the vendor library and USB hold (`tx_pipeline`), the stream itself started now"""
+        if direction == "rx":
+            if self._start_lead["rx"] is None and at - time.time() > settings.native.CALIBRATE_MIN:
+                self._calibrate_rx_start()   # (never started: how long it takes is not known, and there is time to find out)
+            delay = max(0.0, at - time.time() - (self._start_lead["rx"] or 0.0))
+            self._rx_host_delay = delay
+            try:
+                self._start_rx()
+            finally:
+                self._rx_host_delay = None
+        else:
+            lead = self.tx_pipeline()["in_flight"] + self._start_lead["tx"]
+            self._tx_hold = max(0.0, at - time.time() - lead)
+            try:
+                self._start_tx()
+            finally:
+                self._tx_hold = None
+    def _calibrate_rx_start(self):
+        """Start the receive stream, wait for its first samples (`rx_start_latency` learns from them) and stop it again, for
+        a timed start that is far enough ahead to take the time. A radio that doesn't deliver is left to the start itself"""
+        try:
+            self._start_rx()
+            try:
+                self._rx_wait(1, settings.native.CALIBRATE_TIMEOUT)
+                self._learn_start(0)
+            finally:
+                self._stop_rx()
+        except err.Error as exc:
+            self.log.debug("start calibration failed: %s", exc)
+        self._rxstate.reset()
+    @property
+    def rx_start_latency(self):
+        """Seconds a receive stream takes from `start_rx` to its first sample, as the last start measured it (None before
+        one has delivered): what a start by the computer's clock (`start_rx(at=)` on a radio with no clock) is made early by,
+        so that the first sample is at the time asked"""
+        return self._start_lead["rx"]
+    def _learn_start(self, slot):
+        """From the first samples after a start: how long it took (the first delivery's samples came before it)"""
+        self._learn_rx = False
+        first = getattr(self.device, "rx_start_latency", None)
+        first = first(slot) if first is not None else None
+        rate = self._stream_rate
+        if first is None or not rate:
+            return
+        seconds, n = first
+        latency = min(max(seconds - n / rate, 0.0), settings.native.START_LATENCY_MAX)
+        before = self._start_lead["rx"]
+        self._start_lead["rx"] = latency if before is None else 0.7 * before + 0.3 * latency
+        self.log.trace("a start took %.1f ms to the first sample (now %.1f ms)", latency * 1e3, self._start_lead["rx"] * 1e3)
     def _start_pending(self):
         """Whether the receive stream's timed start is still to come: restarting the stream would lose its time"""
         return self._state["rx"] and time.monotonic() < self._timed_until
@@ -449,6 +519,8 @@ class NativeDevice(Device):
         if slot:   # the stream is judged by its first queue (all are fed together)
             counters = self.device.rx_counters()
         self._check_counters(*counters, have_samples=n > 0)
+        if n and self._learn_rx:
+            self._learn_start(slot)
         if n and stamps:
             self._take_stamp(slot)
         return n, self._rx_base + first
@@ -476,6 +548,8 @@ class NativeDevice(Device):
     # The extension's transmit thread (or callback) encodes complex64 to the hardware's format without the GIL
     def _start_tx(self):
         self.device.set_tx_buffer(int(self.TX_BUFFER_SECONDS * (self.get_tx_sample_rate(self.tx_channels[0]) or self._rx_rate)))
+        if getattr(self, "_tx_hold", None) is not None:   # (by the computer's clock: sent when the queue is let go)
+            self.device.hold_tx(self._tx_hold)
         if self._tx_at is None:
             self.device.start_tx()
         else:

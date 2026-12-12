@@ -63,9 +63,13 @@ put. The simulated radios and the air model much more.
 - A page of the guide, Contracts, says which calls of `Device` wait, which errors they raise and which values they
   clamp; it is generated from the code (`tools/gen_contracts.py`) and checked by a test.
 - `start_rx_at(at)` and `start_tx_at(at)` on every radio (`start_rx(at=)` and `start_tx(at=)`). One with no clock of its
-  own (not `caps.timed_start` / `caps.timed_tx`) starts by the computer's (`time.time()`) and the call returns when it
-  does, within a few milliseconds; it raised `err.NotSupported`. A USRP is as before, to the sample.
-  Over a server the client's timeout allows for the wait (it timed out for a start more than its `timeout` ahead).
+  own (not `caps.timed_start` / `caps.timed_tx`) starts by the computer's (`time.time()`); it raised `err.NotSupported`.
+  The extension does the timing, without the GIL: receiving starts to the microsecond, early by what the radio took
+  from `start_rx` to its first samples last time (`rx_start_latency`, learned at every start, smoothed), and
+  transmitting is started at once with the queue held back until `at` less what the vendor library and USB hold
+  (`tx_pipeline`), so the first sample written leaves then. A USRP is as before, to the sample.
+  Over a server the client finds the server's clock (`sync_clock()`, an NTP-style exchange; the new `time` op) and puts
+  `at` in it, and its timeout allows for the wait.
 - `set_tx_freq`, `set_tx_gain`, `set_tx_gain_db` and each transmit stage's `set_tx_<stage>_gain` take `after_queued=True`: they wait until the samples already
   written have gone out (as `stop_tx(drain=True)` does) before the change, which otherwise lands ahead of them.
 - `logger.attempt(log, call, default, what)`: `call()`, or `default` where it raises, logged at debug with its

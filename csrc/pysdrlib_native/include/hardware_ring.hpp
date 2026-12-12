@@ -97,6 +97,7 @@ public:
         samples_ = max_chunk_ = calls_ = dropped_ = skipped_ = 0;
         busy_ = 0;
         seen_ = false;
+        first_samples_ = 0;
     }
 
     // Producer: append `n` samples. `fill(dst, first, count)` must write samples [first, first + count) of
@@ -151,6 +152,10 @@ public:
             total_ += n;
             max_chunk_ = std::max<uint64_t>(max_chunk_, n);
             ++calls_;
+            if (!seen_) {   // the first write since reset_stats(): when the radio's stream began to deliver, and how much
+                first_ = clock::now();
+                first_samples_ = n;
+            }
             seen_ = true;
             last_ = clock::now();
             busy_ += std::chrono::duration<double>(last_ - start).count();
@@ -185,6 +190,15 @@ public:
         if (stamps_.size() >= MAX_STAMPS) stamps_.pop_front();
         stamps_.emplace_back(total_, t);
     }
+    // Consumer: when the first write since reset_stats() was, and its samples (false: none yet)
+    bool first_arrival(clock::time_point* at, uint64_t* samples) const {
+        std::lock_guard<std::mutex> lock(m_);
+        if (!seen_) return false;
+        *at = first_;
+        *samples = first_samples_;
+        return true;
+    }
+
     // Consumer: the stamps since the last call, oldest first
     std::vector<std::pair<uint64_t, double>> take_stamps() {
         std::lock_guard<std::mutex> lock(m_);
@@ -309,6 +323,8 @@ private:
     double busy_ = 0;
     bool seen_ = false;
     clock::time_point last_;
+    clock::time_point first_;     // the first write since reset_stats()
+    uint64_t first_samples_ = 0;  // the samples in it
     std::deque<std::pair<uint64_t, double>> stamps_;   // stamp(): (index, the radio's time of that sample)
 };
 

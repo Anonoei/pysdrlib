@@ -179,7 +179,7 @@ class _Calls:
         if method == "stop_tx" and kwargs.get("drain"):   # (as long as the radio takes to send what it holds)
             extra["wait"] = self.timeout + settings.client.TX_DRAIN_SECONDS
         if method in ("start_rx", "start_tx"):   # a start at a time: the call returns when it begins (a radio with no clock of its own)
-            lead = self._start_lead(method, args, kwargs)
+            args, kwargs, lead = self._start_by_server_clock(method, args, kwargs)
             if lead > 0:
                 extra["wait"] = self.timeout + lead
         if method == "measure_tx_rx_latency":   # a few runs, each a second or two of timed streams
@@ -205,17 +205,50 @@ class _Calls:
             self._remote_caps = None   # (the server's `caps.tx_rx_latency` is the measured one now)
         return reply.get("result")
 
-    def _start_lead(self, method, args, kwargs):
-        """Seconds until the time `start_rx` or `start_tx` is asked to start at (0: now, or one the radio's clock waits for
-        itself): what a server's call takes to return when it starts by its own computer's clock (`Device.start_rx`)"""
+    def sync_clock(self, rounds=None):
+        """Find how far the server's clock (`time.time()` there) is from this computer's, as a program that starts a
+        radio at a time of the computer's needs: `rounds` exchanges (default `settings.client.CLOCK_ROUNDS`), the one
+        that was least delayed setting the offset, as NTP does. Returns `{"offset": server less client [s], "error":
+        at most this far off [s], "rtt": that exchange's round trip [s]}`; a server too old to tell the time is taken
+        to agree (offset 0, error None). A timed start does this itself, and again after a minute"""
+        best = None
+        try:
+            for _ in range(rounds or settings.client.CLOCK_ROUNDS):
+                before = time.time()
+                told = self._c2.request(protocol.Op.TIME)["time"]
+                after = time.time()
+                if best is None or after - before < best[0]:
+                    best = (after - before, told - (before + after) / 2)
+        except (err.ProtocolError, ValueError, KeyError, TypeError):   # (an op this server doesn't know)
+            self._clock = {"offset": 0.0, "error": None, "rtt": None, "when": time.monotonic()}
+        else:
+            self._clock = {"offset": best[1], "error": best[0] / 2, "rtt": best[0], "when": time.monotonic()}
+        return {k: v for k, v in self._clock.items() if k != "when"}
+
+    @property
+    def clock_offset(self) -> float:
+        """The server's clock less this computer's [s] (`sync_clock`, found again when it is a minute old)"""
+        clock = self.__dict__.get("_clock")
+        if clock is None or time.monotonic() - clock["when"] > settings.client.CLOCK_MAX_AGE:
+            self.sync_clock()
+        return self._clock["offset"]
+
+    def _start_by_server_clock(self, method, args, kwargs):
+        """(args, kwargs, lead): a start `at` a time of this computer's clock, put in the server's (a radio with no clock of
+        its own starts by its computer's: `Device.start_rx`), and the seconds until then, which the call takes to return"""
         at = kwargs.get("at", args[2] if len(args) > 2 else None)
         timed = self.caps.timed_start if method == "start_rx" else self.caps.timed_tx
-        if at is None or timed:   # (a USRP returns at once: the start is queued in the radio)
-            return 0.0
+        if at is None or timed:   # (a USRP returns at once: the start is queued in the radio, and `at` is its clock's)
+            return args, kwargs, 0.0
         try:
-            return float(at) - time.time()   # (the server's clock is the computer's: near this one's, or the call says so)
+            at = float(at)
         except (TypeError, ValueError):
-            return 0.0
+            return args, kwargs, 0.0
+        if len(args) > 2:
+            args = [*args[:2], at + self.clock_offset, *args[3:]]
+        else:
+            kwargs = {**kwargs, "at": at + self.clock_offset}
+        return args, kwargs, at - time.time()
 
     def _remember(self, method, args, kwargs):
         """Keep a setting made, to make it again after a reconnect (the last of each method, channel and stage)"""

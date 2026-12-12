@@ -11,6 +11,8 @@
 #include <memory>
 #include <cstdint>
 #include <mutex>
+#include <optional>
+#include <thread>
 #include <stdexcept>
 #include <string>
 
@@ -165,6 +167,31 @@ public:
     std::vector<std::pair<uint64_t, double>> take_rx_stamps(size_t slot = 0) { return rx_.at(slot).take_stamps(); }
     hw::RingStats rx_stats(size_t slot = 0) const { return rx_.at(slot).stats(); }
 
+    // Start receiving `delay` seconds from now, to the microsecond: the wait is here, without the GIL, ending in a spin.
+    // Starting is timed as it is, as `rx_start_latency` needs (the plain `start_rx` of the binding marks it too)
+    void start_rx_after(double delay) {
+        using clock = std::chrono::steady_clock;
+        const auto deadline = clock::now() + std::chrono::duration_cast<clock::duration>(std::chrono::duration<double>(std::max(0.0, delay)));
+        constexpr auto SPIN = std::chrono::microseconds(300);
+        if (deadline - clock::now() > SPIN) std::this_thread::sleep_until(deadline - SPIN);
+        while (clock::now() < deadline) {}
+        mark_rx_start();
+        start_rx();
+    }
+    void mark_rx_start() { rx_start_ns_.store(std::chrono::steady_clock::now().time_since_epoch().count()); }
+    // From the last start to the first samples delivered (slot's stream): seconds, and the samples of that first
+    // delivery (a block ends when it is delivered: what the radio began to sample is about that many before it). None
+    // before any arrived
+    std::optional<std::pair<double, uint64_t>> rx_start_latency(size_t slot = 0) const {
+        std::chrono::steady_clock::time_point at;
+        uint64_t n = 0;
+        const int64_t began = rx_start_ns_.load();
+        if (!began || !rx_.at(slot).first_arrival(&at, &n)) return std::nullopt;
+        const double seconds = std::chrono::duration<double>(at - std::chrono::steady_clock::time_point(
+            std::chrono::steady_clock::duration(began))).count();
+        return std::make_pair(seconds, n);
+    }
+
     virtual void start_rx() = 0;
     virtual void stop_rx() = 0;
     virtual bool is_streaming() const = 0;
@@ -174,6 +201,9 @@ public:
     // hardware's format without the GIL. Several channels go out sample for sample together (slot k: the k-th channel).
     static constexpr size_t MAX_TX_SLOTS = 4;
     void set_tx_buffer(size_t samples) { for (auto& q : tx_) q.configure(samples); }
+    // Hold what is written back for `delay` seconds from now (after set_tx_buffer, before start_tx): the stream may be
+    // started early, and its first sample is sent then (see TxQueue::hold_for)
+    void hold_tx(double delay) { for (auto& q : tx_) q.hold_for(delay); }
     // Queue up to `n` samples, waiting up to `timeout` seconds (see hw::unlimited) for room; returns how many. Returns
     // early when the stream is stopped, or has died (tx_died: every queue is then closed)
     size_t write_tx(const hw::cfloat* src, size_t n, double timeout, size_t slot = 0) {
@@ -229,6 +259,7 @@ protected:
     HandleT handle_ = nullptr;
     mutable std::array<hw::RxPipeline, MAX_RX_SLOTS> rx_;
     std::array<hw::TxQueue, MAX_TX_SLOTS> tx_;
+    std::atomic<int64_t> rx_start_ns_{0};   // (steady clock) when the last start began
     size_t rx_slots_ = 1;
     struct TapEntry {
         size_t slot;

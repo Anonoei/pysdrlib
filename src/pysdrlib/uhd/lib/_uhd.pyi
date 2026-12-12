@@ -104,6 +104,10 @@ class device:
         ...
     def get_tx_rate(self, channel: typing.SupportsInt | typing.SupportsIndex = 0) -> float:
         ...
+    def hold_tx(self, delay: typing.SupportsFloat | typing.SupportsIndex) -> None:
+        """
+        Hold what is written back for `delay` seconds from now (after set_tx_buffer, before start_tx)
+        """
     def info(self) -> dict[str, str]:
         ...
     def is_streaming(self) -> bool:
@@ -160,6 +164,10 @@ class device:
         ...
     def rx_sensors(self, channel: typing.SupportsInt | typing.SupportsIndex = 0) -> dict[str, str]:
         ...
+    def rx_start_latency(self, slot: typing.SupportsInt | typing.SupportsIndex = 0) -> typing.Any:
+        """
+        (seconds from the last start to the first samples delivered, the samples of that delivery), or None before any
+        """
     def rx_stats(self, slot: typing.SupportsInt | typing.SupportsIndex = 0) -> dict:
         ...
     def rx_tap_stats(self, id: typing.SupportsInt | typing.SupportsIndex) -> dict:
@@ -246,6 +254,10 @@ class device:
         ...
     def start_rx(self) -> None:
         ...
+    def start_rx_after(self, delay: typing.SupportsFloat | typing.SupportsIndex) -> None:
+        """
+        Start receiving `delay` seconds from now, to the microsecond (the wait runs here, without the GIL)
+        """
     def start_rx_at(self, seconds: typing.SupportsFloat | typing.SupportsIndex) -> None:
         ...
     def start_tx(self) -> None:

@@ -28,14 +28,18 @@ def test_a_radio_without_a_clock_starts_by_the_computers(make_sdr, spec):
     at = time.time() + 0.3
     sdr.start_rx_at(at)
     try:
-        assert sdr.state["rx"] and 0 <= time.time() - at < 0.1
+        assert sdr.state["rx"]
+        sent = sdr.device.of("start_rx_after") if hasattr(sdr.device, "of") else []
+        if sent:   # (the extension waits, to the microsecond, and is told how long: its first start has no latency to allow)
+            assert 0.2 < sent[-1][0] <= 0.3
+        else:
+            assert 0 <= time.time() - at < 0.1
     finally:
         sdr.stop_rx()
     if sdr.caps.channels.get("tx") and not sdr.caps.timed_tx:
-        at = time.time() + 0.3
-        sdr.start_tx_at(at)
+        sdr.start_tx_at(time.time() + 0.3)   # (a native one returns at once and holds its first sample until then)
         try:
-            assert sdr.state["tx"] and 0 <= time.time() - at < 0.1
+            assert sdr.state["tx"]
         finally:
             sdr.stop_tx()
 
@@ -194,7 +198,63 @@ def test_a_start_by_the_computers_clock_over_a_server_waits_for_it():
             assert not sdr.caps.timed_tx   # (no clock to transmit by: the server's computer's)
             at = time.time() + 1.2
             sdr.start_tx_at(at)
-            assert sdr.state["tx"] and time.time() >= at
+            assert sdr.state["tx"]
             sdr.stop_tx()
     finally:
         server.stop()
+
+
+def test_a_client_finds_the_servers_clock_and_starts_by_it(monkeypatch):
+    """A server whose computer's clock is 5 s ahead: the client's `at` goes to it in the server's time"""
+    import types
+    from pysdrlib.remote import Server, _server_choosing
+    monkeypatch.setattr(_server_choosing, "time", types.SimpleNamespace(time=lambda: time.time() + 5.0))
+    server = Server("tcp://127.0.0.1:0", devices=["sim"], allow_tx=True)
+    server.start()
+    try:
+        with pysdrlib.open(f"{server.endpoint}/sim", timeout=0.5, init_kwargs={"transmit": True}) as sdr:
+            clock = sdr.sync_clock()
+            assert clock["offset"] == pytest.approx(5.0, abs=0.05) and clock["error"] < 0.05
+            args, kwargs, lead = sdr._start_by_server_clock("start_tx", (), {"at": 100.0})
+            assert kwargs["at"] == pytest.approx(105.0, abs=0.05)
+            args, kwargs, lead = sdr._start_by_server_clock("start_tx", (None, None, 100.0), {})
+            assert args[2] == pytest.approx(105.0, abs=0.05) and not kwargs
+    finally:
+        server.stop()
+
+
+def test_a_start_by_the_computers_clock_is_early_by_what_the_last_start_took(make_sdr, spec):
+    """The radio took 80 ms from `start_rx` to its first samples (the first delivery's 20 ms of samples came before it, so
+    it began sampling 60 ms after the call): a start for a time is made 60 ms before it"""
+    sdr = make_sdr()
+    sdr.open()
+    if sdr.caps.timed_start or not hasattr(sdr, "_learn_start") or not hasattr(sdr.device, "of"):
+        return
+    sdr.initialize(rate=1e6)
+    sdr.device._returns["rx_start_latency"] = lambda slot=0: (0.08, 20_000)
+    assert sdr.rx_start_latency is None
+    sdr._learn_start(0)
+    assert sdr.rx_start_latency == pytest.approx(0.06)
+    sdr.device._returns["rx_start_latency"] = lambda slot=0: (0.02, 0)   # (the next: smoothed, not replaced)
+    sdr._learn_start(0)
+    assert 0.03 < sdr.rx_start_latency < 0.06
+    sdr._start_lead["rx"] = 0.06
+    sdr.start_rx_at(time.time() + 0.5)
+    try:
+        assert 0.43 < sdr.device.of("start_rx_after")[-1][0] <= 0.44   # 0.5 s less 60 ms
+    finally:
+        sdr.stop_rx()
+
+
+def test_a_start_far_enough_ahead_times_the_radios_start_first(make_sdr, spec, monkeypatch):
+    from pysdrlib.base import settings
+    sdr = make_sdr()
+    sdr.open()
+    if sdr.caps.timed_start or not hasattr(sdr, "_calibrate_rx_start"):
+        return
+    monkeypatch.setattr(settings.native, "CALIBRATE_MIN", 0.1)
+    calls = []
+    monkeypatch.setattr(sdr, "_calibrate_rx_start", lambda: calls.append(1))
+    sdr.start_rx_at(time.time() + 0.3)
+    sdr.stop_rx()
+    assert calls == [1]

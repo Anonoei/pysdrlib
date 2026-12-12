@@ -371,7 +371,9 @@ class Device(_Tuning, _Gain, _Controls, _Info, _Stream, _Events, _Hooks):
         device time (`get_time`) of the first sample, where the radio can (`caps.timed_start`; give it a second or two:
         radios sharing a clock and PPS, started at one time, receive the same instants). Reads wait for it, so their
         `timeout` has to cover it. Any other radio starts by the computer's clock instead (`time.time()`: `at` is
-        seconds since 1970, and the call returns when it starts, within a few milliseconds, not to the sample).
+        seconds since 1970): the call returns when it starts, which the extension times to the microsecond, early by what the
+        radio took to deliver its first samples last time (`rx_start_latency`: the first start has none to allow, so it is
+        a few milliseconds late at most), within what the computer's clock and the USB's timing allow, not to the sample.
         `start_rx_at(at)` is `start_rx(at=at)`. A USRP can't cancel one: after a `stop_rx` before its time, the next stream starts only
         then (a new `at` before it raises `err.Busy`; closing the device clears it). While receiving it changes nothing (a warning); asking for other ports than the stream's then raises
         `err.InvalidValue`: `stop_rx` first"""
@@ -406,8 +408,9 @@ class Device(_Tuning, _Gain, _Controls, _Info, _Stream, _Events, _Hooks):
         self._rx_at = None if soft else at
         try:
             if soft:
-                self._wait_until(at)
-            self._start_rx()
+                self._start_by_host("rx", at)
+            else:
+                self._start_rx()
         finally:
             self._rx_at = None
         self._state["rx"] = True
@@ -451,8 +454,9 @@ class Device(_Tuning, _Gain, _Controls, _Info, _Stream, _Events, _Hooks):
         sample written leaves the radio at, where it can (`caps.timed_tx`, a USRP): receiving started at the same time
         (`start_rx(at=)`) lines both up on the radio's clock. Write the samples (a burst of them, which `stop_tx(drain=True)`
         sends whole) before `at`, or what is late goes out late; an `at` already past raises `err.InvalidValue`. Any
-        other radio starts by the computer's clock (`time.time()`, seconds since 1970): the call returns at `at`, within a
-        few milliseconds, and then the samples go out. `start_tx_at(at)` is `start_tx(at=at)`"""
+        other radio starts by the computer's clock (`time.time()`, seconds since 1970): the call returns at once with the
+        stream running, and the first sample written leaves at `at` (the queue is held back until then, less what the
+        vendor library and USB hold, `tx_pipeline`), within the accuracy of the computer's clock and that estimate. `start_tx_at(at)` is `start_tx(at=at)`"""
         if self._state["tx"]:
             self._refuse_other_ports("tx", ports, channels)
             self._misuse("Device is already transmitting!", err.Busy)
@@ -480,8 +484,9 @@ class Device(_Tuning, _Gain, _Controls, _Info, _Stream, _Events, _Hooks):
         self._tx_at = None if soft else at
         try:
             if soft:
-                self._wait_until(at)
-            self._start_tx()
+                self._start_by_host("tx", at)
+            else:
+                self._start_tx()
         finally:
             self._tx_at = None
         self._state["tx"] = True

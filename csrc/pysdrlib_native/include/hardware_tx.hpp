@@ -33,6 +33,15 @@ public:
         cap_ = capacity;
         head_ = tail_ = pending_ = 0;
         written_ = sent_ = underruns_ = 0;
+        gate_ = clock::time_point{};
+    }
+
+    // Hold what is queued back for `delay` seconds from now: the driver's thread reads nothing until then (it sends
+    // silence, as it does for an empty queue, which isn't an underrun), so the first sample reaches the radio at that
+    // time, however early the stream was started. configure() lifts it
+    void hold_for(double delay) {
+        std::lock_guard<std::mutex> lock(m_);
+        gate_ = clock::now() + std::chrono::duration_cast<clock::duration>(std::chrono::duration<double>(std::max(0.0, delay)));
     }
 
     void open() {
@@ -83,6 +92,11 @@ public:
     // Driver thread: up to `max_count` samples, waiting up to `timeout` seconds for at least one
     size_t read(cfloat* dst, size_t max_count, double timeout) {
         std::unique_lock<std::mutex> lock(m_);
+        if (const auto now = clock::now(); now < gate_) {   // held back: nothing to read yet (silence for the radio)
+            const double left = std::chrono::duration<double>(gate_ - now).count();
+            data_.wait_for(lock, std::chrono::duration<double>(std::min(timeout, left)), [&] { return closed_; });
+            if (clock::now() < gate_) return 0;
+        }
         data_.wait_for(lock, std::chrono::duration<double>(timeout), [&] { return closed_ || pending_ > 0; });
         if (pending_ == 0) return 0;
         const size_t take = std::min(max_count, pending_);
@@ -101,7 +115,7 @@ public:
     // written nothing is behind (a library may fill its first transfers while starting), so that silence isn't counted
     void note_underrun(size_t n) {
         std::lock_guard<std::mutex> lock(m_);
-        if (written_) underruns_ += n;
+        if (written_ && clock::now() >= gate_) underruns_ += n;
     }
 
     struct Stats { uint64_t written, sent, underruns, pending; };
@@ -128,6 +142,7 @@ private:
     size_t cap_ = 0, head_ = 0, tail_ = 0, pending_ = 0;
     uint64_t written_ = 0, sent_ = 0, underruns_ = 0;
     bool closed_ = true;
+    clock::time_point gate_{};   // nothing is read before it (hold_for)
 };
 
 }  // namespace hw

@@ -320,6 +320,11 @@ class _Hooks:
         if not at > now:
             raise err.InvalidValue(f"{name}: at={at:.3f} is not after the {'device' if hardware else 'computer'}'s time now, {now:.3f}")
         return at
+    def _start_by_host(self, direction, at):
+        """Start a stream by the computer's clock, for a radio with none of its own: wait for `at`, then start (a driver
+        that can do better, `NativeDevice`, starts early by what the radio takes to deliver, in the extension)"""
+        self._wait_until(at)
+        (self._start_rx if direction == "rx" else self._start_tx)()
     def _wait_until(self, at):
         """Sleep until the computer's clock reaches `at` (a start by it: a few milliseconds, not to the sample)"""
         while True:

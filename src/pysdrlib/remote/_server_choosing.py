@@ -1,4 +1,6 @@
 """`Server`'s choice of a radio for a client"""
+import time
+
 from .. import devices
 from .. import err
 from .. import choose
@@ -250,6 +252,8 @@ class _Choosing:
 
     def _dispatch(self, msg):
         op = msg.get("op")
+        if op == protocol.Op.TIME:
+            return {"time": time.time()}
         if op == protocol.Op.HELLO:
             from .. import __version__
             why = protocol.mismatch(protocol.VERSION, __version__, msg.get("version"), msg.get("pysdrlib"), "client")

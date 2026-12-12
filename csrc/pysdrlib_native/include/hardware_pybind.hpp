@@ -145,7 +145,14 @@ py::class_<Device> bind_device(py::module_& m, const char* name) {
         .def("close", &Device::close, nogil)
         .def_property_readonly("is_open", &Device::is_open)
 
-        .def("start_rx", &Device::start_rx, nogil)
+        .def("start_rx", [](Device& d) { d.mark_rx_start(); d.start_rx(); }, nogil)
+        .def("start_rx_after", &Device::start_rx_after, py::arg("delay"), nogil,
+             "Start receiving `delay` seconds from now, to the microsecond (the wait runs here, without the GIL)")
+        .def("rx_start_latency", [](const Device& d, size_t slot) -> py::object {
+            auto first = d.rx_start_latency(slot);
+            return first ? py::object(py::make_tuple(first->first, first->second)) : py::none();
+        }, py::arg("slot") = 0,
+           "(seconds from the last start to the first samples delivered, the samples of that delivery), or None before any")
         .def("stop_rx", &Device::stop_rx, nogil)
         .def("is_streaming", &Device::is_streaming, nogil)
         // (kind, significant bits, storage bits, packed): see pysdrlib.base.convert.SampleFormat
@@ -340,6 +347,8 @@ template <typename Device>
 void bind_tx(py::class_<Device>& cls) {
     const auto nogil = py::call_guard<py::gil_scoped_release>();
     cls.def("set_tx_buffer", &Device::set_tx_buffer, py::arg("samples"))
+        .def("hold_tx", &Device::hold_tx, py::arg("delay"),
+             "Hold what is written back for `delay` seconds from now (after set_tx_buffer, before start_tx)")
         .def("start_tx", &Device::start_tx, nogil)
         .def("stop_tx", &Device::stop_tx, nogil)
         .def("is_transmitting", &Device::is_transmitting, nogil)
