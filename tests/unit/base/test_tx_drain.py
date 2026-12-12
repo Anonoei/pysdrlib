@@ -81,3 +81,29 @@ def test_a_write_under_way_ends_as_the_drain_begins(sdr):
     sdr.stop_tx(drain=True)
     thread.join(2)
     assert wrote == [0]
+
+
+def test_a_change_after_queued_waits_for_what_was_written(sdr):
+    sdr.write(np.zeros(200_000, np.complex64))
+    began = time.monotonic()
+    sdr.set_tx_freq(100e6, after_queued=True)
+    assert time.monotonic() - began >= 0.19 and sdr.pending() == 0 and sdr.state["tx"]
+
+
+def test_a_change_without_it_does_not_wait(sdr):
+    sdr.write(np.zeros(200_000, np.complex64))
+    began = time.monotonic()
+    sdr.set_tx_freq(100e6)
+    sdr.set_tx_gain(0.5)
+    assert time.monotonic() - began < 0.1
+
+
+def test_after_queued_with_nothing_transmitting_does_not_wait():
+    sdr = _Queued(transmit=True)
+    sdr.open()
+    try:
+        sdr.set_tx_sample_rate(1e6)
+        sdr.set_tx_freq(100e6, after_queued=True)
+        sdr.set_tx_gain(0.5, after_queued=True)
+    finally:
+        sdr.close()

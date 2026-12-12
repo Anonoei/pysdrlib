@@ -305,6 +305,12 @@ class _Hooks:
         written = max(s.get("written", 0) for s in stats)
         if written:
             time.sleep(self._tx_unsent(written) / rate + self.TX_TAIL_SECONDS)
+    def _after_queued(self, wait, name):
+        """With `wait` (`set_tx_freq(after_queued=True)`...), while transmitting: until what was written has gone out"""
+        if wait:
+            self._ensure_open(name)
+            if self.state["tx"]:
+                self._tx_drain()
     def _tx_unsent(self, written):
         """The most samples that may still be on their way to the air once the queues are empty, of `written`"""
         return min(self.TX_IN_FLIGHT, written)

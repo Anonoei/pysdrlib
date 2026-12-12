@@ -318,8 +318,8 @@ class NativeDevice(Device):
             return
         if abs(self._rx_offset) > limit + 1e-6:
             held = math.copysign(limit, self._rx_offset)
-            warn.InvalidValue(f"{type(self).NAME}: the offset {self._rx_offset:,.0f} Hz is more than the DDC at this rate "
-                              f"allows, ±{limit:,.0f}: using {held:,.0f}")
+            self._invalid(f"{type(self).NAME}: the offset {self._rx_offset:,.0f} Hz is more than the DDC at this rate "
+                          f"allows, ±{limit:,.0f}: using {held:,.0f}")
             self._apply_rx_offset(held)
         elif self._rx_offset:
             self._set_rx_shift(self._rx_shift())

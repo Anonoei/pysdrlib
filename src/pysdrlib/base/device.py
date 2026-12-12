@@ -30,7 +30,7 @@ from typing import Any
 
 import numpy as np
 
-from .. import logger
+from .. import _env, logger
 from .. import err
 from . import caps as _caps
 from . import capture as _capture
@@ -148,7 +148,7 @@ class Device(_Tuning, _Gain, _Controls, _Info, _Stream, _Events, _Hooks):
         self._now_freq = freq       # the receive frequency (channel 0) and rate now: `_rx_freq`, `_rx_rate`
         self._now_rate = rate
         self._rate_moved = None     # the receive rate a tuning hook recorded itself (`_record_tuning`)
-        self.strict = False         # out-of-range values raise err.InvalidValue instead of being clamped
+        self.strict = _env.flag("PYSDRLIB_STRICT")   # out-of-range values raise err.InvalidValue instead of being clamped
         self.dc_correction = False  # remove the DC offset (a slow running mean) from what `read` returns
         self.spectrum_inversion = False   # put a mirrored spectrum right: conjugate what `read` returns of such a channel
         self._init_events()
@@ -227,10 +227,15 @@ class Device(_Tuning, _Gain, _Controls, _Info, _Stream, _Events, _Hooks):
 
     def open(self, *args, **kwargs):
         """Connect to device. serial=...: the unit with this serial number (where the driver can choose). ddc=False: no
-        software DDC for receive rates the hardware can't make (`NativeDevice.ddc`)"""
+        software DDC for receive rates the hardware can't make (`NativeDevice.ddc`). strict=True: a value out of range
+        raises `err.InvalidValue` rather than being clamped with a warning (`Device.strict`; the default is on when
+        `PYSDRLIB_STRICT` is set)"""
         if self._state["open"]:
             self.log.warning("Device is already open!")
             return
+        strict = kwargs.pop("strict", None)
+        if strict is not None:
+            self.strict = bool(strict)
         ddc = kwargs.pop("ddc", None)
         if ddc is not None:
             if not isinstance(getattr(type(self), "ddc", None), property):
@@ -318,9 +323,10 @@ class Device(_Tuning, _Gain, _Controls, _Info, _Stream, _Events, _Hooks):
             self._set_gain(gain, d, None, 0, False)
 
     def close(self):
-        """Disconnect from device, stopping what is streaming first"""
+        """Disconnect from device, stopping what is streaming first. Closing a device that is closed does nothing"""
         self.log.trace("close()")
-        self._ensure_open("close")
+        if not self._state["open"]:
+            return
         for direction, stop in (("rx", self.stop_rx), ("tx", self.stop_tx)):
             if self.state[direction]:
                 try:

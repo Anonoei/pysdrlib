@@ -46,8 +46,19 @@ put. The simulated radios and the air model much more.
 - The simulated radio's `channels` times `block_samples` is at most 4 Mi, and its channels share 32 Mi samples of queue.
 - Arrays the extensions write into (`ShmRing.read`, `decode_into`...) must be contiguous complex64: others raise
   `TypeError` rather than being silently left unchanged.
+- `close()` on a device that is closed does nothing (it raised `err.NotOpen`), as `File` and `FileSink` already did,
+  and without their warning.
 
 ### Added
+
+- `open(strict=True)` and `PYSDRLIB_STRICT=1` (every radio opened): a value out of range raises `err.InvalidValue`
+  instead of being clamped with a warning. The two other places that held a value with a warning (an offset the DDC
+  can't make, a LO offset the rate leaves no room for) follow `strict` too. A server's clients may pass `strict`.
+- `set_tx_freq`, `set_tx_gain` and `set_tx_gain_db` take `after_queued=True`: they wait until the samples already
+  written have gone out (as `stop_tx(drain=True)` does) before the change, which otherwise lands ahead of them.
+- `logger.attempt(log, call, default, what)`: `call()`, or `default` where it raises, logged at debug with its
+  traceback. The failures a caller goes on past (a driver that can't load, a control that can't be read back, an
+  RTL-SDR that has no gain table) show with `logging.basicConfig(level=logging.DEBUG)`.
 
 `TxGroup` (`pysdrlib.group`): `RxGroup` for transmitting: two or more radios `start_tx(at=T)` together, `write` a block to each, `stop(drain=)`. It sends only what is written and refuses hardware unless allowed.
 
@@ -178,6 +189,11 @@ Running a server and transmitting:
 
 ### Changed
 
+- `find_gain`, `snr_gains`, `sweep` and `record` are made of small helpers (`find_gain`'s search and the SNR search are
+  classes of phases), with the same results; `best_split` is given the clip check as an argument rather than reading an
+  attribute of `look`.
+- A read is about 2 us cheaper: `RxMeta` is copied by its fields, not `dataclasses.replace`.
+- The bladeRF and UHD extensions bind each receive/transmit pair of controls from one declaration (`hw::def_dirs`).
 - An RTL-SDR changes gain and gets fresh samples in about half the time (its USB transfers are about 5 ms, not 55 ms
   at 2.4 MS/s, and a gain change sends half as much): a gain search there takes about 2 s, not 3 to 6.
 - An RTL-SDR retunes in about 48 ms (was 66) and a sweep step takes 61 ms (was 90): its USB control transfers are about 4 ms

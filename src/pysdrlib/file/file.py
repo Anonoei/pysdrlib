@@ -93,9 +93,7 @@ class File:
     def close(self):
         """Close the file; the position is kept"""
         self.log.trace("close()")
-        if self.f is None:
-            self.log.warning("File is already closed!")
-        else:
+        if self.f is not None:   # (closing twice does nothing)
             self.f.close()
             self.f = None
 

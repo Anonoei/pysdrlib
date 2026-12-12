@@ -32,6 +32,7 @@
 | --- | --- |
 | `PYSDRLIB_BUILD=auto` | Build a missing library on first use |
 | `PYSDRLIB_CACHE=DIR` | Where libraries are built |
+| `PYSDRLIB_STRICT=1` | Every radio opened refuses a value out of range (`err.InvalidValue`) instead of clamping it with a warning (`sdr.strict`; `open(strict=False)` turns it off for one) |
 | `PYSDRLIB_SERVERS` | Servers `discover()` asks, separated by commas or spaces |
 | `PYSDRLIB_RADIO` | The radio `pysdrlib.open()`, and a command given none (`pysdrlib.options`), opens: a driver or a target (`radiohost/`) |
 | `PYSDRLIB_NO_PLUGINS=1` | Ignore drivers from other packages |
