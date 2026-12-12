@@ -167,11 +167,20 @@ class TestOtherProtocol:
             errors.extend(e for e in mine if e[0].endswith(":5999"))
             return []
         monkeypatch.setattr(discovery, "discover", only_this_one)
-        errors = []
-        assert pysdrlib.discover(local=False, zeroconf=True, timeout=LISTEN, errors=errors) == []
+        for _ in range(4):   # (a slow machine can miss the announcement in one listen)
+            errors = []
+            assert pysdrlib.discover(local=False, zeroconf=True, timeout=LISTEN, errors=errors) == []
+            if errors:
+                break
         assert [type(e) for _, e in errors] == [err.ProtocolError]
-        with pytest.raises(err.NoDevice, match="update the server"):
-            pysdrlib.open("*/sim", discover_timeout=LISTEN)
+        for _ in range(4):
+            try:
+                pysdrlib.open("*/sim", discover_timeout=LISTEN)
+            except err.NoDevice as exc:
+                if "update the server" in str(exc):
+                    break
+        else:
+            pytest.fail("open() never reported the server's protocol")
 
 
 def _mine_by_name(found, name):
