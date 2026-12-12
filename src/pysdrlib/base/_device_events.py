@@ -4,7 +4,7 @@ import time
 
 from .. import logger
 from . import settings
-from .stream import RxEvent
+from .stream import RxEvent, SETTING_KINDS
 
 _log = logger.new("events")
 
@@ -17,7 +17,7 @@ class _Events:
         self._ref_now = None        # the reference's lock at the last ask: `RxMeta.ref_locked`
         self._lock_asked = 0.0      # time.monotonic() the locks were last asked about
 
-    def on_event(self, callback):
+    def on_event(self, callback, kinds=None):
         """Call `callback(RxEvent)` for what a receive stream reports, in the thread that read it (there is no thread of its
         own: a callback that blocks holds the next read, and one that raises is logged and skipped). Returns `callback`, so
         it also decorates. The kinds, `RxEvent.kind`:
@@ -33,17 +33,29 @@ class _Events:
           (`detail` says which). Asked of the radio every `settings.events.LOCK_CHECK` seconds, and only while someone is
           listening (a query to the radio, over a network for a remote one)
 
-        Every event is also kept in `events` (the newest 100), whether or not anyone listens"""
-        self._listeners.append(callback)
+        Every event is also kept in `events` (the newest 100), whether or not anyone listens.
+
+        kinds: only these kinds (a set of names; None: all). A program that reads `RxMeta.events` already has the setting kinds
+        (`pysdrlib.base.stream.SETTING_KINDS`) with its samples, and hears the rest with `kinds=` of those it lacks: the facts about a
+        block are in its `RxMeta`, and `on_event` mirrors them for listeners that don't read blocks, so take each kind from
+        one of the two"""
+        wanted = None if kinds is None else frozenset(kinds)
+        self._listeners.append((callback, wanted))
         return callback
 
     def off_event(self, callback):
         """Stop calling `callback` (what `on_event` took). Raises `ValueError` if it wasn't added"""
-        self._listeners.remove(callback)
+        for entry in self._listeners:
+            if entry[0] == callback:
+                self._listeners.remove(entry)
+                return
+        raise ValueError(f"{callback!r} was not added with on_event")
 
     def _emit(self, event):
         self.events.append(event)
-        for callback in list(self._listeners):
+        for callback, wanted in list(self._listeners):
+            if wanted is not None and event.kind not in wanted:
+                continue
             try:
                 callback(event)
             except Exception:

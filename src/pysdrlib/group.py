@@ -157,11 +157,11 @@ class RxGroup:
         self.lost = [0] * len(self.devices)
         return t
 
-    def on_event(self, callback):
+    def on_event(self, callback, kinds=None):
         """Call `callback(RxEvent)` for every loss or misalignment `read` finds, and every overload, stall or lock change a radio reports (`Device.on_event`; `RxEvent.radio` says which), in the thread that read (there is none
         of its own: a callback that blocks holds the next read; one that raises is logged and skipped). Returns `callback`,
         so it also decorates"""
-        self._listeners.append(callback)
+        self._listeners.append((callback, None if kinds is None else frozenset(kinds)))
         return callback
 
     def resync(self, at=None, lead=None):
@@ -221,7 +221,9 @@ class RxGroup:
 
     def _publish(self, e):
         self.events.append(e)
-        for callback in list(self._listeners):
+        for callback, wanted in list(self._listeners):
+            if wanted is not None and e.kind not in wanted:
+                continue
             try:
                 callback(e)
             except Exception:

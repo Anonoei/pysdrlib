@@ -74,3 +74,16 @@ def test_a_setting_changed_in_a_block_is_an_event_at_its_index(sdr, spec):
     sdr.on_event(seen.append)
     sdr._announce(_meta(sdr, index=1000, events=(Event(4, "freq", 101e6), Event(0, "gain", 30.0))))
     assert [(e.kind, e.index, e.value) for e in seen] == [("freq", 1004, 101e6), ("gain", 1000, 30.0)]
+
+
+def test_kinds_picks_what_a_listener_hears(sdr, spec):
+    from pysdrlib.base.stream import Event, SETTING_KINDS
+    every, rest = [], []
+    sdr.on_event(every.append)
+    sdr.on_event(rest.append, kinds={"loss"})
+    sdr._announce(_meta(sdr, gaps=((0, 2),), events=(Event(0, "freq", 1e6),)))
+    assert [e.kind for e in every] == ["loss", "freq"] and [e.kind for e in rest] == ["loss"]
+    assert {"freq", "rate", "gain", "bandwidth", "antenna", "reconnect"} == set(SETTING_KINDS)
+    sdr.off_event(rest.append)
+    sdr._announce(_meta(sdr, gaps=((0, 2),)))
+    assert len(rest) == 1 and len(every) == 3
