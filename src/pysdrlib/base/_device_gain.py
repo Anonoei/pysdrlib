@@ -1,0 +1,212 @@
+"""`Device`'s gain: the one value, its stages, and the modes"""
+import time
+from .. import err
+from .. import units
+from . import capture as _capture
+from . import gain as _gain
+from . import track as _track
+
+
+class _Gain:
+    # ------------------------------------------------------------------ gain
+    # set_rx_gain takes a fraction of the device's range (for code that should run on any radio), decibels (units.dB) or
+    # "auto". It takes a `stage` (see `rx_gain_stages()`) to set one stage instead of the total, which the device splits
+    # across its stages; set_rx_gain_db sets one stage, in decibels. Receive and transmit are separate calls, as for frequency.
+    def set_rx_gain(self, gain=None, stage=None, channel=0, flush=False):
+        """The receive gain, of the total or of one `stage`. `gain` is
+        - a number: a fraction of the device's range, 0.0 its least, 1.0 its most (linear in dB). The same fraction is the
+          same place in the range on every device, so it is what code for more than one kind of radio gives. A number
+          outside 0-1 raises `err.InvalidValue` rather than being clamped: it is nearly always meant as decibels
+        - `units.dB(30)`: decibels, which mean different things on different radios
+        - "auto": the highest gain that doesn't clip what is there now (`find_gain`; not for one stage)
+        - "auto-snr": the least gain that gives the best SNR, below that (`find_gain(goal="snr")`)
+        - None: the defaults
+        flush: while receiving, discard what was received before the change and its settling time (see `set_rx_freq`).
+        Returns the gain in effect, as it was asked for: a `units.dB` for a `units.dB`, else the fraction"""
+        if isinstance(gain, str) and gain in _capture.AUTO:
+            if stage is not None:
+                raise err.InvalidValue(f'set_rx_gain: "{gain}" sets the total gain, not one stage\'s')
+            return self.find_gain(channel=channel, goal=_capture.AUTO[gain])
+        return self._set_gain(gain, "rx", stage, channel, flush)
+    def set_tx_gain(self, gain=None, stage=None, channel=0):
+        """The transmit gain: a fraction of the device's range, `units.dB(30)` or None (see `set_rx_gain`; there is no
+        "auto"). Returns the gain in effect: a `units.dB` for a `units.dB`, else the fraction"""
+        return self._set_gain(gain, "tx", stage, channel, False)
+    def get_rx_gain(self, stage=None, channel=0):
+        """The receive gain last set, as a fraction of the device's range (None before a gain was set); `get_rx_gain_db`
+        has decibels"""
+        return self._get_gain("rx", stage, channel)
+    def get_tx_gain(self, stage=None, channel=0):
+        """The transmit gain last set, as a fraction of the device's range (None before a gain was set)"""
+        return self._get_gain("tx", stage, channel)
+
+    def set_rx_gain_db(self, gain, stage, channel=0, flush=False):
+        """One receive stage's gain in decibels (None: its default). The total is `set_rx_gain(units.dB(...))`.
+        Returns the stage's gain in effect"""
+        if stage is None:
+            raise err.InvalidValue("set_rx_gain_db sets one stage: for the total use set_rx_gain(units.dB(...))")
+        return self._set_gain_db("rx", gain, stage, channel, flush)
+    def set_tx_gain_db(self, gain, stage, channel=0):
+        """One transmit stage's gain in decibels (see `set_rx_gain_db`). Returns the gain in effect"""
+        if stage is None:
+            raise err.InvalidValue("set_tx_gain_db sets one stage: for the total use set_tx_gain(units.dB(...))")
+        return self._set_gain_db("tx", gain, stage, channel, False)
+    def get_rx_gain_db(self, stage=None, channel=0):
+        """The receive gain last set in decibels: a stage's, or the total of the stages (None before any was set)"""
+        return self._get_gain_db("rx", stage, channel)
+    def get_tx_gain_db(self, stage=None, channel=0):
+        """The transmit gain last set in decibels: a stage's, or the total of the stages (None before any was set)"""
+        return self._get_gain_db("tx", stage, channel)
+    def get_rx_gains_db(self, channel=0):
+        """{stage name: gain [dB]} of what each receive stage was last set to (stages never set are missing)"""
+        return self._get_gains_db("rx", channel)
+    def get_tx_gains_db(self, channel=0):
+        """{stage name: gain [dB]} of what each transmit stage was last set to"""
+        return self._get_gains_db("tx", channel)
+
+    def rx_gain_stages(self, channel=0):
+        """{stage name: GainStage} of the receiver, as the device names its stages (`stage=` of the gain calls)"""
+        return dict(self.caps.gains[self._direction("rx", channel)])
+    def tx_gain_stages(self, channel=0):
+        """{stage name: GainStage} of the transmitter"""
+        return dict(self.caps.gains[self._direction("tx", channel)])
+
+    def _set_gain(self, fraction, d, stage, channel, flush):
+        self._ensure_open(f"set_{d}_gain")
+        if isinstance(fraction, units.dB):
+            self._set_gain_db(d, fraction.value, stage, channel, flush)
+            got = self._get_gain_db(d, stage, channel)
+            return None if got is None else units.dB(got)   # (None: no stages to say it with)
+        gain = None
+        if fraction is not None:
+            if isinstance(fraction, (str, bool, tuple)):
+                raise err.InvalidValue(f"set_{d}_gain takes a fraction (0 to 1) or units.dB(...), not {fraction!r}")
+            lo, hi = self._gain_span(stage, self._direction(d, channel))
+            if not 0.0 <= fraction <= 1.0:
+                raise err.InvalidValue(f"set_{d}_gain takes a fraction of the gain range, 0 to 1, not {fraction}: "
+                                       f"for decibels use units.dB({fraction})")
+            gain = lo + fraction * (hi - lo)
+        # A fraction lands between a stage's steps nearly always: rounding it to one is the call working, not a bad value
+        with _gain.quiet_rounding():
+            self._set_gain_db(d, gain, stage, channel, flush)
+        return self._get_gain(d, stage, channel)
+
+    def _set_gain_db(self, d, gain, stage, channel, flush):
+        self.log.trace("set_%s_gain_db(%s, stage=%s)", d, gain, stage)
+        self._ensure_open(f"set_{d}_gain_db")
+        self._direction(d, channel)
+        self._need_tx(d)
+        at = self._rx_mark() if d == "rx" else None
+        busy, self._gain_busy = self._gain_busy, True
+        try:
+            if stage is None:
+                total = "default" if gain is None else self._check_gain(gain, d)
+                (self._set_rx_gain if d == "rx" else self._set_tx_gain)(total, channel=channel)
+            else:
+                name = str(stage).upper()
+                setter = getattr(self, f"_set_{d}_{name.lower()}_gain", None)
+                if name not in self.caps.gains[d] or setter is None:
+                    raise err.NotSupported(f"{type(self).NAME} has no {d.upper()} gain stage {stage!r} (it has {list(self.caps.gains[d])})")
+                self._set_gain_stage(d, name, gain, setter, channel)
+        finally:
+            self._gain_busy = busy
+        value = self._get_gain_db(d, stage, channel)
+        if d == "rx" and not busy:   # (called by a hook of another gain call: that one marks the stream)
+            self._note("gain", value, channel, flush, at=at)
+        return value
+
+    def _get_gain_db(self, d, stage, channel):
+        values = self._gain_values.get((self._direction(d, channel), channel), {})
+        if stage is not None:
+            return values.get(str(stage).upper())
+        return sum(values.values()) if values else None
+
+    def _get_gains_db(self, d, channel):
+        return dict(self._gain_values.get((self._direction(d, channel), channel), {}))
+
+    def _get_gain(self, d, stage, channel):
+        gain = self._get_gain_db(d, stage, channel)
+        if gain is None:
+            return None
+        lo, hi = self._gain_span(stage, d)
+        return 0.0 if hi == lo else (gain - lo) / (hi - lo)
+
+    def _gain_span(self, stage, d):
+        if stage is None:
+            r = self.caps.gain_range(d)
+            return r.lo, r.hi
+        spec = self.caps.gains[d].get(str(stage).upper())
+        if spec is None:
+            raise err.NotSupported(f"{type(self).NAME} has no {d.upper()} gain stage {stage!r} (it has {list(self.caps.gains[d])})")
+        return spec.min, spec.max
+
+    def rx_gain_modes(self, channel=0):
+        """["manual"] and, when the receiver can set its own gain, "agc"; and pysdrlib's "track" and "track-snr\""""
+        return list(self.caps.gain_modes[self._direction("rx", channel)])
+    def tx_gain_modes(self, channel=0):
+        """The transmitter's gain modes (["manual"])"""
+        return list(self.caps.gain_modes[self._direction("tx", channel)])
+    def set_rx_gain_mode(self, mode, channel=0):
+        """"agc": the radio sets its own gain as it receives, "manual": the gain last set (`set_rx_gain("auto")` is another
+        thing: pysdrlib measures and sets a gain once, on any radio). "track" and "track-snr" (every
+        receiver with gain stages): `find_gain` (goal "clip" or "snr") searched again between reads when receiving
+        starts, the channel is retuned, a read clips, or the noise floor moves and stays moved (`pysdrlib.base.track`).
+        Raises `err.NotSupported` for a mode the device lacks"""
+        return self._set_gain_mode_of("rx", mode, channel)
+    def set_tx_gain_mode(self, mode, channel=0):
+        """The transmitter's gain mode (see `set_rx_gain_mode`)"""
+        return self._set_gain_mode_of("tx", mode, channel)
+    def get_rx_gain_mode(self, channel=0):
+        """Current receive gain mode, "manual" unless `set_rx_gain_mode` changed it"""
+        return self._gain_mode.get((self._direction("rx", channel), channel), "manual")
+    def get_tx_gain_mode(self, channel=0):
+        """Current transmit gain mode"""
+        return self._gain_mode.get((self._direction("tx", channel), channel), "manual")
+
+    def _set_gain_mode_of(self, d, mode, channel):
+        self._direction(d, channel)
+        self._ensure_open(f"set_{d}_gain_mode")
+        if mode not in self.caps.gain_modes[d]:
+            raise err.NotSupported(f"{type(self).NAME} has no {d.upper()} gain mode {mode!r} (it has {self.caps.gain_modes[d]})")
+        now = self._gain_mode.get((d, channel), "manual")
+        radio_now = "manual" if now in _track.MODES else now     # (tracking leaves the radio itself in manual)
+        radio = "manual" if d == "rx" and mode in _track.MODES else mode   # (the tracker's gain: the radio's AGC off)
+        if radio != radio_now:   # only a change reaches the radio: one with no modes of its own is always in manual
+            self._set_gain_mode(d, radio, channel=channel)
+        if d == "rx" and mode in _track.MODES:
+            self._trackers[channel] = _track.Tracker(_track.MODES[mode])
+        elif d == "rx":
+            self._trackers.pop(channel, None)
+        self._gain_mode[(d, channel)] = mode
+        return mode
+
+    def _track_read(self, channels, samples, metas):
+        """After a read: the tracked channels' gains searched again where it showed a reason to (`base.track`)"""
+        if self._tracking:
+            return
+        now = time.monotonic()
+        due = {}
+        for i, ch in enumerate(channels):
+            tracker = self._trackers.get(ch)
+            if tracker is not None:
+                retuned = any(e.kind in ("freq", "rate") for e in metas[i].events)
+                why = tracker.observe(now, samples[i], retuned)
+                if why:
+                    due[ch] = why
+        if not due:
+            return
+        self._tracking = True
+        try:
+            for goal in sorted({self._trackers[ch].goal for ch in due}):
+                chs = [ch for ch in due if self._trackers[ch].goal == goal]
+                before = {ch: self.get_rx_gain_db(channel=ch) for ch in chs}
+                try:
+                    self.find_gain(channel=chs if len(chs) > 1 else chs[0], goal=goal, near=before)
+                except Exception as exc:   # (a search that failed is tried again after the hold, not every read)
+                    self.log.warning("gain tracking: the search on channel %s failed: %s", chs, exc)
+                for ch in chs:
+                    self.log.info("gain tracking: channel %s %s: %g -> %g dB", ch, due[ch], before[ch],
+                                  self.get_rx_gain_db(channel=ch))
+                    self._trackers[ch].searched(time.monotonic())
+        finally:
+            self._tracking = False

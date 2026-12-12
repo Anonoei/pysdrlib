@@ -55,7 +55,7 @@ def test_what_an_error_carries_crosses_too():
 
 # --- what a client may call --- #
 def public_methods(*classes):
-    return {n for cls in classes for n, v in vars(cls).items()
+    return {n for cls in classes for part in cls.__mro__[:-1] for n, v in vars(part).items()   # (and its mixins)
             if not n.startswith("_") and (inspect.isfunction(v) or isinstance(v, classmethod))}
 
 

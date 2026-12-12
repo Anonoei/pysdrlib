@@ -43,6 +43,9 @@ building them.
 !!! warning
     Don't rebuild a library a running program (a server included) has loaded: it can crash it.
 
+In a source checkout, `pysdrlib build` also compiles pysdrlib's own C++ extensions in place (the sample conversion
+and the drivers'), those whose sources changed: run it after a `git pull`.
+
 ## Build dependencies
 
 Building needs `cmake`, a C++17 compiler, `pkg-config` and `libusb`, plus **boost** for UHD or
@@ -73,7 +76,7 @@ Building needs `cmake`, a C++17 compiler, `pkg-config` and `libusb`, plus **boos
 USB access: on Linux `pysdrlib udev` prints the rules every USB radio needs, and `pysdrlib udev --install` writes
 them, asking sudo for it ([`pysdrlib.udev`](../api/udev.md)). The udev rules on those pages use `TAG+="uaccess"` (whoever is logged in at the machine). For a service or
 an SSH login, grant a group instead (`GROUP="plugdev", MODE="0660"`). Reload with `sudo udevadm control
---reload-rules` and replug. In a container, the rules go on the host; in an unprivileged one (LXC) the device nodes
+--reload-rules` and replug. In a container ([Docker](docker.md#udev)), the rules go on the host; in an unprivileged one (LXC) the device nodes
 belong to `nobody`, so the host's rule needs `MODE="0666"` (keep it to the radio's USB IDs: see its page).
 
 ## Checking it

@@ -10,6 +10,17 @@ from pysdrlib import devices
 from pysdrlib._ext import build, utils
 
 
+compile_extensions = build.compile_extensions   # the real one: the tests here and elsewhere must not compile
+
+
+@pytest.fixture(autouse=True)
+def compiled(monkeypatch):
+    """Compiling recorded instead of done: [(checkout, force)]"""
+    made = []
+    monkeypatch.setattr(build, "compile_extensions", lambda root, force=False: made.append((root, force)) or True)
+    return made
+
+
 @pytest.fixture
 def libs(monkeypatch):
     """Every library missing, and building recorded instead of done"""
@@ -34,6 +45,32 @@ def test_with_nothing_asked_it_says_where_each_stands_and_builds_nothing(libs, c
     assert build.run(args()) == 0
     out = capsys.readouterr().out
     assert not libs and "missing: run `pysdrlib build uhd` (takes a minute or more)" in out and "hackrf" in out
+
+
+def test_in_a_checkout_the_extensions_are_compiled_first(libs, compiled):
+    root = build.source_checkout()
+    assert (root / "csrc" / "pysdrlib_native" / "samples").is_dir()   # (the tests run from one)
+    assert build.run(args()) == 0 and build.run(args("hackrf", force=True)) == 0
+    assert compiled == [(root, False), (root, True)]
+
+
+def test_an_installed_package_has_nothing_to_compile(libs, compiled, monkeypatch):
+    monkeypatch.setattr(build, "source_checkout", lambda: None)
+    assert build.run(args("hackrf")) == 0 and not compiled and list(libs) == ["hackrf"]
+
+
+def test_extensions_that_do_not_compile_stop_it(libs, monkeypatch, capsys):
+    monkeypatch.setattr(build, "compile_extensions", lambda root, force=False: False)
+    assert build.run(args("hackrf")) == 1 and not libs
+    assert "did not compile" in capsys.readouterr().err
+
+
+def test_compiling_runs_setup_pys_build_ext_in_the_checkout(monkeypatch, tmp_path):
+    ran = []
+    monkeypatch.setattr(build.subprocess, "run", lambda command, **kw: ran.append((command, kw)) or argparse.Namespace(returncode=0))
+    assert compile_extensions(tmp_path, force=True)
+    command, kw = ran[-1]
+    assert command[1:] == ["setup.py", "-q", "build_ext", "-i", "-f"] and kw["cwd"] == tmp_path and kw["stdout"] == 2
 
 
 def test_a_driver_named_is_built(libs, capsys):
@@ -73,7 +110,8 @@ def test_a_failed_build_says_why_and_the_others_still_go(libs, monkeypatch, caps
 def without_pyzmq(*argv):
     """The `pysdrlib` command in a fresh interpreter where pyzmq can't be imported. (In this one `pysdrlib.remote` is
     imported already, which is how a command that needed it went unnoticed.)"""
-    code = "import sys; sys.modules['zmq'] = None; from pysdrlib.cli import main; main(sys.argv[1:])"
+    code = ("import sys; sys.modules['zmq'] = None; from pysdrlib._ext import build; build.source_checkout = lambda: None; "
+            "from pysdrlib.cli import main; main(sys.argv[1:])")
     return subprocess.run([sys.executable, "-c", code, *argv], capture_output=True, text=True, timeout=120)
 
 

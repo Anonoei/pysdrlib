@@ -19,6 +19,7 @@ nav = [
     "guide/files.md",
     "guide/remote.md",
     "guide/server.md",
+    "guide/docker.md",
     "guide/frontends.md",
     "guide/simulating.md",
     "guide/custom-drivers.md",

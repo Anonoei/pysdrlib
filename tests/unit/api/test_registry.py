@@ -10,7 +10,7 @@ from importlib.metadata import EntryPoint
 import pytest
 
 import pysdrlib
-from pysdrlib import devices, err, scaffold, testing
+from pysdrlib import _registry, devices, err, scaffold, testing
 from pysdrlib.sim import Sim
 
 
@@ -27,14 +27,14 @@ class Plugin(Sim):
 @pytest.fixture(autouse=True)
 def clean_registry(monkeypatch):
     """Every test starts with no registrations, no entry points read, and leaves none behind"""
-    monkeypatch.setattr(devices, "_registered", {})
-    monkeypatch.setattr(devices, "_entry_points_read", False)
+    monkeypatch.setattr(_registry, "_registered", {})
+    monkeypatch.setattr(_registry, "_entry_points_read", False)
     monkeypatch.delenv("PYSDRLIB_NO_PLUGINS", raising=False)
     monkeypatch.setattr(devices.importlib.metadata, "entry_points", lambda group: [])
 
 
 def entry_points(monkeypatch, **points):
-    monkeypatch.setattr(devices, "_entry_points_read", False)   # read afresh (they are read once per process)
+    monkeypatch.setattr(_registry, "_entry_points_read", False)   # read afresh (they are read once per process)
     monkeypatch.setattr(devices.importlib.metadata, "entry_points",
                         lambda group: [EntryPoint(name, value, group) for name, value in points.items()])
 
@@ -150,7 +150,7 @@ class TestEntryPoints:
     def test_cannot_shadow_a_shipped_driver(self, monkeypatch):
         entry_points(monkeypatch, sim=f"{__name__}:Plugin")
         assert devices.get("sim").__name__ == "pysdrlib.sim"
-        assert "sim" not in devices._registered
+        assert "sim" not in _registry._registered
 
     def test_bad_name_is_ignored(self, monkeypatch):
         entry_points(monkeypatch, **{"Bad-Name": f"{__name__}:Plugin"})

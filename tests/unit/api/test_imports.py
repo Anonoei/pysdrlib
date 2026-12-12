@@ -31,7 +31,8 @@ def test_a_star_import_gets_them():
 
 @pytest.mark.parametrize("argv", [["udev"], ["build"], ["images", "--list"], ["update", "--help"]], ids=" ".join)
 def test_the_setup_commands_need_neither_numpy_nor_the_device_stack(argv):
-    run("import sys\nfrom pysdrlib.cli import main\n"
+    run("import sys\nfrom pysdrlib._ext import build\nbuild.source_checkout = lambda: None\n"   # (compiles nothing here)
+        "from pysdrlib.cli import main\n"
         f"try:\n    main({argv!r})\nexcept SystemExit as e:\n    assert not e.code, e.code\n"
         "heavy = {'numpy', 'pysdrlib.devices', 'pysdrlib.base.device', 'pysdrlib.file'} & set(sys.modules)\n"
         "assert not heavy, heavy")

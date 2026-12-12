@@ -1,4 +1,4 @@
-"""`pysdrlib build`: build the vendor libraries a driver needs
+"""`pysdrlib build`: build the vendor libraries a driver needs, and in a source checkout pysdrlib's own extensions
 
     pysdrlib build                  # which drivers have their library, and which need one built
     pysdrlib build uhd              # build UHD's (a few minutes)
@@ -16,10 +16,16 @@ The cache is `_ext/cache` inside the installed package where that can be written
 else the per-user cache (`~/.cache/pysdrlib`, `%LOCALAPPDATA%\\pysdrlib`). `PYSDRLIB_CACHE=DIR` in the environment makes DIR
 the cache: it is built into and looked in first. A copy built from the current sources is preferred to an older one.
 
+In a source checkout (`csrc/` next to `src/`) every `pysdrlib build` first compiles pysdrlib's own C++ extensions in
+place, for the Python that runs it: the sample conversion every device uses (`base`) and each driver's. Only those whose
+sources changed are compiled again (`--force`: all of them). An installed package has them compiled already.
+
 A build compiles one file per processor at once, or fewer if the available memory has no room for that many (1 GiB each).
 `CMAKE_BUILD_PARALLEL_LEVEL=N` in the environment sets the number instead.
 """
 import importlib
+import importlib.util
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -40,9 +46,27 @@ def libraries() -> dict:
     return found
 
 
+def source_checkout():
+    """The repository this copy of pysdrlib is in, if it has the C++ sources to compile; None for an installed package"""
+    root = Path(__file__).resolve().parents[3]
+    return root if (root / "setup.py").is_file() and (root / "csrc" / "pysdrlib_native").is_dir() else None
+
+
+def compile_extensions(root, force=False) -> bool:
+    """Compile pysdrlib's own extensions in place, in the checkout at `root`; False if it failed. (The compiler's output
+    goes to stderr: stdout is the command's)"""
+    needed = {"setuptools": "setuptools>=77", "numpy": "numpy", "pybind11": "pybind11>=2.13"}   # no build isolation here
+    missing = [requirement for module, requirement in needed.items() if importlib.util.find_spec(module) is None]
+    if missing and subprocess.run([sys.executable, "-m", "pip", "install", *missing], stdout=2).returncode:
+        return False
+    print("pysdrlib: compiling the extensions (csrc/) ...", file=sys.stderr, flush=True)
+    command = [sys.executable, "setup.py", "-q", "build_ext", "-i", *(["-f"] if force else [])]
+    return subprocess.run(command, cwd=root, stdout=2).returncode == 0
+
+
 def add_arguments(sub):
     """Add the `build` command to the `pysdrlib` command's subparsers"""
-    parser = sub.add_parser("build", help="build the vendor libraries drivers need (importing a driver does not)",
+    parser = sub.add_parser("build", help="build the vendor libraries drivers need (and, in a checkout, the extensions)",
                             description=__doc__.split("\n\n")[0])
     parser.add_argument("drivers", nargs="*", metavar="DRIVER", help="drivers to build the library of (none: show where each stands)")
     parser.add_argument("--all", action="store_true", help="build every library that is missing or stale")
@@ -57,6 +81,10 @@ def run(args) -> int:
     if unknown:
         print(f"error: no driver {', '.join(map(repr, unknown))} with a library to build (have: {', '.join(libs)})", file=sys.stderr)
         return 2
+    root = source_checkout()
+    if root and not compile_extensions(root, args.force):
+        print("error: the extensions did not compile", file=sys.stderr)
+        return 1
     targets = list(libs) if args.all else args.drivers
     if not targets:
         return status(libs)
@@ -82,7 +110,6 @@ def run(args) -> int:
     if failed:
         return 1
     if built:   # (where things stand now, in a process that loads what was built)
-        import subprocess
         print(flush=True)
         subprocess.run([sys.executable, "-m", "pysdrlib", "info"])
     return 0

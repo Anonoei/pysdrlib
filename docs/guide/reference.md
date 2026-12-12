@@ -12,7 +12,7 @@
 | `pysdrlib ls` | The radios attached to this machine, and those on its USB bus that couldn't be used; `--servers` adds what pysdrlib servers have, with the target of each |
 | `pysdrlib completion bash` | A shell completion script (bash, zsh) |
 | `pysdrlib reset TARGET [--force]` | [USB-reset a stuck radio](troubleshooting.md#a-radio-isnt-found) (Linux) |
-| `pysdrlib build [DRIVER...] [--all] [--force]` | Show or build [vendor libraries](installing.md#vendor-libraries) |
+| `pysdrlib build [DRIVER...] [--all] [--force]` | Show or build [vendor libraries](installing.md#vendor-libraries); in a source checkout, compile the extensions too |
 | `pysdrlib update` | Install the latest release |
 | `pysdrlib play FILE` | Describe, play or serve a [recording](files.md#pysdrlib-play) |
 | `pysdrlib server` | [Host this machine's radios](server.md) |

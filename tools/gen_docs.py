@@ -74,13 +74,18 @@ def api_stub(pkg, target):
     name = target.rstrip("/")
     if name == "pysdrlib":   # its names are re-exports, each documented on its own page
         return "::: pysdrlib\n    options:\n      members: false\n"
-    if not target.endswith("/"):
-        return f"::: {name}\n"
     mod = pkg[name.removeprefix("pysdrlib.")]
+    moved, inherited = shown(mod)
+    more = f"      inherited_members: [{', '.join(inherited)}]\n" if inherited else ""
+    if not target.endswith("/"):
+        if moved:
+            names = [n for n, m in mod.members.items() if not n.startswith("_") and not m.is_alias and not m.is_module] + moved
+            more += f"      members: [{', '.join(names)}]\n"
+        return f"::: {name}\n" + (f"    options:\n{more}" if more else "")
     members = [n for n, m in mod.members.items()
                if not n.startswith("_") and not m.is_alias and (m.is_function or m.is_class)]
     members += [n for n, m in sorted(mod.modules.items()) if not m.is_alias and not n.startswith("_") and n not in NOT_API]
-    return f"::: {name}\n    options:\n      show_submodules: true\n      members: [{', '.join(members)}]\n"
+    return f"::: {name}\n    options:\n      show_submodules: true\n      members: [{', '.join(members)}]\n{more}"
 
 
 def api_pages(pkg):
@@ -167,8 +172,40 @@ def signature(fn):
     return f"{fn.name}({', '.join(params)}){ret}"
 
 
+def is_mixin(base):
+    """A part of one class, written in a private module beside it"""
+    return base.name.startswith("_") and base.module.name.startswith("_")
+
+
+def from_mixins(cls):
+    """{name: member} of the public members a class has from its mixins"""
+    return {n: m for base in cls.resolved_bases if is_mixin(base)
+            for n, m in base.members.items() if not n.startswith("_") and not m.is_alias}
+
+
+def moved_out(mod):
+    """{name: object} of what a module re-exports from a private module beside it: its API, written elsewhere"""
+    return {n: m.final_target for n, m in mod.members.items()
+            if not n.startswith("_") and m.is_alias and m.target_path.startswith("pysdrlib.")
+            and m.target_path.split(".")[-2].startswith("_")}
+
+
 def public(obj):
-    return [m for n, m in obj.members.items() if not n.startswith("_") and not m.is_alias]
+    own = [m for n, m in obj.members.items() if not n.startswith("_") and not m.is_alias]
+    if obj.is_class:
+        return own + [m for n, m in from_mixins(obj).items() if n not in obj.members]
+    if obj.is_module:
+        own += [m for m in moved_out(obj).values() if m.is_function or m.is_class]
+    return own
+
+
+def shown(mod):
+    """What mkdocstrings has to be told to show: ([names moved out of the module], [names classes have from mixins])"""
+    moved = [n for n, m in moved_out(mod).items() if m.is_function or m.is_class]
+    modules = [mod] + [m for n, m in mod.modules.items() if not n.startswith("_") and not m.is_alias]
+    inherited = sorted({n for m in modules for c in m.members.values() if not c.is_alias and c.is_class
+                        for n in from_mixins(c)})
+    return moved, inherited
 
 
 def describe_module(mod, depth=0):
@@ -181,7 +218,8 @@ def describe_module(mod, depth=0):
         if m.is_function:
             defs.append(f"- `{signature(m)}`: {first_line(m)}")
         elif m.is_class:
-            bases = ", ".join(str(b) for b in m.bases)
+            mixins = {b.name for b in m.resolved_bases if is_mixin(b)}
+            bases = ", ".join(str(b) for b in m.bases if str(b) not in mixins)
             defs.append(f"- class `{m.name}({bases})`: {first_line(m)}")
             for meth in public(m):
                 if meth.is_function:

@@ -41,6 +41,8 @@ put. The simulated radios and the air model much more.
 
 ### Added
 
+- A `Dockerfile` and `compose.yaml` that run a server in Docker, from the release or built from the checkout (the Docker guide).
+
 - `stop_tx(drain=True)` waits until everything written has been transmitted, then stops, on a local radio and over a
   server. Without it `stop_tx` and `close` stop at once and drop what is still queued, as before: a program that writes a
   burst and stops right away has to ask. `pysdrlib client ... transmit` does.
@@ -96,6 +98,7 @@ Antennas, the simulator and the air:
 
 ### Changed
 
+- In a source checkout `pysdrlib build` also compiles pysdrlib's own extensions in place, those whose sources changed.
 - The air's mixing, and the simulated radios' noise, tones and receiver flaws, are C++ with the GIL released, vectorized
   (AVX2, AVX-512: the CPU picks, and `PYSDRLIB_SIMD` caps it), all giving the same bits for any block size: about 5x
   faster per transmitter and receiver pair for the mixing, 5-40x for the noise and tones.
@@ -108,6 +111,7 @@ Antennas, the simulator and the air:
 
 ### Fixed
 
+- A server that could not start (its port taken, say) could hang the program later, in Python's garbage collector.
 - A USRP B210 cut the first 8 ms off anything sent after `start_tx`, or after its transmitter ran dry: the driver now
   sends 12 ms of silence ahead.
 

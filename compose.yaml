@@ -1,0 +1,24 @@
+# The server. This checkout in place of the release: PYSDRLIB_TARGET=source docker compose up -d --build
+services:
+  pysdrlib:
+    build:
+      context: .
+      target: ${PYSDRLIB_TARGET:-release}
+    image: pysdrlib:${PYSDRLIB_TARGET:-release}
+    ports:
+      # This machine only: the server asks nobody for a password. For a network, drop the 127.0.0.1:
+      - "127.0.0.1:5555:5555"
+      - "127.0.0.1:5565-5588:5565-5588"
+    volumes:
+      - /dev/bus/usb:/dev/bus/usb
+      - cache:/home/pysdrlib/.cache
+    device_cgroup_rules:
+      - "c 189:* rmw"   # every USB device, also one that comes back with a new number (an RX-888 loading its firmware)
+    # The group the host's udev rules give the radios (getent group plugdev): the server isn't root
+    group_add:
+      - "${PYSDRLIB_USB_GID:-46}"
+    init: true
+    restart: unless-stopped
+
+volumes:
+  cache:
