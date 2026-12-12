@@ -1,6 +1,5 @@
 """`Device`'s receive and transmit calls, and the receive hooks behind them"""
 import contextlib
-import dataclasses
 import time
 from collections.abc import Sequence
 from typing import Any, Literal, overload
@@ -13,6 +12,16 @@ from . import gain as _gain
 from . import settings
 from .rxstate import joined, offset_of, realigned
 from .stream import RxMeta, RxStream, ShortRead, check_on_drop, gap_check
+
+
+def _with(meta, **fields):
+    """`dataclasses.replace` for an RxMeta, without its field walk and second `__init__` (a copy of the instance's
+    attributes with `fields` set: every read makes one or two, and this is several times cheaper)"""
+    new = object.__new__(RxMeta)
+    d = new.__dict__
+    d.update(meta.__dict__)
+    d.update(fields)
+    return new
 
 
 class _Stream:
@@ -462,7 +471,7 @@ class _Stream:
         self._refresh_locks(trigger=self._lock_fresh or bool(meta.gaps or meta.events))
         self._lock_fresh = False
         if self._ref_now is not None:
-            meta = dataclasses.replace(meta, ref_locked=self._ref_now)
+            meta = _with(meta, ref_locked=self._ref_now)
         seen = self.take_rx_overload((channel,), "read")
         if seen is None:
             return meta
@@ -473,7 +482,7 @@ class _Stream:
             self._overload_warned = True
             self.log.warning("the converter is overloaded: %.2g%% of its samples are at full scale (a strong signal, maybe "
                              "outside the band you receive): lower the gain (`find_gain`)", 100 * seen[0])
-        return dataclasses.replace(meta, overload=seen[0])
+        return _with(meta, overload=seen[0])
 
     def _read_position(self, slot):
         """`_rx_position` for the RxMeta of a block just read (a driver whose read gave it already keeps it)"""
