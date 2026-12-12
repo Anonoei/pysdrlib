@@ -97,6 +97,22 @@ is hosted as a device of its own, which other clients can attach to and read. Wh
 outside the band it keeps), is counted before it: `RxMeta.overload` is its share of samples at full scale, and
 `find_gain` stops at the gain where it clips.
 
+### Keeping the LO out of the band
+
+A radio that mixes straight to 0 Hz leaves its LO's leakage and a DC offset, with a skirt a few kHz wide, at the centre
+of what you receive. `set_rx_lo_offset` tunes the radio away from your frequency and brings the stream back with the DDC:
+
+```python
+sdr.initialize(freq=100e6, rate=2.4e6)
+sdr.set_rx_lo_offset(1.5e6)    # more than half the rate: the radio tunes 98.5 MHz, out of the band you receive
+```
+
+Your frequency and rate stay as they were, through later retunes and rate changes. The hardware has to run at least
+2.5 times (the offset plus half your rate), so a rate near the radio's top leaves no room (`err.InvalidValue`). It
+costs the USB bandwidth and CPU of that faster rate, and an image of whatever is on the far side of the LO is rejected
+only as well as the radio's I/Q balance allows. Radios without the software DDC (the RX-888, which has no such LO) say
+`err.NotSupported`.
+
 ## The newest samples
 
 `read(n, latest=True)` skips what is queued and returns the newest block at the current settings (for a display).

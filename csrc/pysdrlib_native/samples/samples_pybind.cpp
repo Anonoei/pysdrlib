@@ -96,8 +96,37 @@ const air::Kernels& air_kernels(const py::object& level) {
     throw std::invalid_argument("air level is generic, avx2 or avx512, not " + name);
 }
 
+// pysdrlib's FFT (include/pysdrlib/fft), for its tests: the DDC and programs that compile it are what use it
+template <class T>
+py::array_t<std::complex<T>> fft_one(py::array_t<std::complex<T>, py::array::c_style> x, bool inverse, double scale) {
+    const long long n = x.size();
+    const pysdrlib::fft::Plan<T> plan(n);
+    py::array_t<std::complex<T>> out(n);
+    std::vector<T> work(static_cast<size_t>(4 * n));
+    pysdrlib::fft::transform(hw::dsp::fft_kernels(), plan, reinterpret_cast<const T*>(x.data()), inverse,
+                             static_cast<T>(scale), work.data(), reinterpret_cast<T*>(out.mutable_data()));
+    return out;
+}
+
+template <class T>
+py::array_t<std::complex<T>> fft_of_real(py::array_t<T, py::array::c_style> x, double scale) {
+    const long long n = x.size();
+    const pysdrlib::fft::RealPlan<T> plan(n);
+    py::array_t<std::complex<T>> out(n / 2 + 1);
+    std::vector<T> work(static_cast<size_t>(3 * n));
+    pysdrlib::fft::transform_real(hw::dsp::fft_kernels(), plan, x.data(), static_cast<T>(scale), work.data(),
+                                  reinterpret_cast<T*>(out.mutable_data()));
+    return out;
+}
+
 PYBIND11_MODULE(_samples, m) {
     m.doc() = "Sample conversion and ring buffer (pybind11)";
+
+    m.def("_fft", &fft_one<float>, py::arg("x").noconvert(), py::arg("inverse") = false, py::arg("scale") = 1.0);
+    m.def("_fft", &fft_one<double>, py::arg("x").noconvert(), py::arg("inverse") = false, py::arg("scale") = 1.0);
+    m.def("_fft_fits", &pysdrlib::fft::fits, py::arg("n"));
+    m.def("_rfft", &fft_of_real<float>, py::arg("x").noconvert(), py::arg("scale") = 1.0);
+    m.def("_rfft", &fft_of_real<double>, py::arg("x").noconvert(), py::arg("scale") = 1.0);
 
     // The queues (channels of one stream) a device has in each direction (HardwareDevice)
     m.attr("MAX_RX_SLOTS") = NullDevice::MAX_RX_SLOTS;

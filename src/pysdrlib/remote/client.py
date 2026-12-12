@@ -111,6 +111,8 @@ class RemoteDevice(_Connection, _Calls, _Samples, Device):
         self._ctrl = None
         self._sub = None
         self._changes_seen = set()  # `seq` of the stream changes applied (see `_apply_change`)
+        self._server_settle = None  # the settling, as the server counts it
+        self._overload_counts, self._overload_seen = {}, {}   # the converter's full-scale counts (`take_rx_overload`)
         self._idle_since = None     # time.monotonic() a read first found nothing, with no block yet (see `_rx_idle`)
         self._probed = 0.0          # time.monotonic() the server was last asked how the device is
         self.stall_timeout = settings.client.STALL_TIMEOUT   # seconds without samples before `read` asks the server why; None: never

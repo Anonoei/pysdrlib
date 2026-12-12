@@ -10,7 +10,7 @@ public signatures in one file).
 
 | Where | What |
 | --- | --- |
-| `pysdrlib/__init__.py` | Re-exports: `find`, `open`, `capabilities`, `device`, `register`, `discover`, `record`, `require`, `Device`, `DeviceInfo`, `Radio`, `Recording`, `Capabilities`, `Range`, `Setting`, `Chain`, `SampleFormat`, `sample_format`, `clip_fraction`, `RxMeta`, `RxContext`, `Event`, `File`, `FileSink`, `PreRoll`, `Formats`, `err`, `warn` |
+| `pysdrlib/__init__.py` | Re-exports: `find`, `open`, `capabilities`, `device`, `register`, `discover`, `record`, `require`, `Device`, `DeviceInfo`, `Radio`, `Recording`, `Capabilities`, `Range`, `Setting`, `Chain`, `SampleFormat`, `sample_format`, `clip_fraction`, `RxMeta`, `RxContext`, `Event`, `File`, `FileSink`, `PreRoll`, `Formats`, `get_include`, `err`, `warn` |
 | `devices.py` | The driver registry (`ls`, `get`, family names such as `uhd` (`families`, `resolve`); entry points `pysdrlib.drivers`), `find`, `open`, `device`, `register`, `DeviceInfo`; the registry's code is `_registry.py` |
 | `images.py` | `pysdrlib images`: pinned FPGA/firmware downloads (update with a vendored UHD or libbladeRF bump) |
 | `units.py` | Frequencies, counts, times, sizes and dB as people write them (`Quantity`, `parse_*`, `format`), public for downstream |
@@ -39,6 +39,7 @@ public signatures in one file).
 | `<driver>/` | `rtl_sdr`, `hackrf`, `uhd` (the drivers `b210`, `x310`, `x410`; `uhd` is their family name), `bladerf`, `extio` (RX-888), `tcpiq`, `udpiq` (Python only, as `shm` is): `__init__.py` (docstring = the radio's page, `Device`, or a family's `DRIVERS`, and `find`), `<module>.py` (the class), `lib/` (the extension import), `vendor/` (the vendored library) |
 | `_ext/<driver>.py` | `LIB` (how the vendor library is found or built, and bundled into a wheel) and `get()` (the extension, for setup.py); `_ext/build.py` is `pysdrlib build`, `_ext/utils.py` the shared loading and building, `_ext/stubs.py` the type stubs |
 | `csrc/pysdrlib_native/<driver>/` | C++: `<name>_device.hpp/.cpp` (the wrapper) and `<name>_pybind.cpp`; `csrc/pysdrlib_native/include/` is shared (queue, shm ring, the polled-library `ThreadedDevice`); the sample conversion's loops are `include/convert/loops.inl`, built for any CPU and with AVX2 (`csrc/pysdrlib_native/convert/`, linked into every extension by setup.py's build_ext) and picked at run time (`PYSDRLIB_SIMD` caps it) |
+| `include/` | C++ headers shipped for other programs' extensions (`pysdrlib.get_include()`; RPPS builds them): `pysdrlib/fft/`, the FFT the DDC runs on (`fft.hpp` says how to build and call it), compiled into pysdrlib's own extensions from `csrc/pysdrlib_native/fft/` for any CPU and with AVX2. Its `kernel.inl` may use no library inline functions |
 | `sim/` | A simulated radio on the real native streaming path: tones, noise, bursts, channels, drops/stalls on demand; with `air=` it transmits into and hears an air. Its `Device` hooks are `sim/_hooks.py` |
 | `air/` | `Air` (a name and its settings) and the `TxChannel`/`RxChannel` a device attaches to transmit into it or receive from it, across processes (each transmit channel a `shm` stream) |
 | `file/` | `File`, `FileSink`, SigMF, `PreRoll` (the last seconds of a stream, written when something happens), `Replay` (`open("file", path=...)`: a recording as a radio, and transmit into a file) |

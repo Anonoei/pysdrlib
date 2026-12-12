@@ -165,6 +165,9 @@ class Device(_Tuning, _Gain, _Controls, _Info, _Stream, _Hooks):
         self._digital_db = 0.0      # [dB] the gain after the radio, in software (`set_rx_digital_gain`)
         self._notches = []          # [(frequency over the air, width)] taken out of the stream (`add_rx_notch`)
         self._rx_offset = 0.0       # [Hz] the receive stream is centred above the frequency the hardware is tuned to (`set_rx_offset`)
+        self._lo_offset = 0.0       # [Hz] how far below the stream's centre the LO is to be kept (`set_rx_lo_offset`; 0: not)
+        self._overload_warned = False   # (`read` has said that the converter is overloaded, this stream)
+        self._overload_stale = set()   # channels whose next `RxMeta.overload` counted samples a flushed change skipped
         self._tuning = {}           # (kind "freq"/"rate", direction, channel) -> value set (nominal)
         self._clock_source = None
         self._settings = {}         # (name, channel) -> value

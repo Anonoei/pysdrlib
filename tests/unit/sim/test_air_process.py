@@ -65,6 +65,17 @@ def hear(tx, rx, level=0.5, blocks=60, block=2000):
     return np.concatenate(got)
 
 
+def until(tx, rx, done, seconds=15.0, level=0.5):
+    """Hear until `done(the last 16000 samples)`: a loaded machine takes longer for a change to come through, and a
+    receiver behind has samples from before it queued"""
+    end = time.monotonic() + seconds
+    while True:
+        y = hear(tx, rx, level, blocks=10)[-16000:]
+        if done(y):
+            return y
+        assert time.monotonic() < end, "not heard in time"
+
+
 def test_a_receiver_uses_the_process_when_there_is_one(running):
     tx, rx = radios(running)
     assert isinstance(rx._air_rx, process.RemoteRx)
@@ -101,9 +112,11 @@ def test_a_retune_goes_to_the_process(running):
     tx, rx = radios(running)
     hear(tx, rx, blocks=10)
     rx.set_rx_freq(100.01e6)   # the transmitter is now 10 kHz below the receiver
-    y = hear(tx, rx, blocks=40)[-16000:]
-    f = np.fft.fftfreq(len(y), 1e-6)[np.argmax(np.abs(np.fft.fft(y * np.hanning(len(y)))))]
-    assert abs(f + 10e3) < 600
+
+    def tone(y):
+        return np.fft.fftfreq(len(y), 1e-6)[np.argmax(np.abs(np.fft.fft(y * np.hanning(len(y)))))]
+
+    until(tx, rx, lambda y: abs(tone(y) + 10e3) < 600)
     tx.close(); rx.close()
 
 
@@ -276,9 +289,8 @@ def test_a_receiver_mixes_for_itself_once_the_process_goes(running, how):
     with pytest.warns(pysdrlib.warn._Warning, match="gone"):   # (the sim goes on receiving meanwhile)
         getattr(running.proc, how)()
         running.proc.wait(10)
-        y = hear(tx, rx, blocks=150)
-    assert rx._air_rx._gone and abs(level(y) - 0.5) < 0.02
+        until(tx, rx, lambda y: rx._air_rx._gone and abs(level(y) - 0.5) < 0.02)
     rx.set_rx_freq(100.01e6)   # a retune, which would have gone to the process
     rx.set_position((0.0, 0.0, 0.0))
-    assert abs(level(hear(tx, rx, blocks=40)) - 0.5) < 0.02
+    until(tx, rx, lambda y: abs(level(y) - 0.5) < 0.02)
     tx.close(); rx.close()

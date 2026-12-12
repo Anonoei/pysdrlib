@@ -81,8 +81,8 @@ but where the antenna's own noise dominates (a busy band) it buys nothing, and t
 split stays. `report.stages_db` is the split set; a later `set_rx_gain` puts the radio's own split back.
 
 Gain doesn't remove DC offset or LO leakage. The search leaves the bins at DC out, and `report.dc_db` says how strong
-they are. Remove them with `dc_correction`, the radio's own correction (UHD's `dc_offset_auto`), or by tuning beside
-the signal and shifting it back (`sweep(offset=)`). Fixed spurs of the radio's own (clocks) don't grow with gain, so
+they are. Remove them with `dc_correction`, the radio's own correction (UHD's `dc_offset_auto`), or move them out of the
+band with [`set_rx_lo_offset`](receiving.md#keeping-the-lo-out-of-the-band) (a sweep: `sweep(offset=)`). Fixed spurs of the radio's own (clocks) don't grow with gain, so
 the distortion test passes over them. The floor is the median bin of the quietest part of each read, so bursts
 don't raise it, and the distortion test compares two pairs of reads, so a burst isn't taken for distortion. A signal
 that is always there and fills more than half the band reads as the floor. The search allows for that: a floor that

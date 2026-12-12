@@ -72,6 +72,10 @@ class TestSimulated:
             dev.set_rx_buffer(1 << 22)
             dev.start_rx()
             time.sleep(seconds)
+            # (a loaded machine makes them slower than real time: wait for a share of what `seconds` should bring)
+            end = time.monotonic() + 30
+            while dev.rx_counters()[0] < 0.8 * seconds * rate and time.monotonic() < end:
+                time.sleep(0.01)
             dev.stop_rx()
             return dev, dev.read_rx()
         yield stream
@@ -80,7 +84,8 @@ class TestSimulated:
 
     def test_hf_tone_comes_out_at_its_offset_full_scale_at_1(self, stream):
         dev, iq = stream(7.2e6, 0.5, HF, 2e6)
-        assert iq.dtype == np.complex64 and 0.8 * 0.3 * 2e6 < len(iq) < 1.2 * 0.3 * 2e6
+        # (at least most of 0.3 s: the tone's frequency is what says the rate is right)
+        assert iq.dtype == np.complex64 and 0.8 * 0.3 * 2e6 <= len(iq) <= 1 << 22
         freq, level = tone(iq, 2e6)
         assert abs(freq - 100e3) < 10 and abs(level - 0.5) < 1e-3
 

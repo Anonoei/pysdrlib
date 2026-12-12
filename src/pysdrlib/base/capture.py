@@ -80,6 +80,16 @@ def sweep(dev, start, stop, step, count, timeout, meta, channel, repeat, offset,
 AUTO = {"auto": "clip", "auto-snr": "snr"}
 GOALS = ("clip", "snr")
 
+def _count_input_from_here(dev, channels, target, timeout):
+    """Start counting a DDC's input at full scale (`take_rx_overload`) past what the last change's flush skips: what
+    arrives until then is still at the setting before. (Nothing to do without a DDC)"""
+    if dev.take_rx_overload(channels) is None:
+        return
+    # (past the first the flush lets through. A block, not one sample: a read skips its own size at a time)
+    dev.read(4096, timeout=timeout, channel=target)
+    dev.take_rx_overload(channels)
+
+
 def find_gain(dev, channel, count, max_clip, clip_level, headroom_db, confirm, timeout, skip, capture, goal="clip",
               report=False, knee_margin_db=6.0, near=None):
     """`Device.find_gain`"""
@@ -116,7 +126,7 @@ def find_gain(dev, channel, count, max_clip, clip_level, headroom_db, confirm, t
         """`n` samples of every channel, (channels, n), after `skip`"""
         if skip:
             dev.read(int(skip), timeout=timeout, channel=target)
-        dev.take_rx_overload(channels)   # (counting from here)
+        _count_input_from_here(dev, channels, target, timeout)
         x = np.atleast_2d(dev.read(int(n), timeout=timeout, channel=target))
         seen["input"] = dev.take_rx_overload(channels)
         return x
@@ -510,7 +520,7 @@ def checked_capture(dev, found, count, max_clip, clip_level, timeout, skip, mult
     while True:
         if skip:
             dev.read(int(skip), timeout=timeout, channel=channels if multi else channels[0])
-        dev.take_rx_overload(channels)
+        _count_input_from_here(dev, channels, channels if multi else channels[0], timeout)
         x = dev.read(count, timeout=timeout, channel=channels if multi else channels[0])
         over = gains.clip_fraction(np.atleast_2d(x), clip_level)
         seen = dev.take_rx_overload(channels)

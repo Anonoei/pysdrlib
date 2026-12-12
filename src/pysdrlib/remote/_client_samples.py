@@ -79,6 +79,38 @@ class _Samples:
         discard = int(change.get("discard", 0))
         if discard > self._rxstate.discard:   # (the same one again says nothing about the changes since)
             self._rxstate.discard_before(discard)
+            self._overload_stale = set(self._overload_counts)
+        if "settle" in change:
+            self._server_settle = int(change["settle"])
+        if "overload" in change:
+            self._overload_counts = {int(ch): tuple(now) for ch, now in change["overload"].items()}
+            if not self._overload_counts:
+                self._overload_seen.clear()
+
+    def _settle_samples(self):
+        # (the server's: it knows what its DDC and its hardware have in transit)
+        return super()._settle_samples() if self._server_settle is None else self._server_settle
+
+    def _rx_overload_counts(self):   # (a relay's, for its own clients)
+        return dict(self._overload_counts)
+
+    def take_rx_overload(self, channels, who="find_gain"):
+        """As the radio's (`Device.take_rx_overload`), from the counts the server sends with the stream: a few times a
+        second, so a read between two of them gets the last figure again"""
+        if any(ch not in self._overload_counts for ch in channels):
+            return None
+        shares = []
+        for ch in channels:
+            now = self._overload_counts[ch]
+            before, share = self._overload_seen.get((who, ch), ((0, 0), 0.0))
+            over, total = now[0] - before[0], now[1] - before[1]
+            if total > 0:
+                share = over / total
+            elif total < 0:   # (counted from zero again: a new stream)
+                share = now[0] / now[1] if now[1] else 0.0
+            self._overload_seen[(who, ch)] = (now, share)
+            shares.append(share)
+        return shares
 
     def _seed_now(self, kind, channel):
         """Before a change of `kind` is recorded: what was in effect until then (the blocks before it are labelled

@@ -235,6 +235,20 @@ class ShmRing:
     @property
     def stream_id(self) -> int:
         ...
+@typing.overload
+def _fft(x: numpy.typing.NDArray[numpy.complex64], inverse: bool = False, scale: typing.SupportsFloat | typing.SupportsIndex = 1.0) -> numpy.typing.NDArray[numpy.complex64]:
+    ...
+@typing.overload
+def _fft(x: numpy.typing.NDArray[numpy.complex128], inverse: bool = False, scale: typing.SupportsFloat | typing.SupportsIndex = 1.0) -> numpy.typing.NDArray[numpy.complex128]:
+    ...
+def _fft_fits(n: typing.SupportsInt | typing.SupportsIndex) -> bool:
+    ...
+@typing.overload
+def _rfft(x: numpy.typing.NDArray[numpy.float32], scale: typing.SupportsFloat | typing.SupportsIndex = 1.0) -> numpy.typing.NDArray[numpy.complex64]:
+    ...
+@typing.overload
+def _rfft(x: numpy.typing.NDArray[numpy.float64], scale: typing.SupportsFloat | typing.SupportsIndex = 1.0) -> numpy.typing.NDArray[numpy.complex128]:
+    ...
 def air_levels() -> list[str]:
     """
     The builds of the air's mixing loops this CPU can run, narrowest first

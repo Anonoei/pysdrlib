@@ -2,6 +2,7 @@
 
 class device:
     READ_SLICE = 0.1         # seconds a read or write waits at a time, between checks on the stream (stalls, stop_rx, stop_tx)
+    SKIP_BLOCK = 1 << 16     # the most a read takes at once while skipping to the discard point (after a flush)
     ALIGNED_BLOCK = 1 << 16  # the most samples a read of several channels takes of one before turning to the next
 
 class native:

@@ -1,7 +1,7 @@
 """`Device`'s tuning: frequency, sample rate, the offsets, and what a stream is told of them"""
 import dataclasses
 import math
-from .. import err
+from .. import err, warn
 from . import caps as _caps
 from .stream import RxContext, StreamChanges
 
@@ -197,6 +197,7 @@ class _Tuning:
             held = math.copysign(limit, hz)
             self._invalid(f"offset {hz:,.0f} Hz is more than the DDC at this rate allows, ±{limit:,.0f}: using {held:,.0f}")
             hz = held
+        self._lo_offset = 0.0   # (the offset is this one now, not `set_rx_lo_offset`'s)
         self._apply_rx_offset(hz, flush)
         return hz
     def get_rx_offset(self, channel=0):
@@ -208,6 +209,82 @@ class _Tuning:
         self._check_channel("rx", channel)
         limit = self._rx_offset_limit()
         return None if limit is None else (-limit, limit)
+
+    def set_rx_lo_offset(self, hz, channel=0, flush=False):
+        """Keep the radio's LO `hz` below the frequency you receive (above, if negative), and bring the stream back with
+        the software DDC: what leaks from the LO, and the converter's DC offset, land `hz` away from the centre instead of
+        on it, and outside the band when `hz` is more than half the sample rate:
+
+            sdr.initialize(freq=100e6, rate=2.4e6)
+            sdr.set_rx_lo_offset(1.5e6)        # the radio tunes 98.5 MHz and runs faster; you receive 100 MHz at 2.4 MS/s
+
+        The frequency and rate you receive don't change, and it holds across `set_rx_freq` and `set_rx_sample_rate`.
+        The hardware runs fast enough to have room: at least 2.5 times (`hz` and half the rate), a multiple of the
+        stream's rate where it can, and a transmitter on the same clock runs at that rate too. `err.InvalidValue`, with
+        nothing changed, where no rate the radio sustains has room; a later rate change that leaves none brings the LO as
+        near as it can, with a warning. 0 puts the LO back on the centre. `set_rx_offset` replaces it. The same for every
+        channel. `err.NotSupported`: no software DDC (`ddc`, the RX-888's own). Returns the offset in effect"""
+        self._ensure_open("set_rx_lo_offset")
+        self._check_channel("rx", channel)
+        hz = float(hz)
+        if not math.isfinite(hz):
+            raise err.InvalidValue(f"the LO offset is a frequency in Hz, not {hz:g}")
+        rate = self.get_rx_sample_rate(channel) or self.caps.default_rate
+        source = self._rx_lo_source(rate, abs(hz))
+        if hz:
+            if source is None:
+                raise err.InvalidValue(f"no rate of {type(self).NAME}'s has room for the LO {hz:,.0f} Hz from a stream of "
+                                       f"{rate:,.0f} S/s: use a lower sample rate or a smaller offset")
+            self._check_lo_reach(hz)
+        self._lo_offset = hz
+        if not hz:
+            self._place_lo(flush)   # (the radio back first, while the DDC still has its band)
+        self._tune_rate(rate, "rx", channel, flush)
+        return self.get_rx_lo_offset(channel)
+    def get_rx_lo_offset(self, channel=0):
+        """How far below the frequency you receive the LO is kept [Hz]: `set_rx_lo_offset`'s (0: not offset)"""
+        self._check_channel("rx", channel)
+        return self._rx_offset if self._lo_offset else 0.0
+
+    def _stream_centres(self):
+        """The frequency each oscillator's stream is centred at, as (channel, Hz): every one is read before any is set (a
+        channel never tuned reads as channel 0's)"""
+        freqs = [self._tuning.get(("freq", self._direction("rx", ch), ch), self._now_freq)
+                 for ch in range(self.caps.channels.get("rx") or 1)]
+        alone = self.caps.shared.get("freq", "channel") == "channel"
+        return list(enumerate(freqs if alone else freqs[:1]))
+
+    def _check_lo_reach(self, hz):
+        """Raise where the radio can't tune `hz` below a frequency it is receiving"""
+        for ch, freq in self._stream_centres():
+            if freq is None:
+                continue
+            chain = self._chain("rx", ch)
+            radio = freq if chain is None else chain.to_if(freq)
+            radio -= -hz if self.get_rx_inverted(ch) else hz
+            if not _caps.contains(self.caps.freq, radio):
+                raise err.InvalidValue(f"the radio can't tune {radio:,.0f} Hz, {hz:,.0f} Hz from {freq:,.0f}")
+
+    def _place_lo(self, flush=False):
+        """Put the LO where `set_rx_lo_offset` has it, as far as the DDC now allows: the stream stays, the radio moves"""
+        limit = self._rx_offset_limit() or 0.0
+        hz = math.copysign(min(abs(self._lo_offset), limit), self._lo_offset)
+        if abs(self._lo_offset) > limit + 1e-6:
+            warn.InvalidValue(f"{type(self).NAME}: this sample rate leaves room for the LO {limit:,.0f} Hz from the centre, "
+                              f"not {abs(self._lo_offset):,.0f}")
+        if hz == self._rx_offset:
+            return
+        centres = self._stream_centres()
+        self._rx_offset = hz
+        self._set_rx_shift(self._rx_shift())
+        for ch, freq in centres:
+            if freq is not None:
+                self._tune_freq(freq, "rx", ch, flush)
+
+    def _rx_lo_source(self, rate, offset):
+        """The hardware rate with room for the LO `offset` Hz from a stream at `rate` (None: none).
+        `err.NotSupported`: no DDC to offset with"""
+        raise err.NotSupported(f"{type(self).NAME} has no software DDC to offset the LO with (see `ddc`)")
 
     def _rx_shift(self):
         """The shift the DDC makes at the radio for the offset: the other way where a converter mirrors the spectrum"""
@@ -304,7 +381,7 @@ class _Tuning:
         is to be skipped. For who passes the stream on with `read_available`, which reports none of them
         (`pysdrlib.remote`); `read` is the way to receive"""
         events, stamps = self._rxstate.take_changes()
-        return StreamChanges(events, stamps, self._rxstate.discard)
+        return StreamChanges(events, stamps, self._rxstate.discard, self._settle_samples(), self._rx_overload_counts())
 
     @property
     def stream_number(self) -> int:
@@ -360,6 +437,8 @@ class _Tuning:
         else:   # the receiver's is as it was, unless the transmit hook moved it with it (and said so)
             self._now_rate = rx_before if self._rate_moved is None else self._rate_moved
         self._tuned("rate", rate, dirs, channel, flush, at)
+        if receive and self._lo_offset:
+            self._place_lo(flush)
         if source and "tx" in dirs:   # a transmitter on the same clock runs at the hardware's rate: it has no DDC
             for ch in range(self.caps.channels.get("tx", 1) or 1):
                 self._tuning[("rate", "tx", ch)] = hardware

@@ -16,6 +16,7 @@ from .. import err, units, warn
 from . import caps as _caps
 from .device import Device
 from . import settings
+from .lib import _samples
 from .watchdog import StreamStats, Watchdog
 
 # The decimations a DDC gets from the hardware's rate to one it doesn't make, as tried (the hardware at rate * k): whole,
@@ -76,7 +77,7 @@ class NativeDevice(Device):
         self._ddc_rejection = settings.native.DDC_REJECTION   # (`ddc_rejection`)
         self._taps = []            # the `RxTap`s open
         self._overload_seen = {}   # (who, slot) -> the input counted at full scale when `take_rx_overload` last looked
-        self._overload_warned = False
+        self._ddc_lag = None       # ((rates, filter), the samples the DDC holds): `_in_flight`
 
     @property
     def stall_timeout(self):
@@ -148,6 +149,10 @@ class NativeDevice(Device):
         on = bool(on) and bool(type(self).DDC)
         if on == self._ddc_on:
             return
+        if not on and self._lo_offset:
+            if self._state["open"]:
+                self.set_rx_lo_offset(0.0)
+            self._lo_offset = 0.0
         self._ddc_on = on
         self._caps = None   # (`caps.rx_rates` follows)
         if not on and self._ddc_rate and self._state["open"]:
@@ -159,8 +164,26 @@ class NativeDevice(Device):
         lo, hi = min(r.lo for r in caps.rates), max(r.hi for r in caps.rates)
         return [_caps.Range(max(settings.native.DDC_MIN_RATE, lo / DDC_FACTORS[-1]), hi)]
 
+    def _rx_lo_source(self, rate, offset):
+        if not self._ddc_on or type(self).DDC_IN_DEVICE:
+            return super()._rx_lo_source(rate, offset)   # (raises: no DDC)
+        need = (offset + rate / 2) / settings.native.OFFSET_USABLE
+        rates, most = self.caps.rates, self.caps.max_rate(len(self._rx_channels))
+        if not rates or need > most:
+            return None
+        for k in DDC_FACTORS:   # (a multiple of the stream's rate is the DDC's cheapest work)
+            if need <= rate * k <= most and _caps.contains(rates, rate * k):
+                return rate * k
+        if _caps.contains(rates, need):
+            return need
+        return min((r.lo for r in rates if need <= r.lo <= most), default=None)
+
     def _rx_ddc_for(self, rate):
         rates = self.caps.rates
+        if self._ddc_on and self._lo_offset:
+            source = self._rx_lo_source(rate, abs(self._lo_offset))
+            if source is not None:
+                return source
         if not self._ddc_on or _caps.contains(rates, rate):
             return None
         for k in DDC_FACTORS:
@@ -275,6 +298,10 @@ class NativeDevice(Device):
     def _check_rx_offset(self):
         """After a rate change: the offset the DDC has now is held to what it allows (or taken off), and given to it again"""
         limit = self._rx_offset_limit() or 0.0
+        if self._lo_offset:   # (the radio is moved to suit, after the rate is in: `_place_lo`)
+            if abs(self._rx_offset) <= limit + 1e-6:
+                self._set_rx_shift(self._rx_shift())
+            return
         if abs(self._rx_offset) > limit + 1e-6:
             held = math.copysign(limit, self._rx_offset)
             warn.InvalidValue(f"{type(self).NAME}: the offset {self._rx_offset:,.0f} Hz is more than the DDC at this rate "
@@ -287,6 +314,13 @@ class NativeDevice(Device):
         set_level = getattr(self.device, "set_rx_overload_level", None)   # (a fake of an older extension has none)
         if set_level is not None:
             set_level(float(level))
+
+    def _rx_overload_counts(self):
+        counts = getattr(self.device, "rx_overload", None)
+        if counts is None or not (self._ddc_rate or type(self).DDC_IN_DEVICE):
+            return {}
+        found = {ch: counts(slot) for slot, ch in enumerate(self._rx_channels)}
+        return {ch: tuple(now) for ch, now in found.items() if now is not None}
 
     def take_rx_overload(self, channels, who="find_gain"):
         counts = getattr(self.device, "rx_overload", None)
@@ -302,6 +336,16 @@ class NativeDevice(Device):
             self._overload_seen[(who, slot)] = tuple(now)
             shares.append(over / total if total > 0 else 0.0)
         return shares
+
+    def _in_flight(self):
+        if not self._ddc_rate:
+            return super()._in_flight()
+        # The hardware's samples in transit, and what the DDC holds (a block and its filter's delay), at the stream's rate
+        key = (self._rx_rate, self._stream_rate, self._ddc_bandwidth, self._ddc_rejection)
+        if self._ddc_lag is None or self._ddc_lag[0] != key:
+            ddc = _samples.Ddc(float(key[0]), float(key[1]), False, key[2] / 2, key[3])
+            self._ddc_lag = (key, ddc.delay + sum(ddc.fft_sizes[:1]))
+        return math.ceil((self.caps.retune_samples + self._ddc_lag[1]) * self._stream_rate / self._rx_rate)
 
     @property
     def _rx_rate(self):

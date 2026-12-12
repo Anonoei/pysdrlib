@@ -51,6 +51,11 @@ Finding servers:
 
 Knowing less about the radio:
 
+- `set_rx_lo_offset(hz)` keeps the radio's LO away from the frequency received, out of the band: LO leakage and DC are no
+  longer in the middle of the stream. The hardware runs faster and the software DDC brings the stream back.
+- `pysdrlib.get_include()`: C++ headers for a program that builds its own extension, today pysdrlib's FFT
+  (`pysdrlib/fft/fft.hpp`: complex and real input, single and double precision, sizes with factors of 2, 3 and 5).
+- `RxMeta.overload` (a DDC's input at full scale) reaches a server's clients too, a few times a second.
 - `set_rx_gain_mode("track" or "track-snr", seconds=, headroom_db=)`: how long each look of a search is, and how far below
   the gain found to stay.
 - `capabilities()` of a radio not open lists the radio's own gain control, `"agc"` (RTL-SDR, B2xx, bladeRF).
@@ -120,6 +125,8 @@ Running a server and transmitting:
   faster per transmitter and receiver pair for the mixing, 5-40x for the noise and tones.
 - `PYSDRLIB_HW=1 pytest` no longer transmits: the hardware tests that do are marked `transmit` and also need
   `PYSDRLIB_TX=1`.
+- The software DDC (`set_rx_lo_offset`, offsets, notched taps, rates the hardware can't make) takes less than half the
+  CPU on x86-64 with AVX2, and the RX-888's, whose input is real, about 40% less.
 - Faster: `File` reading cf32, cu8, cu16, cf16 and the other complex formats (4x and more), playing a recording with
   many captures, receive notches (about 2x), and gain mode `"track"`, which lost samples from 10 MS/s up.
 - `sweep(gain=)` sets the gain after the first retune.
@@ -128,6 +135,12 @@ Running a server and transmitting:
 
 ### Fixed
 
+- After a flushed retune or gain change through the software DDC, the samples in transit were skipped at the stream's
+  rate, not the hardware's: a HackRF read at 48 kS/s waited 2.75 s (now 0.15 s). A read of a few samples after a flush
+  skipped them a few at a time.
+- `find_gain` and gain mode `"track"` through the software DDC (or on an RX-888) counted overload from samples still at
+  the gain before, and could settle tens of dB low (a HackRF with `set_rx_lo_offset`: 54 dB where 92 was right).
+  `RxMeta.overload` after a flushed change counted them too.
 - A server that could not start (its port taken, say) could hang the program later, in Python's garbage collector.
 - A HackRF whose sample rate was changed straight after `start_rx` stalled, or delivered a fifth of the rate, until
   stopped and started again.

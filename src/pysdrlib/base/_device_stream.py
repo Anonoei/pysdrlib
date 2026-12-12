@@ -321,8 +321,13 @@ class _Stream:
         self._rxstate.discard_before(self._rxstate.settled_after(total - count, channels, self._settle_samples()))
 
     def _settle_samples(self):
-        """How many samples after a change may still be settling"""
-        return int(self.caps.retune_settle * (self._now_rate or 0)) + int(self.caps.retune_samples)
+        """How many samples of the stream after a change may still be settling"""
+        return int(self.caps.retune_settle * (self._now_rate or 0)) + self._in_flight()
+
+    def _in_flight(self):
+        """The samples of the stream that were on their way when a setting changed: `caps.retune_samples`, which are the
+        hardware's (a driver whose stream is slower than its hardware says how many that comes to)"""
+        return int(self.caps.retune_samples)
 
     def _rx_lost(self):
         """Why the device is known to be gone (unplugged...), or None, saying what to do about it. A driver that can tell
@@ -359,12 +364,22 @@ class _Stream:
         got, first, gaps, discarded = 0, None, [], 0
         state = self._state
         tick = settings.device.READ_SLICE
+        skipping, scratch = False, None   # (the last read was all before the discard point)
         while got < count:
             if not state["rx"]:
                 self._rx_not_started()
             left = None if deadline is None else deadline - time.monotonic()
+            # Past a flush or settling, a read of a few samples must not skip those a few at a time: take them in blocks.
+            # Only once a read has been all skipped, which leaves the discard point's distance exact
+            buf, at = out, got
+            if skipping:
+                ahead = max(self._rxstate.discard, skip_to) - self._rxstate.expected(channel)
+                if ahead > count:
+                    if scratch is None:
+                        scratch = np.empty(settings.device.SKIP_BLOCK, dtype=np.complex64)
+                    buf, at = scratch[:ahead], 0
             try:
-                n, idx = self._rx_read_into(out[got:], tick if left is None else max(0.0, min(tick, left)), slot)
+                n, idx = self._rx_read_into(buf[at:], tick if left is None else max(0.0, min(tick, left)), slot)
                 if n == 0:
                     self._rx_idle()
             except err.Lost as exc:   # the end of the stream: what this read had goes with the error, as read returns it
@@ -373,7 +388,7 @@ class _Stream:
                 exc.meta = self._meta(first, got, channel, gaps, discarded) if got else None
                 raise
             if until is not None and got + n < count and until(not n):
-                if n:   # (given up with these just read: they are for the next read, were there one)
+                if n and buf is out:   # (given up with these just read: they are for the next read, were there one)
                     got += n
                     first = int(idx) if first is None else first
                     self._rxstate.handed_out(channel, int(idx) + n)
@@ -384,10 +399,16 @@ class _Stream:
                 if deadline is not None and time.monotonic() >= deadline:
                     raise err.Timeout(f"{type(self).NAME}: got {got} of {count} samples in {timeout}s")
                 continue
-            n, idx, skipped = self._rxstate.accept(out, got, n, int(idx), channel, skip_to, gaps)
+            n, idx, skipped = self._rxstate.accept(buf, at, n, int(idx), channel, skip_to, gaps)
             discarded += skipped
+            skipping = not n
             if not n:
                 continue
+            if buf is not out:   # samples lost meanwhile took the stream past the discard point: these are wanted
+                if n > count:    # (more than this read: the rest count as skipped by the next)
+                    self._rxstate.discard_before(idx + n)
+                    n = count
+                out[:n] = buf[:n]
             if first is None:
                 first = idx
             got += n
@@ -403,11 +424,19 @@ class _Stream:
         if self.spectrum_inversion and self.get_rx_inverted(channel):
             np.conjugate(out, out=out)
 
+    def _rx_overload_counts(self):
+        """{channel: (over, total)}: the converter's samples at full scale counted so far, where a DDC takes them (what a
+        server sends its clients for their `take_rx_overload`). {}: none counted"""
+        return {}
+
     def _meta(self, first, count, channel, gaps, discarded):
         meta = self._rxstate.meta(first, count, channel, gaps, discarded, rate=self._now_rate, freq=self._now_freq,
                                   position=lambda: self._read_position(self._slot(channel)))
         seen = self.take_rx_overload((channel,), "read")
         if seen is None:
+            return meta
+        if channel in self._overload_stale:   # (the count takes in what a flushed change skipped, at the setting before)
+            self._overload_stale.discard(channel)
             return meta
         if seen[0] > settings.native.OVERLOAD_WARN and not self._overload_warned:
             self._overload_warned = True
@@ -439,6 +468,7 @@ class _Stream:
             for slot in range(len(self._rx_channels)):
                 self._rx_flush(slot=slot)
             self._rxstate.discard_before(total + self._settle_samples())
+            self._overload_stale = set(self._rx_channels)
 
     def _tuned(self, kind, value, dirs, channel, flush, at=None):
         """Record a frequency or rate for every (direction, channel) it changed, per caps.shared[kind]: "channel" (just
