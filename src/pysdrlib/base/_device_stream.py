@@ -557,10 +557,16 @@ class _Stream:
             slots = [self._tx_channels.index(c) for c in chans]
         except ValueError:
             raise err.InvalidValue(f"channels {chans}: start_tx(channels=...) has {self._tx_channels}") from None
-        return self._txstate.write(x, slots, timeout, put=self._tx_write, check=self._tx_check,
-                                   transmitting=lambda: self._state["tx"], gone=self._tx_gone, stall=self.stall_timeout,
-                                   rate=lambda: self.get_tx_sample_rate(self._tx_channels[slots[0]]) or self._now_rate,
-                                   name=type(self).NAME)
+        try:
+            queued = self._txstate.write(x, slots, timeout, put=self._tx_write, check=self._tx_check,
+                                         transmitting=lambda: self._state["tx"], gone=self._tx_gone, stall=self.stall_timeout,
+                                         rate=lambda: self.get_tx_sample_rate(self._tx_channels[slots[0]]) or self._now_rate,
+                                         name=type(self).NAME)
+        except err.StreamStalled as exc:
+            self._announce_tx_stall(exc)
+            raise
+        self._announce_tx()
+        return queued
 
     def _tx_gone(self, exc):
         """A transmit stream stalled: raise err.Lost instead of `exc` when the device is known to be gone"""

@@ -204,3 +204,68 @@ def test_a_retune_while_reading_reaches_on_event():
     finally:
         sdr.close()
     assert [(e.kind, e.value) for e in got if e.kind == "freq"] == [("freq", 101e6)]
+
+
+def test_poll_events_sees_a_stall_nobody_read_into():
+    sdr = pysdrlib.device("sim", stall_timeout=0.2)
+    sdr.open()
+    sdr.initialize(freq=100e6, rate=1e6)
+    sdr.start_rx()
+    got = []
+    sdr.on_event(got.append)
+    try:
+        sdr.read(1000)
+        assert sdr.poll_events() == []
+        sdr.stall(2.0)
+        import time
+        time.sleep(0.5)
+        found = sdr.poll_events()
+        assert [e.kind for e in found] == ["stall"] and [e.kind for e in got] == ["stall"]
+        assert sdr.poll_events() == []        # once per stall
+    finally:
+        sdr.close()
+
+
+# --- TxGroup ---
+
+@pytest.fixture
+def tx_pair(tmp_path):
+    from pysdrlib.air import Air
+    air = Air("tx-group", directory=str(tmp_path))
+    radios = [pysdrlib.device("sim", transmit=True) for _ in range(2)]
+    for r in radios:
+        r.open(air=air, transmit=True)
+        r.set_tx_freq(915e6)
+        r.set_tx_sample_rate(1e6)
+    yield radios
+    for r in radios:
+        r.close()
+
+
+def test_a_tx_group_starts_both_at_one_time_and_writes_each(tx_pair):
+    import numpy as np
+    from pysdrlib.group import TxGroup
+    with TxGroup(tx_pair) as g:
+        t = g.start(lead=0.3)
+        assert all(d.state["tx"] for d in tx_pair) and t > tx_pair[0].get_time()
+        assert g.write([np.full(1000, 0.1, np.complex64), np.full(500, 0.2, np.complex64)]) == [1000, 500]
+        g.stop(drain=True)
+    assert not any(d.state["tx"] for d in tx_pair)
+
+
+def test_a_tx_group_refuses_what_cant_time_its_start_or_is_hardware(tx_pair, monkeypatch):
+    from pysdrlib.group import TxGroup
+    import pysdrlib.group as group
+    tx_pair[1].caps.timed_tx = False
+    with pytest.raises(err.NotSupported, match="timed_tx"):
+        TxGroup(tx_pair)
+    tx_pair[1].caps.timed_tx = True
+    monkeypatch.setattr(group, "_is_hardware", lambda d: True)
+    with pytest.raises(err.InvalidValue, match="allow_hardware"):
+        TxGroup(tx_pair)
+
+
+def test_constructing_a_tx_group_transmits_nothing(tx_pair):
+    from pysdrlib.group import TxGroup
+    TxGroup(tx_pair)
+    assert not any(d.state["tx"] for d in tx_pair)

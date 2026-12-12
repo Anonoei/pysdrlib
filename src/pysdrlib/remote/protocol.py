@@ -151,7 +151,7 @@ REMOTE_METHODS = frozenset("""
 # `sweep` is a generator (run client side), and what is between the radio and the air is the operator's (its frontends file)
 LOCAL_METHODS = frozenset("""
     find open close get_samples read read_into read_available wait_available stream flush write sweep
-    on_event off_event set_description set_station disable_tx set_level_table set_chains set_rx_chain set_tx_chain set_ports set_rx_order stream_start take_stream_changes set_rx_overload_level take_rx_overload open_rx_tap
+    on_event off_event poll_events set_description set_station disable_tx set_level_table set_chains set_rx_chain set_tx_chain set_ports set_rx_order stream_start take_stream_changes set_rx_overload_level take_rx_overload open_rx_tap
 """.split())
 
 # Errors are re-raised on the client as the same type if it is one of these: pysdrlib's own, and some builtins
@@ -352,13 +352,14 @@ def unpack_notice(header: bytes, payload):
         raise err.ProtocolError("not a shared-memory notice")
     return seq, timestamp, channel, index, count, bytes(payload).decode()
 
-def change(seq: int, events, discard: int, gen: int, start=None, stamps=(), settle=None, overload=None) -> dict:
+def change(seq: int, events, discard: int, gen: int, start=None, stamps=(), settle=None, overload=None, ref_locked=None) -> dict:
     """A change to the receive stream (see the module docs): `events` are (index, kind, value, channel) as `Device`
     records them, `stamps` are (index, seconds, channel) readings of the radio's clock, `discard` the stream index before which samples are settling or flushed, `seq` numbers the changes of
     a device (a client applies each once: it may get one both in a reply and on the stream). gen: the number of the stream
     it changes; start: how that stream starts, in the first change of one (see the module docs). settle: how many samples
     after a change may still be settling, as the server counts them; overload: {channel: [over, total]}, the converter's
-    samples at full scale counted so far where a DDC took them ({}: none counted)"""
+    samples at full scale counted so far where a DDC took them ({}: none counted); ref_locked: whether the radio's reference
+    clock is locked, when it has changed (and at a stream's start), as the server last looked"""
     out = {"seq": int(seq), "events": [list(e) for e in events], "stamps": [list(s) for s in stamps],
            "discard": int(discard), "gen": int(gen)}
     if start is not None:
@@ -367,6 +368,8 @@ def change(seq: int, events, discard: int, gen: int, start=None, stamps=(), sett
         out["settle"] = int(settle)
     if overload is not None:
         out["overload"] = {str(ch): [int(over), int(total)] for ch, (over, total) in overload.items()}
+    if ref_locked is not None:
+        out["ref_locked"] = bool(ref_locked)
     return out
 
 def pack_event(timestamp: float, change: dict):

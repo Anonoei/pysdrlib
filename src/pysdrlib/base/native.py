@@ -510,6 +510,14 @@ class NativeDevice(Device):
         elif policy != "ignore":
             raise ValueError(f"on_drop is 'warn', 'raise', 'ignore' or a function, not {policy!r}")
 
+    def _poll_stall(self):
+        timeout = self._watchdog.stall_timeout
+        age = self.stats.age
+        stalled = timeout is not None and age is not None and age > timeout
+        if stalled and not self._stall_told:
+            self._announce_stall(err.StreamStalled(f"{type(self).NAME} stopped delivering samples {age:.1f}s ago"))
+        self._stall_told = stalled
+
     def _check_stream(self, have_samples):
         self._check_counters(*self.device.rx_counters(), have_samples=have_samples)
 

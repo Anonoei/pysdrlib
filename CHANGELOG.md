@@ -49,6 +49,10 @@ put. The simulated radios and the air model much more.
 
 ### Added
 
+`TxGroup` (`pysdrlib.group`): `RxGroup` for transmitting: two or more radios `start_tx(at=T)` together, `write` a block to each, `stop(drain=)`. It sends only what is written and refuses hardware unless allowed.
+
+Transmit events: `on_event` hears "underrun" (samples of silence sent for want of writing, found while writing) and "tx_stall" (before `write` raises `err.StreamStalled`). `Device.poll_events()` looks for events without reading (locks, and a stall nobody read into). A remote device's reference lock now comes with the stream (`RxMeta.ref_locked` is set without listening, and "unlocked"/"locked" are announced at the next read), instead of a query every 2 s.
+
 `FileSink` annotates a stretch whose reference clock was not locked (`RxMeta.ref_locked`: label "unlocked", from the block it was first seen not locked through the one it was locked again, or the end).
 
 `RxMeta.ref_locked`: whether the reference clock was locked when a block was read, as the radio last said (asked every 2 s on a radio with the sensor; a remote device asks only while someone listens with `on_event`). The simulated radio has `set_locked(ref=, lo=)` and `overload(share)` to make a lock change and an overload on demand, and takes `stall_timeout`.

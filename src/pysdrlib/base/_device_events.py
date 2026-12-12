@@ -13,8 +13,13 @@ class _Events:
     def _init_events(self):
         self.events = collections.deque(maxlen=settings.events.KEEP)   # the newest `RxEvent`s, the newest last (`on_event`)
         self._listeners = []
+        self._pending = collections.deque()   # events found in another thread, announced by the next read
+        self._stall_told = False    # `poll_events` has said the stream is stalled (till it delivers again)
+        self._emitted = 0           # events made, ever (what `poll_events` counts by)
         self._lock_state = None     # whether everything was locked at the last ask (None: not asked yet)
         self._ref_now = None        # the reference's lock at the last ask: `RxMeta.ref_locked`
+        self._tx_underruns = 0      # the underruns of the transmit stream already reported
+        self._tx_asked = 0.0        # time.monotonic() the transmit counts were last read for events
         self._lock_asked = 0.0      # time.monotonic() the locks were last asked about
 
     def on_event(self, callback, kinds=None):
@@ -30,6 +35,11 @@ class _Events:
         - "overload": a block's converter reached full scale (`value`: the share of samples there, `RxMeta.overload`, over
           `settings.events.OVERLOAD`)
         - "stall": the stream stopped delivering (`err.StreamStalled`, raised after the event; the reason is `detail`)
+        - "underrun": the transmit stream sent `missing` samples of silence for want of samples written (`write` wasn't keeping
+          up; `index`: the samples sent so far). Found while writing, at most every `settings.events.TX_CHECK` seconds, and
+          only while someone is listening
+        - "tx_stall": the transmit queue took nothing for `stall_timeout` seconds (before `err.StreamStalled` is raised from
+          `write`)
         - "unlocked" / "locked": the reference clock (`ref_locked`) or the synthesizers (`lo_locked`) lost or regained lock
           (`detail` says which). Asked of the radio every `settings.events.LOCK_CHECK` seconds, and only while someone is
           listening (a query to the radio, over a network for a remote one)
@@ -54,6 +64,7 @@ class _Events:
 
     def _emit(self, event):
         self.events.append(event)
+        self._emitted += 1
         for callback, wanted in list(self._listeners):
             if wanted is not None and event.kind not in wanted:
                 continue
@@ -62,8 +73,33 @@ class _Events:
             except Exception:
                 _log.exception("an on_event callback raised")
 
+    def poll_events(self):
+        """Look for events without reading: for a program that isn't reading just now (a viewer, a monitor between blocks).
+        Asks about locks (when anyone listens) and, on a radio that can tell, whether the stream has stalled (a stall nobody
+        read into is otherwise noticed at the next read). Returns the events it found (also given to the listeners, and kept
+        in `events`). It starts no thread: call it as often as you want to know, at most every `settings.events.LOCK_CHECK`
+        seconds asks the radio anything"""
+        before = self._emitted
+        if self._state["open"] and self._state["rx"]:
+            self._poll_stall()
+        self._refresh_locks()
+        return list(self.events)[len(self.events) - (self._emitted - before):] if self._emitted > before else []
+
+    def _poll_stall(self):
+        """A radio that can see a stall without a read says so here (`_announce_stall`, once per stall)"""
+
+    def _set_ref_lock(self, locked):
+        """The reference lock was learned from elsewhere than a query (a remote device's server says it with the stream, in
+        another thread): keep it for `RxMeta.ref_locked`, and queue the event for the next read to announce"""
+        before, self._ref_now = self._ref_now, locked
+        if before is not None and before != locked:
+            self._pending.append(RxEvent("locked" if locked else "unlocked", self._rx_channels[0], 0,
+                                         detail="ref_locked", time=time.monotonic()))
+
     def _announce(self, metas):
         """After a read: the events its blocks' `RxMeta` and the radio's locks carry"""
+        while self._pending:
+            self._emit(self._pending.popleft())
         for m in metas if isinstance(metas, list) else [metas]:
             for offset, missing in m.gaps:   # each gap where it is: `index` is the first sample after it
                 at = m.index_at(offset) if 0 < offset < m.count else m.index
@@ -76,20 +112,32 @@ class _Events:
         if self._listeners:
             self._refresh_locks()
 
+    def _announce_tx(self):
+        """After a write: the transmit stream's new underruns, asked at most every `settings.events.TX_CHECK` seconds"""
+        now = time.monotonic()
+        if not self._listeners or now - self._tx_asked < settings.events.TX_CHECK:
+            return
+        self._tx_asked = now
+        try:
+            stats = self.get_tx_stats()
+        except Exception:   # (a radio with no counts)
+            return
+        new = int(stats.get("underruns", 0)) - self._tx_underruns
+        if new > 0:
+            self._tx_underruns += new
+            self._emit(RxEvent("underrun", self._tx_channels[0], int(stats.get("sent", 0)), new, time=now))
+
+    def _announce_tx_stall(self, exc):
+        self._emit(RxEvent("tx_stall", self._tx_channels[0], 0, detail=str(exc), time=time.monotonic()))
+
     def _announce_stall(self, exc, channel=None):
         """A stream stalled: `index` is the stream's next sample, where the missing ones begin"""
         channel = self._rx_channels[0] if channel is None else channel
         self._emit(RxEvent("stall", channel, int(self._rxstate.expected(channel)), detail=str(exc), time=time.monotonic()))
 
-    def _lock_polling(self):
-        """Whether to ask the radio about its locks now and then, for `RxMeta.ref_locked` (a remote device: only while someone listens, as each ask is a message to the server)"""
-        return True
-
     def _refresh_locks(self):
         """Ask the radio whether it is locked (at most every `settings.events.LOCK_CHECK` seconds), keep the answer for
         `RxMeta.ref_locked`, and report a change as an event to the listeners"""
-        if not (self._listeners or self._lock_polling()):
-            return
         try:
             if not self.caps.sensors:
                 return

@@ -63,3 +63,9 @@ A radio with a clock (`caps.timed_tx`: a USRP, and a simulated radio in an air) 
 
 Without a radio, transmit into a [file](files.md#transmitting-into-a-file) or the [simulator](simulating.md). A
 [remote radio](remote.md) transmits the same way when you control it. Each radio's page says what has been measured.
+
+## Several radios at one time
+
+`TxGroup([a, b])` is `RxGroup` for transmitting: `start()` puts the radios on one time and calls `start_tx(at=T)` on each,
+`write([x_a, x_b])` queues each radio's samples, and `stop(drain=True)` sends them and stops. It transmits only what you
+write, refuses real hardware unless `allow_hardware=True`, and needs `caps.timed_tx` on every radio.

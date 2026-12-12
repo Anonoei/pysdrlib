@@ -35,6 +35,7 @@ class Publisher:
         self._sent_discard = 0                  # the device's flush point last sent to clients (see `take_changes`)
         self._sent_settle = None                # ... and its settling
         self._sent_overload, self._overload_at = {}, 0.0   # ... and its converter's full-scale counts, and when
+        self._sent_lock, self._lock_at = None, 0.0   # the reference lock last sent, and when it was last looked at
         self._overloading = False               # (the last sent had new ones: one more says that they stopped)
         self._change_seq = 0                    # numbers the stream changes
         self._changes = []                      # ... taken from the device, not yet published (guarded by `lock`)
@@ -160,6 +161,7 @@ class Publisher:
         self._changes = []
         self._sent_discard = 0   # the device's flush point
         self._sent_settle, self._sent_overload, self._overload_at, self._overloading = None, {}, 0.0, False
+        self._sent_lock, self._lock_at = None, 0.0   # (a new stream says it again)
         self._device_streams = self.device.stream_number
         self._starting = self.device.stream_start()
 
@@ -174,15 +176,32 @@ class Publisher:
         taken = self.device.take_stream_changes()
         events, stamps, discard = taken.events, taken.stamps, taken.discard
         settle, overload = taken.settle, self._overload_news(taken.overload)
+        lock = self._lock_news()
         if (start is None and not events and not stamps and discard == self._sent_discard and overload is None
-                and settle == self._sent_settle):
+                and settle == self._sent_settle and lock is None):
             return None
         self._starting = None
         self._sent_discard, self._sent_settle = discard, settle
         self._change_seq += 1
-        change = protocol.change(self._change_seq, events, discard, self._stream_gen, start, stamps, settle, overload)
+        change = protocol.change(self._change_seq, events, discard, self._stream_gen, start, stamps, settle, overload, lock)
         self._changes.append(change)
         return change
+
+    def _lock_news(self):
+        """Whether the radio's reference is locked, when it is new to the clients: it changed, or no one was told yet. Looked at
+        every `settings.publisher.LOCK_EVERY` seconds. None: nothing to say (or the radio doesn't say)"""
+        now = time.monotonic()
+        if now - self._lock_at < settings.publisher.LOCK_EVERY:
+            return None
+        self._lock_at = now
+        try:
+            locked = self.device.sensors().get("ref_locked") if self.device.caps.sensors else None
+        except Exception:
+            return None
+        if locked is None or locked == self._sent_lock:
+            return None
+        self._sent_lock = locked
+        return locked
 
     def _overload_news(self, counts):
         """The converter's full-scale counts, when clients should have them again: some arrived (or have just stopped),

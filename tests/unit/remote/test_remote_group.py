@@ -1,4 +1,6 @@
 """RxGroup over a server: remote simulated radios (wall clock), over the socket and over shared memory"""
+import time
+
 import pytest
 
 zmq = pytest.importorskip("zmq")
@@ -49,18 +51,22 @@ def test_events_work_on_a_remote_radio(pair):
     assert [(e.kind, e.missing) for e in seen] == [("loss", 4)]
 
 
-def test_a_remote_asks_about_locks_only_while_someone_listens(pair, monkeypatch):
-    from pysdrlib.base import settings
-    monkeypatch.setattr(settings.events, "LOCK_CHECK", 0.0)
+def test_a_servers_reference_lock_comes_with_the_stream(pair, monkeypatch):
+    from pysdrlib.remote import settings as remote_settings
+    monkeypatch.setattr(remote_settings.publisher, "LOCK_EVERY", 0.0)
     r = pair[0]
+    seen = []
+    r.on_event(seen.append, kinds={"locked", "unlocked"})   # (no query to the server: it says so itself)
     r.start_rx()
     try:
-        assert r.read(2000, meta=True)[1].ref_locked is None   # (nobody listening: not asked)
-        seen = []
-        r.on_event(seen.append)
-        r.read(2000)
+        deadline = time.monotonic() + 5
+        while r.read(2000, meta=True)[1].ref_locked is not True and time.monotonic() < deadline:
+            pass
+        assert r.read(2000, meta=True)[1].ref_locked is True
         r.set_locked(ref=False)
-        _, m = r.read(2000, meta=True)
-        assert m.ref_locked is False and [e.kind for e in seen] == ["unlocked"]
+        deadline = time.monotonic() + 5
+        while not seen and time.monotonic() < deadline:
+            r.read(2000)
+        assert [e.kind for e in seen] == ["unlocked"] and r.read(2000, meta=True)[1].ref_locked is False
     finally:
         r.stop_rx()

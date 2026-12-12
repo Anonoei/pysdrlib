@@ -449,6 +449,7 @@ class Device(_Tuning, _Gain, _Controls, _Info, _Stream, _Events, _Hooks):
         self._select_antennas("tx", found)
         self._calibrate_for_quality()
         self._txstate.restart()
+        self._tx_underruns = 0
         self._tx_at = at
         try:
             self._start_tx()

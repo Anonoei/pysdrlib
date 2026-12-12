@@ -94,3 +94,38 @@ def test_each_gap_is_its_own_loss_event_placed_after_it(sdr, spec):
     sdr.on_event(seen.append, kinds={"loss"})
     sdr._announce(_meta(sdr, index=1000, count=100, gaps=((0, 5), (20, 7), (60, 3))))
     assert [(e.index, e.missing, e.value) for e in seen] == [(1000, 5, 0), (1000 + 20 + 7, 7, 20), (1000 + 60 + 10, 3, 60)]
+
+
+def test_underruns_are_events_found_while_writing(sdr, spec, monkeypatch):
+    if not sdr.caps.channels.get("tx"):
+        return
+    from pysdrlib.base import settings
+    monkeypatch.setattr(settings.events, "TX_CHECK", 0.0)
+    counts = {"underruns": 0, "sent": 100}
+    monkeypatch.setattr(type(sdr), "get_tx_stats", lambda self, channel=None: dict(counts))
+    seen = []
+    sdr.on_event(seen.append, kinds={"underrun"})
+    sdr._announce_tx()
+    counts.update(underruns=40, sent=5000)
+    sdr._announce_tx()
+    sdr._announce_tx()       # (nothing new)
+    counts["underruns"] = 45
+    sdr._announce_tx()
+    assert [(e.missing, e.index) for e in seen] == [(40, 5000), (5, 5000)]
+
+
+def test_a_transmit_stall_is_an_event_before_it_is_raised(sdr, spec):
+    if not sdr.caps.channels.get("tx"):
+        return
+    seen = []
+    sdr.on_event(seen.append, kinds={"tx_stall"})
+    sdr.set_tx_freq(sdr.caps.default_freq)
+    sdr.start_tx()
+    try:
+        sdr._txstate.write = lambda *a, **k: (_ for _ in ()).throw(err.StreamStalled("queue took nothing"))
+        import numpy as np
+        with pytest.raises(err.StreamStalled):
+            sdr.write(np.zeros(10, np.complex64))
+    finally:
+        sdr.stop_tx()
+    assert [e.kind for e in seen] == ["tx_stall"]

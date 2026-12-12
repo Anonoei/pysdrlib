@@ -141,10 +141,12 @@ so there is nothing to synchronise. `sdr.events` keeps the newest hundred to pol
 events with `radio` set.
 
 ```python
-@sdr.on_event
-def heard(e):
-    print(e.kind, e.index, e.missing)
+--8<-- "examples/events.py:events"
 ```
+
+The same listener hears a transmit stream's `underrun` and `tx_stall`, and `sdr.poll_events()` looks for events between
+reads (a program that is not reading). `RxMeta.events` carries the setting kinds with the samples too (`SETTING_KINDS`): a
+program that reads them passes `kinds=` to skip them here.
 
 ## Two radios, one start
 

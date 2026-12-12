@@ -35,7 +35,7 @@ import numpy as np
 from . import err, logger, settings
 from .base.stream import RxEvent
 
-__all__ = ["RxGroup", "Aligned"]
+__all__ = ["RxGroup", "TxGroup", "Aligned"]
 
 
 log = logger.new("group")
@@ -83,6 +83,33 @@ def _is_hardware(dev) -> bool:
     return True
 
 
+def _sync(devices, clock_source, at, lead, name):
+    """Put the radios on one time and pick the start `T` for them all: set the clock source where named, the time at the PPS
+    (a clock that is the host's own has none to set), check the clocks agree and `T` is ahead of every one. Returns `T`"""
+    for d in devices:
+        if clock_source is not None and d.caps.clock_sources:
+            d.set_clock_source(clock_source)
+    timed = False
+    for d in devices:
+        try:
+            d.set_time(0.0, at_pps=True)
+            timed = True
+        except err.NotSupported:   # a clock that is the host's own (a simulated radio in an air): nothing to set
+            pass
+    if timed:
+        time.sleep(settings.group.PPS_WAIT)
+    times = [d.get_time() for d in devices]
+    if max(times) - min(times) > settings.group.CLOCK_AGREE:
+        raise err.InvalidValue(
+            f"{name}: the radios' clocks differ by {(max(times) - min(times)) * 1e3:.2f} ms: they share no time "
+            f"(a shared reference and a PPS, or an air's wall clock)")
+    t = float(at) if at is not None else max(times) + float(settings.group.LEAD if lead is None else lead)
+    for d in devices:   # (every check before the first start: one that fails starts none)
+        if not t > d.get_time():
+            raise err.InvalidValue(f"{name}.start: at={t:.3f} is not after the clock, {d.get_time():.3f}")
+    return t
+
+
 class RxGroup:
     """Two or more open radios started together and read aligned (see the module's docstring). `devices`: open radios, each
     with `caps.timed_start`; `clock_source`: selected on every radio that has the choice (None: left as
@@ -118,27 +145,7 @@ class RxGroup:
         for d in self.devices:
             if d.state["rx"]:
                 raise err.Busy(f"RxGroup: {type(d).NAME} is receiving already")
-        for d in self.devices:
-            if self.clock_source is not None and d.caps.clock_sources:
-                d.set_clock_source(self.clock_source)
-        timed = False
-        for d in self.devices:
-            try:
-                d.set_time(0.0, at_pps=True)
-                timed = True
-            except err.NotSupported:   # a clock that is the host's own (a simulated radio in an air): nothing to set
-                pass
-        if timed:
-            time.sleep(settings.group.PPS_WAIT)
-        times = [d.get_time() for d in self.devices]
-        if max(times) - min(times) > settings.group.CLOCK_AGREE:
-            raise err.InvalidValue(
-                f"RxGroup: the radios' clocks differ by {(max(times) - min(times)) * 1e3:.2f} ms: they share no time "
-                f"(a shared reference and a PPS, or an air's wall clock)")
-        t = float(at) if at is not None else max(times) + float(settings.group.LEAD if lead is None else lead)
-        for d in self.devices:   # (every check before the first start: one that fails starts none)
-            if not t > d.get_time():
-                raise err.InvalidValue(f"RxGroup.start: at={t:.3f} is not after the clock, {d.get_time():.3f}")
+        t = _sync(self.devices, self.clock_source, at, lead, "RxGroup")
         started = []
         try:
             for d in self.devices:
@@ -243,6 +250,77 @@ class RxGroup:
         return Aligned(samples, metas, offsets, bool(same and lossless))
 
     # ------------------------------------------------------------------ with
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.stop()
+
+
+class TxGroup:
+    """Two or more open radios that start transmitting at one time of their shared clock (`start_tx(at=T)` on each: what
+    `RxGroup` does for receiving). `devices`: open radios with `caps.timed_tx`; `clock_source`, `allow_hardware`: as `RxGroup`'s.
+
+        with TxGroup([a, b]) as group:
+            t = group.start()                  # nothing is sent before T
+            group.write([x_a, x_b])            # one block of samples for each radio, written before T or after
+            group.stop(drain=True)             # sends what was written, then stops
+
+    **This transmits**, from `start` on, on every radio: only what you `write`, as `Device.write` does. It never calibrates
+    or sends anything of its own, and constructing a group makes no transmission."""
+
+    def __init__(self, devices, *, clock_source=None, allow_hardware=False):
+        self.devices = list(devices)
+        if len(self.devices) < 2:
+            raise err.InvalidValue("TxGroup: two or more radios (one starts on its own: start_tx(at=))")
+        if len({id(d) for d in self.devices}) != len(self.devices):
+            raise err.InvalidValue("TxGroup: the same radio twice")
+        for d in self.devices:
+            if not allow_hardware and _is_hardware(d):
+                raise err.InvalidValue(
+                    f"TxGroup: {type(d).NAME} is real hardware: pass allow_hardware=True to start it with the others")
+            if not d.caps.timed_tx:
+                raise err.NotSupported(f"TxGroup: {type(d).NAME} can't start transmitting at a time (caps.timed_tx)")
+        self.clock_source = clock_source
+        self.start_time: Optional[float] = None
+        self._started = False
+
+    def start(self, at=None, lead=None, channels=None):
+        """Start every radio's transmit stream for `T`: `at` or `lead` seconds past the latest clock. Returns `T`. What
+        is written is held until `T`"""
+        if self._started:
+            raise err.Busy("TxGroup: started already (stop() first)")
+        for d in self.devices:
+            if d.state["tx"]:
+                raise err.Busy(f"TxGroup: {type(d).NAME} is transmitting already")
+        t = _sync(self.devices, self.clock_source, at, lead, "TxGroup")
+        started = []
+        try:
+            for d in self.devices:
+                d.start_tx(channels, at=t)
+                started.append(d)
+        except BaseException:
+            for d in started:
+                d.stop_tx()
+            raise
+        self.start_time, self._started = t, True
+        return t
+
+    def write(self, blocks, timeout=None):
+        """Queue `blocks[i]` on radio `i` (complex samples, full scale +-1). Returns each radio's count queued"""
+        if not self._started:
+            raise err.Busy("TxGroup.write: start() first")
+        if len(blocks) != len(self.devices):
+            raise err.InvalidValue(f"TxGroup.write: a block for each of {len(self.devices)} radios, not {len(blocks)}")
+        return [d.write(x, timeout=timeout) for d, x in zip(self.devices, blocks)]
+
+    def stop(self, drain=False):
+        """Stop every radio's transmit stream (drain: first send what was written)"""
+        for d in self.devices:
+            if d.state["tx"]:
+                d.stop_tx(drain=drain)
+        self._started = False
+
     def __enter__(self):
         return self
 
