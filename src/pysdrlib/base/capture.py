@@ -77,7 +77,7 @@ def sweep(dev, start, stop, step, count, timeout, meta, channel, repeat, offset,
             dev.stop_rx()
 
 # What `set_rx_gain` (and `sweep(gain=)`, `initialize(rx_gain=)`, `record --gain`) take for `find_gain`: its goal
-AUTO = {"auto": "clip", "auto-snr": "snr"}
+AUTO = {"auto": "snr", "auto-clip": "clip"}
 GOALS = ("clip", "snr")
 
 def _count_input_from_here(dev, channels, target, timeout):
@@ -121,6 +121,7 @@ def find_gain(dev, channel, count, max_clip, clip_level, headroom_db, confirm, t
 
     dev.set_rx_overload_level(clip_level)
     seen = {}   # the input's share at full scale, for the last look (what a DDC hides: see Device.take_rx_overload)
+    bursts = dict.fromkeys(channels, 0.0)   # how far each channel's loudest stood over its quiet, in any look
 
     def look(n):
         """`n` samples of every channel, (channels, n), after `skip`"""
@@ -129,11 +130,14 @@ def find_gain(dev, channel, count, max_clip, clip_level, headroom_db, confirm, t
         _count_input_from_here(dev, channels, target, timeout)
         x = np.atleast_2d(dev.read(int(n), timeout=timeout, channel=target))
         seen["input"] = dev.take_rx_overload(channels)
+        if headroom_db is None:
+            for ch, row in zip(channels, x):
+                bursts[ch] = max(bursts[ch], gains.burst_db(row))
         return x
 
     def over_of(x):
         """Each channel's share of `x` clipping: or its input's, where a DDC hid it"""
-        over = gains.clip_fraction(x, clip_level)
+        over = gains.clip_share(x, clip_level)
         return over if seen.get("input") is None else np.maximum(over, seen["input"])
     look.over_of = over_of
 
@@ -216,8 +220,11 @@ def find_gain(dev, channel, count, max_clip, clip_level, headroom_db, confirm, t
                 if lo[ch] < 0:
                     dev.log.warning("find_gain: channel %s clips even at the lowest gain", ch)
                 gain = clip_db[ch] = steps[ch][at[ch]]
-                if headroom_db:
-                    gain = max([g for g in steps[ch] if g <= gain - headroom_db] or [steps[ch][0]])
+                back = headroom_db
+                if back is None:   # (room over a signal that comes and goes: a later burst may be stronger than any seen)
+                    back = settings.gain.BURST_HEADROOM_DB if bursts[ch] > settings.gain.BURST_DB else 0.0
+                if back:
+                    gain = max([g for g in steps[ch] if g <= gain - back] or [steps[ch][0]])
                 chosen[ch] = gain
             reports = {ch: gains.GainReport(0.0, 0.0, clip_db[ch]) for ch in channels}
             splits = {}
@@ -246,6 +253,12 @@ def find_gain(dev, channel, count, max_clip, clip_level, headroom_db, confirm, t
     found = found if multi else found[channel]
     return found if capture is None else (found, x)
 
+def _torn(floor):
+    """Whether noise floors ({gain dB: floor}) can't be of one signal: lower at a higher gain, or risen by much more than it
+    (looks shorter than the bursts, some in one and some between them)"""
+    return any(not -settings.gain.TORN_DB <= floor[b] - floor[a] <= (b - a) + settings.gain.TORN_RISE_DB
+               for a in floor for b in floor if b > a)
+
 def snr_gains(dev, channels, steps, ceiling, reports, set_gains, look, count, joint, knee_margin_db, max_clip,
               clip_level, spectra, floors):
     """`find_gain(goal="snr")`: below each channel's `ceiling` (dB: the most that doesn't clip, less the headroom), the
@@ -255,7 +268,9 @@ def snr_gains(dev, channels, steps, ceiling, reports, set_gains, look, count, jo
     began. Where strong signals show that SNR still grows past the knee (a band full of signals raises the floor it is
     fitted to), up to where it stops (`gains.plateau`). Then, on a radio with several stages, the split of that gain
     with the least noise (`best_split`). The ladder's steps reuse the clip search's reads (`spectra`, `floors`: {channel:
-    {gain in effect: quiet psd, floor}}) that fall near them. Fills in `reports`.
+    {gain in effect: quiet psd, floor}}) that fall near them. Where a channel's floors along the ladder can't be of one
+    signal (`_torn`), its bursts are longer than a look: the ladder again,
+    and all after it, with looks of `settings.gain.BURST_SECONDS`. Fills in `reports`.
     ({channel: gain dB}, {channel: {stage: dB}}: the splits found, for channels where one beat the radio's own)"""
     rates = {ch: dev.get_rx_sample_rate(ch) or dev.caps.default_rate or 0.0 for ch in channels}
     ladder_db = {ch: set() for ch in channels}   # the gains of the ladder (in effect)
@@ -279,15 +294,26 @@ def snr_gains(dev, channels, steps, ceiling, reports, set_gains, look, count, jo
     # the noise floor along a ladder of gains, from the least to the ceiling (a gain read already, if one is near)
     usable = {ch: [g for g in steps[ch] if g <= ceiling[ch]] for ch in channels}
     ladder = max(2, int(settings.gain.LADDER))
-    for k in range(ladder):
-        want = {}
-        for ch in channels:
-            g = usable[ch][round(k * (len(usable[ch]) - 1) / (ladder - 1))]
-            near = (usable[ch][-1] - usable[ch][0]) / (ladder - 1) / 3
-            seen = [s for s in spectra[ch] if abs(s - g) <= near and s <= ceiling[ch] and s not in ladder_db[ch]]
-            want[ch] = min(seen, key=lambda s: abs(s - g)) if k not in (0, ladder - 1) and seen else g
-        for ch, (got, _) in measure(want).items():
-            ladder_db[ch].add(got)
+
+    def climb():
+        for k in range(ladder):
+            want = {}
+            for ch in channels:
+                g = usable[ch][round(k * (len(usable[ch]) - 1) / (ladder - 1))]
+                near = (usable[ch][-1] - usable[ch][0]) / (ladder - 1) / 3
+                seen = [s for s in spectra[ch] if abs(s - g) <= near and s <= ceiling[ch] and s not in ladder_db[ch]]
+                want[ch] = min(seen, key=lambda s: abs(s - g)) if k not in (0, ladder - 1) and seen else g
+            for ch, (got, _) in measure(want).items():
+                ladder_db[ch].add(got)
+
+    climb()
+    if any(_torn({g: floors[ch][g] for g in ladder_db[ch]}) for ch in channels):
+        longer = min(int(max(rates.values()) * settings.gain.BURST_SECONDS), settings.gain.BURST_MOST)
+        if longer > count:
+            count = longer   # (`measure`, and all that follows)
+            for ch in channels:
+                spectra[ch].clear(), floors[ch].clear(), ladder_db[ch].clear()
+            climb()
     chosen, models, spurs, knee_at, lowest, floor_squeeze = {}, {}, {}, {}, {}, {}
     for ch in channels:
         floor = {g: floors[ch][g] for g in sorted(ladder_db[ch])}
@@ -415,7 +441,9 @@ def snr_gains(dev, channels, steps, ceiling, reports, set_gains, look, count, jo
         else:
             chosen.update({ch: below[ch] for ch in down})
     final = measure(chosen)
-    splits = {} if joint else best_split(dev, channels, chosen, look, count, max_clip, clip_level, reports)
+    if not joint:
+        set_gains(chosen)   # (a cached `measure` leaves the radio where it last was: `best_split` starts from its split)
+    splits = {} if joint else best_split(dev, channels, look, count, max_clip, clip_level, reports)
     for ch in channels:
         post, pre, slope = models[ch]
         g, p = final[ch]
@@ -439,22 +467,38 @@ def snr_gains(dev, channels, steps, ceiling, reports, set_gains, look, count, jo
     return {ch: splits[ch][1] if ch in splits else chosen[ch] for ch in channels}, \
         {ch: split for ch, (split, _, _) in splits.items()}
 
-def best_split(dev, channels, chosen, look, count, max_clip, clip_level, reports):
-    """Of the ways each channel's stages can make its gain (`gains.splits_near`), the one with the least noise for the
-    gain (the floor less the gain: the noise referred to the antenna), among those that don't clip or add gain. The
+def best_split(dev, channels, look, count, max_clip, clip_level, reports):
+    """Of the ways each channel's stages can make the gain they are set to (`gains.splits_near`), none more than the
+    radio's own split of it makes, the one with the least noise for the gain (the floor less the gain: the noise
+    referred to the antenna), among those that don't clip. The gain is the one the strong signals show, against the
+    radio's own split (a stage gives more or less than it says: an 11 dB amplifier about 14), or the nominal
+    one where there are none. The
     radio's own split stays unless it is noisier than that by more than `settings.gain.SPLIT_TOL_DB`; then, of the
-    splits within the tolerance of the quietest, the one with the least gain ahead of the last stage (the most linear).
+    splits within the tolerance of the quietest, the one with the least gain ahead of the last stage (the most linear),
+    if it is quieter again when both are read afresh.
     Gain in the stages nearer the antenna lowers the noise figure until the antenna's own noise dominates (a busy
     band): there it buys nothing, and the radio's split stays. As that is the shape of it (in order of gain in front, the
     noise falls, then holds), the ends are read and the rest bisected: about 6 reads of `count` for 12 candidates.
     Fills in reports' `split_db`. {channel: (split, total dB, psd)} for the channels whose split is to change"""
     own = {ch: dev.get_rx_gains_db(channel=ch) for ch in channels}
-    candidates = {ch: [own[ch]] + [c for c in gains.splits_near(dev.rx_gain_stages(ch), chosen[ch], settings.gain.SPLITS)
-                                    if c != own[ch]] for ch in channels}
+    # (none that adds gain: it would look quieter for it where noise after the gain dominates)
+    candidates = {ch: [own[ch]] + [c for c in gains.splits_near(dev.rx_gain_stages(ch), sum(own[ch].values()),
+                                                                settings.gain.SPLITS, at_most=True) if c != own[ch]]
+                  for ch in channels}
     if all(len(c) < 2 for c in candidates.values()):
         return {}
     tried = {ch: {} for ch in channels}   # index -> (noise referred to the antenna [dB], split, total, psd)
     tol = settings.gain.SPLIT_TOL_DB
+    ref = {}   # channel -> (its own split's psd, the strong signals' bins in it)
+
+    def gain_over_own(ch, k, p):
+        """dB more gain than the radio's own split that candidate `k`, read as `p`, has"""
+        nominal = float(sum(candidates[ch][k].values()) - sum(own[ch].values()))
+        p0, bins = ref[ch]
+        if len(bins) < 3:
+            return nominal
+        shown = float(np.median(p[bins] - p0[bins]))
+        return shown if abs(shown - nominal) <= settings.gain.SPLIT_TRUST_DB else nominal   # (else the signals changed)
 
     def run(want):
         """Read with each channel's candidate `want[ch]` (an index; the others at their own split) and keep the
@@ -463,15 +507,17 @@ def best_split(dev, channels, chosen, look, count, max_clip, clip_level, reports
             for stage, db in (candidates[ch][want[ch]] if ch in want else own[ch]).items():
                 dev.set_rx_gain_db(db, stage, channel=ch, flush=True)
         x = np.atleast_2d(look(count))
-        over = getattr(look, "over_of", lambda x: gains.clip_fraction(x, clip_level))(x)   # (the input's too, with a DDC)
-        p, floor = gains.quiet_psd(x), np.atleast_1d(gains.quiet_floor(x))
+        over = getattr(look, "over_of", lambda x: gains.clip_share(x, clip_level))(x)   # (the input's too, with a DDC)
+        p, floor = np.atleast_2d(gains.quiet_psd(x)), np.atleast_1d(gains.quiet_floor(x))
         for i, ch in enumerate(channels):
             if ch in want:
                 k = want[ch]
                 total = float(sum(candidates[ch][k].values()))
-                # (one that adds gain would look quieter for it where noise after the gain dominates: not one to compare)
-                if k == 0 or (over[i] <= max_clip and total <= tried[ch][0][2] + 1e-9):
-                    tried[ch][k] = (float(floor[i]) - total, candidates[ch][k], total, p[i])
+                if k == 0:
+                    ref[ch] = (p[i], gains.signal_bins(p[i], float(floor[i])))
+                if k == 0 or over[i] <= max_clip:
+                    noise_db = float(floor[i]) - sum(own[ch].values()) - gain_over_own(ch, k, p[i])
+                    tried[ch][k] = (noise_db, candidates[ch][k], total, p[i])
 
     def quietest(ch):
         return min(t[0] for t in tried[ch].values())
@@ -481,12 +527,16 @@ def best_split(dev, channels, chosen, look, count, max_clip, clip_level, reports
     # between (in order of gain in front, the noise falls and then holds)
     several = [ch for ch in channels if len(candidates[ch]) > 1]
     run({ch: 0 for ch in several})
-    run({ch: len(candidates[ch]) - 1 for ch in several})
+    top = {ch: len(candidates[ch]) - 1 for ch in several}
+    run(top)
+    while True:   # one that clips doesn't count: the next with less gain in front
+        again = {ch: top[ch] - 1 for ch in several if top[ch] not in tried[ch] and top[ch] > 1}
+        if not again:
+            break
+        top.update(again)
+        run(again)
     lo = {ch: 0 for ch in several if tried[ch][0][0] > quietest(ch) + tol}   # (index 0 is the own: none of the rest)
-    hi = {ch: len(candidates[ch]) - 1 for ch in lo}
-    for ch in lo:   # the top didn't count (it clips, or adds gain): the quietest is another; every one is a candidate
-        if hi[ch] not in tried[ch]:
-            hi[ch] = len(candidates[ch])
+    hi = {ch: top[ch] for ch in lo}
     while True:
         mid = {ch: (lo[ch] + hi[ch]) // 2 for ch in lo if hi[ch] - lo[ch] > 1}
         if not mid:
@@ -497,17 +547,25 @@ def best_split(dev, channels, chosen, look, count, max_clip, clip_level, reports
                 hi[ch] = k
             else:
                 lo[ch] = k
-    found = {}
+    front = lambda ch, k: sum(list(candidates[ch][k].values())[:-1])
+    picked = {}   # channel -> the candidate to change to
     for ch in several:
-        mine, least = tried[ch][0][0], quietest(ch)
-        if mine <= least + tol:
-            reports[ch].split_db = 0.0
-            continue
-        front = lambda split: sum(list(split.values())[:-1])
-        noise_db, split, total, p = min((t for t in tried[ch].values() if t[0] <= least + tol),
-                                        key=lambda t: (front(t[1]), t[0]))
-        reports[ch].split_db = mine - noise_db
-        found[ch] = (split, total, p)
+        reports[ch].split_db = 0.0
+        least = quietest(ch)
+        if tried[ch][0][0] > least + tol:
+            picked[ch] = min((k for k, t in tried[ch].items() if t[0] <= least + tol),
+                             key=lambda k: (front(ch, k), tried[ch][k][0]))
+    found = {}
+    if picked:   # again, against a fresh read of the radio's own: a signal that changed between two reads is not a quieter split
+        for ch, k in picked.items():
+            del tried[ch][k]
+        run(dict.fromkeys(picked, 0))
+        run(picked)
+    for ch, k in picked.items():
+        if k in tried[ch] and tried[ch][0][0] - tried[ch][k][0] > tol:
+            _, split, total, p = tried[ch][k]
+            reports[ch].split_db = tried[ch][0][0] - tried[ch][k][0]
+            found[ch] = (split, total, p)
     return found
 
 def checked_capture(dev, found, count, max_clip, clip_level, timeout, skip, multi):
@@ -522,7 +580,7 @@ def checked_capture(dev, found, count, max_clip, clip_level, timeout, skip, mult
             dev.read(int(skip), timeout=timeout, channel=channels if multi else channels[0])
         _count_input_from_here(dev, channels, channels if multi else channels[0], timeout)
         x = dev.read(count, timeout=timeout, channel=channels if multi else channels[0])
-        over = gains.clip_fraction(np.atleast_2d(x), clip_level)
+        over = gains.clip_share(np.atleast_2d(x), clip_level)
         seen = dev.take_rx_overload(channels)
         over = (over if seen is None else np.maximum(over, seen)).tolist()
         if joint:

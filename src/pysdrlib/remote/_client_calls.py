@@ -91,7 +91,7 @@ class _Calls:
     initialize.__doc__ = Device.initialize.__doc__
 
     # "track" is the client's: its reads are what the tracker looks at, and the server is "manual" and searches when asked
-    def set_rx_gain_mode(self, mode, channel=0, seconds=None, headroom_db=0.0):
+    def set_rx_gain_mode(self, mode, channel=0, seconds=None, headroom_db=None):
         search = _track.check_search(mode, seconds, headroom_db)
         if mode in _track.MODES:
             if mode not in self.caps.gain_modes.get("rx", ()):
@@ -111,7 +111,7 @@ class _Calls:
 
     set_rx_gain_mode.__doc__, get_rx_gain_mode.__doc__ = Device.set_rx_gain_mode.__doc__, Device.get_rx_gain_mode.__doc__
 
-    def find_gain(self, channel=0, count=65536, max_clip=_gain.MAX_CLIP, clip_level=_gain.CLIP_LEVEL, headroom_db=0.0, confirm=None,
+    def find_gain(self, channel=0, count=65536, max_clip=_gain.MAX_CLIP, clip_level=_gain.CLIP_LEVEL, headroom_db=None, confirm=None,
                   timeout=None, skip=0, capture=None, goal="clip", report=False, knee_margin_db=6.0, near=None):
         """The gain is found on the server; a `capture` is read here, over the stream"""
         args = dict(channel=channel, count=count, max_clip=max_clip, clip_level=clip_level, headroom_db=headroom_db,

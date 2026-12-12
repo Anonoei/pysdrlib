@@ -1,4 +1,4 @@
-"""set_rx_gain_mode("track") / ("track-snr"): find_gain kept up to date between reads (pysdrlib.base.track)"""
+"""set_rx_gain_mode("track") / ("track-clip"): find_gain kept up to date between reads (pysdrlib.base.track)"""
 import numpy as np
 import pytest
 
@@ -11,19 +11,19 @@ SIM = {"tones": [(100e3, -30)], "noise": -100, "gain_ref": 30, "realtime": False
 
 def test_every_receiver_with_gain_can_track():
     with pysdrlib.open("sim", **SIM) as sdr:
-        assert {"track", "track-snr"} <= set(sdr.rx_gain_modes())
-        assert sdr.set_rx_gain_mode("track") == "track" and sdr.get_rx_gain_mode() == "track"
+        assert {"track", "track-clip"} <= set(sdr.rx_gain_modes())
+        assert sdr.set_rx_gain_mode("track-clip") == "track-clip" and sdr.get_rx_gain_mode() == "track-clip"
 
 
 def test_it_searches_when_receiving_starts_and_when_a_read_clips(monkeypatch):
     monkeypatch.setattr(settings.track, "CLIP_HOLD", 0.0)   # (reads here come faster than real time)
     with pysdrlib.open("sim", **SIM) as sdr:
         sdr.initialize(freq=100e6, rate=1e6, rx_gain=units.dB(0))
-        sdr.set_rx_gain_mode("track")
+        sdr.set_rx_gain_mode("track-clip")
         sdr.start_rx()
         sdr.read(65536)   # (started: searched after it)
         found = sdr.get_rx_gain_db()
-        assert found > 20 and sdr.get_rx_gain_mode() == "track"
+        assert found > 20 and sdr.get_rx_gain_mode() == "track-clip"
         assert clip_fraction(sdr.read(65536)) <= 1e-4
         sdr.configure(tones=[(100e3, -10)])   # 20 dB stronger: it clips
         for _ in range(50):   # (until the stronger tone arrives: the sim queues ahead of the reads)
@@ -39,7 +39,7 @@ def test_it_searches_when_receiving_starts_and_when_a_read_clips(monkeypatch):
 def test_a_retune_is_searched_again(monkeypatch):
     with pysdrlib.open("sim", **SIM) as sdr:
         sdr.initialize(freq=100e6, rate=1e6)
-        sdr.set_rx_gain_mode("track")
+        sdr.set_rx_gain_mode("track-clip")
         sdr.start_rx()
         sdr.read(65536)
         asked = []
@@ -61,7 +61,7 @@ def test_a_floor_that_moves_and_stays_is_searched_again(monkeypatch):
     monkeypatch.setattr(settings.track, "FLOOR_EVERY", 0.0)   # (reads here are faster than the radio's)
     with pysdrlib.open("sim", **SIM) as sdr:
         sdr.initialize(freq=100e6, rate=1e6)
-        sdr.set_rx_gain_mode("track-snr")
+        sdr.set_rx_gain_mode("track")
         sdr.start_rx()
         sdr.read(65536)
         sdr.read(65536)   # (the floor after the search)
@@ -82,7 +82,7 @@ def test_a_floor_that_moves_and_stays_is_searched_again(monkeypatch):
 def test_manual_stops_it():
     with pysdrlib.open("sim", **SIM) as sdr:
         sdr.initialize(freq=100e6, rate=1e6, rx_gain=units.dB(0))
-        sdr.set_rx_gain_mode("track")
+        sdr.set_rx_gain_mode("track-clip")
         sdr.set_rx_gain_mode("manual")
         sdr.start_rx()
         sdr.read(65536)
@@ -116,8 +116,8 @@ def test_tracking_over_a_server_is_the_clients():
     with Server("tcp://127.0.0.1:0", devices=["sim"], lease=30) as server:
         with pysdrlib.open(f"{server.endpoint}/sim", init_kwargs={k: v for k, v in SIM.items() if k != "sample_format"}) as sdr:
             sdr.initialize(freq=100e6, rate=1e6, rx_gain=units.dB(0))
-            sdr.set_rx_gain_mode("track")
-            assert sdr.get_rx_gain_mode() == "track" and sdr._call("get_rx_gain_mode", channel=0) == "manual"
+            sdr.set_rx_gain_mode("track-clip")
+            assert sdr.get_rx_gain_mode() == "track-clip" and sdr._call("get_rx_gain_mode", channel=0) == "manual"
             sdr.start_rx()
             sdr.read(65536, timeout=10)
             assert sdr.get_rx_gain_db() > 20
@@ -127,7 +127,7 @@ def test_tracking_over_a_server_is_the_clients():
 def test_a_stream_is_tracked_as_reads_are():
     with pysdrlib.open("sim", **SIM) as sdr:
         sdr.initialize(freq=100e6, rate=1e6, rx_gain=units.dB(0))
-        sdr.set_rx_gain_mode("track")
+        sdr.set_rx_gain_mode("track-clip")
         sdr.start_rx()
         with sdr.stream(65536) as s:
             next(iter(s))
@@ -147,7 +147,7 @@ def _gain_events(sdr, reads=40):
 def test_a_gain_the_tracker_changed_is_an_event():
     with pysdrlib.open("sim", **SIM) as sdr:
         sdr.initialize(freq=100e6, rate=1e6, rx_gain=units.dB(0))
-        sdr.set_rx_gain_mode("track")
+        sdr.set_rx_gain_mode("track-clip")
         sdr.start_rx()
         first = sdr.read(65536, meta=True)[1]   # (read at the old gain: searched after it)
         assert not first.events and sdr.get_rx_gain_db() > 20
@@ -175,7 +175,7 @@ def test_a_gain_found_over_a_server_is_an_event(transport):
 def test_read_into_is_tracked_as_reads_are():
     with pysdrlib.open("sim", **SIM) as sdr:
         sdr.initialize(freq=100e6, rate=1e6, rx_gain=units.dB(0))
-        sdr.set_rx_gain_mode("track")
+        sdr.set_rx_gain_mode("track-clip")
         sdr.start_rx()
         sdr.read_into(np.empty(65536, dtype=np.complex64))
         assert sdr.get_rx_gain_db() > 20
@@ -196,7 +196,7 @@ def test_a_tracker_searches_with_the_window_and_headroom_asked(monkeypatch, remo
             asked = []
             find = sdr.find_gain
             monkeypatch.setattr(sdr, "find_gain", lambda **k: (asked.append(k), find(**k))[1])
-            sdr.set_rx_gain_mode("track", seconds=0.1, headroom_db=6)
+            sdr.set_rx_gain_mode("track-clip", seconds=0.1, headroom_db=6)
             sdr.start_rx()
             sdr.read(65536, timeout=10)
             assert asked[0]["count"] == 100_000 and asked[0]["headroom_db"] == 6.0
@@ -208,8 +208,8 @@ def test_a_tracker_searches_with_the_window_and_headroom_asked(monkeypatch, remo
 
 
 @pytest.mark.parametrize("mode, kwargs", [("manual", {"seconds": 0.1}), ("manual", {"headroom_db": 6}),
-                                          ("track", {"seconds": 0}), ("track", {"seconds": float("nan")}),
-                                          ("track", {"headroom_db": -1})])
+                                          ("track-clip", {"seconds": 0}), ("track-clip", {"seconds": float("nan")}),
+                                          ("track-clip", {"headroom_db": -1})])
 def test_what_a_search_cannot_take_is_refused(mode, kwargs):
     with pysdrlib.open("sim", **SIM) as sdr:
         with pytest.raises(pysdrlib.err.InvalidValue):
@@ -242,3 +242,84 @@ def test_the_tracker_looks_at_the_floor_only_so_often(monkeypatch):
     t.searched(0.6)
     t.observe(0.601, quiet, False)
     assert len(looks) == n + 1                    # at once after a search
+
+
+def test_an_overload_still_counting_the_search_does_not_start_another():
+    """A server's counts come a few times a second: ones from a search's own probes arrive after it"""
+    t, x = track.Tracker("clip"), np.zeros(1000, np.complex64)
+    assert t.observe(0.0, x, False, 0.0) == "started"
+    t.searched(1.0)
+    assert t.observe(2.0, x, False, 0.3) is None     # not seen clean since the search
+    assert t.observe(2.5, x, False, 0.0) is None
+    assert "overload" in t.observe(3.0, x, False, 0.3)
+    t.searched(3.0)                                  # still overloaded after it (as at the least gain)
+    assert t.observe(4.0, x, False, 0.3) is None
+    assert "overload" in t.observe(3.0 + settings.track.MIN_INTERVAL, x, False, 0.3)
+
+
+def test_bursts_are_not_a_floor_that_moved(monkeypatch):
+    for name in ("HOLD", "MIN_INTERVAL", "FLOOR_EVERY"):
+        monkeypatch.setattr(settings.track, name, 0.0)   # (reads here are faster than the radio's)
+    bursts = [{"offset": 0, "level": -60, "period": 5e-3, "duration": 0.5e-3, "symbol_rate": 2e6 / 1.35}]
+    with pysdrlib.open("sim", bursts=bursts, tones=[], noise=-110, gain_ref=30, adc_noise=-80, seed=1, realtime=False,
+                       sample_format="cf32") as sdr:
+        sdr.initialize(freq=100e6, rate=2e6)
+        sdr.set_rx_gain_mode("track")
+        sdr.start_rx()
+        sdr.read(65536)
+        asked = []
+        find = sdr.find_gain
+        monkeypatch.setattr(sdr, "find_gain", lambda **k: (asked.append(k), find(**k))[1])
+        for _ in range(30):
+            sdr.read(65536)
+        assert asked == []
+        sdr.stop_rx()
+
+
+def test_a_burst_the_search_misses_is_not_clipped_over_and_over(monkeypatch):
+    """The search after it found the gain that had just clipped, again and again"""
+    monkeypatch.setattr(settings.track, "CLIP_HOLD", 0.0)
+    monkeypatch.setattr(settings.track, "DRIFT_DB", 200.0)   # (not by way of the floor)
+    with pysdrlib.open("sim", **SIM) as sdr:
+        sdr.initialize(freq=100e6, rate=1e6)
+        sdr.set_rx_gain_mode("track-clip")
+        sdr.start_rx()
+        sdr.read(65536)
+        found = sdr.get_rx_gain_db()
+        clipping = np.ones(65536, np.complex64)
+        most = []
+        for k in range(3):   # (a read that clips, which the search's own looks don't see)
+            sdr._track_read((0,), clipping[None], [sdr.read(65536, meta=True)[1]])
+            most.append(sdr.get_rx_gain_db())
+        assert most == [found - 6, found - 12, found - 18]
+        sdr.read(65536)
+        assert sdr.get_rx_gain_db() == found - 18   # (and it stays there)
+        sdr.set_rx_freq(101e6, flush=True)
+        for _ in range(50):
+            if sdr.read(65536, meta=True)[1].events:
+                break
+        sdr.read(65536)
+        assert sdr.get_rx_gain_db() == found   # (a new frequency: the old one's bursts say nothing)
+        sdr.stop_rx()
+
+
+def test_clipping_anywhere_in_a_long_read_counts():
+    t, x = track.Tracker("clip"), np.zeros(1 << 20, np.complex64)
+    t.observe(0.0, x, False)
+    t.searched(0.0)
+    x[1000:1020] = 1   # (20 samples at its start: over the share of a look, under that of the whole read)
+    assert t.observe(10.0, x, False) == "clipping"
+
+
+@pytest.mark.parametrize("mode", ["track", "track-clip"])
+def test_tracking_leaves_room_over_bursts_without_being_asked(mode):
+    bursts = [{"offset": 0, "level": -40, "period": 5e-3, "duration": 1e-3, "symbol_rate": 2e6 / 1.35}]
+    with pysdrlib.open("sim", bursts=bursts, tones=[], noise=-150, gain_ref=30, adc_noise=-80, seed=1, realtime=False,
+                       sample_format="cf32") as sdr:
+        sdr.initialize(freq=100e6, rate=2e6)
+        most = sdr.find_gain(headroom_db=0, report=True).gain_db
+        sdr.set_rx_gain_mode(mode)
+        sdr.start_rx()
+        sdr.read(65536)
+        assert sdr.get_rx_gain_db() == pytest.approx(most - 6, abs=1)
+        sdr.stop_rx()

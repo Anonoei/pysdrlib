@@ -55,7 +55,8 @@ class Sim(_Hooks, NativeDevice):
     NAME = "Simulated"
     CLIENT_INIT_ARGS = ("realtime", "block_samples", "tone", "channels", "transmit", "tones", "noise", "bursts", "gain_ref",
                         "retune_delay", "seed", "channel_db", "air", "adc_noise", "dc", "lo_leak", "oip3", "p1db", "spurs",
-                        "position", "velocity", "ref_ppm", "phase_noise", "tx_iq", "tx_lo_leak")
+                        "position", "velocity", "ref_ppm", "phase_noise", "tx_iq", "tx_lo_leak",
+                        "tx_queue")
     CLIENT_OPEN_ARGS = ("serial", "serial_number", "index") + CLIENT_INIT_ARGS
     REMOTE_METHODS = ("configure", "set_tone", "set_position", "set_reference", "get_tone", "drop", "stall", "resume", "disconnect", "reset_stats")
     CAPS = Capabilities(
@@ -82,7 +83,8 @@ class Sim(_Hooks, NativeDevice):
     def __init__(self, realtime=True, block_samples=BLOCK_SAMPLES, tone=None, sample_format=convert.INT8, channels=1,
                  transmit=False, *, tones=None, noise=None, bursts=None, gain_ref=None, retune_delay=0.0, seed=None,
                  channel_db=None, air=None, adc_noise=None, dc=None, lo_leak=None, oip3=None, p1db=None, spurs=None,
-                 position=(0.0, 0.0, 0.0), velocity=(0.0, 0.0, 0.0), ref_ppm=0.0, phase_noise=None, tx_iq=None, tx_lo_leak=None):
+                 position=(0.0, 0.0, 0.0), velocity=(0.0, 0.0, 0.0), ref_ppm=0.0, phase_noise=None, tx_iq=None, tx_lo_leak=None,
+                 tx_queue=None):
         """
         realtime: pace delivery to the sample rate. False delivers as fast as the host allows.
         block_samples: complex samples per callback (fewer in real time at a low rate); times channels, at most 4 Mi.
@@ -91,6 +93,9 @@ class Sim(_Hooks, NativeDevice):
         channels: RX (and TX) channels, like a multi-channel radio: channel k is the same tone turned by k*90 degrees
         transmit: accept start_tx/write; what is written (scaled by the transmit gain) is kept per channel in `transmitted`
             (the latest `TRANSMITTED_SAMPLES`; with an `air`: sent into it instead)
+        tx_queue: transmit as a radio does, through a queue of this many seconds: `write` waits while it is full, what
+            it holds goes out at the transmit rate (whatever `realtime` says), and `stop_tx()` or `close()` without
+            draining drops what hasn't gone: it is never in `transmitted` or the air. None: `write` sends at once
         tones: instead of the one tone, these: (offset Hz, level dBFS) each, or a dict with "offset" (from the center) or
             "freq" (fixed in RF: it moves when the radio retunes) and "level"
         noise: dBFS of complex white noise added (None: none)
@@ -131,6 +136,9 @@ class Sim(_Hooks, NativeDevice):
         self._tx_written = {}   # tx channel -> samples written
         self._tx_gain = {}      # tx channel -> PA gain (dB)
         self._tx_kept = {}      # tx channel -> samples in `transmitted`
+        self._tx_dropped = {}   # tx channel -> samples a stop dropped from the queue
+        self._txq = None        # the transmit queue, while transmitting through one
+        self.tx_queue = self._tx_seconds(tx_queue)
         self.transmitted = {ch: [] for ch in range(self.channels)}
         self._asked = None      # the channels the driver was asked for (`_set_rx_channels`)
         super().__init__()
@@ -167,6 +175,15 @@ class Sim(_Hooks, NativeDevice):
             raise ValueError(f"block_samples is 1 to {cls.MAX_BLOCK_SAMPLES // int(channels):,} with {int(channels)} "
                              f"channel(s), not {block_samples!r}")
 
+    @staticmethod
+    def _tx_seconds(tx_queue):
+        if tx_queue is None:
+            return None
+        seconds = float(tx_queue)
+        if not 0 < seconds < float("inf"):
+            raise ValueError(f"tx_queue is a number of seconds above 0, not {tx_queue!r}")
+        return seconds
+
     @property
     def _block(self):
         """Samples per delivery at this rate (not paced, time is nothing to a block: `block_samples`)"""
@@ -195,7 +212,7 @@ class Sim(_Hooks, NativeDevice):
             self.transmitted = {ch: [] for ch in range(self.channels)}
             self._gains = [self._default_gains() for _ in range(self.channels)]
             self.channel_db = [0.0] * self.channels
-            self._tx_written, self._tx_gain = {}, {}
+            self._tx_written, self._tx_gain, self._tx_dropped = {}, {}, {}
             self._reset_channels()
             self._asked = None
         self._make_block()

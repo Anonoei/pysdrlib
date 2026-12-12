@@ -204,11 +204,11 @@ class _Stream:
         when samples were lost inside it, up to `retries` times, then raise err.Dropped. Starts receiving if it wasn't,
         and stops it again when the sweep ends (or the loop breaks).
         gain: what `set_rx_gain` takes, set once, after the first retune (a fraction is of the range there, where it
-        follows the frequency: `caps.gain_follows_freq`); "auto" (or "auto-snr"): `find_gain` at each step. With `meta`, each step's
+        follows the frequency: `caps.gain_follows_freq`); "auto" (or "auto-clip"): `find_gain` at each step. With `meta`, each step's
         `RxMeta.gain_db` is the total gain it was received at"""
         return _capture.sweep(self, start, stop, step, count, timeout, meta, channel, repeat, offset, skip, on_drop,
                               retries, gain)
-    def find_gain(self, channel=0, count=65536, max_clip=_gain.MAX_CLIP, clip_level=_gain.CLIP_LEVEL, headroom_db=0.0, confirm=None,
+    def find_gain(self, channel=0, count=65536, max_clip=_gain.MAX_CLIP, clip_level=_gain.CLIP_LEVEL, headroom_db=None, confirm=None,
                   timeout=None, skip=0, capture=None, goal="clip", report=False, knee_margin_db=6.0, near=None):
         """The highest receive gain at which the signal doesn't clip (or with goal="snr", the least below it with the
         best SNR), found by bisecting the gains the device can set (clipping only grows with gain), and set. Returns it
@@ -219,11 +219,14 @@ class _Stream:
 
         At each step the gain is set (skipping its settling, `flush=True`), `skip` more samples are discarded, and
         `count` are read; a block clips when more than `max_clip` of its samples have I or Q at `clip_level` of full
-        scale or beyond (`clip_fraction`). Where a DDC makes the rate (`ddc`), it counts the
+        scale or beyond (`clip_fraction`), or when 8 within 64 samples do: a burst, however long the block. Where a DDC makes the rate (`ddc`), it counts the
         samples at full scale going into it too: a strong signal outside the band it keeps still overloads the converter, and
         its distortion lands inside. For a bursty signal (TDMA, WiFi, BLE...) `count` must span a burst: a window that misses
         them reads as clean. confirm: then read this many samples (default 4 * count) at the gain found, and step down
-        while that clips. headroom_db: back off this much below the gain found.
+        while that clips. headroom_db: back off this much below the gain found. None (the default): 6 dB where the signal
+        comes and goes (its loudest 256 samples 6 dB or more over its quiet ones), as a later burst may be stronger than
+        any seen, and none where it is steady; 0: the highest that doesn't clip, whatever the signal. A burst under 8 samples passes as clean (unless it
+        is more than `max_clip` of a block); a `max_clip` of 0.125 or more tolerates impulses of 8.
         Channels whose gain is one setting (`caps.shared["gain"]`) get the gain at which none clips.
         The gain mode is set to "manual" (an AGC would undo it). Starts receiving if it wasn't, and stops it again; when
         already receiving, the channels must be among `rx_channels`. The result holds while the signal stays as it was.
@@ -234,7 +237,7 @@ class _Stream:
         the gain that clips is bracketed, then bisects. Two or three reads where the result hasn't moved, instead of
         the ~log2(settings) of starting from the most gain.
 
-        goal="snr": the gain that doesn't clip is a ceiling, not the aim. Past a point more gain buys no SNR: the noise
+        goal="snr": the gain that doesn't clip (less `headroom_db`) is a ceiling, not the aim. Past a point more gain buys no SNR: the noise
         that sets it comes from before the gain (the antenna, the front end) and grows with the signal, while what more
         gain does still grow is distortion (third-order products rise 3 dB for each dB), compression the clip test can't
         see, and LO leakage. So the noise floor is measured at gains up to the ceiling, the knee where the front end's
@@ -247,14 +250,18 @@ class _Stream:
         stops rising at the top is compression, left out of the fit and a cap on the gain; a knee below the least gain
         measured shows nothing about the least gains (where a radio's noise figure worsens), so the gain is at least
         12 dB over the least.
-        The floor is the median bin of the quietest part of each read (`gain.quiet_floor`: bursts don't raise it),
+        The floor is the median bin of the quiet stretches of each read (`gain.quiet_floor`: bursts with gaps of 320
+        samples or more don't raise it; `count` has to span a gap, as it has to span a burst. Where the floors along the
+        gains can't be of one signal, the bursts are longer than `count`, and the search goes again with reads of 0.25 s,
+        at most 4 Mi samples),
         leaving DC out; a signal that is always there over more than half the band reads as the floor. Where there are
         strong signals, their own SNR is the check on the knee: if it still grows past it (a busy band, or a radio whose
         floor the model misreads), the gain goes up to where it stops (`gain.plateau`: fitted, as one read's SNR moves
         a dB or two). Spurs of the radio's own (clocks, the ADC: they don't grow with the gain) are left out of that,
         and listed in `report`'s `spurs_hz`. On a radio with several
         stages, the splits of the gain chosen are compared, and the one with the least noise for the gain kept, if
-        it beats the radio's own split by over 0.5 dB (`capture.best_split`: gain nearer the antenna lowers the
+        it beats the radio's own split by over 0.5 dB, twice, by the gain the strong signals show (`capture.best_split`:
+        gain nearer the antenna lowers the
         noise figure, where the antenna's noise doesn't dominate); the split set is `report`'s `stages_db`. A later
         `set_rx_gain` puts the radio's own split back. DC offset and LO leakage don't go with gain: `report`'s `dc_db` says how
         strong they are, and `dc_correction` (or the radio's own, or tuning off the signal: `sweep(offset=)`)

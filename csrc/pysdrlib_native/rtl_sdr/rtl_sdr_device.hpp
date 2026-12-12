@@ -63,6 +63,9 @@ public:
     std::string tuner() const;                  // "R820T", "E4000"...
     std::tuple<std::string, std::string, std::string> usb_strings() const;   // manufacturer, product, serial
 
+    // Samples in each of the stream's USB transfers (0 before one was started)
+    uint32_t transfer_samples() const { return transfer_samples_; }
+
 protected:
     HardwareError not_open_error() const override;
 
@@ -73,6 +76,8 @@ private:
     std::mutex stream_mutex_;
     std::thread reader_;
     std::atomic<bool> running_{false};
+    std::atomic<uint32_t> transfer_samples_{0};
+    bool manual_ = false;   // the tuner is known to be in manual gain
 };
 
 // Dongles attached (they need not be openable)

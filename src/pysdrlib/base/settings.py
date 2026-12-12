@@ -10,6 +10,7 @@ class native:
     DDC_BANDWIDTH = 0.8      # the share of a DDC's rate out that is passband (flat): its default
     DDC_REJECTION = 100.0    # dB: how far down its stopband is, by default
     OFFSET_USABLE = 0.4      # the share of the hardware's rate either side of its centre `set_rx_offset` may move a stream's edge to
+    AT_ONCE_MOST = 2.0       # an LO offset takes a hardware rate up to this many times the one it needs, to not stop the stream
     DDC_MIN_RATE = 1000.0    # S/s: the lowest rate a DDC makes (below it a block of its output takes longer than a read waits)
 
 class lifetime:
@@ -21,7 +22,8 @@ class tx:
     BLOCK = 1 << 17          # the most samples a transmit queue may take in one piece (a remote device's blocks)
 
 class track:
-    LOOK = 65536             # samples at the end of each read the tracker looks at (clipping, the floor)
+    LOOK = 65536             # samples at the end of each read the floor is taken from, and the stretches clipping is judged in
+    BACKOFF_DB = 6.0         # how far below a gain that clipped the gain stays, until a retune or a floor move
     LEAST = 4096             # fewer than this in a read: no floor from it (clipping is still looked for)
     MOST = 1 << 20           # the longest look a search takes for `set_rx_gain_mode(seconds=)` (its last is 4 times it)
     FLOOR_EVERY = 0.1        # seconds between looks at the floor (a spectrum of each read would not keep up at 10 MS/s)
@@ -41,6 +43,18 @@ class io:
 
 class gain:
     NFFT = 1024              # bins of the spectra `find_gain(goal="snr")` measures the noise floor and distortion in
+    BLOCK = 256              # samples of the blocks a read's quiet stretches are picked from (`gain.quiet_frames`)
+    QUIET_BLOCKS = 8         # the quiet level is the power of this quietest block
+    QUIET_FRAMES = 8         # frames of NFFT a spectrum of the quiet wants (a read of under twice as many is used whole)
+    QUIET_DB = 1.5           # blocks this far over it are quiet: a steady signal's all but are, a burst's are not
+    CLUSTER = 8              # this many samples clipping within CLUSTER_SPAN are a burst clipping, whatever share of a look
+    CLUSTER_SPAN = 64
+    BURST_DB = 6.0           # a loudest block this far over the quiet: the signal comes and goes (`find_gain(goal="snr")`)
+    TORN_DB = 6.0            # a floor this far lower at a higher gain, or ...
+    TORN_RISE_DB = 10.0      # ... this far more risen than the gain: bursts longer than a look (a front end near its limit raises its floor by more than the gain: less)
+    BURST_SECONDS = 0.25     # ... and `find_gain(goal="snr")` then looks this long at a time
+    BURST_MOST = 1 << 22     # ... of at most this many samples
+    BURST_HEADROOM_DB = 6.0  # ... and the gain stays this far under the highest that didn't clip, for a stronger one
     LADDER = 7               # gains `find_gain(goal="snr")` measures the noise floor at, from the least to the ceiling
     STEP_DB = 6.0            # the least gain step its distortion test compares across (linear: 6 dB; third-order: 18)
     MAX_BACKOFF_DB = 12.0    # how far below the knee (or the ceiling) distortion may push the gain (two steps)
@@ -52,6 +66,7 @@ class gain:
     SPUR_RISE = 0.3          # a bin over the floor that grows less than this share of the gain: a spur of the radio's own
     SPLITS = 12              # splits of the gain chosen between the stages that are compared (radios with several stages)
     SPLIT_TOL_DB = 0.5       # how close to the quietest split another may be and win by having less gain in front
+    SPLIT_TRUST_DB = 6.0     # how far from its nominal gain a split's strong signals may show it before they are not believed
 
 class station:
     GAIN_SLACK = 0.05        # dB two gains may differ and still be the same one (a level calibration's point)

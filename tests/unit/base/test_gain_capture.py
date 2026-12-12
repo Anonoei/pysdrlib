@@ -3,6 +3,7 @@ import numpy as np
 import pytest
 
 import pysdrlib
+from pysdrlib.base.caps import GainStage
 from pysdrlib import clip_fraction, units
 
 SIM = {"tones": [(100e3, -10)], "gain_ref": 30, "realtime": False}
@@ -93,6 +94,97 @@ def test_snr_goal_stops_at_the_knee_with_the_snr_of_the_most_gain():
         assert not r.nonlinear_hz and len(r.floor_db) >= 5
 
 
+def qpsk_bursts(on, every):
+    """Bursts filling FLAWED's band at 2 MS/s"""
+    return [{"offset": 0, "level": -60, "period": every, "duration": on, "symbol_rate": 2e6 / 1.35}]
+
+
+@pytest.mark.parametrize("on, every", [(0.5e-3, 10e-3), (0.5e-3, 5e-3), (1e-3, 2e-3), (0.8e-3, 1e-3)])
+def test_frequent_bursts_are_not_taken_for_the_noise_floor(on, every):
+    """Every eighth of a read held one, so the floor was the bursts': 20-32 dB where 66 is right, losing them 39 dB"""
+    with pysdrlib.open("sim", **{**FLAWED, "tones": [], "bursts": qpsk_bursts(on, every)}) as sdr:
+        sdr.initialize(freq=100e6, rate=2e6)
+        sdr.set_rx_gain("auto")
+        assert sdr.get_rx_gain_db() == pytest.approx(66, abs=2)
+
+
+def bursts_found(rate, level, duration, period, **kw):
+    """The gain report where only bursts filling the band are there to find"""
+    bursts = [{"offset": 0, "level": level, "period": period, "duration": duration, "symbol_rate": 0.8 * rate}]
+    with pysdrlib.open("sim", **{**FLAWED, "tones": [], "bursts": bursts}) as sdr:
+        sdr.initialize(freq=100e6, rate=rate)
+        return sdr.find_gain(report=True, **kw)
+
+
+@pytest.mark.parametrize("rate, duration, period", [
+    (2e6, 0.2, 0.3),           # longer than a look: each gain read in a burst or between two
+    (20e6, 200e-6, 216e-6),    # gaps of 320 samples
+])
+def test_long_bursts_and_short_gaps_are_not_taken_for_the_noise_floor(rate, duration, period):
+    assert bursts_found(rate, -60, duration, period, goal="snr").gain_db == pytest.approx(66, abs=2)
+
+
+def test_floors_are_torn_only_where_one_signal_cant_give_them():
+    from pysdrlib.base.capture import _torn
+    assert not _torn({0: -101.0, 8: -98.0, 17: -91.0, 25: -83.0, 33: -75.0, 42: -65.6, 50: -50.8})   # (a B210 near its limit: 6.8 dB over)
+    assert not _torn({0: -90.0, 20: -90.0, 40: -90.0})        # (all front end noise: the floor doesn't move)
+    assert _torn({0: -60.0, 20: -90.0})                       # lower at a higher gain
+    assert _torn({0: -100.0, 20: -60.0})                      # 20 dB more than the gain
+    assert not _torn({0: -100.0})
+
+
+@pytest.mark.parametrize("goal", ["clip", "snr"])
+def test_a_burst_of_ten_samples_clipping_is_seen(goal):
+    """0.005% of a look of 0.1 s: under `max_clip`, it passed at every gain"""
+    r = bursts_found(2e6, -30, 5e-6, 50e-3, goal=goal, count=200_000)
+    assert r.gain_db <= 60
+
+
+def test_a_cluster_of_clipped_samples_counts_however_long_the_look():
+    x = np.zeros(1 << 16, np.complex64)
+    x[1000::5000] = 1.0   # 13 samples, each alone
+    assert gains.clip_share(x) == clip_fraction(x) > 0
+    x[:] = 0
+    x[500:507] = 1.0
+    assert gains.clip_share(x) == clip_fraction(x)
+    x[507] = 1.0j
+    assert gains.clip_share(x) == 8 / 64   # (settings.gain's CLUSTER of CLUSTER_SPAN)
+    assert gains.clip_share(np.stack([x, np.zeros_like(x)])).tolist() == [8 / 64, 0.0]
+    x[:] = 1.0
+    assert gains.clip_share(x) == 1.0 and gains.clip_share(x[:0]) == 0.0
+
+
+def test_snr_goal_leaves_room_over_a_signal_that_comes_and_goes():
+    """Where the ADC's noise would have it take everything: not for bursts, as the next may be stronger"""
+    kw = {**FLAWED, "tones": [], "noise": -150}
+    bursts = qpsk_bursts(1e-3, 5e-3)
+    bursts[0]["level"] = -40
+    for found_in, margin in (({"tones": [(100e3, -40)]}, 0), ({"bursts": bursts}, 6)):
+        with pysdrlib.open("sim", **{**kw, **found_in}) as sdr:
+            sdr.initialize(freq=100e6, rate=2e6)
+            for goal in ("snr", "clip"):
+                r = sdr.find_gain(goal=goal, report=True)
+                assert r.gain_db == pytest.approx(r.clip_db - margin, abs=1), goal
+            for word in ("auto", "auto-clip"):
+                sdr.set_rx_gain(word)
+                assert sdr.get_rx_gain_db() == pytest.approx(r.clip_db - margin, abs=1), word
+            for headroom in (0, 12):   # (said: exactly that)
+                r = sdr.find_gain(report=True, headroom_db=headroom)
+                assert r.gain_db == pytest.approx(r.clip_db - headroom, abs=1)
+
+
+def test_a_steady_signal_keeps_every_frame_and_bursts_leave_the_gaps():
+    rng = np.random.default_rng(0)
+    noise = (0.01 * (rng.standard_normal(1 << 17) + 1j * rng.standard_normal(1 << 17))).astype(np.complex64)
+    assert len(gains.quiet_frames(noise)) == len(noise)
+    x = noise.copy()
+    for at in range(0, len(x), 4096):   # (half of it, 20 dB up: gaps of two frames)
+        x[at:at + 2048] *= 10
+    quiet = gains.quiet_frames(x)
+    assert len(quiet) == len(x) // 2 and gains.burst_db(noise) < 2 and gains.burst_db(x) > 18 and gains.quiet_floor(x) == pytest.approx(gains.quiet_floor(noise), abs=0.5)
+    assert np.mean(gains.quiet_psd(x)) == pytest.approx(np.mean(gains.quiet_psd(noise)), abs=1.5)
+
+
 def test_snr_goal_steps_down_out_of_distortion():
     # IM3 = 3 (g - 90) dBFS at 130+30 and 100-30 kHz: well over the floor at the knee, under it ~8 dB lower
     with pysdrlib.open("sim", **FLAWED, oip3=0) as sdr:
@@ -136,14 +228,19 @@ def test_snr_goal_on_a_radio_its_adc_limits_takes_the_most():
         assert r.snr_loss_db is None   # (unknown: more gain would be all SNR)
 
 
-def test_auto_snr_is_a_gain():
-    assert units.parse_gain("auto-snr") == "auto-snr"
+def test_auto_is_the_gain_for_snr_and_auto_clip_the_most_that_does_not_clip():
+    assert units.parse_gain("auto") == "auto" and units.parse_gain("auto-clip") == "auto-clip"
+    with pytest.raises(ValueError):
+        units.parse_gain("auto-snr")
     with pysdrlib.open("sim", **FLAWED) as sdr:
         sdr.initialize(freq=100e6, rate=1e6)
-        sdr.set_rx_gain("auto-snr")
+        sdr.set_rx_gain("auto")
         assert sdr.get_rx_gain_db() == pytest.approx(66, abs=2)
-        steps = [m.gain_db for _, _, m in sdr.sweep([100e6], count=1000, gain="auto-snr", meta=True)]
+        steps = [m.gain_db for _, _, m in sdr.sweep([100e6], count=1000, gain="auto", meta=True)]
         assert steps[0] == pytest.approx(66, abs=2)
+        sdr.set_rx_gain("auto-clip")
+        most = sdr.get_rx_gain_db()
+        assert most > 70 and most == sdr.find_gain(report=True).gain_db
         with pytest.raises(pysdrlib.err.InvalidValue):
             sdr.find_gain(goal="loud")
 
@@ -227,7 +324,7 @@ def test_the_quietest_split_moves_gain_forward():
     from pysdrlib.base import capture
     dev = Staged({"A": 0, "B": 40})
     reports = {0: gains.GainReport(0, 0, 40)}
-    found = capture.best_split(dev, (0,), {0: 40}, dev.look, 65536, 1e-4, 0.98, reports)
+    found = capture.best_split(dev, (0,), dev.look, 65536, 1e-4, 0.98, reports)
     split, total, _ = found[0]
     assert split["A"] == 30 and total == 40 and reports[0].split_db > 10
 
@@ -236,7 +333,7 @@ def test_a_split_within_the_tolerance_stays_the_radios():
     from pysdrlib.base import capture
     dev = Staged({"A": 30, "B": 10})   # already the quietest
     reports = {0: gains.GainReport(0, 0, 40)}
-    assert capture.best_split(dev, (0,), {0: 40}, dev.look, 65536, 1e-4, 0.98, reports) == {}
+    assert capture.best_split(dev, (0,), dev.look, 65536, 1e-4, 0.98, reports) == {}
     assert reports[0].split_db == 0.0
 
 
@@ -246,8 +343,58 @@ def test_a_split_that_adds_gain_is_not_quieter():
     dev.look = lambda n, s=dev: np.atleast_2d((1e-3 * (s.rng.standard_normal(n) + 1j * s.rng.standard_normal(n)))
                                               .astype(np.complex64))   # noise after every stage: no split helps
     reports = {0: gains.GainReport(0, 0, 39)}
-    found = capture.best_split(dev, (0,), {0: 39}, dev.look, 65536, 1e-4, 0.98, reports)
+    found = capture.best_split(dev, (0,), dev.look, 65536, 1e-4, 0.98, reports)
     assert all(sum(split.values()) <= 39 for split, _, _ in found.values())
+
+
+def test_the_radios_split_making_less_than_asked_does_not_hide_the_quieter_ones():
+    """A HackRF's own split of 55 dB makes 54: splits making 55 were read, then not compared, and the amp stayed off"""
+    from pysdrlib.base import capture
+    dev = Staged({"A": 0, "B": 39})
+    reports = {0: gains.GainReport(0, 0, 40)}
+    found = capture.best_split(dev, (0,), dev.look, 65536, 1e-4, 0.98, reports)
+    split, total, _ = found[0]
+    assert split["A"] == 30 and total == 39 and reports[0].split_db > 10
+
+
+def test_the_most_gain_in_front_clipping_leaves_the_others_to_try():
+    from pysdrlib.base import capture
+    dev = Staged({"A": 0, "B": 40})
+    look = lambda n: np.ones((1, n), np.complex64) if dev.gains["A"] == 30 else dev.look(n)
+    reports = {0: gains.GainReport(0, 0, 40)}
+    found = capture.best_split(dev, (0,), look, 65536, 1e-4, 0.98, reports)
+    assert found[0][0]["A"] == 20
+
+
+def test_a_stage_that_gives_more_than_it_says_is_judged_by_the_signals():
+    """A HackRF's 11 dB amplifier gives about 14: by the nominal gain it looked noisier than leaving it off"""
+    from pysdrlib.base import capture
+    dev = Staged({"A": 0, "B": 40})
+
+    def look(n):
+        a = dev.gains["A"] * 1.4   # (what A really gives: 14 dB of its 10)
+        b = dev.gains["B"]
+        sigma = np.sqrt((10 ** ((a + b - 80) / 10) + 10 ** ((b - 80) / 10)) / 2)
+        noise = sigma * (dev.rng.standard_normal(n) + 1j * dev.rng.standard_normal(n))
+        tones = sum(np.exp(2j * np.pi * f * np.arange(n)) for f in (0.1, 0.2, -0.3))
+        return np.atleast_2d(noise + 10 ** ((a + b - 60) / 20) * tones).astype(np.complex64)
+
+    dev.rx_gain_stages = lambda ch: {"A": GainStage(10, 0, 10), "B": GainStage(1, 0, 40)}
+    reports = {0: gains.GainReport(0, 0, 40)}
+    found = capture.best_split(dev, (0,), look, 65536, 1e-4, 0.98, reports)
+    # (10 dB more in A: 1.2 dB noisier by the nominal gain, 2.8 dB better SNR where it gives 14)
+    assert found[0][0]["A"] == 10
+
+
+def test_a_split_that_wins_only_once_is_not_taken():
+    """Traffic that comes and goes between reads looks like a quieter split, once"""
+    from pysdrlib.base import capture
+    dev = Staged({"A": 30, "B": 10})   # already the quietest
+    reads = []
+    look = lambda n: (reads.append(n), dev.look(n) * (4 if len(reads) == 1 else 1))[1]   # (the own: louder, once)
+    reports = {0: gains.GainReport(0, 0, 40)}
+    assert capture.best_split(dev, (0,), look, 65536, 1e-4, 0.98, reports) == {}
+    assert reports[0].split_db == 0.0
 
 
 def test_the_split_search_bisects():
@@ -257,9 +404,9 @@ def test_the_split_search_bisects():
     reads = []
     look = lambda n: (reads.append(n), dev.look(n))[1]
     reports = {0: gains.GainReport(0, 0, 40)}
-    found = capture.best_split(dev, (0,), {0: 40}, look, 65536, 1e-4, 0.98, reports)
+    found = capture.best_split(dev, (0,), look, 65536, 1e-4, 0.98, reports)
     # (A 30 is the quietest; 28 and 26 are within 0.5 dB of it, with less gain in front)
-    assert 26 <= found[0][0]["A"] <= 30 and len(reads) <= 7
+    assert 26 <= found[0][0]["A"] <= 30 and len(reads) <= 9   # (the last two: the winner and the own, again)
 
 
 def test_every_hackrf_total_is_tried_with_the_amp_on_and_off():

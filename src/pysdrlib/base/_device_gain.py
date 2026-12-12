@@ -18,8 +18,9 @@ class _Gain:
           same place in the range on every device, so it is what code for more than one kind of radio gives. A number
           outside 0-1 raises `err.InvalidValue` rather than being clamped: it is nearly always meant as decibels
         - `units.dB(30)`: decibels, which mean different things on different radios
-        - "auto": the highest gain that doesn't clip what is there now (`find_gain`; not for one stage)
-        - "auto-snr": the least gain that gives the best SNR, below that (`find_gain(goal="snr")`)
+        - "auto": the least gain that gives about the best SNR for what is there now, without clipping it
+          (`find_gain(goal="snr")`; not for one stage)
+        - "auto-clip": the highest gain that doesn't clip it (`find_gain`): quicker, and often not the best reception
         - None: the defaults
         flush: while receiving, discard what was received before the change and its settling time (see `set_rx_freq`).
         Returns the gain in effect, as it was asked for: a `units.dB` for a `units.dB`, else the fraction"""
@@ -141,18 +142,19 @@ class _Gain:
         return spec.min, spec.max
 
     def rx_gain_modes(self, channel=0):
-        """["manual"] and, when the receiver can set its own gain, "agc"; and pysdrlib's "track" and "track-snr\""""
+        """["manual"] and, when the receiver can set its own gain, "agc"; and pysdrlib's "track" and "track-clip\""""
         return list(self.caps.gain_modes[self._direction("rx", channel)])
     def tx_gain_modes(self, channel=0):
         """The transmitter's gain modes (["manual"])"""
         return list(self.caps.gain_modes[self._direction("tx", channel)])
-    def set_rx_gain_mode(self, mode, channel=0, seconds=None, headroom_db=0.0):
+    def set_rx_gain_mode(self, mode, channel=0, seconds=None, headroom_db=None):
         """"agc": the radio sets its own gain as it receives, "manual": the gain last set (`set_rx_gain("auto")` is another
-        thing: pysdrlib measures and sets a gain once, on any radio). "track" and "track-snr" (every
-        receiver with gain stages): `find_gain` (goal "clip" or "snr") searched again between reads when receiving
+        thing: pysdrlib measures and sets a gain once, on any radio). "track" and "track-clip" (every
+        receiver with gain stages): `find_gain` (goal "snr" or "clip", as `set_rx_gain`'s "auto" and "auto-clip") searched again between reads when receiving
         starts, the channel is retuned, a read clips, or the noise floor moves and stays moved (`pysdrlib.base.track`).
         For those two, as `find_gain`'s: seconds, how long each of a search's looks is (default: 65536 samples; give it a
-        burst's period for a bursty signal), and headroom_db, how far below the gain found to stay.
+        burst's period for a bursty signal), and headroom_db, how far below the gain found to stay (None: 6 dB
+        where the signal comes and goes).
         Raises `err.NotSupported` for a mode the device lacks, `err.InvalidValue` for these with another mode"""
         search = _track.check_search(mode, seconds, headroom_db)
         self._set_gain_mode_of("rx", mode, channel)
@@ -184,6 +186,13 @@ class _Gain:
         self._gain_mode[(d, channel)] = mode
         return mode
 
+    def _hold_below(self, channel, ceiling):
+        """The tracked channel's gain, brought down to `ceiling` dB (None: any) where a search went over it"""
+        if ceiling is None or self.get_rx_gain_db(channel=channel) <= ceiling + 1e-9:
+            return
+        steps = _gain.settings_of(self.rx_gain_stages(channel))
+        self.set_rx_gain(units.dB(max([g for g in steps if g <= ceiling] or steps[:1])), channel=channel, flush=True)
+
     def _track_read(self, channels, samples, metas):
         """After a read: the tracked channels' gains searched again where it showed a reason to (`base.track`)"""
         if self._tracking:
@@ -193,8 +202,11 @@ class _Gain:
         for i, ch in enumerate(channels):
             tracker = self._trackers.get(ch)
             if tracker is not None:
-                retuned = any(e.kind in ("freq", "rate") for e in metas[i].events)
-                why = tracker.observe(now, samples[i], retuned)
+                # (a flushed change leaves no event: what the block was received at says it too)
+                tuned, was = (metas[i].freq, metas[i].rate), tracker.tuned
+                tracker.tuned = tuned
+                retuned = any(e.kind in ("freq", "rate") for e in metas[i].events) or was not in (None, tuned)
+                why = tracker.observe(now, samples[i], retuned, metas[i].overload)
                 if why:
                     due[ch] = why
         if not due:
@@ -205,11 +217,16 @@ class _Gain:
             for goal, seconds, headroom_db in sorted(set(asked.values()), key=str):
                 chs = [ch for ch in due if asked[ch] == (goal, seconds, headroom_db)]
                 before = {ch: self.get_rx_gain_db(channel=ch) for ch in chs}
+                for ch in chs:
+                    if due[ch] in ("clipping", "the converter overloaded"):
+                        self._trackers[ch].clipped(before[ch])
                 try:
-                    search = {"headroom_db": headroom_db} if headroom_db else {}
+                    search = {} if headroom_db is None else {"headroom_db": headroom_db}
                     if seconds:
                         search["count"] = _track.samples(seconds, self.get_rx_sample_rate(chs[0]))
                     self.find_gain(channel=chs if len(chs) > 1 else chs[0], goal=goal, near=before, **search)
+                    for ch in chs:
+                        self._hold_below(ch, self._trackers[ch].ceiling)
                 except Exception as exc:   # (a search that failed is tried again after the hold, not every read)
                     self.log.warning("gain tracking: the search on channel %s failed: %s", chs, exc)
                 for ch in chs:

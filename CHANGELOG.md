@@ -29,8 +29,15 @@ put. The simulated radios and the air model much more.
   7 MHz on a B210 tuned 50 MHz). So does a transmit sample rate out of range. Gain, receive rate and filter are clamped as
   before, and receive rates the hardware can't make still come from the software DDC. A `shm` stream's frequency is its
   publisher's, so asking for another raises too.
-- The radio's own gain control is the gain mode `"agc"` (was `"auto"`). `set_rx_gain("auto")` is unchanged: pysdrlib
-  measures and sets a gain once, on any radio.
+- `"auto"` gain (`set_rx_gain`, `initialize`, `sweep`, `record`, `--gain`, the `gain` control) is now the least gain with
+  about the best SNR, which was `"auto-snr"`. The highest gain that doesn't clip, `"auto"` before, is `"auto-clip"`, and
+  `"auto-snr"` is gone. `find_gain()` itself is as before.
+- The gain modes follow: `"track"` keeps the SNR gain up to date, which was `"track-snr"`, `"track-clip"` the highest
+  that doesn't clip, `"track"` before, and `"track-snr"` is gone. A search for SNR takes more reads than one for
+  clipping (the new `"auto"` and `"track"`).
+- The radio's own gain control is the gain mode `"agc"` (was `"auto"`).
+- Where the signal comes and goes, every gain search (`find_gain`, `"auto"`, `"auto-clip"`, tracking) now stays 6 dB under
+  the highest gain that didn't clip. `headroom_db` defaults to None for that (it was 0); `headroom_db=0` is the highest.
 - A USRP's `time()` is `get_time()`, and a bladeRF's sensor names are prefixed as a USRP's are
   (`mboard.rfic_temperature`, `mboard.pll_locked`).
 - A `Sim` given a `seed` makes different (equally random) noise than before. The air and `Sim` need the `_samples`
@@ -52,11 +59,12 @@ Finding servers:
 Knowing less about the radio:
 
 - `set_rx_lo_offset(hz)` keeps the radio's LO away from the frequency received, out of the band: LO leakage and DC are no
-  longer in the middle of the stream. The hardware runs faster and the software DDC brings the stream back.
+  longer in the middle of the stream. The hardware runs faster and the software DDC brings the stream back. On a B210 it
+  takes a rate the running master clock gives where one has room, so the stream doesn't stop for a clock change.
 - `pysdrlib.get_include()`: C++ headers for a program that builds its own extension, today pysdrlib's FFT
   (`pysdrlib/fft/fft.hpp`: complex and real input, single and double precision, sizes with factors of 2, 3 and 5).
 - `RxMeta.overload` (a DDC's input at full scale) reaches a server's clients too, a few times a second.
-- `set_rx_gain_mode("track" or "track-snr", seconds=, headroom_db=)`: how long each look of a search is, and how far below
+- `set_rx_gain_mode("track" or "track-clip", seconds=, headroom_db=)`: how long each look of a search is, and how far below
   the gain found to stay.
 - `capabilities()` of a radio not open lists the radio's own gain control, `"agc"` (RTL-SDR, B2xx, bladeRF).
 - `get_rx_freq_range(channel)` and `get_tx_freq_range(channel)`: the frequencies over the air the setters accept now,
@@ -76,6 +84,8 @@ Knowing less about the radio:
 
 Antennas, the simulator and the air:
 
+- `Sim(tx_queue=seconds)` transmits as a radio does: `write` fills a queue that is sent at the transmit rate, and
+  stopping or closing without draining drops what hasn't gone.
 - An antenna can have a `tx_optimal`, the ranges transmit chains use in place of its `optimal` (frontends files and
   `base.antennas.Antenna`).
 - An `Air` has a link: `delay` and `delay_rate`, `doppler` and `doppler_rate` (phase-continuous), `phase`, and `noise`
@@ -119,6 +129,8 @@ Running a server and transmitting:
 
 ### Changed
 
+- An RTL-SDR changes gain and gets fresh samples in about half the time (its USB transfers are about 5 ms, not 55 ms
+  at 2.4 MS/s, and a gain change sends half as much): a gain search there takes about 2 s, not 3 to 6.
 - In a source checkout `pysdrlib build` also compiles pysdrlib's own extensions in place, those whose sources changed.
 - The air's mixing, and the simulated radios' noise, tones and receiver flaws, are C++ with the GIL released, vectorized
   (AVX2, AVX-512: the CPU picks, and `PYSDRLIB_SIMD` caps it), all giving the same bits for any block size: about 5x
@@ -135,12 +147,30 @@ Running a server and transmitting:
 
 ### Fixed
 
+- RTL-SDR: on a host where the first USB write while streaming stalls, a change of sample rate (or of LO offset) could
+  leave the tuner's narrow filter of the old rate on, without an error: what was away from the centre was cut off.
 - After a flushed retune or gain change through the software DDC, the samples in transit were skipped at the stream's
   rate, not the hardware's: a HackRF read at 48 kS/s waited 2.75 s (now 0.15 s). A read of a few samples after a flush
   skipped them a few at a time.
 - `find_gain` and gain mode `"track"` through the software DDC (or on an RX-888) counted overload from samples still at
   the gain before, and could settle tens of dB low (a HackRF with `set_rx_lo_offset`: 54 dB where 92 was right).
   `RxMeta.overload` after a flushed change counted them too.
+- Gain modes `"track"` and `"track-clip"` didn't see a converter overloaded through the software DDC (or on an RX-888) by
+  a signal outside the band: the gain stayed where it was.
+- The help of the `gain` and `gain_mode` controls (`pysdrlib.controls`) names `track-clip`.
+- `find_gain(goal="snr")` on a radio with several gain stages often kept the radio's own split without comparing the
+  others, and judged them by their nominal gain: a HackRF's amplifier stayed off where it was worth 10 dB of SNR.
+- `find_gain(goal="snr")` took frequent bursts for the noise floor and set far too little gain (20 dB where 66 was
+  right, 39 dB of their SNR lost), and gain tracking took them for a floor that moved, searching again and again.
+  So did bursts longer than a look (the search now reads again with looks of 0.25 s, at most 4 Mi samples, which takes
+  seconds), and bursts with gaps of 16 us at 20 MS/s.
+  A front end near its limit, whose floor rises by more than the gain, no longer sets it off (a B210 at 98 MHz: 4 s).
+- `find_gain`, gain `"auto"`/`"auto-clip"` and tracking passed a gain as clean while a short strong burst in a long look
+  clipped: 8 clipped samples within 64 now count, whatever share of the look they are.
+- Gain tracking returned to a gain that had just clipped when its search missed the burst, over and over; it now stays
+  6 dB below it until a retune or a floor move. And it looked for clipping only in the last 65,536 samples of a read.
+- Gain tracking didn't search again after a retune with `flush=True`.
+- A `read` of several channels reported only the overload of its first 20 ms (`RxMeta.overload`).
 - A server that could not start (its port taken, say) could hang the program later, in Python's garbage collector.
 - A HackRF whose sample rate was changed straight after `start_rx` stalled, or delivered a fifth of the rate, until
   stopped and started again.

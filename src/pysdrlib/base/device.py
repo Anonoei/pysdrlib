@@ -181,7 +181,7 @@ class Device(_Tuning, _Gain, _Controls, _Info, _Stream, _Hooks):
         self._caps = None
         self._caps_open = False
         self._usb_speed = None      # the USB link's Mbit/s, once known (`base.usb`)
-        self._trackers = {}         # channel -> `track.Tracker` (gain mode "track" or "track-snr")
+        self._trackers = {}         # channel -> `track.Tracker` (gain mode "track" or "track-clip")
         self._tracking = False      # a tracker's search is under way (its reads aren't looked at)
         self._usb_warned = set()    # (rate, channels) the link was said to be too slow for
         self._rx_channels = (0,)    # what the receive stream carries (slot k: the k-th of them)
@@ -282,7 +282,7 @@ class Device(_Tuning, _Gain, _Controls, _Info, _Stream, _Hooks):
             self._tune_freq(self.get_rx_freq(ch), "rx", ch, False)
     def initialize(self, freq=None, rate=None, rx_gain=None, tx_gain=None):
         """Tune the receiver (and the transmitter, where it has its own synthesizer) to `freq` and `rate`, and set the gains.
-        Each gain is what `set_rx_gain` takes (a fraction, `units.dB(30)` or, to receive, "auto"), None (the defaults), or
+        Each gain is what `set_rx_gain` takes (a fraction, `units.dB(30)` or, to receive, "auto" or "auto-clip"), None (the defaults), or
         a dict of stages, `{"IF": units.dB(16), "BB": 0.5}` (see `rx_gain_stages()`; a stage not named keeps the device's).
         Returns channel 0's `get_rx_context()`: the frequency, rate, gains and port in effect"""
         self.log.trace("initialize(freq=%s, rate=%s, rx_gain=%s, tx_gain=%s)", freq, rate, rx_gain, tx_gain)

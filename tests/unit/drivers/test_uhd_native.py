@@ -64,6 +64,7 @@ def run(built, name):
                                   "two_channels_stream_after_a_rate_change", "two_channels_survive_a_rate_change",
                                   "a_clock_change_shows_as_a_gap", "a_clock_two_channels_cannot_have",
                                   "a_rate_that_moves_the_clock_shows_as_a_gap",
+                                  "an_lo_offset_leaves_the_clock_alone", "an_lo_offset_moves_a_clock_with_no_room",
                                   "stop_and_close_from_several_threads"])
 def test_scenario(built, name):
     run(built, name)

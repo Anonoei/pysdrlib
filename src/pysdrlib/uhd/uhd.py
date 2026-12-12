@@ -193,7 +193,8 @@ class B210(USRP):
 
     A change of the master clock, and of the sample rate while two channels stream, starts the receive stream again:
     what goes by meanwhile (about half a second, up to one) shows as lost samples (`RxMeta.gaps`). Before a timed
-    start (`start_rx(at=)`) is due, such a change raises `err.Busy`.
+    start (`start_rx(at=)`) is due, such a change raises `err.Busy`. An LO offset (`set_rx_lo_offset`) takes a hardware
+    rate the master clock already running divides to, where one has room, so turning it on doesn't stop the stream.
 
     The gain is the AD9361's single programmable gain (PGA): `set_rx_pga_gain`/`set_tx_pga_gain`, or the generic
     `set_rx_gain`/`set_tx_gain` (a fraction of the range, or `units.dB`).
@@ -266,6 +267,10 @@ class B210(USRP):
                 self.device.resume_rx()
 
     # --- tuning --- #
+    def _rx_rates_at_once(self, at_least):
+        mcr = self.device.get_master_clock_rate()
+        return [mcr / n for n in (1, *range(2, int((mcr + 1) // at_least) + 1, 2)) if mcr / n >= at_least]
+
     @staticmethod
     def _decimates(mcr, rate):
         """Whether the master clock `mcr` gives sample rate `rate` with no, or an even, decimation"""

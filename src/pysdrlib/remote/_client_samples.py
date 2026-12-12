@@ -83,7 +83,10 @@ class _Samples:
         if "settle" in change:
             self._server_settle = int(change["settle"])
         if "overload" in change:
-            self._overload_counts = {int(ch): tuple(now) for ch, now in change["overload"].items()}
+            counts = {int(ch): tuple(now) for ch, now in change["overload"].items()}
+            self._overload_live = {ch for ch, (over, _) in counts.items()
+                                   if over != self._overload_counts.get(ch, (0, 0))[0]}
+            self._overload_counts = counts
             if not self._overload_counts:
                 self._overload_seen.clear()
 
@@ -96,7 +99,8 @@ class _Samples:
 
     def take_rx_overload(self, channels, who="find_gain"):
         """As the radio's (`Device.take_rx_overload`), from the counts the server sends with the stream: a few times a
-        second, so a read between two of them gets the last figure again"""
+        second, so a read between two of them gets the last figure again (0 once the server says it stopped: it sends
+        no more after that)"""
         if any(ch not in self._overload_counts for ch in channels):
             return None
         shares = []
@@ -108,6 +112,8 @@ class _Samples:
                 share = over / total
             elif total < 0:   # (counted from zero again: a new stream)
                 share = now[0] / now[1] if now[1] else 0.0
+            elif ch not in self._overload_live:
+                share = 0.0
             self._overload_seen[(who, ch)] = (now, share)
             shares.append(share)
         return shares

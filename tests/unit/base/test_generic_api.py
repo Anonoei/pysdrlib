@@ -299,7 +299,7 @@ def test_rtl_sdr_gain_table_and_agc(monkeypatch):
     d._caps = None
     assert d.caps.gains["rx"]["RF"].values[-1] == 49.6
     assert d.set_rx_gain(units.dB(30)) is not None and d.get_rx_gain_db() == 29.7 and d.device.of("set_rx_rf_gain")[-1] == (29.7,)
-    assert d.rx_gain_modes() == ["manual", "agc", "track", "track-snr"]
+    assert d.rx_gain_modes() == ["manual", "agc", "track", "track-clip"]
     d.set_rx_gain_mode("agc")
     assert d.device.of("set_agc")[-1] == (True,) and d.get_rx_gain_mode() == "agc"
     assert len(d.caps.rates) == 2   # the RTL2832U has no rates between them

@@ -220,9 +220,11 @@ class _Tuning:
 
         The frequency and rate you receive don't change, and it holds across `set_rx_freq` and `set_rx_sample_rate`.
         The hardware runs fast enough to have room: at least 2.5 times (`hz` and half the rate), a multiple of the
-        stream's rate where it can, and a transmitter on the same clock runs at that rate too. `err.InvalidValue`, with
-        nothing changed, where no rate the radio sustains has room; a later rate change that leaves none brings the LO as
-        near as it can, with a warning. 0 puts the LO back on the centre. `set_rx_offset` replaces it. The same for every
+        stream's rate where it can, and a transmitter on the same clock runs at that rate too. That can be several times
+        the rate you receive (60 MS/s for 20 MS/s and 11 MHz): a link or host that can't keep up with it loses samples,
+        which `RxMeta.gaps` shows. `err.InvalidValue`, with nothing changed, where no rate the radio sustains has room; a
+        later rate change that leaves none brings the LO as near as it can, with a warning. 0 puts the LO back on the
+        centre. `set_rx_offset` replaces it. The same for every
         channel. `err.NotSupported`: no software DDC (`ddc`, the RX-888's own). Returns the offset in effect"""
         self._ensure_open("set_rx_lo_offset")
         self._check_channel("rx", channel)

@@ -29,6 +29,12 @@ a receiver in another, such as pyspecan opening `sim` with `air="lab"`. A realti
 listing at its first `write`, not when it opens. Each transmit channel is also a `shm` stream,
 so `pysdrlib.open("shm@air-lab.<pid>-0")` receives one transmitter raw.
 
+## Stopping part way
+
+`write` on a sim sends at once, so a test sees what was written. A radio queues it, and a `stop_tx()` or `close()` that
+doesn't drain drops what hasn't gone. `pysdrlib.open("sim", transmit=True, tx_queue=0.25)` does that: a queue of a quarter
+second, sent at the transmit rate. A program that forgets `stop_tx(drain=True)` then loses the end of its burst here too.
+
 ## Channels of your own
 
 Anything can transmit into an air, or receive from it, without a `Sim`: `air.tx_channel(rate, freq, clock)` and

@@ -7,6 +7,7 @@ from .. import err
 from ..air import Air
 from ..base.caps import GainStage
 from ..base.lib import samples as _samples
+from ._txqueue import TxQueue
 
 
 TX_GAIN = GainStage(1, 0, 47, 47)   # the "PA" stage of a transmitting sim: 47 dB is full scale, each dB less is 1 dB down
@@ -202,8 +203,8 @@ class _Hooks:
                 time.sleep(0)  # let the consumer thread run
 
     def _open(self, serial_number=None, index=None, realtime=None, air=None, transmit=None, channels=None,
-              block_samples=None, sample_format=None, **signal):
-        """realtime, air, transmit, channels, block_samples, sample_format: as the constructor's (None: as it was given).
+              block_samples=None, sample_format=None, tx_queue=None, **signal):
+        """realtime, air, transmit, channels, block_samples, sample_format, tx_queue: as the constructor's (None: as it was given).
         signal: as `configure`'s (anything else raises TypeError). serial_number and index pick a unit on a radio: a sim
         is any unit asked for"""
         self._reshape(channels, block_samples, sample_format)
@@ -214,6 +215,8 @@ class _Hooks:
             self.air = self._air(air)
         if transmit is not None:
             self.transmit = bool(transmit)
+        if tx_queue is not None:
+            self.tx_queue = self._tx_seconds(tx_queue)
         if self.air is not None:
             self._air_rx = self.air.rx_channel(self.position, self.velocity, self.ref_ppm, self.phase_noise, self._seed, self._clock)   # (on the samples clock its sample 0 is at 0)
         dev = _samples.NullDevice()
@@ -225,6 +228,7 @@ class _Hooks:
     def _close(self):
         if self.state["rx"]:
             self.stop_rx()
+        self._stop_tx()   # (what its queue still holds never goes out)
         for tx in self._air_tx.values():   # (a transmission lasts until the sim is closed: a receiver behind hears it all)
             tx.close()
         self._air_tx = {}
@@ -279,30 +283,47 @@ class _Hooks:
     def _set_tx_channels(self, channels):
         pass
 
-    # the transmit side: a sink that keeps what was written
+    # the transmit side: a sink that keeps what was written, at once or (`tx_queue`) as a radio's queue sends it
     def _start_tx(self):
-        pass
+        if self.tx_queue is not None:
+            self._txq = TxQueue(self.tx_queue, self._tx_rate_of, self._tx_send)
     def _stop_tx(self):
-        pass
+        queue, self._txq = self._txq, None
+        if queue is not None:
+            for ch, n in queue.close().items():
+                self._tx_dropped[ch] = self._tx_dropped.get(ch, 0) + n
     def _tx_check(self):
-        pass
+        queue = self._txq
+        if queue is not None and queue.error is not None:
+            raise queue.error
+    def _tx_rate_of(self, ch):
+        return self.get_tx_sample_rate(ch) or self._rx_rate
     def _tx_write(self, samples, timeout, slot=0):
         ch = self.tx_channels[slot]
-        self._tx_written[ch] = self._tx_written.get(ch, 0) + len(samples)
+        queue = self._txq
+        if queue is None:
+            self._tx_send(ch, samples)
+            n = len(samples)
+        else:
+            n = queue.put(ch, samples, timeout, self.QUEUE_SAMPLES // self.channels)
+        self._tx_written[ch] = self._tx_written.get(ch, 0) + n
+        return n
+
+    def _tx_send(self, ch, samples):
+        """`samples` go out on channel `ch`: into the air, or kept in `transmitted`"""
         scale = 10 ** ((self._tx_gain.get(ch, TX_GAIN.max) - TX_GAIN.max) / 20)
         samples = self._tx_flaws(np.asarray(samples, dtype=np.complex64))
         if self.air is None:
             x = np.array(samples, dtype=np.complex64)
             self._keep(ch, x * np.float32(scale) if scale != 1 else x)
-            return len(samples)
-        rate = self.get_tx_sample_rate(ch) or self._rx_rate
+            return
+        rate = self._tx_rate_of(ch)
         freq = self.get_tx_freq(ch)
         freq = self._rx_freq if freq is None else freq
         tx = self._air_tx.get(ch)
         if tx is None:
             tx = self._air_tx[ch] = self.air.tx_channel(rate, freq, self._clock, self.position, self.velocity, self.ref_ppm, self.phase_noise, self._seed)
         tx.write(samples, rate, freq, scale=scale)
-        return len(samples)
 
     def _keep(self, ch, x):
         """Add `x` to `transmitted`, dropping the oldest writes past the limit (a server's client writes without end)"""
@@ -327,8 +348,10 @@ class _Hooks:
     def _set_tx_pa_gain(self, gain, channel=0):
         self._tx_gain[channel] = gain
     def _tx_stats(self, slot=0):
-        written = self._tx_written.get(self.tx_channels[slot], 0)
-        return {"written": written, "sent": written, "underruns": 0, "pending": 0}
+        ch, queue = self.tx_channels[slot], self._txq
+        written, pending = self._tx_written.get(ch, 0), 0 if queue is None else queue.pending(ch)
+        sent = written - pending - self._tx_dropped.get(ch, 0)
+        return {"written": written, "sent": sent, "underruns": 0, "pending": pending}
 
     def _set_rx_sample_rate(self, rate, channel=0):
         self._make_block()

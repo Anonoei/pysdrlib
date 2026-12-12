@@ -38,7 +38,8 @@ def rounding_is_quiet():
 
 def clip_fraction(samples, level: float = CLIP_LEVEL):
     """The share of `samples` (full scale +-1, as a device gives them) with I or Q at `level` of full scale or beyond:
-    the rule `Device.find_gain` goes by. A float for 1-D samples; for (channels, n), an array with each channel's.
+    what `Device.find_gain`'s `max_clip` is a limit on (it also takes 8 clipped samples within 64 for a burst clipping).
+    A float for 1-D samples; for (channels, n), an array with each channel's.
     0 for no samples.
 
     (What `record` and `FileSink` count as `clipped` is another thing: samples the file's format could not hold.)"""
@@ -46,6 +47,21 @@ def clip_fraction(samples, level: float = CLIP_LEVEL):
     over = (np.abs(x.real) >= level) | (np.abs(x.imag) >= level)
     share = over.mean(axis=-1) if x.shape[-1] else np.zeros(x.shape[:-1])
     return float(share) if x.ndim == 1 else share
+
+def clip_share(samples, level: float = CLIP_LEVEL):
+    """`clip_fraction`, as `find_gain` and gain tracking judge it: where `settings.gain.CLUSTER` samples of any
+    `settings.gain.CLUSTER_SPAN` clip, a burst did, and the share is at least that, however long the samples (a share of all of them would let a short burst
+    in a long look pass). A float for 1-D samples; for (channels, n), an array"""
+    x = np.asarray(samples)
+    if x.ndim > 1:
+        return np.array([clip_share(row, level) for row in x])
+    over = (np.abs(x.real) >= level) | (np.abs(x.imag) >= level)
+    at = np.flatnonzero(over)
+    share = len(at) / len(x) if len(x) else 0.0
+    least, span = settings.gain.CLUSTER, settings.gain.CLUSTER_SPAN
+    if len(at) >= least and (at[least - 1:] - at[:len(at) - least + 1]).min() < span:
+        share = max(share, least / span)
+    return float(share)
 
 # --- the spectrum: the noise floor, its knee, and what grows faster than the gain (find_gain(goal="snr")) --- #
 def psd(samples, nfft: int | None = None):
@@ -81,25 +97,84 @@ def noise_floor(p_db, dc: int | None = None):
     floor = np.percentile(p[..., keep], 45, axis=-1)   # the median of the weakest nine tenths
     return float(floor) if p.ndim == 1 else floor
 
-def quiet_floor(samples, parts: int = 8, nfft: int | None = None):
-    """The `noise_floor` of `samples` (full scale +-1; (channels, n): each channel's) in their quietest of `parts`
-    pieces: noise is there all the time, while a burst (or anything else that comes and goes) raises the floor of the
-    pieces it is in"""
+_HOPS = 4   # blocks overlap: one starts every quarter of `settings.gain.BLOCK`
+
+def _block_power(x):
+    """The power of the blocks of 1-D `x`: `settings.gain.BLOCK` samples, one starting every quarter of that"""
+    hop = settings.gain.BLOCK // _HOPS
+    n = x.shape[-1] // hop
+    pieces = x[:n * hop].reshape(n, hop)
+    power = np.mean(pieces.real ** 2 + pieces.imag ** 2, axis=1, dtype=np.float64)
+    sums = np.concatenate(([0.0], np.cumsum(power)))
+    return np.maximum((sums[_HOPS:] - sums[:-_HOPS]) / _HOPS, 0.0)
+
+def _quiet_level(power):
+    """The power of the quiet: the `settings.gain.QUIET_BLOCKS`th quietest block's (so a few odd ones don't set it)"""
+    least = min(settings.gain.QUIET_BLOCKS, len(power))
+    return np.partition(power, least - 1)[least - 1]
+
+def quiet_frames(x, nfft: int | None = None):
+    """The quiet stretches of 1-D samples, end to end: what is in a block (`settings.gain.BLOCK` samples, overlapping)
+    within `settings.gain.QUIET_DB` of the power of the quiet (`_quiet_level`). A steady signal keeps all of them;
+    bursts leave the gaps between them, which must be a block and a quarter long to be sure. Stretches of a frame
+    (`nfft`) or more are taken alone where there are enough of them, so a spectrum's frames are not pieced together.
+    All of `x` when it is under twice `settings.gain.QUIET_FRAMES` frames"""
+    x = np.asarray(x)
+    nfft = int(settings.gain.NFFT if nfft is None else nfft)
+    least = settings.gain.QUIET_FRAMES * nfft
+    if x.shape[-1] < 2 * least:
+        return x
+    hop = settings.gain.BLOCK // _HOPS
+    power = _block_power(x)
+    blocks = power <= _quiet_level(power) * 10 ** (settings.gain.QUIET_DB / 10)
+    quiet = np.zeros(len(blocks) + _HOPS - 1, bool)   # each quarter: in any quiet block
+    for k in range(_HOPS):
+        quiet[k:k + len(blocks)] |= blocks
+    if quiet.all():
+        return x
+    edges = np.flatnonzero(np.diff(np.concatenate(([False], quiet, [False])).astype(np.int8))) * hop
+    runs = [x[a:a + (b - a) // nfft * nfft] for a, b in zip(edges[::2], edges[1::2]) if b - a >= nfft]
+    if sum(map(len, runs)) >= least:
+        return np.concatenate(runs)
+    return x[:len(quiet) * hop].reshape(len(quiet), hop)[quiet].reshape(-1)
+
+def burst_db(samples, nfft: int | None = None):
+    """How far the loudest block of 1-D `samples` stands over their quiet ones (dB): near 0 for a steady signal, the
+    height of the bursts for one that comes and goes. 0 when they are too few to say"""
     x = np.asarray(samples)
-    n = x.shape[-1] // parts
-    if n < 64:
-        return noise_floor(psd(x, nfft))
-    floors = [noise_floor(psd(x[..., k * n:(k + 1) * n], nfft)) for k in range(parts)]
-    return np.min(floors, axis=0) if x.ndim > 1 else float(min(floors))
+    nfft = int(settings.gain.NFFT if nfft is None else nfft)
+    if x.shape[-1] < 2 * settings.gain.QUIET_FRAMES * nfft:
+        return 0.0
+    power = _block_power(x)
+    return float(10 * np.log10((power.max() + 1e-30) / (_quiet_level(power) + 1e-30)))
+
+def _quiet_pieces(x, parts, nfft):
+    """The `quiet_frames` of 1-D samples in up to `parts` pieces, none of them a few frames only (a spectrum of those
+    reads low)"""
+    q = quiet_frames(x, nfft)
+    if len(q) < len(x):
+        frame = int(settings.gain.NFFT if nfft is None else nfft)
+        parts = max(1, min(parts, len(q) // (settings.gain.QUIET_FRAMES * frame)))
+    n = len(q) // parts
+    return [q] if n < 64 else [q[k * n:(k + 1) * n] for k in range(parts)]
+
+def quiet_floor(samples, parts: int = 8, nfft: int | None = None):
+    """The `noise_floor` of `samples` (full scale +-1; (channels, n): each channel's) in their quiet stretches
+    (`quiet_frames`), the least over `parts` pieces of those: noise is there all the time, while a burst (or anything
+    else that comes and goes) raises the floor of the frames it is in"""
+    x = np.asarray(samples)
+    if x.ndim > 1:
+        return np.array([quiet_floor(row, parts, nfft) for row in x])
+    return float(min(noise_floor(psd(p, nfft)) for p in _quiet_pieces(x, parts, nfft)))
 
 def quiet_psd(samples, parts: int = 8, nfft: int | None = None):
-    """The `psd` of what is there all the time: each bin's least over `parts` pieces of `samples`. A burst (and
-    distortion it makes) is not in it, and a modulated signal's bins move less than in one psd"""
+    """The `psd` of what is there all the time: each bin's least over `parts` pieces of the quiet stretches of `samples`
+    (`quiet_frames`). A burst (and distortion it makes) is not in it, and a modulated signal's bins move less than in
+    one psd"""
     x = np.asarray(samples)
-    n = x.shape[-1] // parts
-    if n < 64:
-        return psd(x, nfft)
-    return np.min([psd(x[..., k * n:(k + 1) * n], nfft) for k in range(parts)], axis=0)
+    if x.ndim > 1:
+        return np.array([quiet_psd(row, parts, nfft) for row in x])
+    return np.min([psd(p, nfft) for p in _quiet_pieces(x, parts, nfft)], axis=0)
 
 def dc_level(p_db, dc: int | None = None):
     """How far the strongest bin within `dc_width` of DC stands over the `noise_floor` (dB): DC offset and LO leakage.
@@ -233,11 +308,12 @@ def compression(p_low, p_high, step_db, bins):
         return None
     return float(step_db - np.median(np.asarray(p_high)[bins] - np.asarray(p_low)[bins]))
 
-def splits_near(stages, total, most: int = 8):
+def splits_near(stages, total, most: int = 8, at_most: bool = False):
     """Ways a direction's stages ({name: GainStage}, in signal order) can make `total` dB, for comparing their noise:
     each setting of the stages before the last (nearer the antenna), with the last (nearest the ADC) making up the rest,
     kept when the sum is within 1 dB (or half the last stage's step) of `total`. At most `most`, spread from the least
-    gain ahead of the last stage to the most. A list of {name: gain}, the least front gain first; [] for one stage"""
+    gain ahead of the last stage to the most. at_most: none that makes more than `total`. A list of {name: gain}, the
+    least front gain first; [] for one stage"""
     names = list(stages)
     if len(names) < 2:
         return []
@@ -245,8 +321,9 @@ def splits_near(stages, total, most: int = 8):
     tol = max(1.0, resolution(stages[names[-1]]) / 2) + 1e-9
     found = {}
     for front in itertools.product(*(stage_values(stages[n]) for n in names[:-1])):
-        rest = min(last, key=lambda v: abs(sum(front) + v - total))
-        if abs(sum(front) + rest - total) <= tol:
+        fits = [v for v in last if not at_most or sum(front) + v <= total + 1e-9]
+        rest = min(fits, key=lambda v: abs(sum(front) + v - total), default=None)
+        if rest is not None and abs(sum(front) + rest - total) <= tol:
             found[front] = dict(zip(names, (*front, rest)))
     order = sorted(found, key=lambda f: (sum(f), tuple(-v for v in f)))
     if len(order) > most:

@@ -249,7 +249,7 @@ class TestFindGain:
         sdr.set_rx_sample_rate(spec.rate)
         r = sdr.find_gain(goal="snr", report=True, count=4096)
         assert r.gain == sdr.get_rx_gain() and r.gain_db <= r.clip_db and len(r.floor_db) >= 2
-        assert sdr.set_rx_gain("auto-snr") == sdr.get_rx_gain()
+        assert sdr.set_rx_gain("auto") == sdr.get_rx_gain()
 
 
 class TestRx:

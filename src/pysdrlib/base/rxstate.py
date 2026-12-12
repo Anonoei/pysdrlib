@@ -223,7 +223,13 @@ def joined(m, more):
     gaps = m.gaps + tuple((at + m.count, n) for at, n in more.gaps)
     events = m.events + tuple(dataclasses.replace(e, offset=e.offset + m.count) for e in more.events)
     return dataclasses.replace(m, count=m.count + more.count, gaps=gaps, events=events,
-                               discarded=m.discarded + more.discarded)
+                               discarded=m.discarded + more.discarded, overload=_overload_of(m, more))
+
+def _overload_of(m, more):
+    """The `overload` of two blocks as one: by their lengths (None: neither counted any)"""
+    seen = [(b.overload, b.count) for b in (m, more) if b.overload is not None]
+    total = sum(n for _, n in seen)
+    return sum(share * n for share, n in seen) / total if total else None
 
 def offset_of(index, first, gaps, count):
     """The offset in a block (starting at stream index `first`, with these RxMeta gaps) of its first sample at stream
@@ -260,4 +266,5 @@ def realigned(m, early, tail):
     return RxMeta(index=index, count=m.count, channel=m.channel, freq=now["freq"], rate=now["rate"], gaps=gaps,
                   discarded=m.discarded + early + tail.discarded, events=events,
                   time=None if m.time is None else m.time + later,
-                  hw_time=None if m.hw_time is None else m.hw_time + later, overload=m.overload)
+                  hw_time=None if m.hw_time is None else m.hw_time + later,
+                  overload=_overload_of(dataclasses.replace(m, count=kept), dataclasses.replace(tail, count=early)))
