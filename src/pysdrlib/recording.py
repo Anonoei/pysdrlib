@@ -116,6 +116,94 @@ def _signals_held():
         signum, frame = pending[0]
         before[signum](signum, frame)
 
+def _check_stop_and_gain(samples, seconds, size, progress, gain, headroom_db):
+    """The stop and gain arguments' errors; whether `gain` is "auto" or "auto-clip" """
+    if samples is None and seconds is None and size is None and progress is None:
+        raise ValueError("give a stop: samples, seconds, size, or a progress that returns True")
+    auto = gain in _capture.AUTO if isinstance(gain, str) else False
+    if headroom_db and not auto:
+        raise ValueError("headroom_db goes with gain='auto' or 'auto-clip'")
+    return auto
+
+def _check_not_playing(sdr, names, sinks):
+    playing = sdr.file   # (the `file` driver: the recording it plays)
+    if playing is not None:
+        for name, sink in zip(names, sinks):
+            for written in (sink.path, sink.meta_path):
+                if written is not None:
+                    check_not_the_recording(playing, written, name="path", doing="recording")
+
+def _sample_limit(sink, samples, size):
+    """The most samples to record (None: no limit) from `samples` and `size` bytes of `sink`'s format"""
+    width = sink.fmt.bytes
+    if size is None:
+        return samples
+    if size < width:
+        raise ValueError(f"size {size} bytes holds no {sink.fmt.name} sample ({width} bytes)")
+    fits = int(size // width)
+    return fits if samples is None else min(samples, fits)
+
+def _apply_gain(sdr, gain, auto, chans, multi, headroom_db, timeout, parts):
+    if auto:
+        found = sdr.find_gain(channel=chans if multi else chans[0], headroom_db=headroom_db,
+                              timeout=gain_timeout(sdr, chans[0], timeout), goal=_capture.AUTO[gain])
+        for part in parts:
+            part.gain = found[part.channel] if multi else found
+    elif gain is not None:   # (flush: what a running stream has queued was received at the old gain)
+        for ch in chans:
+            sdr.set_rx_gain(gain, channel=ch, flush=True)
+
+def _set_contexts(sdr, sinks, chans):
+    """The chain, reference and gains: only the metadata keeps them"""
+    for sink, ch in zip(sinks, chans):
+        try:
+            sink.set_context(sdr.get_rx_context(ch))
+        except err.NotSupported as e:   # (a server too old to say: the recording goes without it)
+            _log.info("recording without the receive context: %s", e)
+
+def _sum_parts(out, parts):
+    out.bytes, out.clipped, out.lost = (sum(getattr(p, k) for p in parts) for k in ("bytes", "clipped", "lost"))
+
+def _close_sinks(opened):
+    """Close each, whatever the others do; the first failure (None: none)"""
+    failed = None
+    for sink in opened:
+        try:
+            sink.close()
+        except Exception as e:
+            _log.error("closing %s: %s", sink.path, e)
+            failed = failed or e
+    return failed
+
+def _record_loop(sdr, sinks, parts, out, chans, channel, multi, limit, seconds, timeout, rate, block, start, progress):
+    """Read blocks into the sinks until a stop (the hot loop of `record`)"""
+    width = sinks[0].fmt.bytes
+    count_done = 0
+    while limit is None or count_done < limit:
+        if seconds is not None and time.monotonic() - start >= seconds:
+            break
+        count = block if limit is None else min(block, limit - count_done)
+        x, m = _read_block(sdr, chans, chans if multi else channel, count, timeout + count / rate)
+        rows, metas = (x, m) if multi else ((x,), (m,))
+        with _signals_held():
+            for sink, part, row, meta in zip(sinks, parts, rows, metas):
+                sink.write(row, meta=meta)
+                part.samples, part.clipped, part.lost = sink.count, sink.clipped, sink.lost
+                part.bytes = sink.count * width
+            count_done = sinks[0].count
+            if multi:
+                out.samples = count_done
+                _sum_parts(out, parts)
+            out.elapsed = time.monotonic() - start
+        done = [out.samples / limit] if limit else []
+        done += [out.elapsed / seconds] if seconds else []
+        out.fraction = min(max(done), 1.0) if done else None
+        if progress is not None:
+            if x.size:
+                out.peak = float(np.abs(x.view(np.float32)).max())   # (|I| and |Q| in one pass)
+            if progress(out) is True:
+                break
+
 def record(sdr, path, fmt=None, *, samples=None, seconds=None, size=None, gain=None, headroom_db=None,
            channel=0, timeout=5.0, sigmf=None, extra=None, description=None,
            progress=None) -> Recording:
@@ -138,11 +226,7 @@ def record(sdr, path, fmt=None, *, samples=None, seconds=None, size=None, gain=N
     Starts receiving if the device wasn't, and stops it again. An exception (Ctrl-C too) ends the recording, with the
     file closed, and is raised. A KeyboardInterrupt has the `Recording` so far as its `recording`: Ctrl-C waits for the
     block being written, so that it counts what the files hold"""
-    if samples is None and seconds is None and size is None and progress is None:
-        raise ValueError("give a stop: samples, seconds, size, or a progress that returns True")
-    auto = gain in _capture.AUTO if isinstance(gain, str) else False
-    if headroom_db and not auto:
-        raise ValueError("headroom_db goes with gain='auto' or 'auto-clip'")
+    auto = _check_stop_and_gain(samples, seconds, size, progress, gain, headroom_db)
     multi = not np.isscalar(channel)
     chans = tuple(channel) if multi else (channel,)
     if not chans or len(set(chans)) != len(chans):
@@ -152,75 +236,29 @@ def record(sdr, path, fmt=None, *, samples=None, seconds=None, size=None, gain=N
     sinks = [FileSink(name, fmt, clip=True, sigmf=sigmf, hw=sdr.id, extra=extra,
                       description=description) for name in names]
     sigmf = sinks[0].sigmf
-    playing = sdr.file   # (the `file` driver: the recording it plays)
-    if playing is not None:
-        for name, sink in zip(names, sinks):
-            for written in (sink.path, sink.meta_path):
-                if written is not None:
-                    check_not_the_recording(playing, written, name="path", doing="recording")
-    width = sinks[0].fmt.bytes
-    limit = samples
-    if size is not None:
-        if size < width:
-            raise ValueError(f"size {size} bytes holds no {sinks[0].fmt.name} sample ({width} bytes)")
-        limit = int(size // width) if limit is None else min(limit, int(size // width))
+    _check_not_playing(sdr, names, sinks)
+    limit = _sample_limit(sinks[0], samples, size)
     parts = [Recording(sink.path, sigmf, channel=ch) for sink, ch in zip(sinks, chans)]
     out = Recording(Path(path), sigmf, channels=tuple(parts)) if multi else parts[0]
 
-    if auto:
-        found = sdr.find_gain(channel=chans if multi else channel, headroom_db=headroom_db,
-                              timeout=gain_timeout(sdr, chans[0], timeout), goal=_capture.AUTO[gain])
-        for part in parts:
-            part.gain = found[part.channel] if multi else found
-    elif gain is not None:   # (flush: what a running stream has queued was received at the old gain)
-        for ch in chans:
-            sdr.set_rx_gain(gain, channel=ch, flush=True)
+    _apply_gain(sdr, gain, auto, chans, multi, headroom_db, timeout, parts)
     # (a server's device someone else controls: only they can start it, and `read` says so)
     started = not sdr.state["rx"] and sdr.is_controller
     if started:
         sdr.start_rx(channels=None if set(chans) <= set(sdr.rx_channels) else chans)
     opened = []
-    failed = None   # a file that wouldn't close
     done_well = False
     try:
         rate = sdr.get_rx_sample_rate(chans[0]) or 1e6
-        if sigmf:   # (the chain, reference and gains: only the metadata keeps them)
-            for sink, ch in zip(sinks, chans):
-                try:
-                    sink.set_context(sdr.get_rx_context(ch))
-                except err.NotSupported as e:   # (a server too old to say: the recording goes without it)
-                    _log.info("recording without the receive context: %s", e)
+        if sigmf:
+            _set_contexts(sdr, sinks, chans)
         # (at most 0.1 s at a time: `seconds` and `progress` are looked at often at a low rate too, and it fits the queue)
         block = min(settings.recording.CHUNK_SAMPLES, max(1, int(rate * 0.1)))
         start = time.monotonic()
         for sink in sinks:
             sink.open()
             opened.append(sink)
-        count_done = 0
-        while limit is None or count_done < limit:
-            if seconds is not None and time.monotonic() - start >= seconds:
-                break
-            count = block if limit is None else min(block, limit - count_done)
-            x, m = _read_block(sdr, chans, chans if multi else channel, count, timeout + count / rate)
-            rows, metas = (x, m) if multi else ((x,), (m,))
-            with _signals_held():
-                for sink, part, row, meta in zip(sinks, parts, rows, metas):
-                    sink.write(row, meta=meta)
-                    part.samples, part.clipped, part.lost = sink.count, sink.clipped, sink.lost
-                    part.bytes = sink.count * width
-                count_done = sinks[0].count
-                if multi:
-                    out.samples = count_done
-                    out.bytes, out.clipped, out.lost = (sum(getattr(p, k) for p in parts) for k in ("bytes", "clipped", "lost"))
-                out.elapsed = time.monotonic() - start
-            done = [out.samples / limit] if limit else []
-            done += [out.elapsed / seconds] if seconds else []
-            out.fraction = min(max(done), 1.0) if done else None
-            if progress is not None:
-                if x.size:
-                    out.peak = float(np.abs(x.view(np.float32)).max())   # (|I| and |Q| in one pass)
-                if progress(out) is True:
-                    break
+        _record_loop(sdr, sinks, parts, out, chans, channel, multi, limit, seconds, timeout, rate, block, start, progress)
         out.elapsed = time.monotonic() - start
         for part in parts:
             part.elapsed = out.elapsed
@@ -231,12 +269,7 @@ def record(sdr, path, fmt=None, *, samples=None, seconds=None, size=None, gain=N
         exc.recording = out
         raise
     finally:
-        for sink in opened:   # each, whatever the others do: and the radio is stopped
-            try:
-                sink.close()
-            except Exception as e:
-                _log.error("closing %s: %s", sink.path, e)
-                failed = failed or e
+        failed = _close_sinks(opened)   # (each, and the radio is stopped)
         if started and sdr.state["rx"]:
             sdr.stop_rx()
         if failed is not None and done_well:   # (else what ended the recording is the one raised)
