@@ -16,6 +16,7 @@ nav = [
     "guide/receiving.md",
     "guide/controls.md",
     "guide/transmitting.md",
+    "guide/calibrating.md",
     "guide/files.md",
     "guide/remote.md",
     "guide/server.md",
@@ -25,6 +26,8 @@ nav = [
     "guide/custom-drivers.md",
     "guide/troubleshooting.md",
     "guide/reference.md",
+    "guide/radios.md",
+    "guide/contracts.md",
   ] },
   { "Examples" = "examples.md" },
   { "API" = [

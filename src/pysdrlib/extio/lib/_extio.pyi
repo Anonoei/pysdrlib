@@ -60,6 +60,10 @@ class device:
         """
     def rx_sample_format(self) -> tuple[str, int, int, bool]:
         ...
+    def rx_start_latency(self, slot: typing.SupportsInt | typing.SupportsIndex = 0) -> typing.Any:
+        """
+        (seconds from the last start to the first samples delivered, the samples of that delivery), or None before any
+        """
     def rx_stats(self, slot: typing.SupportsInt | typing.SupportsIndex = 0) -> dict:
         ...
     def rx_tap_stats(self, id: typing.SupportsInt | typing.SupportsIndex) -> dict:
@@ -118,6 +122,10 @@ class device:
         ...
     def start_rx(self) -> None:
         ...
+    def start_rx_after(self, delay: typing.SupportsFloat | typing.SupportsIndex) -> None:
+        """
+        Start receiving `delay` seconds from now, to the microsecond (the wait runs here, without the GIL)
+        """
     def stop_rx(self) -> None:
         ...
     def take_rx_stamps(self, slot: typing.SupportsInt | typing.SupportsIndex = 0) -> list:

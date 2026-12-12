@@ -130,14 +130,14 @@ class RTLSDR(NativeDevice):
             if steps:   # the tuner's own table
                 stage = caps.gains["rx"]["RF"]
                 caps.gains["rx"]["RF"] = dataclasses.replace(stage, min=min(steps), max=max(steps), values=steps)
-        except Exception:
-            pass
+        except Exception:   # (a radio that can't say: the declared table stands)
+            self.log.debug("no tuner gain table", exc_info=True)
         try:
             caps.info["manufacturer"], caps.info["product"], caps.info["serial"] = self.device.usb_strings()
             if (caps.info["manufacturer"], caps.info["product"]) in self.UPCONVERTING:
                 caps.freq = [Range(self.UPCONVERTER_MIN, caps.freq[-1].hi)]
-        except Exception:
-            pass
+        except Exception:   # (no strings to name it by)
+            self.log.debug("no USB strings", exc_info=True)
         return caps
 
     def _set_gain_mode(self, direction, mode, channel=0):

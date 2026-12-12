@@ -11,12 +11,13 @@
     pysdrlib discover --list                             find servers on this network (mDNS)         (pysdrlib.remote.cli)
     pysdrlib play capture.sigmf [--serve ENDPOINT]       look at, play or serve a recording          (pysdrlib._cli.play)
     pysdrlib record <driver> -o out.sigmf -t 10          record from a radio to a file         (pysdrlib._cli.record)
+    pysdrlib calibrate latency rx <driver>               measure a start's latency, kept in frontends.json   (pysdrlib._cli.calibrate)
     pysdrlib images                                      fetch FPGA/firmware images           (pysdrlib.images)
     pysdrlib udev                                        the udev rules USB radios need       (pysdrlib.udev)
     pysdrlib update                                      install the latest release                  (pysdrlib._update)
     pysdrlib completion bash                             a shell completion script                   (pysdrlib._cli.completion)
 
-`info`, `bench`, `ls`, `reset`, `build`, `play`, `record`, `update` and `completion` need nothing beyond pysdrlib (`play --serve` does); the others need pyzmq (`pip install pysdrlib[remote]`).
+`info`, `bench`, `ls`, `reset`, `calibrate`, `build`, `play`, `record`, `update` and `completion` need nothing beyond pysdrlib (`play --serve` does); the others need pyzmq (`pip install pysdrlib[remote]`).
 """
 import argparse
 import importlib
@@ -24,7 +25,7 @@ import sys
 
 # command -> the module with its `add_arguments` and `run`. None of them needs pyzmq
 LOCAL = {"info": ".info", "bench": ".bench", "ls": "._cli.ls", "reset": "._cli.reset", "build": "._ext.build", "play": "._cli.play", "record": "._cli.record", "images": ".images", "udev": ".udev",
-         "update": "._update", "completion": "._cli.completion", "air": "._cli.air"}
+         "update": "._update", "completion": "._cli.completion", "air": "._cli.air", "calibrate": "._cli.calibrate"}
 # These import neither numpy nor the device stack: their parser holds only their own command
 LIGHT = ("build", "images", "udev", "update", "completion")
 REMOTE_COMMANDS = ("server", "relay", "client", "discover", "frontends")

@@ -81,3 +81,54 @@ def test_a_write_under_way_ends_as_the_drain_begins(sdr):
     sdr.stop_tx(drain=True)
     thread.join(2)
     assert wrote == [0]
+
+
+def test_a_change_after_queued_waits_for_what_was_written(sdr):
+    sdr.write(np.zeros(200_000, np.complex64))
+    began = time.monotonic()
+    sdr.set_tx_freq(100e6, after_queued=True)
+    assert time.monotonic() - began >= 0.19 and sdr.pending() == 0 and sdr.state["tx"]
+
+
+def test_a_change_without_it_does_not_wait(sdr):
+    sdr.write(np.zeros(200_000, np.complex64))
+    began = time.monotonic()
+    sdr.set_tx_freq(100e6)
+    sdr.set_tx_gain(0.5)
+    assert time.monotonic() - began < 0.1
+
+
+def test_after_queued_with_nothing_transmitting_does_not_wait():
+    sdr = _Queued(transmit=True)
+    sdr.open()
+    try:
+        sdr.set_tx_sample_rate(1e6)
+        sdr.set_tx_freq(100e6, after_queued=True)
+        sdr.set_tx_gain(0.5, after_queued=True)
+    finally:
+        sdr.close()
+
+
+def test_a_transmit_stage_takes_after_queued_and_a_receive_stage_does_not():
+    import inspect
+    from pysdrlib import devices
+    hackrf = devices.get("hackrf").Device
+    assert "after_queued" in inspect.signature(hackrf.set_tx_if_gain).parameters
+    assert "after_queued" not in inspect.signature(hackrf.set_rx_if_gain).parameters
+
+
+def test_every_transmitter_declares_the_same_three_delays(sdr):
+    p = sdr.tx_pipeline()
+    assert set(p) == {"queue", "in_flight", "tail", "total"}
+    assert p["total"] == pytest.approx(p["queue"] + p["in_flight"] + p["tail"])
+    assert p["queue"] == type(sdr).TX_BUFFER_SECONDS
+
+
+@pytest.mark.parametrize("driver", ["hackrf", "bladerf", "b210"])
+def test_a_hardware_transmitter_says_what_its_pipeline_holds(driver):
+    """The in-flight samples and tail of a radio that transmits are declared (zero would make `stop_tx(drain=True)` return
+    with the last of a burst still on its way), and are in the same units on each"""
+    from pysdrlib import devices
+    cls = devices.get(driver).Device
+    assert cls.CAN_TRANSMIT and cls.TX_IN_FLIGHT > 0 and 0 < cls.TX_TAIL_SECONDS < 1.0
+    assert 0 < cls.TX_BUFFER_SECONDS <= 1.0

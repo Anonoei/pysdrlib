@@ -145,7 +145,14 @@ py::class_<Device> bind_device(py::module_& m, const char* name) {
         .def("close", &Device::close, nogil)
         .def_property_readonly("is_open", &Device::is_open)
 
-        .def("start_rx", &Device::start_rx, nogil)
+        .def("start_rx", [](Device& d) { d.mark_rx_start(); d.start_rx(); }, nogil)
+        .def("start_rx_after", &Device::start_rx_after, py::arg("delay"), nogil,
+             "Start receiving `delay` seconds from now, to the microsecond (the wait runs here, without the GIL)")
+        .def("rx_start_latency", [](const Device& d, size_t slot) -> py::object {
+            auto first = d.rx_start_latency(slot);
+            return first ? py::object(py::make_tuple(first->first, first->second)) : py::none();
+        }, py::arg("slot") = 0,
+           "(seconds from the last start to the first samples delivered, the samples of that delivery), or None before any")
         .def("stop_rx", &Device::stop_rx, nogil)
         .def("is_streaming", &Device::is_streaming, nogil)
         // (kind, significant bits, storage bits, packed): see pysdrlib.base.convert.SampleFormat
@@ -307,12 +314,41 @@ py::class_<Device> bind_device(py::module_& m, const char* name) {
         }, py::arg("slot") = 0);
 }
 
+// The `channel=0` argument of a per-channel control
+inline auto channel_arg() { return py::arg("channel") = 0; }
+
+// Controls that come in a receive and a transmit form (`set_rx_rate`, `set_tx_rate`), over a member
+// `R (Device::*)(Dir, Args...)` taking the direction first: one call binds both, with the GIL released (a control may
+// wait for a stream). `name` has a '%' where "rx" or "tx" goes ("set_%_rate"); `extra` are the arguments' py::arg()s,
+// `channel_arg()` last. `Dir` is the driver's enum with RX and TX.
+//
+//     hw::def_dirs<Dir>(device, "set_%_rate", &MyDevice::set_rate, py::arg("rate"), hw::channel_arg());
+template <typename Dir, typename Cls, typename Fn, typename Device, typename... Args, typename... Extra>
+void def_dirs_impl(Cls& cls, const std::string& name, Fn fn, const Extra&... extra) {
+    for (Dir dir : {Dir::RX, Dir::TX}) {
+        std::string n = name;
+        n.replace(n.find('%'), 1, dir == Dir::RX ? "rx" : "tx");
+        cls.def(n.c_str(), [dir, fn](Device& d, Args... a) { return (d.*fn)(dir, a...); }, extra...,
+                py::call_guard<py::gil_scoped_release>());
+    }
+}
+template <typename Dir, typename Cls, typename R, typename Device, typename... Args, typename... Extra>
+void def_dirs(Cls& cls, const std::string& name, R (Device::*fn)(Dir, Args...), const Extra&... extra) {
+    def_dirs_impl<Dir, Cls, decltype(fn), Device, Args...>(cls, name, fn, extra...);
+}
+template <typename Dir, typename Cls, typename R, typename Device, typename... Args, typename... Extra>
+void def_dirs(Cls& cls, const std::string& name, R (Device::*fn)(Dir, Args...) const, const Extra&... extra) {
+    def_dirs_impl<Dir, Cls, decltype(fn), Device, Args...>(cls, name, fn, extra...);
+}
+
 // The transmit side every transmitting device shares (HardwareDevice's queues): bind it to a class from bind_device
 //     auto dev = hw::bind_device<MyDevice>(m, "device"); ...; hw::bind_tx(dev);
 template <typename Device>
 void bind_tx(py::class_<Device>& cls) {
     const auto nogil = py::call_guard<py::gil_scoped_release>();
     cls.def("set_tx_buffer", &Device::set_tx_buffer, py::arg("samples"))
+        .def("hold_tx", &Device::hold_tx, py::arg("delay"),
+             "Hold what is written back for `delay` seconds from now (after set_tx_buffer, before start_tx)")
         .def("start_tx", &Device::start_tx, nogil)
         .def("stop_tx", &Device::stop_tx, nogil)
         .def("is_transmitting", &Device::is_transmitting, nogil)

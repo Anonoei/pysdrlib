@@ -3,6 +3,7 @@
 // calls that work before one fails. FAKE_TXPART: a send takes only this many samples, as one that timed out does. As a
 // B2xx does, the first stream of several channels after one of a single channel fails to line them up, as does one
 // whose rate changes while it runs; and two channels can't be streamed with a master clock over 30.72 MHz
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -120,7 +121,7 @@ int ushim_rx_stop(ushim* s) { s->streaming = false; return 0; }
 int ushim_rx_recv(ushim* s, void**, size_t max, double timeout, size_t* got) {
     *got = 0;
     if (!s->streaming) { nap(timeout); return USHIM_RX_TIMEOUT; }
-    nap(0.0002);
+    nap(std::max(0.0002, max / s->rate[0]));   // (a packet takes as long as the rate says: a reader that keeps up with the rate keeps up here)
     if (s->burst) s->streaming = false;   // one packet, and done
     if (s->unaligned) {
         if (s->burst) s->unaligned = false;

@@ -4,6 +4,17 @@
 
 Guides (installing, receiving, controls, files, remote radios, drivers of your own): https://anonoei.github.io/pysdrlib/
 
+Start here: `pysdrlib.open` (a radio, opened; use it in a `with` and it is closed for you) and `pysdrlib.find` (what is
+attached), then the `pysdrlib.Device` it returns (`initialize`, `start_rx`, `read`, `stream`, `sweep`, `find_gain`) and
+`sdr.caps` (what that radio can do). `pysdrlib.Radio` and `pysdrlib.discover` find radios on servers. The rest is for
+particular jobs: files and recordings (`File`, `FileSink`, `PreRoll`, `record`, `Recording`), several radios at once
+(`RxGroup`, `TxGroup`), what a block says about itself (`RxMeta`, `Event`, `RxContext`), sample formats (`Formats`,
+`SampleFormat`), writing a driver (`register`, `Capabilities`, `Range`, `Setting`, `Chain`), and building against
+pysdrlib (`get_include`, `require`).
+
+`strict`: a value out of range is clamped with a warning, unless the radio is opened with `open(..., strict=True)` (or
+`PYSDRLIB_STRICT=1` is set), which raises `err.InvalidValue` instead.
+
 | Module | What it is |
 | --- | --- |
 | `pysdrlib.devices` | Finding and opening devices: `pysdrlib.find`, `pysdrlib.open`, `pysdrlib.device`, `pysdrlib.register` (a driver from outside pysdrlib) |

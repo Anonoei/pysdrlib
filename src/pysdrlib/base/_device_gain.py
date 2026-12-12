@@ -29,9 +29,11 @@ class _Gain:
                 raise err.InvalidValue(f'set_rx_gain: "{gain}" sets the total gain, not one stage\'s')
             return self.find_gain(channel=channel, goal=_capture.AUTO[gain])
         return self._set_gain(gain, "rx", stage, channel, flush)
-    def set_tx_gain(self, gain=None, stage=None, channel=0):
+    def set_tx_gain(self, gain=None, stage=None, channel=0, after_queued=False):
         """The transmit gain: a fraction of the device's range, `units.dB(30)` or None (see `set_rx_gain`; there is no
-        "auto"). Returns the gain in effect: a `units.dB` for a `units.dB`, else the fraction"""
+        "auto"). Returns the gain in effect: a `units.dB` for a `units.dB`, else the fraction. after_queued: wait until
+        the samples already written have gone out first (`set_tx_freq`)"""
+        self._after_queued(after_queued, "set_tx_gain")
         return self._set_gain(gain, "tx", stage, channel, False)
     def get_rx_gain(self, stage=None, channel=0):
         """The receive gain last set, as a fraction of the device's range (None before a gain was set); `get_rx_gain_db`
@@ -47,10 +49,12 @@ class _Gain:
         if stage is None:
             raise err.InvalidValue("set_rx_gain_db sets one stage: for the total use set_rx_gain(units.dB(...))")
         return self._set_gain_db("rx", gain, stage, channel, flush)
-    def set_tx_gain_db(self, gain, stage, channel=0):
-        """One transmit stage's gain in decibels (see `set_rx_gain_db`). Returns the gain in effect"""
+    def set_tx_gain_db(self, gain, stage, channel=0, after_queued=False):
+        """One transmit stage's gain in decibels (see `set_rx_gain_db`). Returns the gain in effect. after_queued: wait
+        until the samples already written have gone out first (`set_tx_freq`)"""
         if stage is None:
             raise err.InvalidValue("set_tx_gain_db sets one stage: for the total use set_tx_gain(units.dB(...))")
+        self._after_queued(after_queued, "set_tx_gain_db")
         return self._set_gain_db("tx", gain, stage, channel, False)
     def get_rx_gain_db(self, stage=None, channel=0):
         """The receive gain last set in decibels: a stage's, or the total of the stages (None before any was set)"""

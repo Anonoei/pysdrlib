@@ -111,8 +111,9 @@ class _Requests:
         cls = devices.get(dtype).Device
         declared = vars(cls)
         extra = self._allowed_args.get(dtype, ())
-        # (a bool, the software DDC: of pysdrlib's own drivers, as the rest, and not those that inherit from them)
-        safe = ("ddc",) if isinstance(getattr(cls, "ddc", None), property) and cls.DDC and cls.__module__.startswith("pysdrlib.") else ()
+        # (two bools, `strict` and the software DDC: of pysdrlib's own drivers, as the rest, and not those that inherit from them)
+        ours = cls.__module__.startswith("pysdrlib.")
+        safe = (*(("strict",) if ours else ()), *(("ddc",) if ours and isinstance(getattr(cls, "ddc", None), property) and cls.DDC else ()))
         return {kind: (*declared.get(f"CLIENT_{kind.upper()}_ARGS", ()), *extra, *(safe if kind == "open" else ()))
                 for kind in ("init", "open")}
 

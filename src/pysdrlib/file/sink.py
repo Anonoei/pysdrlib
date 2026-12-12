@@ -200,9 +200,7 @@ class FileSink:
     def close(self):
         """Close the file (writing the SigMF metadata), logging a warning if `clip=True` saturated any samples"""
         self.log.trace("close()")
-        if self.f is None:
-            self.log.warning("File is already closed!")
-        else:
+        if self.f is not None:   # (closing twice does nothing)
             f, self.f = self.f, None
             try:
                 f.close()   # (writes what is buffered: a full disk fails here)

@@ -41,7 +41,7 @@ class TestRegistration:
 class TestLifecycle:
     def test_requires_open(self):
         dev = Sim()
-        for call in (dev.start_rx, dev.get_samples, lambda: dev.set_rx_freq(1e6), dev.close):
+        for call in (dev.start_rx, dev.get_samples, lambda: dev.set_rx_freq(1e6)):
             with pytest.raises(err.NotOpen):
                 call()
 
@@ -49,6 +49,14 @@ class TestLifecycle:
         dev = Sim()
         dev.open()
         assert dev.state["open"]
+        dev.close()
+        assert not dev.state["open"]
+
+    def test_closing_a_closed_device_does_nothing(self):
+        dev = Sim()
+        dev.close()   # never opened
+        dev.open()
+        dev.close()
         dev.close()
         assert not dev.state["open"]
 
@@ -232,6 +240,52 @@ class TestGain:
         sim.strict = False
         with pytest.warns(Warning, match="multiple of 2"):
             sim.set_rx_gain(units.dB(51))   # decibels asked for that can't be set: still said
+
+    def test_strict_is_an_argument_of_open(self):
+        dev = Sim()
+        dev.open(strict=True)
+        try:
+            assert dev.strict
+            with pytest.raises(err.InvalidValue):
+                dev.set_rx_sample_rate(1e12)
+        finally:
+            dev.close()
+
+    def test_strict_refuses_a_call_that_changes_nothing(self):
+        dev = Sim(transmit=True)
+        dev.open()
+        try:
+            dev.strict = True
+            with pytest.raises(err.Busy):
+                dev.open()
+            with pytest.raises(err.NotStreaming):
+                dev.stop_rx()
+            with pytest.raises(err.NotStreaming):
+                dev.stop_tx()
+            dev.start_rx()
+            with pytest.raises(err.Busy):
+                dev.start_rx()
+            dev.start_tx()
+            with pytest.raises(err.Busy):
+                dev.start_tx()
+            dev.strict = False   # (as before: said, and nothing changes)
+            dev.start_rx()
+            dev.stop_tx()
+            dev.stop_tx()
+        finally:
+            dev.close()
+
+    def test_strict_follows_the_environment(self, monkeypatch):
+        monkeypatch.setenv("PYSDRLIB_STRICT", "1")
+        assert Sim().strict
+        dev = Sim()
+        dev.open(strict=False)
+        try:
+            assert not dev.strict
+        finally:
+            dev.close()
+        monkeypatch.delenv("PYSDRLIB_STRICT")
+        assert not Sim().strict
 
     def test_freq_and_rate_clamped(self, sim):
         with pytest.warns(Warning):

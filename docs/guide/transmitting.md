@@ -26,7 +26,10 @@ server. `close()` does the same. `stop_tx(drain=True)` first waits until everyth
 it to end a burst or a file.
 
 A write goes out after what is queued ahead of it. Keep writing without a pause and that is the whole queue, a quarter of
-a second or more: a change of frequency or gain takes effect before samples written earlier have gone out.
+a second or more: a change of frequency or gain takes effect before samples written earlier have gone out. To have it
+land after them, give `set_tx_freq`, `set_tx_gain` or `set_tx_gain_db` `after_queued=True`: they wait, as
+`stop_tx(drain=True)` does, until what was written has been transmitted (a pause at that moment, which a
+program that must not pause avoids by timing its writes).
 
 A frequency or sample rate the transmitter can't make raises `err.InvalidValue`: it never transmits somewhere else, or
 at another speed. There is no DDC on transmit, so `caps.rates` (not `caps.rx_rates`) is what it takes: on a radio with

@@ -34,8 +34,11 @@ class _Tuning:
         after it (`caps.retune_settle`), so the next `read` is all at the new frequency. Returns the frequency.
         A frequency the radio can't tune (`caps.freq`, through its chain) raises `err.InvalidValue`: nothing is moved"""
         return self._tune_freq(freq, "rx", channel, flush, refuse=True)
-    def set_tx_freq(self, freq=None, channel=0):
-        """Set the transmit center frequency (see `set_rx_freq`). Raises `err.NotSupported` on a receiver"""
+    def set_tx_freq(self, freq=None, channel=0, after_queued=False):
+        """Set the transmit center frequency (see `set_rx_freq`). Raises `err.NotSupported` on a receiver. A change takes
+        effect at once, ahead of samples already written (a quarter of a second or more); after_queued=True first waits
+        until they have gone out, as `stop_tx(drain=True)` does, so the change lands between them and the next write"""
+        self._after_queued(after_queued, "set_tx_freq")
         return self._tune_freq(freq, "tx", channel, False, refuse=True)
     def get_rx_inverted(self, channel=0):
         """Whether the receive spectrum comes mirrored, from a converter whose LO is above the signal (see `caps.Chain`):
@@ -285,8 +288,8 @@ class _Tuning:
         limit = self._rx_offset_limit() or 0.0
         hz = math.copysign(min(abs(self._lo_offset), limit), self._lo_offset)
         if abs(self._lo_offset) > limit + 1e-6:
-            warn.InvalidValue(f"{type(self).NAME}: this sample rate leaves room for the LO {limit:,.0f} Hz from the centre, "
-                              f"not {abs(self._lo_offset):,.0f}")
+            self._invalid(f"{type(self).NAME}: this sample rate leaves room for the LO {limit:,.0f} Hz from the centre, "
+                          f"not {abs(self._lo_offset):,.0f}: using {hz:,.0f}")
         if hz == self._rx_offset:
             return
         centres = self._stream_centres()
@@ -319,7 +322,7 @@ class _Tuning:
             self._tuned("freq", freq + (hz - before), ("rx",), ch, flush, at)
     def _rx_offset_limit(self):
         """The most the offset may be [Hz], or None: no DDC to offset with"""
-        return None
+        return
     def _set_rx_shift(self, hz):
         """The DDC's shift [Hz]: what it moves to 0 Hz"""
 

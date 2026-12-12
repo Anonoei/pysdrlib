@@ -46,8 +46,47 @@ put. The simulated radios and the air model much more.
 - The simulated radio's `channels` times `block_samples` is at most 4 Mi, and its channels share 32 Mi samples of queue.
 - Arrays the extensions write into (`ShmRing.read`, `decode_into`...) must be contiguous complex64: others raise
   `TypeError` rather than being silently left unchanged.
+- `close()` on a device that is closed does nothing (it raised `err.NotOpen`), as `File` and `FileSink` already did,
+  and without their warning.
 
 ### Added
+
+- `open(strict=True)` and `PYSDRLIB_STRICT=1` (every radio opened): a value out of range raises `err.InvalidValue`
+  instead of being clamped with a warning. The two other places that held a value with a warning (an offset the DDC
+  can't make, a LO offset the rate leaves no room for) follow `strict` too, and so does a call that changes nothing:
+  `open`, `start_rx` or `start_tx` on one that is, `err.Busy`, and `stop_rx` or `stop_tx` on one that isn't,
+  `err.NotStreaming` (a warning in the log otherwise, as before). A server's clients may pass `strict`.
+- A page of the guide, Radios side by side (`tools/gen_radios.py`, checked by a test): what each driver declares,
+  its loss detection and clock, and its transmit pipeline. `sdr.tx_pipeline()` gives the queue, in-flight and tail
+  delays of a radio that transmits as one dict, in seconds, the same three on every radio (`TX_BUFFER_SECONDS` is the
+  base class's now). A USRP's `CAPS` declares its clock and timed starts.
+- A page of the guide, Contracts, says which calls of `Device` wait, which errors they raise and which values they
+  clamp; it is generated from the code (`tools/gen_contracts.py`) and checked by a test.
+- `start_rx_at(at)` and `start_tx_at(at)` on every radio (`start_rx(at=)` and `start_tx(at=)`). One with no clock of its
+  own (not `caps.timed_start` / `caps.timed_tx`) starts by the computer's (`time.time()`); it raised `err.NotSupported`.
+  The extension does the timing, without the GIL: receiving starts to the microsecond, early by what the radio took
+  from `start_rx` to its first samples last time (`rx_start_latency`, learned at every start, smoothed), and
+  transmitting is started at once with the queue held back until `at` less what the vendor library and USB hold
+  (`tx_pipeline`), so the first sample written leaves then. A USRP is as before, to the sample.
+  Over a server the client finds the server's clock (`sync_clock()`, an NTP-style exchange; the new `time` op) and puts
+  `at` in it, and its timeout allows for the wait.
+- `pysdrlib calibrate latency rx|tx|loopback` measures what a radio takes once, so that nothing has to be learned at the
+  first start: `rx` (any radio) how long a receive start takes to its first sample (`measure_rx_start_latency`), `tx`
+  (a radio with a clock, its transmitter heard by its receiver) how early a transmit start by the computer's clock
+  releases the queue (`measure_tx_start_latency`; measured on a B210 through a server: a start by the
+  computer's clock leaves 2.15 ms after the queue is released, within 0.04 ms between runs), and `loopback` the transmit-to-receive time.
+  `--save FILE` puts the figure in the radio's entry of a `frontends.json` (`rx_start_latency`, `tx_start_latency`, seconds),
+  which a server applies at every open (`set_start_latency(rx=, tx=)`; a client reads them with `rx_start_latency` and
+  `tx_start_latency`, and `--save` finds a family's entry such as `uhd` for a `b210`); `pysdrlib calibrate tx` is `calibrate_tx`.
+- Loss detection of a radio with only the rate to go by (`loss_detection="rate_only"`: HackRF, RTL-SDR, RX-888, TCP and
+  UDP I/Q) sees a lost transfer too: a shortfall of 2% of a window, not just 10%, counts when the window after it is
+  not short and the stream has not made it up, so a late host that catches up, and a clock a few percent off, are not
+  reported. The shortfall is still counted (`stats.missing`), not placed.
+- `set_tx_freq`, `set_tx_gain`, `set_tx_gain_db` and each transmit stage's `set_tx_<stage>_gain` take `after_queued=True`: they wait until the samples already
+  written have gone out (as `stop_tx(drain=True)` does) before the change, which otherwise lands ahead of them.
+- `logger.attempt(log, call, default, what)`: `call()`, or `default` where it raises, logged at debug with its
+  traceback. The failures a caller goes on past (a driver that can't load, a control that can't be read back, an
+  RTL-SDR that has no gain table) show with `logging.basicConfig(level=logging.DEBUG)`.
 
 `TxGroup` (`pysdrlib.group`): `RxGroup` for transmitting: two or more radios `start_tx(at=T)` together, `write` a block to each, `stop(drain=)`. It sends only what is written and refuses hardware unless allowed.
 
@@ -178,6 +217,11 @@ Running a server and transmitting:
 
 ### Changed
 
+- `find_gain`, `snr_gains`, `sweep` and `record` are made of small helpers (`find_gain`'s search and the SNR search are
+  classes of phases), with the same results; `best_split` is given the clip check as an argument rather than reading an
+  attribute of `look`.
+- A read is about 2 us cheaper: `RxMeta` is copied by its fields, not `dataclasses.replace`.
+- The bladeRF and UHD extensions bind each receive/transmit pair of controls from one declaration (`hw::def_dirs`).
 - An RTL-SDR changes gain and gets fresh samples in about half the time (its USB transfers are about 5 ms, not 55 ms
   at 2.4 MS/s, and a gain change sends half as much): a gain search there takes about 2 s, not 3 to 6.
 - An RTL-SDR retunes in about 48 ms (was 66) and a sweep step takes 61 ms (was 90): its USB control transfers are about 4 ms

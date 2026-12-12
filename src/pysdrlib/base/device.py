@@ -30,7 +30,7 @@ from typing import Any
 
 import numpy as np
 
-from .. import logger
+from .. import _env, logger
 from .. import err
 from . import caps as _caps
 from . import capture as _capture
@@ -50,19 +50,32 @@ from ._device_hooks import _Hooks
 def _stage_setter(cls, direction, stage, spec, name):
     hook = f"_set_{direction}_{stage.lower()}_gain"
 
-    def setter(self, gain=None, channel=0):
+    def check(self):
         apply = getattr(self, hook, None)
         if apply is None:
             raise NotImplementedError(f"{type(self).__name__} declares a {direction.upper()} {stage} gain stage but has no {hook}")
         self._ensure_open(name)
-        self._check_channel(direction, channel)
-        return self._set_gain_stage(direction, stage, gain, apply, channel)
+        return apply
+
+    if direction == "tx":
+        def setter(self, gain=None, channel=0, after_queued=False):
+            apply = check(self)
+            self._check_channel(direction, channel)
+            self._after_queued(after_queued, name)
+            return self._set_gain_stage(direction, stage, gain, apply, channel)
+    else:   # (only a transmitter has samples queued to wait for)
+        def setter(self, gain=None, channel=0):
+            apply = check(self)
+            self._check_channel(direction, channel)
+            return self._set_gain_stage(direction, stage, gain, apply, channel)
 
     steps = f" in {spec.step} dB steps" if spec.step else ""
     default = f" (default {spec.default})" if spec.default is not None else ""
     setter.__name__ = name
     setter.__qualname__ = f"{cls.__qualname__}.{name}"
-    setter.__doc__ = f"{direction.upper()} {stage} gain [dB], {spec.min}-{spec.max}{steps}{default}. None: the default. `channel`: which channel's. Returns the gain set"
+    wait = " `after_queued`: wait until the samples already written have gone out first (`set_tx_freq`)." if direction == "tx" else ""
+    setter.__doc__ = (f"{direction.upper()} {stage} gain [dB], {spec.min}-{spec.max}{steps}{default}. None: the default. "
+                      f"`channel`: which channel's.{wait} Returns the gain set")
     _gain.GENERATED_SETTERS.add(setter)
     return setter
 
@@ -85,6 +98,11 @@ class Device(_Tuning, _Gain, _Controls, _Info, _Stream, _Events, _Hooks):
     START_STAYS_QUEUED = False   # a timed start stopped before its time stays in the radio: the next stream waits for it
     RETUNE_SETTLE = 0.0  # seconds after a retune the hardware may still be settling
     RETUNE_SAMPLES = 0   # samples from before a retune that may still arrive after it (in-flight transfers)
+    # The transmit pipeline, the same three delays on every radio (`tx_pipeline` adds them up at the rate set): the queue
+    # `write` fills (TX_BUFFER_SECONDS: how much it may queue ahead of the radio before it blocks), what the vendor library
+    # and USB hold once it is empty (TX_IN_FLIGHT samples), and what a partly filled transfer waits beyond that
+    # (TX_TAIL_SECONDS). `stop_tx(drain=True)` waits for all three
+    TX_BUFFER_SECONDS = 0.25
     TX_IN_FLIGHT = 0     # transmit samples the vendor library and USB can still hold once the queue is empty
     TX_TAIL_SECONDS = 0.0   # and what `stop_tx(drain=True)` waits beyond them
     SETTINGS: dict = {}  # {name: caps.Setting}: the device's own controls, see `set_setting`
@@ -148,7 +166,7 @@ class Device(_Tuning, _Gain, _Controls, _Info, _Stream, _Events, _Hooks):
         self._now_freq = freq       # the receive frequency (channel 0) and rate now: `_rx_freq`, `_rx_rate`
         self._now_rate = rate
         self._rate_moved = None     # the receive rate a tuning hook recorded itself (`_record_tuning`)
-        self.strict = False         # out-of-range values raise err.InvalidValue instead of being clamped
+        self.strict = _env.flag("PYSDRLIB_STRICT")   # out-of-range values raise err.InvalidValue instead of being clamped, and a call that changes nothing (start of what is started...) raises too
         self.dc_correction = False  # remove the DC offset (a slow running mean) from what `read` returns
         self.spectrum_inversion = False   # put a mirrored spectrum right: conjugate what `read` returns of such a channel
         self._init_events()
@@ -164,6 +182,7 @@ class Device(_Tuning, _Gain, _Controls, _Info, _Stream, _Events, _Hooks):
         self._port_found = {}       # (direction, channel) -> the port the radio was on before any was selected
         self._rx_at = None          # in `_start_rx`: the device time the stream is to start at (`start_rx(at=)`)
         self._tx_at = None          # in `_start_tx`: the same for `start_tx(at=)`
+        self._tx_by_host = False    # `measure_tx_start_latency`: `start_tx(at=)` by the computer's clock, on a radio that has its own
         self._queued_start = 0.0    # (monotonic) until when a timed start stays queued in the radio (`START_STAYS_QUEUED`)
         self._antenna_chosen = set()   # (direction, channel) whose port the program chose: not picked by frequency
         self._notched = False       # notches are in the driver
@@ -227,10 +246,15 @@ class Device(_Tuning, _Gain, _Controls, _Info, _Stream, _Events, _Hooks):
 
     def open(self, *args, **kwargs):
         """Connect to device. serial=...: the unit with this serial number (where the driver can choose). ddc=False: no
-        software DDC for receive rates the hardware can't make (`NativeDevice.ddc`)"""
+        software DDC for receive rates the hardware can't make (`NativeDevice.ddc`). strict=True: a value out of range
+        raises `err.InvalidValue` rather than being clamped with a warning (`Device.strict`; the default is on when
+        `PYSDRLIB_STRICT` is set)"""
         if self._state["open"]:
-            self.log.warning("Device is already open!")
+            self._misuse("Device is already open!", err.Busy)
             return
+        strict = kwargs.pop("strict", None)
+        if strict is not None:
+            self.strict = bool(strict)
         ddc = kwargs.pop("ddc", None)
         if ddc is not None:
             if not isinstance(getattr(type(self), "ddc", None), property):
@@ -318,9 +342,10 @@ class Device(_Tuning, _Gain, _Controls, _Info, _Stream, _Events, _Hooks):
             self._set_gain(gain, d, None, 0, False)
 
     def close(self):
-        """Disconnect from device, stopping what is streaming first"""
+        """Disconnect from device, stopping what is streaming first. Closing a device that is closed does nothing"""
         self.log.trace("close()")
-        self._ensure_open("close")
+        if not self._state["open"]:
+            return
         for direction, stop in (("rx", self.stop_rx), ("tx", self.stop_tx)):
             if self.state[direction]:
                 try:
@@ -346,22 +371,22 @@ class Device(_Tuning, _Gain, _Controls, _Info, _Stream, _Events, _Hooks):
         several: their antennas are selected and their channels streamed in that order (`read(..., port=...)`). at: the
         device time (`get_time`) of the first sample, where the radio can (`caps.timed_start`; give it a second or two:
         radios sharing a clock and PPS, started at one time, receive the same instants). Reads wait for it, so their
-        `timeout` has to cover it. A USRP can't cancel one: after a `stop_rx` before its time, the next stream starts only
+        `timeout` has to cover it. Any other radio starts by the computer's clock instead (`time.time()`: `at` is
+        seconds since 1970): the call returns when it starts, which the extension times to the microsecond, early by what the
+        radio took to deliver its first samples last time (`rx_start_latency`: the first start has none to allow, so it is
+        a few milliseconds late at most), within what the computer's clock and the USB's timing allow, not to the sample.
+        `start_rx_at(at)` is `start_rx(at=at)`. A USRP can't cancel one: after a `stop_rx` before its time, the next stream starts only
         then (a new `at` before it raises `err.Busy`; closing the device clears it). While receiving it changes nothing (a warning); asking for other ports than the stream's then raises
         `err.InvalidValue`: `stop_rx` first"""
         if self._state["rx"]:
             self._refuse_other_ports("rx", ports, channels)
-            self.log.warning("Device is already receiving!")
+            self._misuse("Device is already receiving!", err.Busy)
             return
         self.log.trace("start_rx(%s, ports=%s, at=%s)", channels, ports, at)
         self._ensure_open("start_rx")
         if at is not None:
-            if not self.caps.timed_start:
-                raise err.NotSupported(f"{type(self).NAME} can't start receiving at a time")
-            at, now = float(at), self.get_time()
-            self._finite(at, "start_rx: at")
-            if not at > now:
-                raise err.InvalidValue(f"start_rx: at={at:.3f} is not after the device's time now, {now:.3f}")
+            at = self._check_start_time(at, "start_rx", self.caps.timed_start)
+        soft = at is not None and not self.caps.timed_start   # (by the computer's clock: see below)
         found = []
         if ports is not None:
             found = self._resolve_ports("rx", ports, channels)
@@ -381,12 +406,19 @@ class Device(_Tuning, _Gain, _Controls, _Info, _Stream, _Events, _Hooks):
         self._usb_check(self.get_rx_sample_rate(self._rx_channels[0]), len(self._rx_channels))
         for tracker in self._trackers.values():   # (a new stream: searched again at its first read)
             tracker.started = False
-        self._rx_at = at
+        self._rx_at = None if soft else at
         try:
-            self._start_rx()
+            if soft:
+                self._start_by_host("rx", at)
+            else:
+                self._start_rx()
         finally:
             self._rx_at = None
         self._state["rx"] = True
+    def start_rx_at(self, at, channels=None, ports=None):
+        """`start_rx(channels, ports, at=at)`: start receiving at a time (the radio's clock where it has one, else the
+        computer's: see `start_rx`)"""
+        return self.start_rx(channels, ports, at=at)
     @property
     def rx_channels(self):
         """The channels the receive stream carries"""
@@ -398,7 +430,7 @@ class Device(_Tuning, _Gain, _Controls, _Info, _Stream, _Events, _Hooks):
     def stop_rx(self):
         """Stop receiving"""
         if not self._state["rx"]:
-            self.log.warning("Device isn't receiving!")
+            self._misuse("Device isn't receiving!", err.NotStreaming)
             return
         self.log.trace("stop_rx()")
         self._ensure_open("stop_rx")
@@ -422,22 +454,21 @@ class Device(_Tuning, _Gain, _Controls, _Info, _Stream, _Events, _Hooks):
         ports: or the named connectors to transmit on, as `start_rx` takes. at: the device time (`get_time`) the first
         sample written leaves the radio at, where it can (`caps.timed_tx`, a USRP): receiving started at the same time
         (`start_rx(at=)`) lines both up on the radio's clock. Write the samples (a burst of them, which `stop_tx(drain=True)`
-        sends whole) before `at`, or what is late goes out late; an `at` already past raises `err.InvalidValue`"""
+        sends whole) before `at`, or what is late goes out late; an `at` already past raises `err.InvalidValue`. Any
+        other radio starts by the computer's clock (`time.time()`, seconds since 1970): the call returns at once with the
+        stream running, and the first sample written leaves at `at` (the queue is held back until then, less what the
+        vendor library and USB hold, `tx_pipeline`), within the accuracy of the computer's clock and that estimate. `start_tx_at(at)` is `start_tx(at=at)`"""
         if self._state["tx"]:
             self._refuse_other_ports("tx", ports, channels)
-            self.log.warning("Device is already transmitting!")
+            self._misuse("Device is already transmitting!", err.Busy)
             return
         self.log.trace("start_tx(%s, at=%s)", channels, at)
         self._ensure_open("start_tx")
         if not self.caps.channels.get("tx"):
             raise err.NotSupported(f"{type(self).NAME} can't transmit")
+        soft = at is not None and (self._tx_by_host or not self.caps.timed_tx)
         if at is not None:
-            if not self.caps.timed_tx:
-                raise err.NotSupported(f"{type(self).NAME} can't start transmitting at a time")
-            at, now = float(at), self.get_time()
-            self._finite(at, "start_tx: at")
-            if not at > now:
-                raise err.InvalidValue(f"start_tx: at={at:.3f} is not after the device's time now, {now:.3f}")
+            at = self._check_start_time(at, "start_tx", not soft)
         found = []
         if ports is not None:
             found = self._resolve_ports("tx", ports, channels)
@@ -451,18 +482,25 @@ class Device(_Tuning, _Gain, _Controls, _Info, _Stream, _Events, _Hooks):
         self._calibrate_for_quality()
         self._txstate.restart()
         self._tx_underruns = 0
-        self._tx_at = at
+        self._tx_at = None if soft else at
         try:
-            self._start_tx()
+            if soft:
+                self._start_by_host("tx", at)
+            else:
+                self._start_tx()
         finally:
             self._tx_at = None
         self._state["tx"] = True
+    def start_tx_at(self, at, channels=None, ports=None):
+        """`start_tx(channels, ports, at=at)`: start transmitting at a time (the radio's clock where it has one, else the
+        computer's: see `start_tx`)"""
+        return self.start_tx(channels, ports, at=at)
     def stop_tx(self, drain=False):
         """Stop transmitting, at once: what `write` queued and the radio hasn't sent yet is dropped (up to a quarter of a
         second of it, more over a server), as `close` drops it. drain: first wait until all of it has been transmitted, so
         that a burst goes out whole (`err.StreamStalled` if the radio stops taking it; it is stopped either way)"""
         if not self._state["tx"]:
-            self.log.warning("Device isn't transmitting!")
+            self._misuse("Device isn't transmitting!", err.NotStreaming)
             return
         self.log.trace("stop_tx(drain=%s)", drain)
         self._ensure_open("stop_tx")

@@ -205,4 +205,5 @@ Each kind of documentation has one home:
 - **For agents**, `AGENTS.md` is the hand-written orientation. `tools/gen_docs.py` writes `llms.txt` and
   `llms-full.txt` from it and from the docstrings.
 
-`docs/api/` is generated (`API_PAGES` in `tools/gen_docs.py`); a new module's page goes there and in `zensical.toml`'s nav.
+`docs/guide/contracts.md` (which calls wait, raise and clamp) is generated from the code by `tools/gen_contracts.py`, and a test fails
+until it is written again after a change that moves one. `docs/api/` is generated (`API_PAGES` in `tools/gen_docs.py`); a new module's page goes there and in `zensical.toml`'s nav.

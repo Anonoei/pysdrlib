@@ -17,6 +17,13 @@ class _Hooks:
             raise err.InvalidValue(msg.split(": using ")[0])   # (nothing is used: it isn't clamped)
         warn.InvalidValue(msg)
 
+    def _misuse(self, msg, exc):
+        """A call that changes nothing (starting what is started, stopping what is stopped): logged, or with `strict` an
+        error (`exc`) too, as a program that means to count on it wants"""
+        if self.strict:
+            raise exc(msg)
+        self.log.warning(msg)
+
     def _within(self, value, ranges, label, refuse=False):
         """`value` held to the outer limits of `ranges` (a warning, or with `strict` an error, when it is moved).
         refuse: an error whatever `strict` says. Not a finite number: always an error"""
@@ -210,10 +217,10 @@ class _Hooks:
     # --- a DDC on the receive stream (NativeDevice's): none here --- #
     def _rx_ddc_rates(self, caps):
         """The receive rates with a DDC's ([Range]), or None: `caps.rx_rates`"""
-        return None
+        return
     def _rx_ddc_for(self, rate):
         """The hardware rate a DDC makes receive rate `rate` from, or None (the hardware makes it, or nothing can)"""
-        return None
+        return
     def _rx_ddc_wanted(self, rate, source):
         """Before the hardware's rate is set: a DDC from `source` to `rate` from now on (rate None: none). Returns what it
         was, as the arguments to give it back if the hardware refuses the rate (None: nothing to give back)"""
@@ -226,7 +233,7 @@ class _Hooks:
         """The share of each of `channels`' input at full scale since `who` last asked, as a DDC took it (what its output
         can't show: a strong signal outside its band still overloads the converter), or None: the samples read are the
         input. `find_gain` counts that as clipping, and `read` reports it (`RxMeta.overload`)"""
-        return None
+        return
 
     def _set_bias_t(self, bias):
         raise err.NotSupported(f"{type(self).NAME} has no bias tee")
@@ -305,6 +312,32 @@ class _Hooks:
         written = max(s.get("written", 0) for s in stats)
         if written:
             time.sleep(self._tx_unsent(written) / rate + self.TX_TAIL_SECONDS)
+    def _check_start_time(self, at, name, hardware):
+        """`at` as a float, refused unless it is in the future: of the radio's clock (`hardware`) or the computer's"""
+        at = float(at)
+        self._finite(at, f"{name}: at")
+        now = self.get_time() if hardware else time.time()
+        if not at > now:
+            raise err.InvalidValue(f"{name}: at={at:.3f} is not after the {'device' if hardware else 'computer'}'s time now, {now:.3f}")
+        return at
+    def _start_by_host(self, direction, at):
+        """Start a stream by the computer's clock, for a radio with none of its own: wait for `at`, then start (a driver
+        that can do better, `NativeDevice`, starts early by what the radio takes to deliver, in the extension)"""
+        self._wait_until(at)
+        (self._start_rx if direction == "rx" else self._start_tx)()
+    def _wait_until(self, at):
+        """Sleep until the computer's clock reaches `at` (a start by it: a few milliseconds, not to the sample)"""
+        while True:
+            left = at - time.time()
+            if left <= 0:
+                return
+            time.sleep(min(left, 0.05) if left > 0.003 else 0.0002)
+    def _after_queued(self, wait, name):
+        """With `wait` (`set_tx_freq(after_queued=True)`...), while transmitting: until what was written has gone out"""
+        if wait:
+            self._ensure_open(name)
+            if self.state["tx"]:
+                self._tx_drain()
     def _tx_unsent(self, written):
         """The most samples that may still be on their way to the air once the queues are empty, of `written`"""
         return min(self.TX_IN_FLIGHT, written)

@@ -1,6 +1,5 @@
 """`Device`'s receive and transmit calls, and the receive hooks behind them"""
 import contextlib
-import dataclasses
 import time
 from collections.abc import Sequence
 from typing import Any, Literal, overload
@@ -13,6 +12,16 @@ from . import gain as _gain
 from . import settings
 from .rxstate import joined, offset_of, realigned
 from .stream import RxMeta, RxStream, ShortRead, check_on_drop, gap_check
+
+
+def _with(meta, **fields):
+    """`dataclasses.replace` for an RxMeta, without its field walk and second `__init__` (a copy of the instance's
+    attributes with `fields` set: every read makes one or two, and this is several times cheaper)"""
+    new = object.__new__(RxMeta)
+    d = new.__dict__
+    d.update(meta.__dict__)
+    d.update(fields)
+    return new
 
 
 class _Stream:
@@ -359,7 +368,7 @@ class _Stream:
     def _rx_lost(self):
         """Why the device is known to be gone (unplugged...), or None, saying what to do about it. A driver that can tell
         overrides it, so `read` raises err.Lost, not err.StreamStalled after `stall_timeout`"""
-        return None
+        return
 
     def _rx_idle(self):
         """`read` got nothing for a moment: raise err.Lost / err.StreamStalled if the device is gone or stopped
@@ -462,7 +471,7 @@ class _Stream:
         self._refresh_locks(trigger=self._lock_fresh or bool(meta.gaps or meta.events))
         self._lock_fresh = False
         if self._ref_now is not None:
-            meta = dataclasses.replace(meta, ref_locked=self._ref_now)
+            meta = _with(meta, ref_locked=self._ref_now)
         seen = self.take_rx_overload((channel,), "read")
         if seen is None:
             return meta
@@ -473,7 +482,7 @@ class _Stream:
             self._overload_warned = True
             self.log.warning("the converter is overloaded: %.2g%% of its samples are at full scale (a strong signal, maybe "
                              "outside the band you receive): lower the gain (`find_gain`)", 100 * seen[0])
-        return dataclasses.replace(meta, overload=seen[0])
+        return _with(meta, overload=seen[0])
 
     def _read_position(self, slot):
         """`_rx_position` for the RxMeta of a block just read (a driver whose read gave it already keeps it)"""
@@ -574,6 +583,17 @@ class _Stream:
         why = self._rx_lost()
         if why:
             raise err.Lost(f"{type(self).NAME}: {why}") from exc
+    def tx_pipeline(self, channel=0) -> dict:
+        """How long a sample written takes to reach the air at the transmit rate now, as a dict of three delays [s] and
+        their sum, `total`: `queue`, the most `write` queues ahead of the radio; `in_flight`, what the vendor library and USB hold
+        once it is empty; `tail`, what a partly filled transfer waits beyond that. The same on every radio: what
+        `stop_tx(drain=True)` waits for, and how far ahead of the air a change of frequency or gain lands without
+        `after_queued`"""
+        rate = self.get_tx_sample_rate(channel) or self._now_rate or self.caps.default_rate
+        cls = type(self)
+        queue, in_flight, tail = cls.TX_BUFFER_SECONDS, self.TX_IN_FLIGHT / rate, cls.TX_TAIL_SECONDS
+        return {"queue": queue, "in_flight": in_flight, "tail": tail, "total": queue + in_flight + tail}
+
     def get_tx_stats(self, channel=None):
         """The transmit stream's counts for a channel (default: its first): written, sent, underruns, pending..."""
         slot = 0 if channel is None else self._tx_channels.index(channel)

@@ -11,6 +11,9 @@ class native:
     DDC_REJECTION = 100.0    # dB: how far down its stopband is, by default
     OFFSET_USABLE = 0.4      # the share of the hardware's rate either side of its centre `set_rx_offset` may move a stream's edge to
     AT_ONCE_MOST = 2.0       # an LO offset takes a hardware rate up to this many times the one it needs, to not stop the stream
+    CALIBRATE_MIN = 2.0      # seconds ahead a start by the computer's clock must be for the radio to be started once to time it
+    CALIBRATE_TIMEOUT = 1.0  # seconds that start waits for samples
+    START_LATENCY_MAX = 1.0  # seconds: the longest a start is taken to take to its first sample (a longer one is not learned)
     DDC_MIN_RATE = 1000.0    # S/s: the lowest rate a DDC makes (below it a block of its output takes longer than a read waits)
 
 class lifetime:

@@ -76,9 +76,10 @@ def _is_hardware(dev) -> bool:
     for name in _registry.ls():
         if not _registry.needs_hardware(name):
             try:
-                if _registry.get(name).Device.NAME == dev.caps.driver:
+                if dev.caps.driver == _registry.get(name).Device.NAME:
                     return False
-            except Exception:
+            except Exception:   # (a driver that can't be loaded isn't this one)
+                log.debug("%s can't be loaded", name, exc_info=True)
                 continue
     return True
 

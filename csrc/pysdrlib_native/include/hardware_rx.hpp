@@ -84,6 +84,7 @@ public:
     }
 
     void reset_stats() { ring_.reset_stats(); }
+    bool first_arrival(Ring::clock::time_point* at, uint64_t* samples) const { return ring_.first_arrival(at, samples); }
 
     // The input's full-scale samples before a DDC (dsp/overload.hpp): its level, and (over, total) since the last take
     void set_overload_level(double level) { overload_.set_level(level); }

@@ -320,3 +320,40 @@ def test_the_same_rate_again_does_not_put_off_a_stall():
     assert dog.poll().stalled
     dog.set_rate(2000)   # another rate doesn't clear it: only samples do
     assert dog._stalled
+
+
+class TestSteps:
+    """A transfer the radio loses is a step in what has arrived: smaller than a window's tolerance, and not made up"""
+
+    def lose(self, dog, clock, chunks):
+        """A window in which `chunks` of them never arrive"""
+        for k in range(25):
+            clock.advance(CHUNK / RATE)
+            if not 12 <= k < 12 + chunks:
+                dog.feed(CHUNK)
+
+    def test_a_lost_transfer_inside_the_tolerance_is_missing(self, dog, clock):
+        stream(dog, clock, 0.3)
+        dog.poll()
+        self.lose(dog, clock, 4)   # 40 ms: over a window's 2% and chunks of slack, and under its 10%
+        assert dog.poll().missing == 0   # (a window short: maybe, the next says)
+        stream(dog, clock, 0.25)
+        report = dog.poll()
+        assert 0.7 * 20_000 <= report.missing <= 40_000 and report.shortfall_start
+
+    def test_a_late_burst_that_catches_up_is_not_a_step(self, dog, clock):
+        stream(dog, clock, 0.3)
+        dog.poll()
+        clock.advance(0.29)   # the host did not look for 40 ms of it: the chunks come at once
+        for _ in range(29):
+            dog.feed(CHUNK)
+        assert dog.poll().missing == 0
+        stream(dog, clock, 0.25)
+        assert dog.poll().missing == 0
+
+    def test_a_slow_stream_is_not_a_step(self, dog, clock):
+        stream(dog, clock, 0.3)
+        dog.poll()
+        for _ in range(40):
+            stream(dog, clock, 0.25, rate=int(RATE * 0.97))   # 3% slow all the time: a clock, not a loss
+            assert dog.poll().missing == 0

@@ -235,7 +235,8 @@ def needs_hardware(name: str) -> bool:
     if name in _registered:
         try:
             return bool(getattr(get(name), "NEEDS_HARDWARE", True))
-        except Exception:
+        except Exception:   # (one that can't be loaded: assumed to)
+            _log.debug("%s can't be loaded: assuming it needs hardware", name, exc_info=True)
             return True
     package = next((f for f, members_ in _shipped_families().items() if name in members_), name)
     if package in NOT_DRIVERS or package not in packages():

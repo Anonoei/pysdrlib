@@ -126,7 +126,7 @@ class SocketReceiver(Receiver):
             arrival.dropped_blocks += seq - self._last_seq - 1
         self._last_seq = seq
         if arrival.is_stale(index):
-            return None
+            return
         arrival.heard = True
         if index < self._ends.get(channel, 0):   # the indices went back: someone restarted the stream
             self.restarted()
@@ -137,7 +137,7 @@ class SocketReceiver(Receiver):
             self._queued[channel] = self._queued.get(channel, 0) + n
         self._ends[channel] = index + n
         arrival.time = time.monotonic()
-        return None
+        return
 
     def queued(self, channel):
         return self._queued.get(channel, 0)
