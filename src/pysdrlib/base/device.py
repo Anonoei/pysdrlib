@@ -98,6 +98,11 @@ class Device(_Tuning, _Gain, _Controls, _Info, _Stream, _Events, _Hooks):
     START_STAYS_QUEUED = False   # a timed start stopped before its time stays in the radio: the next stream waits for it
     RETUNE_SETTLE = 0.0  # seconds after a retune the hardware may still be settling
     RETUNE_SAMPLES = 0   # samples from before a retune that may still arrive after it (in-flight transfers)
+    # The transmit pipeline, the same three delays on every radio (`tx_pipeline` adds them up at the rate set): the queue
+    # `write` fills (TX_BUFFER_SECONDS: how much it may queue ahead of the radio before it blocks), what the vendor library
+    # and USB hold once it is empty (TX_IN_FLIGHT samples), and what a partly filled transfer waits beyond that
+    # (TX_TAIL_SECONDS). `stop_tx(drain=True)` waits for all three
+    TX_BUFFER_SECONDS = 0.25
     TX_IN_FLIGHT = 0     # transmit samples the vendor library and USB can still hold once the queue is empty
     TX_TAIL_SECONDS = 0.0   # and what `stop_tx(drain=True)` waits beyond them
     SETTINGS: dict = {}  # {name: caps.Setting}: the device's own controls, see `set_setting`

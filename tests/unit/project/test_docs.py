@@ -114,3 +114,12 @@ def test_the_contracts_page_is_what_the_code_says():
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     assert mod.main(["--check"]) == 0, "run: python tools/gen_contracts.py"
+
+
+def test_the_radios_page_is_what_the_drivers_declare():
+    """docs/guide/radios.md is generated (tools/gen_radios.py): a driver's declaration that changes regenerates it"""
+    path = ROOT / "tools" / "gen_radios.py"
+    spec = importlib.util.spec_from_file_location("gen_radios", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    assert mod.main(["--check"]) == 0, "run: python tools/gen_radios.py"

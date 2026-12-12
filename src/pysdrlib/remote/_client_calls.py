@@ -178,6 +178,10 @@ class _Calls:
         extra = {}
         if method == "stop_tx" and kwargs.get("drain"):   # (as long as the radio takes to send what it holds)
             extra["wait"] = self.timeout + settings.client.TX_DRAIN_SECONDS
+        if method in ("start_rx", "start_tx"):   # a start at a time: the call returns when it begins (a radio with no clock of its own)
+            lead = self._start_lead(method, args, kwargs)
+            if lead > 0:
+                extra["wait"] = self.timeout + lead
         if method == "measure_tx_rx_latency":   # a few runs, each a second or two of timed streams
             extra["wait"] = self.timeout + settings.client.MEASURE_SECONDS * kwargs.get("repeat", 3)
         if method == "find_gain":   # many reads: seconds at a low sample rate (goal="snr": three times as many)
@@ -200,6 +204,18 @@ class _Calls:
         if method == "measure_tx_rx_latency":
             self._remote_caps = None   # (the server's `caps.tx_rx_latency` is the measured one now)
         return reply.get("result")
+
+    def _start_lead(self, method, args, kwargs):
+        """Seconds until the time `start_rx` or `start_tx` is asked to start at (0: now, or one the radio's clock waits for
+        itself): what a server's call takes to return when it starts by its own computer's clock (`Device.start_rx`)"""
+        at = kwargs.get("at", args[2] if len(args) > 2 else None)
+        timed = self.caps.timed_start if method == "start_rx" else self.caps.timed_tx
+        if at is None or timed:   # (a USRP returns at once: the start is queued in the radio)
+            return 0.0
+        try:
+            return float(at) - time.time()   # (the server's clock is the computer's: near this one's, or the call says so)
+        except (TypeError, ValueError):
+            return 0.0
 
     def _remember(self, method, args, kwargs):
         """Keep a setting made, to make it again after a reconnect (the last of each method, channel and stage)"""

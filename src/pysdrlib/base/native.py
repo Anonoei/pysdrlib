@@ -59,7 +59,6 @@ class NativeDevice(Device):
     TRANSFER_SAMPLES = 0   # the most one delivery of the vendor library's holds, where that can be long in time: the
     #                        receive queue holds two at least, whatever BUFFER_SECONDS comes to at a low rate
     STALL_TIMEOUT = 1.0    # seconds without samples before the stream is considered stalled; None: never
-    TX_BUFFER_SECONDS = 0.25   # how much stream `write` may queue ahead of the radio before it blocks
 
     def __init__(self):
         super().__init__()

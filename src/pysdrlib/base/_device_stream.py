@@ -583,6 +583,17 @@ class _Stream:
         why = self._rx_lost()
         if why:
             raise err.Lost(f"{type(self).NAME}: {why}") from exc
+    def tx_pipeline(self, channel=0) -> dict:
+        """How long a sample written takes to reach the air at the transmit rate now, as a dict of three delays [s] and
+        their sum, `total`: `queue`, the most `write` queues ahead of the radio; `in_flight`, what the vendor library and USB hold
+        once it is empty; `tail`, what a partly filled transfer waits beyond that. The same on every radio: what
+        `stop_tx(drain=True)` waits for, and how far ahead of the air a change of frequency or gain lands without
+        `after_queued`"""
+        rate = self.get_tx_sample_rate(channel) or self._now_rate or self.caps.default_rate
+        cls = type(self)
+        queue, in_flight, tail = cls.TX_BUFFER_SECONDS, self.TX_IN_FLIGHT / rate, cls.TX_TAIL_SECONDS
+        return {"queue": queue, "in_flight": in_flight, "tail": tail, "total": queue + in_flight + tail}
+
     def get_tx_stats(self, channel=None):
         """The transmit stream's counts for a channel (default: its first): written, sent, underruns, pending..."""
         slot = 0 if channel is None else self._tx_channels.index(channel)

@@ -233,7 +233,7 @@ class B210(USRP):
     # 61.44 MS/s with one channel, 30.72 MS/s with two (USB 3 carries sc16 at that rate). The gain is the AD9361 PGA,
     # the only gain the B210 exposes through UHD
     CAPS = Capabilities(
-        driver="", loss_detection="complete",
+        driver="", loss_detection="complete", hardware_time=True, timed_start=True, timed_tx=True,
         freq=[Range(50_000_000, 6_000_000_000)], default_freq=915_000_000,
         rates=[Range(200_000, 61_440_000)], default_rate=10_000_000,
         gains={"rx": {"PGA": GainStage(1, 0, 76, 40)}, "tx": {"PGA": GainStage(0.25, 0, 89.75, 40)}},
@@ -662,7 +662,7 @@ class X310(_XSeries):
     MODEL = "USRP X300/X310"
     # Placeholders until open() reads the daughterboards': 10 MHz - 6 GHz is a UBX's range
     CAPS = Capabilities(
-        driver="", loss_detection="complete",
+        driver="", loss_detection="complete", hardware_time=True, timed_start=True, timed_tx=True,
         freq=[Range(10_000_000, 6_000_000_000)], default_freq=100_000_000,
         rates=[Range(100_000, 200_000_000)], default_rate=10_000_000,
         gains={"rx": {"RF": GainStage(0.5, 0, 31.5, 15)}, "tx": {"RF": GainStage(0.5, 0, 31.5, 15)}},
@@ -687,7 +687,7 @@ class X410(_XSeries):
     DRIVER = "x410"
     MODEL = "USRP X410"
     CAPS = Capabilities(
-        driver="", loss_detection="complete",
+        driver="", loss_detection="complete", hardware_time=True, timed_start=True, timed_tx=True,
         freq=[Range(1_000_000, 7_200_000_000)], default_freq=100_000_000,
         rates=[Range(100_000, 400_000_000)], default_rate=10_000_000,
         gains={"rx": {"RF": GainStage(1, 0, 60, 30)}, "tx": {"RF": GainStage(1, 0, 60, 30)}},

@@ -115,3 +115,20 @@ def test_a_transmit_stage_takes_after_queued_and_a_receive_stage_does_not():
     hackrf = devices.get("hackrf").Device
     assert "after_queued" in inspect.signature(hackrf.set_tx_if_gain).parameters
     assert "after_queued" not in inspect.signature(hackrf.set_rx_if_gain).parameters
+
+
+def test_every_transmitter_declares_the_same_three_delays(sdr):
+    p = sdr.tx_pipeline()
+    assert set(p) == {"queue", "in_flight", "tail", "total"}
+    assert p["total"] == pytest.approx(p["queue"] + p["in_flight"] + p["tail"])
+    assert p["queue"] == type(sdr).TX_BUFFER_SECONDS
+
+
+@pytest.mark.parametrize("driver", ["hackrf", "bladerf", "b210"])
+def test_a_hardware_transmitter_says_what_its_pipeline_holds(driver):
+    """The in-flight samples and tail of a radio that transmits are declared (zero would make `stop_tx(drain=True)` return
+    with the last of a burst still on its way), and are in the same units on each"""
+    from pysdrlib import devices
+    cls = devices.get(driver).Device
+    assert cls.CAN_TRANSMIT and cls.TX_IN_FLIGHT > 0 and 0 < cls.TX_TAIL_SECONDS < 1.0
+    assert 0 < cls.TX_BUFFER_SECONDS <= 1.0

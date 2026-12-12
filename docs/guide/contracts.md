@@ -135,6 +135,7 @@ Each call of `Device` below, as the generic code behaves (a driver's page says w
 | `read_into` | `timeout` | `InvalidValue`, `Lost`, `NotOpen`, `NotStreaming`, `NotSupported`, `StreamStalled`, `Timeout` |  |
 | `stream` | `timeout` / `flush` |  |  |
 | `sweep` | `timeout` | `Busy`, `InvalidValue`, `Lost`, `NotOpen`, `NotStreaming`, `NotSupported`, `StreamStalled`, `Timeout` | yes |
+| `tx_pipeline` |  | `InvalidValue` |  |
 | `wait_available` | `timeout` | `InvalidValue`, `NotOpen` |  |
 | `write` | `timeout` | `InvalidValue`, `NotOpen`, `NotStreaming`, `NotSupported` |  |
 

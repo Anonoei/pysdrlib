@@ -182,3 +182,19 @@ def test_a_usrp_tunes_its_transmitter_when_a_transmit_stream_starts(make_sdr, sp
         sdr.stop_tx()
     finally:
         sdr.close()
+
+
+def test_a_start_by_the_computers_clock_over_a_server_waits_for_it():
+    """The call returns when the radio starts, so the client's timeout is for a start `at` seconds ahead as well"""
+    from pysdrlib.remote import Server
+    server = Server("tcp://127.0.0.1:0", devices=["sim"], allow_tx=True)
+    server.start()
+    try:
+        with pysdrlib.open(f"{server.endpoint}/sim", timeout=0.5, init_kwargs={"transmit": True}) as sdr:
+            assert not sdr.caps.timed_tx   # (no clock to transmit by: the server's computer's)
+            at = time.time() + 1.2
+            sdr.start_tx_at(at)
+            assert sdr.state["tx"] and time.time() >= at
+            sdr.stop_tx()
+    finally:
+        server.stop()

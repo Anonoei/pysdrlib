@@ -56,11 +56,16 @@ put. The simulated radios and the air model much more.
   can't make, a LO offset the rate leaves no room for) follow `strict` too, and so does a call that changes nothing:
   `open`, `start_rx` or `start_tx` on one that is, `err.Busy`, and `stop_rx` or `stop_tx` on one that isn't,
   `err.NotStreaming` (a warning in the log otherwise, as before). A server's clients may pass `strict`.
+- A page of the guide, Radios side by side (`tools/gen_radios.py`, checked by a test): what each driver declares,
+  its loss detection and clock, and its transmit pipeline. `sdr.tx_pipeline()` gives the queue, in-flight and tail
+  delays of a radio that transmits as one dict, in seconds, the same three on every radio (`TX_BUFFER_SECONDS` is the
+  base class's now). A USRP's `CAPS` declares its clock and timed starts.
 - A page of the guide, Contracts, says which calls of `Device` wait, which errors they raise and which values they
   clamp; it is generated from the code (`tools/gen_contracts.py`) and checked by a test.
 - `start_rx_at(at)` and `start_tx_at(at)` on every radio (`start_rx(at=)` and `start_tx(at=)`). One with no clock of its
   own (not `caps.timed_start` / `caps.timed_tx`) starts by the computer's (`time.time()`) and the call returns when it
   does, within a few milliseconds; it raised `err.NotSupported`. A USRP is as before, to the sample.
+  Over a server the client's timeout allows for the wait (it timed out for a start more than its `timeout` ahead).
 - `set_tx_freq`, `set_tx_gain`, `set_tx_gain_db` and each transmit stage's `set_tx_<stage>_gain` take `after_queued=True`: they wait until the samples already
   written have gone out (as `stop_tx(drain=True)` does) before the change, which otherwise lands ahead of them.
 - `logger.attempt(log, call, default, what)`: `call()`, or `default` where it raises, logged at debug with its
