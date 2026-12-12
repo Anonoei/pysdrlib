@@ -240,13 +240,10 @@ def vcpkg_root() -> Path:
 
 def windows_args(bundle, vcpkg: Path, installed: Path, work: Path) -> list:
     """CMake's configure arguments for a library (`bundle`: its `LIB.bundle`): where vcpkg put what each project looks
-    for in its own way. Puts the bundle's `copies` in place"""
+    for in its own way"""
     root = installed / TRIPLET
-    paths = {"root": root.as_posix(), "work": work.as_posix(), "include": (root / "include" / "libusb-1.0").as_posix(),
+    paths = {"root": root.as_posix(), "include": (root / "include" / "libusb-1.0").as_posix(),
              "libusb": (root / "lib" / "libusb-1.0.lib").as_posix()}
-    for source, target in bundle.copies:
-        (work / target).parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(root / source, work / target)
     return [f"-DCMAKE_TOOLCHAIN_FILE={(vcpkg / 'scripts' / 'buildsystems' / 'vcpkg.cmake').as_posix()}",
             f"-DVCPKG_TARGET_TRIPLET={TRIPLET}", f"-DVCPKG_INSTALLED_DIR={installed.as_posix()}",
             f"-DPKG_CONFIG_EXECUTABLE={(installed / 'x64-windows' / 'tools' / 'pkgconf' / 'pkgconf.exe').as_posix()}",

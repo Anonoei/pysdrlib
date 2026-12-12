@@ -4,7 +4,7 @@
 #include "x310_lvbitx.hpp"
 #include <uhd/utils/paths.hpp>
 #include <boost/algorithm/string.hpp>
-#include <boost/filesystem/path.hpp>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <regex>
@@ -51,7 +51,7 @@ const char* x310_lvbitx::INPUT_FIFOS[] = {
 x310_lvbitx::x310_lvbitx(const std::string& option)
 {
     std::string fpga_file = "usrp_x310_fpga_" + option + ".lvbitx";
-    boost::filesystem::path fpga_path(uhd::find_image_path(fpga_file, SEARCH_PATHS));
+    std::filesystem::path fpga_path(uhd::find_image_path(fpga_file, SEARCH_PATHS));
 
     _fpga_file_name = fpga_path.string();
     _bitstream_checksum = _get_bitstream_checksum(_fpga_file_name);

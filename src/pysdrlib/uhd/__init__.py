@@ -109,7 +109,7 @@ for info in pysdrlib.find(addresses=["192.168.10.2"]):     # network radios are 
     print(info.driver, info.label)                          # "x310 UHD X310 3125A1F"
 ```
 
-- **The FPGA image on the radio must match the libuhd** (4.9.0.0 for pysdrlib's copy): UHD says so when it doesn't.
+- **The FPGA image on the radio must match the libuhd** (4.10.0.0 for pysdrlib's copy): UHD says so when it doesn't.
   `pysdrlib images` doesn't fetch or flash these; use UHD's `uhd_images_downloader` and `uhd_image_loader`, or load your
   system's libuhd instead to match the image on the radio (`PYSDRLIB_SYSTEM_LIBS=uhd`).
 - **Finding.** `pysdrlib.find()` never touches a network: it lists B2xx on USB. Give `addresses=` to also ask those

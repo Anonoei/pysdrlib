@@ -66,7 +66,7 @@ are left out. An install from source with `pysdrlib build` is not supported on W
 | Python | 3.14 (64-bit) | the wheel build installs `pybind11` and `numpy` itself |
 | [vcpkg](https://github.com/microsoft/vcpkg) | a recent clone | `bootstrap-vcpkg.bat`; set `VCPKG_ROOT` to it |
 
-`bundle.py` has vcpkg build what it needs, statically (`x64-windows-static-md`): libusb 1.0.30, PThreads4W 3.0.0 (bladeRF),
+`bundle.py` has vcpkg build what it needs, statically (`x64-windows-static-md`): libusb 1.0.30, PThreads4W 3.0.0 (HackRF),
 Boost 1.92 (UHD) and pkgconf. With Ninja instead of Visual Studio's generator, run from a developer prompt
 (`vcvars64.bat`) and set `CMAKE_GENERATOR=Ninja`.
 

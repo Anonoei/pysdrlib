@@ -61,7 +61,10 @@ includes it. `tools/vendor.py` regenerates the snapshot from upstream. USB acces
 (`pysdrlib udev`), or root.
 
 A bladeRF whose flash holds no FPGA image loads one from the host: `pysdrlib images bladerf` fetches them
-(`pysdrlib.images`; `BLADERF_SEARCH_DIR` points at your own).
+(`pysdrlib.images`; `BLADERF_SEARCH_DIR` points at your own). The image is v0.16.0, which needs FX3 firmware 2.5 or later
+(`bladeRF-cli --flash-firmware`). Firmware that new needs an FPGA at least as new: one in flash older than v0.16.0, or an
+image fetched by an older pysdrlib (`pysdrlib images bladerf --force` replaces it), is refused. Older firmware with an
+older FPGA in flash works.
 
 - How-to [pysdr BladeRF](https://pysdr.org/content/bladerf.html)
 - Stand-alone implementation: [bladeRF](https://github.com/Nuand/bladeRF)

@@ -179,16 +179,14 @@ def _replace(path: Path, write):
 class Bundle:
     """What tools/bundle.py needs to know, beyond the build recipe, to put a library in a wheel.
 
-    cmake_args and copies are for Windows, with these filled in: `{root}` (where vcpkg installed the static
-    packages), `{include}` and `{libusb}` (its libusb headers' folder and import library) and `{work}` (bundle.py's
-    work folder)."""
+    cmake_args are for Windows, with these filled in: `{root}` (where vcpkg installed the static
+    packages), `{include}` and `{libusb}` (its libusb headers' folder and import library)."""
     windows: tuple                  # the vcpkg packages it needs
     deps: tuple = ("libusb",)       # Linux: what is built and linked in (bundle.py's SOURCES)
     cflags: str = ""                # Linux: extra compile flags
     ldflags: str = ""               # ... and link flags
     exports: str = ""               # Linux: a linker version script (what stays visible)
     cmake_args: tuple = ()          # Windows: arguments for CMake's configure step
-    copies: tuple = ()              # Windows: (file under {root}, where under {work}) put in place before building
 
 
 @dataclass

@@ -32,8 +32,8 @@ from .status import Status, short
 
 __all__ = ["directory", "have", "fetch", "install", "auto", "group"]
 
-UHD_VERSION = "4.9.0.0"            # the vendored UHD these are the images of (its images/manifest.txt)
-BLADERF_FPGA = "v0.15.3"           # the newest FPGA the vendored libbladeRF (2024.05) knows
+UHD_VERSION = "4.10.0.0"           # the vendored UHD these are the images of (its images/manifest.txt)
+BLADERF_FPGA = "v0.16.0"           # the newest FPGA the vendored libbladeRF (2025.10) knows; firmware 2.5 or later
 _ETTUS = "https://files.ettus.com/binaries/cache/b2xx"
 _NUAND = f"https://www.nuand.com/fpga/{BLADERF_FPGA}"
 
@@ -59,11 +59,11 @@ _IMAGES = {
     "b205mini": _Image("uhd", f"{_ETTUS}/uhd-c37b318/b2xx_b205mini_fpga_default-gc37b318.zip",
                  "dce96120e3512d6e21bb061811c4021cbc90ac4d787248ad821337b7389ff3c4", ('usrp_b205mini_fpga.bin',)),
     "xA4": _Image("bladerf", f"{_NUAND}/hostedxA4.rbf",
-                 "eaa415650b6b00e75f1e28c2a860d8f90577b1f4648b2f7b88a65745f464a6db", ("hostedxA4.rbf",)),
+                 "c0d1ed6a38900629ec7983ddd27b2d438ca7a7d2b897d37364ff0c2511210ace", ("hostedxA4.rbf",)),
     "xA5": _Image("bladerf", f"{_NUAND}/hostedxA5.rbf",
-                 "d02d07778dfec9b02447aec174c830a5d178448807bdd56830e7da7fceacf5aa", ("hostedxA5.rbf",)),
+                 "b85b413c0b305a04bd3fdb604ff6c77a1eac427f07d72251920a60b6a2f5b062", ("hostedxA5.rbf",)),
     "xA9": _Image("bladerf", f"{_NUAND}/hostedxA9.rbf",
-                 "3222349aea26a304a0ecd31858cb3ae032f39ec49b81b2ee9c8a4c9ea1b8f4e7", ("hostedxA9.rbf",)),
+                 "3004467110e2b2790c8f6128f998c2149905a88eed91a87f11af3db524d60c65", ("hostedxA9.rbf",)),
 }
 
 def directory(family: str) -> Path:

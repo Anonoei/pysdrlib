@@ -2,8 +2,8 @@
 # sources, the AD936x platform code), built by this recipe's CMakeLists.txt (python tools/vendor.py snapshot bladerf)
 mode = "copy"
 repo = "Nuand/bladeRF"
-ref = "2024.05"
-sha256 = "ac7d7991bc1e5faa2509da3c3046c60e9076ac293e479835aea5f19fa71f1fd2"
+ref = "2025.10"
+sha256 = "f7a63f7ad53cf3478dc60cc476b377020a7c256ef37640b1a4fa715cd9784b23"
 dest = "src/pysdrlib/bladerf/vendor"
 include = [
     "COPYING",

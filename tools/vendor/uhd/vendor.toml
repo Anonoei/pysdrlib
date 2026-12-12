@@ -1,8 +1,8 @@
 # How tools/vendor.py makes src/pysdrlib/uhd/vendor/ (a trimmed snapshot of EttusResearch/uhd).
 # To bump: change `ref`, clear `sha256`, run `python tools/vendor.py snapshot uhd` (it prints the new hash: pin it here).
 repo = "EttusResearch/uhd"
-ref = "v4.9.0.0"
-sha256 = "c2288998dc0eeece287934e016d1501d5c200aa8047553d7405f3c3e0e5edac8"
+ref = "v4.10.0.0"
+sha256 = "a9c66b52abcd586b513999f3a52345807b7551d01efac8c98eed813838be0297"
 dest = "src/pysdrlib/uhd/vendor"  # relative to the repository root
 target = "uhd"                    # the CMake target whose sources, includes and defines the flat CMakeLists reproduces
 prefix = "UHD"                    # variable prefix in the generated sources.cmake (UHD_SOURCES, ...)

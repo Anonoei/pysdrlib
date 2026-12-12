@@ -21,7 +21,7 @@ For a more robust C implementation with far more hardware, use [SoapySDR](https:
 | [RTL-SDR](https://anonoei.github.io/pysdrlib/api/rtl_sdr/) | `rtl_sdr` | |
 | [HackRF](https://anonoei.github.io/pysdrlib/api/hackrf/) | `hackrf` | Transmit (half-duplex) |
 | [USRP B200, B210 (UHD)](https://anonoei.github.io/pysdrlib/api/uhd/) | `b210` | 2 RX and 2 TX channels |
-| [USRP X310, X410 (UHD)](https://anonoei.github.io/pysdrlib/api/uhd/#x310-and-x410) | `x310`, `x410` | Experimental, untested on hardware; on a network (`find(addresses=...)`), the radio's FPGA image must match UHD 4.9 |
+| [USRP X310, X410 (UHD)](https://anonoei.github.io/pysdrlib/api/uhd/#x310-and-x410) | `x310`, `x410` | Experimental, untested on hardware; on a network (`find(addresses=...)`), the radio's FPGA image must match UHD 4.10 |
 | [RX-888 (ExtIO)](https://anonoei.github.io/pysdrlib/api/extio/) | `extio` | |
 | [BladeRF 2.0 micro](https://anonoei.github.io/pysdrlib/api/bladerf/) | `bladerf` | 2 RX and 2 TX channels; tested on a 2.0 micro xA4 (receive), transmit checked for plumbing only |
 | [TCP IQ stream](https://anonoei.github.io/pysdrlib/api/tcpiq/) | `tcpiq` | Receive raw I/Q over TCP, as the client (`host=`, `port=`) or the server (`listen=True`); not listed by `find()` |
