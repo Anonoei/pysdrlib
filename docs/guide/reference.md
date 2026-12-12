@@ -37,6 +37,7 @@
 | `PYSDRLIB_NO_PLUGINS=1` | Ignore drivers from other packages |
 | `PYSDRLIB_SHM_DIR=DIR` | Where shared-memory streams are listed (default: `pysdrlib-shm` in the temporary directory) |
 | `PYSDRLIB_HW=1` | Run the hardware [tests](../contributing.md#tests) |
+| `PYSDRLIB_TX=1` | Let the hardware tests that transmit run too |
 | `CMAKE_BUILD_PARALLEL_LEVEL=N` | Build jobs |
 | `UHD_IMAGES_DIR=DIR` | USRP firmware and FPGA images of your own |
 | `BLADERF_SEARCH_DIR=DIR` | bladeRF FPGA images of your own |

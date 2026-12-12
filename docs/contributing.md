@@ -76,23 +76,29 @@ first: setuptools can reuse an extension linked against an older library.
 
 ## Tests
 
-`pytest` runs without hardware. Drivers are tested over fakes of their extensions (`tests/devices.py`: a `Spec` per
+`pytest` runs without hardware. Drivers are tested over fakes of their extensions (`tests/support/devices.py`: a `Spec` per
 driver puts it under every contract test), and the rest over the simulated radio. Tests for a driver whose vendor
 library isn't there are skipped.
 
+Tests are in `tests/unit/<area>/`: `api` (finding, naming and opening radios), `base` (what every `Device` does),
+`native` (the C++), `drivers`, `sim` (and the air), `file`, `streams` (`shm`, `tcpiq`, `udpiq`), `remote`, `cli`, `ext`
+(finding, building and stubbing the libraries) and `project` (docs, examples, layering, benchmarks). What they share is
+in `tests/support/`. A test file's name is unique across the folders.
+
 - `PYSDRLIB_HW=1 pytest` adds the hardware tests (marked `hardware`). Each skips when its radio isn't attached.
+  They only receive: a test that puts a radio on the air is marked `transmit` as well, and also needs `PYSDRLIB_TX=1`.
 - `pytest -n auto` runs the tests in parallel, as CI and `python tools/builder.py -t` do: half the cores (all of them
   on CI), or `PYSDRLIB_TEST_WORKERS`. Plain `pytest` runs one at a time, which suits debugging a test.
 - `pytest -m benchmark` runs the timing-sensitive checks, which are left out by default.
-- `tests/test_examples.py` runs every script in `examples/`; `tests/test_docs.py` checks the docs are complete.
+- `tests/unit/project/test_examples.py` runs every script in `examples/`; `tests/unit/project/test_docs.py` checks the docs are complete.
 
 ## What each addition touches
 
 | Adding | Files |
 | --- | --- |
 | a radio | what `python -m pysdrlib.scaffold NAME` writes, then [Adding a driver](api/contributing.md) |
-| something every radio does | `base/device.py` or `base/native.py`; `tests/test_device_contract.py` or `tests/test_native_contract.py` |
-| a way of receiving (an override of the `_rx_*` hooks) | the override, and its entry in `RIGS` of `tests/test_receive_contract.py` |
+| something every radio does | `base/device.py` or `base/native.py`; `tests/unit/base/test_device_contract.py` or `tests/unit/native/test_native_contract.py` |
+| a way of receiving (an override of the `_rx_*` hooks) | the override, and its entry in `RIGS` of `tests/unit/base/test_receive_contract.py` |
 | a change to the remote protocol | `remote/protocol.py`, then the ends that speak it: `server.py`/`worker.py`/`publisher.py` and `client.py`/`control.py`/`receive.py`; its tests take `transport` |
 | a tuning value | the package's `settings.py`, in the class of the module that reads it |
 | an environment variable pysdrlib reads | `pysdrlib._env` at the call that needs it, and the docstring that documents it |
@@ -100,7 +106,7 @@ library isn't there are skipped.
 
 ## Design rules
 
-For new and changed code. `tests/test_encapsulation.py` checks these, with lists of what broke the first two when it was
+For new and changed code. `tests/unit/project/test_encapsulation.py` checks these, with lists of what broke the first two when it was
 written: the lists only shrink.
 
 1. Nothing outside a class reads or writes its `_names`, and nothing outside a package imports its `_names` (the root
@@ -114,7 +120,7 @@ written: the lists only shrink.
 ## Settings
 
 A number someone might tune (a timeout, a limit, a block size) goes in its package's `settings.py` (`pysdrlib/settings.py`
-for the root modules), in a class named after the module that reads it, with its comment. `tests/test_settings.py`
+for the root modules), in a class named after the module that reads it, with its comment. `tests/unit/project/test_settings.py`
 checks:
 
 - Read it through the module, where it is used: `from . import settings`, then `settings.server.LEASE`. A name
@@ -152,7 +158,7 @@ radio, but for `bench_overhead.py --hardware`:
 | `bench_files.py` | `FileSink.write` (what `pysdrlib record` does) and `File.read`, per format |
 | `bench_remote.py` | What a client receives from a server, over the socket and shared memory: unpaced, and at 20 MS/s |
 | `bench_open.py` | `import pysdrlib`, the command, `find()` and opening a radio, cold and warm |
-| `bench_vs_numpy.py` | The C++ against the numpy oracles in `tests/reference/` |
+| `bench_vs_numpy.py` | The C++ against the numpy oracles in `tests/support/reference/` |
 
 Timings differ between machines, so each benchmark keeps its results in `.benchmarks/<bench>/` (gitignored), through
 `tools/_bench.py` (shared with RPPS and pyspecan):

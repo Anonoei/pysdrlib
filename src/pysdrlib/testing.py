@@ -10,7 +10,7 @@ alone:
     testing.assert_conforms(MyRadio)                  # raises AssertionError listing the errors (warnings are fine)
     testing.check_package("my_radio")                 # the package around it: Device, find(), lib/, _ext/, docstring
 
-`tests/test_conformance.py` runs both on every driver, so a new driver is checked as soon as it exists.
+`tests/unit/api/test_conformance.py` runs both on every driver, so a new driver is checked as soon as it exists.
 
 A `Problem` is an "error" (the driver is broken or incomplete) or a "warning" (it works, but something other drivers
 provide is missing, or a declaration will be ignored).

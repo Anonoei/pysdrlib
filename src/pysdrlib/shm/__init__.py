@@ -54,7 +54,7 @@ A retune writes the new manifest, then closes the old ring and removes it; `clos
 then the ring. A reader that sees its ring closed reads the manifest: a new segment is the next generation, none (or the
 same) is the end.
 
-The ring's own rules (one writer, complex64, polling, gaps) are in `ring`. Tests are in `tests/test_shm_stream.py` (the ring alone: `tests/test_shm.py`).
+The ring's own rules (one writer, complex64, polling, gaps) are in `ring`. Tests are in `tests/unit/streams/test_shm_stream.py` (the ring alone: `tests/unit/native/test_shm.py`).
 """
 from .ring import SEGMENT_NAME, ShmReader, ShmWriter, fit_capacity
 from .stream import ShmStream, streams

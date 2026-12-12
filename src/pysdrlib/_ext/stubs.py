@@ -8,7 +8,7 @@ when it is imported. They are generated from the built modules; run this after c
     python -m pysdrlib._ext.stubs            # rewrite the stubs
     python -m pysdrlib._ext.stubs --check    # exit 1 if they differ from what the built modules say
 
-`tests/test_stubs.py` checks that every name in the built modules is in a stub, without needing the tool.
+`tests/unit/ext/test_stubs.py` checks that every name in the built modules is in a stub, without needing the tool.
 """
 import argparse
 import importlib
