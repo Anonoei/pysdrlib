@@ -62,14 +62,17 @@ class UdpIq(NativeDevice):
         port: the UDP port (0: any free one, see `port`). sample_format: what the datagrams hold, a name ("cf32", "ci16",
         "cu8"...: one of `pysdrlib.udpiq.FORMATS`) or a `convert.SampleFormat`"""
         self.wire_format = convert.sample_format(sample_format)
-        host = host or "0.0.0.0"
+        host, port = host or "0.0.0.0", int(port)
+        if not 0 <= port <= 65535:   # (before there is a socket to leave open)
+            raise err.InvalidValue(f"a UDP port is 0 to 65535, not {port}")
         try:
             multicast = ipaddress.ip_address(host).is_multicast
         except ValueError:
             multicast = False   # a name: bound as given
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         try:
-            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            if multicast:   # several receivers of one group share its port. Otherwise a second socket on the port would
+                s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)   # take the datagrams from the first
             try:
                 s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, self.RECV_BUFFER_BYTES)
             except OSError:

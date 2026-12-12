@@ -17,6 +17,7 @@ Only single-channel, little-endian recordings in a datatype `Formats` has (see `
 """
 import datetime as _dt
 import json
+from bisect import bisect_right
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
@@ -135,20 +136,20 @@ class Meta:
         return self.captures[0][1] if self.captures else None
 
     def freq_at(self, sample):
-        """Centre frequency at `sample`: the one of the last capture that starts at or before it"""
-        freq = self.freq
-        for start, f in self.captures:
-            if start > sample:
-                break
-            freq = f if f is not None else freq
-        return freq
+        """Centre frequency at `sample`: the one of the last capture that starts at or before it (and says one)"""
+        for k in range(bisect_right(self.captures, sample, key=lambda c: c[0]) - 1, -1, -1):
+            if self.captures[k][1] is not None:
+                return self.captures[k][1]
+        return self.freq
 
 def read(path) -> Meta:
     """The metadata of the recording `path` names. Raises ValueError for one pysdrlib can't read"""
     _, meta_path = paths(path)
     with retry_busy(open, meta_path, encoding="utf-8") as f:
         raw = json.load(f)
-    glob = raw.get("global", {})
+    glob = raw.get("global", {}) if isinstance(raw, dict) else None
+    if not isinstance(glob, dict):
+        raise ValueError(f"{meta_path}: not SigMF metadata (an object with a \"global\" object)")
     datatype = glob.get("core:datatype")
     try:
         fmt = Formats.get(datatype)
@@ -234,6 +235,10 @@ def write(path, fmt, rate=None, captures=(), datetime=None, annotations=(), extr
         caps.append(c)
     doc = {"global": glob, "captures": caps, "annotations": list(annotations)}
     tmp = meta_path.with_name(meta_path.name + ".tmp")
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(doc, f, indent=2, default=_plain)
-    retry_busy(tmp.replace, meta_path)
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(doc, f, indent=2, default=_plain)
+        retry_busy(tmp.replace, meta_path)
+    except BaseException:   # (a full disk: no half-written file left behind)
+        tmp.unlink(missing_ok=True)
+        raise

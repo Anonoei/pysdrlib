@@ -9,8 +9,8 @@ import threading
 from .. import choose
 from .. import devices
 from .. import err
+from . import protocol
 
-CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]+")   # what a client's text may not hold
 
 # Arguments that say which unit to open. A driver may put one into a vendor device string ("serial=...,addr=..."), where a
 # "," or "=" in it would add arguments of the client's choosing: so these are held to being what their name says
@@ -24,7 +24,7 @@ def check_value(name, value):
     if name == "index":
         if type(value) is not int or value < 0:
             raise err.InvalidValue(f"{name!r} is a whole number, 0 or more, not {value!r}")
-    elif not isinstance(value, str) or "," in value or "=" in value or CONTROL.search(value):
+    elif not isinstance(value, str) or "," in value or "=" in value or protocol.CONTROL.search(value):
         raise err.InvalidValue(f"{name!r} is text without ',' or '=', not {value!r}")
 
 def unit_open_args(unit, kwargs) -> dict:

@@ -4,6 +4,7 @@ import collections
 import dataclasses
 import threading
 import time
+from bisect import bisect_right
 from pathlib import Path
 
 import numpy as np
@@ -104,6 +105,8 @@ class Replay(NativeDevice):
                 raise ValueError(f"{path}: give the sample rate (rate=...); the recording doesn't say")
             if tx_path is not None:
                 check_not_the_recording(f, tx_path)
+        if rate is not None and not float(rate) > 0:
+            raise ValueError(f"the sample rate is above 0, not {rate!r}")
         self.file, self.loop, self.realtime = f, bool(loop), bool(realtime)
         self.block_samples = int(block_samples)
         self._rate = float(rate) if rate is not None else None   # the recording's: the only rate it plays at
@@ -241,9 +244,9 @@ class Replay(NativeDevice):
         n = min(self.block_samples, f.max_samp - f.cur_samp, max(1, self._queue_samples() // 2))
         meta = f.meta
         if meta is not None and self._label is None:
-            later = [s for s, _ in meta.captures if s > f.cur_samp]
-            if later:
-                n = min(n, later[0] - f.cur_samp)
+            k = bisect_right(meta.captures, f.cur_samp, key=lambda c: c[0])   # (in order, as read)
+            if k < len(meta.captures):
+                n = min(n, meta.captures[k][0] - f.cur_samp)
         self._retuned(total, self._freq_at(f.cur_samp))
         if f.cur_samp != self._next_samp:   # the start, a loop or a seek: when the recording took this sample
             t0 = f.meta.start_time if f.meta is not None else None

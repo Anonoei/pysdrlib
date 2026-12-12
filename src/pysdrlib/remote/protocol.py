@@ -144,7 +144,7 @@ REMOTE_METHODS = frozenset("""
     rx_antennas tx_antennas rx_antenna_info tx_antenna_info set_rx_antenna set_tx_antenna get_rx_antenna get_tx_antenna
     clock_sources set_clock_source get_clock_source set_bias_t settings set_setting get_setting
     get_chains get_ports get_rx_ports get_tx_ports get_rx_order
-    sensors get_time set_time
+    sensors get_time set_time get_rx_freq_range get_tx_freq_range
 """.split())
 
 # Never run for a client: lifecycle is C2's job, samples are streamed, `find` looks at the server's machine and network,
@@ -220,6 +220,25 @@ def describe_client(program, peer, default="a client") -> str:
         return f"{program} at {peer}"
     return program or (f"{default} at {peer}" if peer else default)
 
+
+CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]+")
+_ESCAPES = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")   # the same, but for newlines and tabs
+
+def clean(value, limit=80) -> str:
+    """`value` as one line of printable text, for a log or a listing: another machine's text may not forge a line, or send
+    the terminal of whoever reads it an escape sequence"""
+    return " ".join(CONTROL.sub(" ", str(value)).split())[:limit]
+
+def printable(obj):
+    """A decoded reply with the control characters (but newlines and tabs) gone from its text: what a server says is
+    printed by whoever asks it"""
+    if isinstance(obj, str):
+        return _ESCAPES.sub("", obj)
+    if isinstance(obj, dict):
+        return {printable(k): printable(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [printable(v) for v in obj]
+    return obj
 
 def jsonable(obj):
     """json.dumps default: numpy scalars/arrays, a few containers, and objects with a `json()`"""

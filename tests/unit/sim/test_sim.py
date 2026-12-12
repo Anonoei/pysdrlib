@@ -760,3 +760,66 @@ def test_a_radio_without_gain_modes_takes_back_the_mode_it_reports():
         assert d.set_rx_gain_mode("track", 0) == "track" and d.set_rx_gain_mode("manual", 0) == "manual"
         with pytest.raises(err.NotSupported):
             d.set_rx_gain_mode("auto", 0)
+
+
+@pytest.mark.parametrize("rate", [200e3, 8e3, 1e3])
+def test_a_low_rate_neither_drops_nor_stalls(rate):
+    with pysdrlib.open("sim") as dev:
+        dev.initialize(rate=rate)
+        dev.on_drop = "raise"
+        dev.start_rx()
+        end = time.monotonic() + 1.5
+        while time.monotonic() < end:
+            dev.read(int(rate / 5), timeout=2)
+        assert dev.dropped == 0
+
+
+def test_a_disconnected_sim_opened_again_is_back():
+    dev = Sim(realtime=False, block_samples=4096)
+    dev.open()
+    dev.disconnect()
+    dev.close()
+    dev.open()
+    dev.initialize(rate=1e6)
+    dev.start_rx()
+    assert len(dev.read(1000, timeout=2)) == 1000
+    dev.close()
+
+
+def test_the_blocks_of_all_channels_are_bounded_together():
+    Sim(channels=8, block_samples=Sim.MAX_BLOCK_SAMPLES // 8)
+    with pytest.raises(ValueError, match="with 8 channel"):
+        Sim(channels=8, block_samples=Sim.MAX_BLOCK_SAMPLES)
+    dev = Sim(block_samples=Sim.MAX_BLOCK_SAMPLES)
+    with pytest.raises(ValueError):
+        dev.open(channels=2)
+
+
+def test_the_queues_of_all_channels_are_bounded_together(monkeypatch):
+    monkeypatch.setattr(Sim, "QUEUE_SAMPLES", 8000)
+    with Sim(channels=4, realtime=False, block_samples=1000) as dev:
+        dev.open()
+        dev.initialize(rate=1e6)
+        dev.on_drop = "ignore"
+        dev.start_rx(channels=(0, 1, 2, 3))
+        time.sleep(0.2)
+        assert [dev.wait_available(0, ch) <= 2000 for ch in range(4)] == [True] * 4
+
+
+def test_what_a_transmitting_sim_keeps_is_bounded(monkeypatch):
+    """A server's client writes for as long as it likes: only the latest is kept"""
+    monkeypatch.setattr(Sim, "TRANSMITTED_SAMPLES", 10_000)
+    monkeypatch.setattr(Sim, "TRANSMITTED_BLOCKS", 50)
+    sdr = Sim(transmit=True, channels=2)   # 5000 a channel
+    sdr.open()
+    sdr.start_tx()
+    for i in range(20):
+        sdr.write(np.full(1000, i / 100, np.complex64))
+    assert [len(x) for x in sdr.transmitted[0]] == [1000] * 5
+    assert np.allclose([x[0] for x in sdr.transmitted[0]], [0.15, 0.16, 0.17, 0.18, 0.19])
+    sdr.write(np.zeros(7000, np.complex64))   # one write longer than all of it: its end
+    assert [len(x) for x in sdr.transmitted[0]] == [5000]
+    for _ in range(200):                      # many short ones
+        sdr.write(np.zeros(1, np.complex64))
+    assert len(sdr.transmitted[0]) <= 50
+    sdr.close()

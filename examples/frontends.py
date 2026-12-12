@@ -10,7 +10,7 @@ from pysdrlib.remote import Server
 FILE = Path(__file__).with_name("frontends.json")
 
 # --8<-- [start:server]
-server = Server("tcp://127.0.0.1:0", devices=["sim"], frontends=FILE)   # `pysdrlib server --frontends FILE`
+server = Server("tcp://127.0.0.1:0", devices=["sim"], frontends=FILE, allow_tx=True)   # `pysdrlib server --frontends FILE --allow-tx`
 server.start()
 # --8<-- [end:server]
 

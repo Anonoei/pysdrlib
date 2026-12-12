@@ -11,6 +11,9 @@ import time
 import numpy as np
 import pytest
 
+import pysdrlib
+import pysdrlib.err
+
 from support.reference import buffer_numpy, convert_numpy
 
 from support.devices import SAMPLES, SPECS
@@ -34,7 +37,7 @@ def test_native_and_python_agree_on_sample_format(spec, native):
 
 def test_errors_derive_from_one_base(spec, lib_err):
     bases = [c for c in vars(lib_err).values() if isinstance(c, type) and issubclass(c, Exception)]
-    root = next(c for c in bases if c.__bases__ == (Exception,))
+    root = next(c for c in bases if c.__bases__ == (pysdrlib.err.Error,))
     assert all(issubclass(c, root) for c in bases)
 
 
@@ -65,6 +68,9 @@ def test_errors_stay_with_their_own_module():
         with pytest.raises(Exception) as exc:
             native.device().start_rx()
         assert type(exc.value).__module__ == spec.lib.err.__name__
+        # (a program that doesn't know its radio catches them all the same)
+        assert isinstance(exc.value, pysdrlib.err.NotOpen), spec.lib.err.__name__
+        assert isinstance(exc.value, pysdrlib.err.Error)
 
 
 class TestDispatch:

@@ -41,7 +41,9 @@ public:
     // Writer: `base` is a zeroed segment of at least segment_size(capacity) bytes
     ShmRing(void* base, size_t size, uint64_t capacity, uint64_t stream_id) : h_(static_cast<Header*>(base)) {
         if (!capacity) throw std::invalid_argument("capacity must be at least 1");
-        if (size < segment_size(capacity)) throw std::invalid_argument("the segment is too small for that capacity");
+        // (dividing: segment_size of a capacity near 2^61 wraps around to a small number)
+        if (size < HEADER_BYTES || capacity > (size - HEADER_BYTES) / sizeof(cfloat))
+            throw std::invalid_argument("the segment is too small for that capacity");
         h_->capacity = capacity;
         h_->stream_id = stream_id;
         h_->magic = MAGIC;   // last: a reader that sees it sees the rest
@@ -105,7 +107,8 @@ public:
             const uint64_t head = h_->head.load(std::memory_order_acquire);
             const uint64_t reserve = h_->reserve.load(std::memory_order_acquire);
             uint64_t start = std::max(pos, reserve > cap ? reserve - cap : 0);   // older may be being overwritten
-            uint64_t end = std::min<uint64_t>(head, start + max_count);
+            // (never more than the ring holds, whatever `head` says: an honest writer's is within that)
+            uint64_t end = std::min<uint64_t>(head, start + std::min<uint64_t>(max_count, cap));
             const uint64_t g = h_->gaps.load(std::memory_order_acquire);
             bool inside = false;
             for (uint64_t i = g, floor = g > GAPS ? g - GAPS : 0; i > floor; --i) {   // newest first

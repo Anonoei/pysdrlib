@@ -88,7 +88,7 @@ class DeviceWorker:
     unit = None         # the `DeviceInfo` of the radio it hosts, when it was picked from the attached ones
     transient = False   # opened for a client: closed once nobody controls it or listens (see `Server._expire_leases`)
 
-    def __init__(self, net: Sockets, dev_id: str, dtype: str, device, wire="native", shm=True, shm_samples=None):
+    def __init__(self, net: Sockets, dev_id: str, dtype: str, device, wire="native", shm=True, shm_samples=None, allow_tx=False):
         self.id = dev_id
         self.type = dtype
         self.device = device
@@ -107,7 +107,10 @@ class DeviceWorker:
         self._stop = threading.Event()
         self._reply_stream = None               # the change the request being answered made (control thread only) ...
         self._reply_now = None                  # ... and how it left the device
+        self.allow_tx = allow_tx                # let a client transmit (`Server(allow_tx=)`)
         self.tx_refused = 0                     # TX blocks dropped: not from the controller, or not transmitting
+        self.tx_taken = -1                      # the sequence number of the last block given to the device
+        self._tx_floor = (None, 0)              # (a controller's token, the first of its blocks not stopped)
         self.hosted_at = time.monotonic()
         self.counters = dict.fromkeys(          # what passed through, since hosted (see `metrics`)
             ("tx_samples", "tx_blocks", "calls", "errors"), 0)
@@ -187,15 +190,18 @@ class DeviceWorker:
     def is_controller(self, token) -> bool:
         """Whether `token` is the current controller's. The controller whose lease ran out (`expire`) is again, if it
         comes back within `settings.server.RECLAIM_GRACE` and nobody has claimed the radio meanwhile"""
-        if self.token is not None:
-            return isinstance(token, str) and hmac.compare_digest(self.token, token)
+        # (compare_digest takes ASCII only, and raises for the rest: whatever a stranger sends, this answers)
+        if not isinstance(token, str) or not token.isascii():
+            return False
+        current = self.token
+        if current is not None:
+            return hmac.compare_digest(current, token)
         return self._reclaim(token)
 
     def _reclaim(self, token) -> bool:
         with self._owner_lock:
             gone = self._expired
-            if (self.token is not None or gone is None or not isinstance(token, str)
-                    or not hmac.compare_digest(gone["token"], token)):
+            if self.token is not None or gone is None or not hmac.compare_digest(gone["token"], token):
                 return False
             if time.monotonic() - gone["since"] > settings.server.RECLAIM_GRACE:
                 self._expired = None
@@ -291,7 +297,7 @@ class DeviceWorker:
             "id": self.id,
             "type": self.type,
             "name": cls.NAME,
-            "can_transmit": cls.CAN_TRANSMIT and bool(self.device.caps.channels.get("tx")),
+            "can_transmit": self.allow_tx and bool(self.device.caps.channels.get("tx")),   # (as opened: a sim may)
             "duplex": cls.DUPLEX,
             "methods": methods,
             "native_wire": protocol.wire_name(protocol.resolve_wire("native", self.device)),
@@ -444,6 +450,8 @@ class DeviceWorker:
             if changes and not self.is_controller(token):
                 raise err.NotController(f"`{method}` requires the controller of {self.id}")
         check()
+        if method == "start_tx" and not self.allow_tx:
+            raise err.NotSupported("this server doesn't let clients transmit: its operator starts it with --allow-tx")
         args, kwargs = msg.get("args", []), msg.get("kwargs", {})
         if not isinstance(args, list) or not isinstance(kwargs, dict):
             raise ValueError("`args` is a list and `kwargs` an object")
@@ -453,11 +461,19 @@ class DeviceWorker:
             check()   # again: control may have changed hands while this waited for the device
             # (a start_rx while receiving changes nothing: the stream, its indices and its rings carry on)
             starts = method == "start_rx" and not self._receiving()
+            if method == "start_tx" and not self.device.state.get("tx"):
+                self.tx_taken = -1
+            if method == "stop_tx":
+                after = kwargs.pop("after", None)
+                if isinstance(after, int):
+                    self._tx_floor = (token, after)
             try:
                 result = getattr(self.device, method)(*args, **kwargs)
                 if method == "find_gain" and kwargs.get("report"):   # (its reports, as JSON)
                     result = ({ch: r.to_dict() for ch, r in result.items()} if isinstance(result, dict)
                               else result.to_dict())
+                if method == "get_tx_stats":   # (what a client's `stop_tx(drain=True)` waits for)
+                    result = {**result, "block": self.tx_taken}
                 if method in ("start_rx", "stop_rx", "start_tx", "stop_tx"):
                     self.log.info("%s: %s by %s", self.id, method, protocol.describe_client(self.program, self._peer))
                 if starts:
@@ -492,32 +508,36 @@ class DeviceWorker:
         """Hand the controller's TX blocks to the device. Its write blocks while the device's queue is full, which
         fills this socket's small queue and so holds the sender back (flow control end to end)"""
         while not self._stop.is_set():
-            if not self.tx.poll(settings.server.POLL_MS):
-                continue
             try:
-                frames = self.tx.recv_multipart(copy=False)
+                if self.tx.poll(settings.server.POLL_MS):
+                    self._tx_block(self.tx.recv_multipart(copy=False))
             except zmq.ZMQError:
-                continue
-            if len(frames) != 3:   # a block is a token, a header and the samples
-                self.tx_refused += 1
-                continue
-            token, header, payload = frames
-            if not self.is_controller(token.bytes.decode(errors="replace")):
-                self.tx_refused += 1
-                if self.tx_refused == 1:
-                    self.log.warning("TX blocks from something other than the controller are dropped")
-                continue
-            try:
-                _, _, samples, channel, _ = protocol.unpack_block(header.bytes, payload.buffer)
-                if not self.device.state.get("tx"):
-                    self.tx_refused += 1
-                    continue
-                self._write(samples, channel)
-                self.counters["tx_blocks"] += 1
-                self.counters["tx_samples"] += samples.shape[-1]
-            except Exception:
+                if self._stop.is_set():
+                    return
+            except Exception:   # whatever a peer sends, this thread is what transmits for the controller
                 if not self._stop.is_set():
                     self.log.exception("transmitting failed")
+
+    def _tx_block(self, frames):
+        """One message off the TX socket"""
+        if len(frames) != 3:   # a block is a token, a header and the samples
+            self.tx_refused += 1
+            return
+        token, header, payload = frames
+        if not self.is_controller(token.bytes.decode(errors="replace")):
+            self.tx_refused += 1
+            if self.tx_refused == 1:
+                self.log.warning("TX blocks from something other than the controller are dropped")
+            return
+        seq, _, samples, channel, _ = protocol.unpack_block(header.bytes, payload.buffer)
+        stopped, first = self._tx_floor
+        if not self.device.state.get("tx") or (seq < first and token.bytes.decode(errors="replace") == stopped):
+            self.tx_refused += 1
+            return
+        self._write(samples, channel)
+        self.tx_taken = seq
+        self.counters["tx_blocks"] += 1
+        self.counters["tx_samples"] += samples.shape[-1]
 
     def _write(self, samples, channel):
         """Queue a block for the device in short waits, so that a device that has stopped taking samples holds this thread

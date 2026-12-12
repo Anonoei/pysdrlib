@@ -5,7 +5,7 @@ A tracked channel's gain is searched again (`find_gain(goal=...)`, from the gain
 - receiving starts, or the channel is retuned (its frequency or rate changed): at once;
 - a read clips (more than `settings.track.MAX_CLIP` of its samples): at once, at most every `settings.track.CLIP_HOLD`
   seconds;
-- the noise floor (`gain.quiet_floor` of the end of each read) has moved `settings.track.DRIFT_DB` from where it was
+- the noise floor (`gain.quiet_floor` of the end of a read, looked at every `settings.track.FLOOR_EVERY` seconds) has moved `settings.track.DRIFT_DB` from where it was
   after the last search, and stayed there `settings.track.HOLD` seconds (a band that got busier or quieter), at most
   every `settings.track.MIN_INTERVAL` seconds.
 
@@ -38,6 +38,7 @@ class Tracker:
         self.floor = None       # the floor seen after it (dB per bin)
         self.since = None       # when the floor first stood away from that (monotonic seconds)
         self.last = -math.inf   # when it searched
+        self.looked = -math.inf   # when the floor was last computed
 
     def observe(self, now, samples, retuned):
         """Why to search again after a read of `samples` (1-D, this channel's) whose `RxMeta.events` had a retune (a
@@ -51,6 +52,9 @@ class Tracker:
             return "clipping"
         if len(tail) < settings.track.LEAST:   # (too few for a floor: a read of a few hundred samples)
             return None
+        if now - self.looked < settings.track.FLOOR_EVERY:
+            return None
+        self.looked = now
         floor = _gain.quiet_floor(tail)
         if self.floor is None:
             self.floor = floor
@@ -66,3 +70,4 @@ class Tracker:
 
     def searched(self, now):
         self.started, self.floor, self.since, self.last = True, None, None, now
+        self.looked = -math.inf

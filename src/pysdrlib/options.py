@@ -281,7 +281,7 @@ def apply_settings(dev, settings, say: Optional[Callable] = None):
             raise ValueError(f"{dev.NAME} has no setting {key!r} ({name})")
         try:
             result = setter(value)
-        except (TypeError, ValueError) as e:
+        except (TypeError, ValueError, err.InvalidValue) as e:
             raise ValueError(f"{name}({value!r}): {e}") from e
         if say is not None:
             say(f"{name}({value}) -> {result}")

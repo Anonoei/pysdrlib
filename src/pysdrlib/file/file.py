@@ -5,8 +5,12 @@ from pathlib import Path
 
 from .. import logger
 from .. import err
-from ..base import Formats
+from ..base import Formats, convert
 from . import sigmf as _sigmf
+
+# Decoded in C++, to the values `Formats.read` and `scale` give: the complex formats the stream converters know, but for
+# cf64, which a File gives as complex128
+_DECODED = frozenset(n for n in convert.NAMES if not n.startswith("cf64"))
 
 class File:
     """Read samples from a file like a device: `File(path, fmt)`, then `read`, `forward`, `seek`...
@@ -207,16 +211,21 @@ class File:
 
     def _read(self, count: int):
         """Read <count> samples at the current position (does not touch cur_samp)"""
-        native = self.fmt.native if self.scale else None
-        if native is not None and native.kind == "int":   # (in C++, the same values: full scale is a power of two)
-            samples = native.to_complex64(self.f.read(count * self.fmt.bytes))
+        if self.scale and self.fmt.name in _DECODED:
+            samples = convert.sample_format(self.fmt).to_complex64(self.f.read(count * self.fmt.bytes))
         else:
             samples = self.fmt.read(self.f, count)
             if not self.scale:
                 return samples
             samples = self.fmt.scale(samples)
         gain = self.meta.gain if self.meta is not None else None
-        return samples if gain is None else samples / samples.real.dtype.type(gain)
+        if gain is None:
+            return samples
+        if samples.dtype.kind != "c":
+            return samples / samples.dtype.type(gain)
+        parts = samples.view(samples.real.dtype)   # (what numpy's complex / real does, without the complex arithmetic)
+        parts *= parts.dtype.type(1) / parts.dtype.type(gain)
+        return samples
 
     def forward(self, count: int, partial: bool = False):
         """Yield blocks of <count> samples until EOF.

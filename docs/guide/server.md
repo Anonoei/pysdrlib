@@ -18,7 +18,8 @@ machine (`tcp://127.0.0.1:5555`).
 | `--lan` | Serve the network: bind every interface, and announce the server |
 | `--bind ENDPOINT` | Default `tcp://127.0.0.1:5555` (this machine only) |
 | `--port-range LOW-HIGH` | Ports of the device sockets, three a device, each the lowest free one. Default: from 10 above the bind port (5565-5660 for 5555 and 32 devices; 5556-5564 are left for a relay); `any`: whatever is free |
-| `--devices a,b` | Drivers clients may open (`uhd`: `b210`, `x310` and `x410`) |
+| `--allow-tx` | Let clients transmit. Without it every radio is hosted as one that only receives |
+| `--devices a,b` | Drivers clients may open (`uhd`: `b210`, `x310` and `x410`). `tcpiq`, `udpiq` and `shm` are offered only when named here, with `--open` or with `--allow-arg` |
 | `--frontends FILE` | [Ports, antennas and converters](frontends.md) |
 | `--advertise` | Announce on the [local network](remote.md#finding-servers) (`--lan` does) |
 | `--open TYPE:KEY=VALUE,...` | Open a device (or a [recording](files.md)) at startup |

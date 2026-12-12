@@ -73,9 +73,14 @@ class Sim(NativeDevice):
 
     SAMPLE_FORMAT = convert.INT8   # the default; `sample_format=` gives an instance its own
     BLOCK_SAMPLES = 131072  # samples per delivery: one HackRF USB transfer (256 KiB)
-    MAX_BUFFER_SAMPLES = 2**24
+    BLOCK_SECONDS = 0.25    # ... and the most time one covers, so that a low rate's fits the queue and doesn't look stalled
+    # A server's clients choose channels, block_samples and the rate: these bound what one sim holds to a few hundred MB
+    MAX_BUFFER_SAMPLES = 2**24   # a channel's queue
+    QUEUE_SAMPLES = 2**25        # the queues of all the channels together
     MAX_CHANNELS = _samples.MAX_RX_SLOTS   # what a stream's queues carry
-    MAX_BLOCK_SAMPLES = 2**22
+    MAX_BLOCK_SAMPLES = 2**22    # a block, of all the channels together
+    TRANSMITTED_SAMPLES = 2**23  # what `transmitted` keeps, of all the channels together ...
+    TRANSMITTED_BLOCKS = 2**16   # ... in no more than this many writes a channel
     retune_delay = 0.0
 
     def __init__(self, realtime=True, block_samples=BLOCK_SAMPLES, tone=None, sample_format=convert.INT8, channels=1,
@@ -84,12 +89,12 @@ class Sim(NativeDevice):
                  position=(0.0, 0.0, 0.0), velocity=(0.0, 0.0, 0.0), ref_ppm=0.0, phase_noise=None, tx_iq=None, tx_lo_leak=None):
         """
         realtime: pace delivery to the sample rate. False delivers as fast as the host allows.
-        block_samples: complex samples per callback.
+        block_samples: complex samples per callback (fewer in real time at a low rate); times channels, at most 4 Mi.
         tone: tone frequency in Hz relative to center (default rate / 8).
         sample_format: layout of the raw stream the "driver" delivers (convert.SampleFormat).
         channels: RX (and TX) channels, like a multi-channel radio: channel k is the same tone turned by k*90 degrees
         transmit: accept start_tx/write; what is written (scaled by the transmit gain) is kept per channel in `transmitted`
-            (with an `air`: sent into it instead)
+            (the latest `TRANSMITTED_SAMPLES`; with an `air`: sent into it instead)
         tones: instead of the one tone, these: (offset Hz, level dBFS) each, or a dict with "offset" (from the center) or
             "freq" (fixed in RF: it moves when the radio retunes) and "level"
         noise: dBFS of complex white noise added (None: none)
@@ -129,6 +134,7 @@ class Sim(NativeDevice):
         self._air_tx = {}       # tx channel -> its transmit channel into the air
         self._tx_written = {}   # tx channel -> samples written
         self._tx_gain = {}      # tx channel -> PA gain (dB)
+        self._tx_kept = {}      # tx channel -> samples in `transmitted`
         self.transmitted = {ch: [] for ch in range(self.channels)}
         self._asked = None      # the channels the driver was asked for (`_set_rx_channels`)
         super().__init__()
@@ -158,15 +164,32 @@ class Sim(NativeDevice):
         self._make_block()
 
     @classmethod
-    def _check_shape(cls, channels=None, block_samples=None):
-        if channels is not None and not 1 <= int(channels) <= cls.MAX_CHANNELS:
+    def _check_shape(cls, channels, block_samples):
+        if not 1 <= int(channels) <= cls.MAX_CHANNELS:
             raise ValueError(f"channels is 1 to {cls.MAX_CHANNELS}, not {channels!r}")
-        if block_samples is not None and not 1 <= int(block_samples) <= cls.MAX_BLOCK_SAMPLES:
-            raise ValueError(f"block_samples is 1 to {cls.MAX_BLOCK_SAMPLES:,}, not {block_samples!r}")
+        if not 1 <= int(block_samples) <= cls.MAX_BLOCK_SAMPLES // int(channels):
+            raise ValueError(f"block_samples is 1 to {cls.MAX_BLOCK_SAMPLES // int(channels):,} with {int(channels)} "
+                             f"channel(s), not {block_samples!r}")
+
+    @property
+    def _block(self):
+        """Samples per delivery at this rate (not paced, time is nothing to a block: `block_samples`)"""
+        if not self.realtime:
+            return self.block_samples
+        return min(self.block_samples, max(1, int(self._rx_rate * self.BLOCK_SECONDS)))
+
+    def _rate_changed(self, rate=None):
+        most = self.QUEUE_SAMPLES // len(self._rx_channels) / type(self).BUFFER_SECONDS   # the rate that fills them
+        actual = self._rx_rate if rate is None else rate
+        if self._ddc_rate or actual <= most:
+            return super()._rate_changed(rate)
+        super()._rate_changed(most)   # (sizes the queues)
+        self._watchdog.set_rate(actual)
 
     def _reshape(self, channels, block_samples, sample_format):
         """`open`'s channels, block_samples and sample_format (None: as it was)"""
-        self._check_shape(channels, block_samples)
+        self._check_shape(self.channels if channels is None else channels,
+                          self.block_samples if block_samples is None else block_samples)
         if sample_format is not None:
             self.SAMPLE_FORMAT = convert.sample_format(sample_format)
         if block_samples is not None:
@@ -444,7 +467,7 @@ class Sim(NativeDevice):
             self._produced += int(count)
 
     def _make_block(self):
-        n = self.block_samples
+        n = self._block
         tone = self._tone if self._tone is not None else self._rx_rate / 8
         cycles = (int(round(tone * n / self._rx_rate)) + n // 2) % n - n // 2  # wrap into [-n/2, n/2)
         self._actual_tone = cycles * self._rx_rate / n
@@ -452,6 +475,7 @@ class Sim(NativeDevice):
         self._raws = [self.SAMPLE_FORMAT.from_complex64((0.5 * np.exp(phase + 0.5j * np.pi * ch)).astype(np.complex64))
                       for ch in range(self.channels)]
         self._raw = self._raws[0]
+        self._built = (n, self._raws)   # together: the streaming thread takes both at once
 
     def _deliver(self):
         """What a driver's streaming thread does with a transfer: every channel's block, each to its slot"""
@@ -470,13 +494,14 @@ class Sim(NativeDevice):
             self._pending_drop = [d for d in self._pending_drop if d[0] > self._produced]
             self._lose(sum(n for _, n in due))
         if self._synthetic:
-            x = self._synth(self._produced, self.block_samples)
+            n = self._block
+            x = self._synth(self._produced, n)
             raws = {ch: self.SAMPLE_FORMAT.from_complex64(self._received(x, ch)) for ch in set(self._heard_channels())}
         else:
-            raws = self._raws
+            n, raws = self._built
         for slot, ch in enumerate(self._heard_channels()):
             self.device.dispatch_rx(raws[ch], None, slot)
-        self._produced += self.block_samples
+        self._produced += n
         self.blocks += 1
 
     def _run(self):
@@ -496,7 +521,7 @@ class Sim(NativeDevice):
                 continue
             self._deliver()
             if self.realtime:
-                next_t += self.block_samples / self._rx_rate
+                next_t += self._block / self._rx_rate
                 delay = next_t - time.perf_counter()
                 if delay > 0:
                     self._stop.wait(delay)
@@ -538,14 +563,16 @@ class Sim(NativeDevice):
         for tap in list(self._taps):   # (as `NativeDevice._close`: they don't outlive the radio)
             tap.close()
         self.device.close()
+        self.disconnected, self._stall_until = False, 0.0   # opened again, it is plugged in
 
     def _start_rx(self):
+        self._make_block()   # (for `realtime` and the rate as they are now)
         super()._start_rx()
         self._stamp = True
         if self._air_rx is not None and self.realtime:
             # A block is delivered as its last sample is taken (a radio's transfer): it covers the time just before, and
             # the air is heard `latency` late
-            self._air_rx.anchor(time.time() - self.block_samples / self._rx_rate - self.air.latency, self._produced)
+            self._air_rx.anchor(time.time() - self._block / self._rx_rate - self.air.latency, self._produced)
         self._stop.clear()
         self._thread = threading.Thread(target=self._run, name="pysdrlib-sim", daemon=True)
         self._thread.start()
@@ -595,7 +622,7 @@ class Sim(NativeDevice):
         samples = self._tx_flaws(np.asarray(samples, dtype=np.complex64))
         if self.air is None:
             x = np.array(samples, dtype=np.complex64)
-            self.transmitted[ch].append(x * np.float32(scale) if scale != 1 else x)
+            self._keep(ch, x * np.float32(scale) if scale != 1 else x)
             return len(samples)
         rate = self.get_tx_sample_rate(ch) or self._rx_rate
         freq = self.get_tx_freq(ch)
@@ -605,6 +632,20 @@ class Sim(NativeDevice):
             tx = self._air_tx[ch] = self.air.tx_channel(rate, freq, self._clock, self.position, self.velocity, self.ref_ppm, self.phase_noise, self._seed)
         tx.write(samples, rate, freq, scale=scale)
         return len(samples)
+
+    def _keep(self, ch, x):
+        """Add `x` to `transmitted`, dropping the oldest writes past the limit (a server's client writes without end)"""
+        kept, most = self.transmitted[ch], self.TRANSMITTED_SAMPLES // self.channels
+        if len(x) > most:
+            x = x[-most:].copy()
+        total = (self._tx_kept.get(ch, 0) if kept else 0) + len(x)   # (emptied by whoever reads it: count again)
+        kept.append(x)
+        drop = 0
+        while total > most or len(kept) - drop > self.TRANSMITTED_BLOCKS:
+            total -= len(kept[drop])
+            drop += 1
+        del kept[:drop]
+        self._tx_kept[ch] = total
 
     def set_tx_pa_gain(self, gain=None, channel=0):
         """TX PA gain [dB], 0-47 in 1 dB steps (default 47: what is written goes out at full scale; each dB less, 1 dB

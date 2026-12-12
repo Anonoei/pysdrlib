@@ -1,4 +1,8 @@
-"""record of several channels, and FileSink.missing"""
+"""record of several channels, of a stream that ends, and FileSink.missing"""
+import socket
+import threading
+import time
+
 import numpy as np
 import pytest
 
@@ -55,3 +59,93 @@ def test_tx_gain_is_read_as_rx_gain_is():
     for bad in ("auto", "30"):
         with pytest.raises(SystemExit):
             parse(bad)
+
+
+def sent_by_a_server(samples):
+    """A TCP server that sends `samples` to whoever connects, a moment later, then closes. -> its port"""
+    server = socket.socket()
+    server.bind(("127.0.0.1", 0))
+    server.listen()
+
+    def send():
+        with server, server.accept()[0] as client:
+            time.sleep(0.3)
+            client.sendall(samples.tobytes())
+    threading.Thread(target=send, daemon=True).start()
+    return server.getsockname()[1]
+
+
+def test_the_end_of_a_recording_played_is_recorded(tmp_path):
+    x = (np.arange(100_000) / 200_000).astype(np.complex64)
+    x.tofile(tmp_path / "in.cf32")
+    with pysdrlib.open("file", path=tmp_path / "in.cf32", rate=1e6) as sdr:
+        with pytest.raises(pysdrlib.err.Timeout):
+            pysdrlib.record(sdr, tmp_path / "out.cf32", seconds=10, timeout=0.5)
+    np.testing.assert_array_equal(np.fromfile(tmp_path / "out.cf32", np.complex64), x)
+
+
+def test_the_end_of_a_stream_that_closed_is_recorded(tmp_path):
+    port = sent_by_a_server(np.ones(100_000, np.complex64))
+    with pysdrlib.open("tcpiq", host="127.0.0.1", port=port) as sdr:
+        sdr.initialize(freq=100e6, rate=1e6)
+        with pytest.raises(pysdrlib.err.Lost):
+            pysdrlib.record(sdr, tmp_path / "out.cf32", seconds=10, timeout=2)
+    assert len(np.fromfile(tmp_path / "out.cf32", np.complex64)) == 100_000
+
+
+def test_seconds_hold_at_a_low_rate(tmp_path):
+    np.zeros(100_000, np.complex64).tofile(tmp_path / "in.cf32")
+    with pysdrlib.open("file", path=tmp_path / "in.cf32", rate=8000) as sdr:
+        done = pysdrlib.record(sdr, tmp_path / "out.cf32", seconds=0.5)
+    assert 3000 <= done.samples <= 6000
+
+
+def test_a_stream_that_never_starts_says_what_was_asked(tmp_path):
+    with pysdrlib.open("sim") as sdr:
+        sdr.initialize(rate=1e6)
+        sdr.start_rx()
+        sdr.stall()
+        time.sleep(0.4)   # (the block being delivered)
+        sdr.flush()
+        with pytest.raises((pysdrlib.err.Timeout, pysdrlib.err.StreamStalled)):
+            pysdrlib.record(sdr, tmp_path / "out.cf32", samples=1000, timeout=0.2)
+
+
+def test_a_file_that_will_not_close_leaves_the_others_closed_and_the_radio_stopped(tmp_path, monkeypatch):
+    close, closed = FileSink.close, []
+
+    def failing(sink):
+        close(sink)
+        closed.append(sink.path.name)
+        if "ch0" in sink.path.name:
+            raise OSError(28, "No space left on device")
+    monkeypatch.setattr(FileSink, "close", failing)
+    with pysdrlib.open("sim", channels=2) as sdr:
+        sdr.initialize(rate=1e6)
+        with pytest.raises(OSError, match="No space"):
+            pysdrlib.record(sdr, tmp_path / "a.cf32", channel=(0, 1), samples=100)
+        assert not sdr.state["rx"]
+    assert closed == ["a-ch0.cf32", "a-ch1.cf32"]
+
+
+def test_metadata_is_written_when_the_last_samples_do_not_reach_the_disk(tmp_path):
+    out = FileSink(tmp_path / "a.sigmf", rate=1e6, open=True)
+    out.write(np.zeros(10, np.complex64))
+    out.annotate("here")
+    real = out.f
+
+    class Full:
+        def close(self):
+            real.close()
+            raise OSError(28, "No space left on device")
+    out.f = Full()
+    with pytest.raises(OSError):
+        out.close()
+    assert not out.is_open and sigmf.read(tmp_path / "a.sigmf").annotations[0]["core:comment"] == "here"
+
+
+def test_the_lowest_rate_loses_nothing(tmp_path):
+    with pysdrlib.open("sim") as sdr:
+        sdr.initialize(rate=1000)
+        done = pysdrlib.record(sdr, tmp_path / "out.cf32", seconds=1)
+    assert done.lost == 0 and 800 <= done.samples <= 1500

@@ -3,6 +3,7 @@ import socket
 import threading
 
 from .. import err
+from ..base import caps as _caps
 from . import protocol
 from .client import RemoteDevice
 from .worker import DeviceWorker, Sockets
@@ -45,7 +46,7 @@ class RelayWorker(DeviceWorker):
     WATCH = 0.25      # seconds between looks at the far device's state
     LOST_AFTER = 2    # failed looks (each up to the upstream's timeout) before it is given up for lost
 
-    def __init__(self, net: Sockets, dev_id: str, upstream: RemoteDevice, owns: bool, shm=True, shm_samples=None):
+    def __init__(self, net: Sockets, dev_id: str, upstream: RemoteDevice, owns: bool, shm=True, shm_samples=None, allow_tx=False):
         self.upstream = upstream
         self._owns = owns                   # the relay opened the far device: closing the relay closes it
         self.lost = threading.Event()
@@ -55,7 +56,7 @@ class RelayWorker(DeviceWorker):
             protocol.wire_format(native)    # the far device's own layout is the best one to pass on: lossless and compact
         except ValueError:
             native = "cf32"
-        super().__init__(net, dev_id, status["type"], upstream, native, shm, shm_samples)
+        super().__init__(net, dev_id, status["type"], upstream, native, shm, shm_samples, allow_tx)
         if upstream.state.get("rx"):
             self.streaming.set()
         watcher = threading.Thread(target=self._watch_loop, name=f"pysdrlib-{dev_id}-watch", daemon=True)
@@ -74,7 +75,14 @@ class RelayWorker(DeviceWorker):
         caps = dict(self.upstream.capabilities)   # the far device's name, methods, wire; the sockets are this relay's own
         caps.update(id=self.id, endpoints=self.endpoints, shm=self.shm_enabled, shm_host=socket.gethostname(),
                     relay={"address": self.upstream.address, "device": self.upstream.id})
+        caps["can_transmit"] = self.allow_tx and caps.get("can_transmit", False)
         return caps
+
+    def _call(self, msg, token):
+        result = super()._call(msg, token)
+        if msg.get("method") == "get_caps" and not self.allow_tx:
+            result = _caps.without_tx(_caps.from_json(result)).json()
+        return result
 
     def metrics(self):
         m = super().metrics()

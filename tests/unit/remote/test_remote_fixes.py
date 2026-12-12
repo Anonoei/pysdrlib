@@ -25,7 +25,7 @@ TRANSPORTS = ["zmq", pytest.param("shm", marks=posix)]
 
 @pytest.fixture
 def server():
-    with Server("tcp://127.0.0.1:0", devices=["sim"], lease=0) as s:
+    with Server("tcp://127.0.0.1:0", devices=["sim"], lease=0, allow_tx=True) as s:
         yield s
 
 
@@ -164,7 +164,7 @@ class TestLostControl:
     @pytest.fixture
     def lost(self, opened):
         """A controller that is transmitting, and the server's worker after it took control away (as a lease expiry does)"""
-        with Server("tcp://127.0.0.1:0", devices=["sim"], lease=0.6) as s:
+        with Server("tcp://127.0.0.1:0", devices=["sim"], lease=0.6, allow_tx=True) as s:
             dev = controller(opened, s, init_kwargs={"transmit": True})
             dev.start_tx()
             worker = s.workers[dev.id]
@@ -380,7 +380,7 @@ def test_a_restarted_transmit_stream_owes_no_channel_anything(server, opened, mo
 @pytest.fixture
 def relayed(opened):
     """(far server, relay server, a local controller of the relayed radio)"""
-    with Server("tcp://127.0.0.1:0", devices=["sim"], lease=0, shm=False) as far:
+    with Server("tcp://127.0.0.1:0", devices=["sim"], lease=0, shm=False, allow_tx=True) as far:
         with Server("tcp://127.0.0.1:0", lease=0) as near:
             worker = near.relay(far.endpoint, open="sim", timeout=1.0)
             dev = RemoteDevice(near.endpoint, id=worker.id, timeout=3)
@@ -642,3 +642,36 @@ def test_a_signal_ends_a_process_with_other_threads_after_closing(name):
         assert "closed" in out and p.returncode == -getattr(signal, name)
     finally:
         p.kill()
+
+
+@pytest.mark.parametrize("blocks", [1, 20])
+def test_what_was_written_is_sent_before_a_drained_stop(server, opened, blocks):
+    """A `write` returns once its blocks are on their way: `stop_tx(drain=True)` waits for them too"""
+    dev = controller(opened, server, init_kwargs={"transmit": True}, rate=1e6)
+    worker = server.workers[dev.id]
+    dev.set_tx_sample_rate(1e6)
+    for _ in range(2):   # (and again, on a restarted stream)
+        before = worker.counters["tx_samples"]
+        dev.start_tx()
+        zeros = np.zeros(100_000, np.complex64)
+        written = sum(dev.write(zeros) for _ in range(blocks))
+        dev.stop_tx(drain=True)
+        assert worker.counters["tx_samples"] - before == written, (worker.counters, worker.tx_refused)
+        assert not worker.tx_refused
+    assert "block" not in (dev.start_tx(), dev.get_tx_stats(), dev.stop_tx())[1]
+
+
+def test_blocks_of_a_stopped_transmit_are_not_the_next_ones(server, opened):
+    dev = controller(opened, server, init_kwargs={"transmit": True}, rate=1e6)
+    worker = server.workers[dev.id]
+    dev.set_tx_sample_rate(1e6)
+    dev.start_tx()
+    zeros = np.zeros(100_000, np.complex64)
+    for _ in range(20):
+        dev.write(zeros)
+    dev.stop_tx()   # at once: some are still on their way
+    before = worker.counters["tx_samples"]
+    dev.start_tx()
+    dev.write(zeros[:1000])
+    dev.stop_tx(drain=True)
+    assert worker.counters["tx_samples"] - before == 1000, (worker.counters, worker.tx_refused)

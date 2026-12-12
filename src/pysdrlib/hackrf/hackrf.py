@@ -16,6 +16,8 @@ BASEBAND_FILTERS = (
 class HackRF(NativeDevice):
     TUNE_AT_OPEN = True
     NAME = "HackRF"
+    TX_IN_FLIGHT = 5 * 131072   # libhackrf's four USB transfers, and one for the radio's own buffer
+    TX_TAIL_SECONDS = 0.02
     CLIENT_OPEN_ARGS = ("serial", "serial_number")
     CAPS = Capabilities(
         driver="",
@@ -98,6 +100,9 @@ class HackRF(NativeDevice):
         self.device.set_antenna_enable(bool(bias))
 
     # --- generic controls --- #
+    def _tx_unsent(self, written):
+        return self.TX_IN_FLIGHT   # however little was written, it waits behind the transfers of silence already queued
+
     def _capabilities(self, caps):
         filters = [Range(bw, bw) for bw in BASEBAND_FILTERS]
         caps.bandwidths = {"rx": filters, "tx": list(filters)}

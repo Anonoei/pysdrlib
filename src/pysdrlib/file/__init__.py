@@ -97,8 +97,6 @@ file is ignored.
 `pysdrlib.err` defines `Overflow` (asking for samples past either end of the file) and `Underflow` (the file had
 fewer samples than its size promised, e.g. it was truncated while being read). Using a `File` or `FileSink` that is not
 open raises `err.NotOpen`.
-
-Tests are in `tests/unit/file/test_file.py`.
 """
 from typing import TYPE_CHECKING
 

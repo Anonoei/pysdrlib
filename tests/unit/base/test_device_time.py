@@ -86,3 +86,14 @@ def test_time_and_a_timed_start_over_a_server():
             assert 50.0 < m.hw_time < 52.0
         finally:
             sdr.close()
+
+
+@pytest.mark.parametrize("change", [lambda s: s.set_rx_sample_rate(2e6), lambda s: s.set_freq_correction(10)],
+                         ids=["rate", "ppm"])
+def test_a_new_rate_before_a_timed_start_is_not_a_stall(change):
+    with pysdrlib.open("sim") as sdr:
+        sdr.initialize(freq=100e6, rate=1e6)
+        sdr.stall_timeout = 0.2
+        sdr.start_rx(at=sdr.get_time() + 0.6)
+        change(sdr)
+        assert len(sdr.read(1000, timeout=3.0)) == 1000

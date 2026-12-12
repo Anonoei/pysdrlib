@@ -18,27 +18,30 @@ PYBIND11_MODULE(_extio, m) {
         {EXTIO_ERROR_NOT_OPEN, "NOT_OPEN", ""},
     });
 
+    // (the controls wait for a start, stop or close on another thread, and may restart the stream: without the GIL)
+    const auto nogil = py::call_guard<py::gil_scoped_release>();
+
     hw::bind_device<ExtIODevice>(m, "device")
         // tuning
-        .def("set_freq", &ExtIODevice::set_freq)
-        .def("set_sample_rate", &ExtIODevice::set_sample_rate, py::call_guard<py::gil_scoped_release>())   // may restart the stream
+        .def("set_freq", &ExtIODevice::set_freq, nogil)
+        .def("set_sample_rate", &ExtIODevice::set_sample_rate, nogil)   // may restart the stream
         .def_static("sample_rate_range", &ExtIODevice::sample_rate_range)
-        .def("pause_rx", &ExtIODevice::pause_rx, py::call_guard<py::gil_scoped_release>())
-        .def("resume_rx", &ExtIODevice::resume_rx, py::call_guard<py::gil_scoped_release>())
+        .def("pause_rx", &ExtIODevice::pause_rx, nogil)
+        .def("resume_rx", &ExtIODevice::resume_rx, nogil)
 
         // device-specific controls
-        .def("set_rx_rf_gain", &ExtIODevice::set_rx_rf_gain)
-        .def("set_rx_if_gain", &ExtIODevice::set_rx_if_gain)
-        .def("rx_gain_steps", &ExtIODevice::rx_gain_steps)
-        .def("set_bias_t", &ExtIODevice::set_bias_t)
-        .def("set_dither", &ExtIODevice::set_dither)
-        .def("set_random", &ExtIODevice::set_random)
-        .def("set_pga", &ExtIODevice::set_pga)
+        .def("set_rx_rf_gain", &ExtIODevice::set_rx_rf_gain, nogil)
+        .def("set_rx_if_gain", &ExtIODevice::set_rx_if_gain, nogil)
+        .def("rx_gain_steps", &ExtIODevice::rx_gain_steps, nogil)
+        .def("set_bias_t", &ExtIODevice::set_bias_t, nogil)
+        .def("set_dither", &ExtIODevice::set_dither, nogil)
+        .def("set_random", &ExtIODevice::set_random, nogil)
+        .def("set_pga", &ExtIODevice::set_pga, nogil)
 
         // queries
-        .def_property_readonly("name", &ExtIODevice::name)
-        .def_property_readonly("firmware", &ExtIODevice::firmware)
-        .def_property_readonly("is_vhf", &ExtIODevice::is_vhf);
+        .def_property_readonly("name", py::cpp_function(&ExtIODevice::name, nogil))
+        .def_property_readonly("firmware", py::cpp_function(&ExtIODevice::firmware, nogil))
+        .def_property_readonly("is_vhf", py::cpp_function(&ExtIODevice::is_vhf, nogil));
 
     m.def("device_count", [] {
         py::gil_scoped_release release;

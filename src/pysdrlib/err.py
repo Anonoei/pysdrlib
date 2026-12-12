@@ -1,5 +1,5 @@
 """The exceptions pysdrlib raises, the same for every driver. All are subclasses of `Error`, so `except err.Error` takes any
-of them. (Not under it: `ValueError` for a bad argument or file, `OSError` and the built-in `TimeoutError` from the
+of them, and a driver's vendor library errors (`pysdrlib.<driver>.lib.err`) with them. (Not under it: `ValueError` for a bad argument or file, `OSError` and the built-in `TimeoutError` from the
 system or the network.)
 
 The ones code usually handles: `NotSupported` (a control this radio doesn't have; also a `NotImplementedError`),
@@ -11,8 +11,8 @@ lost), `UnknownFormat` (a sample format not known or not supported; also a `Valu
 class Error(Exception):
     """The base of every exception in this module"""
 
-class InvalidValue(Error):
-    """Error thrown when an invalid value is provided"""
+class InvalidValue(Error, ValueError):
+    """Error thrown when an invalid value is provided. A `ValueError`"""
 
 class NoDevice(Error):
     """Error thrown when unable to connect to device. `reason` says why, where a server could tell (None otherwise):

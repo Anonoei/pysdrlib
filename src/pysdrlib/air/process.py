@@ -4,7 +4,10 @@ air, so no transmitter or receiver ever waits for it, and it never waits for the
 A receiver registers over a local socket (its frequency, rate, where it is, its reference, the air's link settings); the
 process mixes what it hears, a block at a time, with the code a receiver would, and publishes that to a shared-memory ring
 of its own, which the receiver reads. Transmitters are unchanged: they write their own rings. Without a process, or on the
-samples clock, a receiver mixes for itself.
+samples clock, a receiver mixes for itself; one whose process stops goes on mixing for itself too.
+
+The requests and replies are JSON, and what says where the process is (its `.proc` and `.key` files) is believed only in a
+shm directory no one else can write to (`pysdrlib.shm.stream`).
 """
 import importlib
 import json
@@ -35,13 +38,29 @@ def _paths(air):
 
 
 def running(air):
-    """What the air process of `air` says of itself ({"pid", "address", "family"}), or None if there is none running"""
-    from ..shm.stream import alive
+    """What the air process of `air` says of itself ({"pid", "address", "family"}), or None if there is none running (or
+    the directory it would be in is one others can write to: nothing there is believed)"""
+    from ..shm.stream import alive, trusted
+    directory, path, _ = _paths(air)
+    if not trusted(directory):
+        return None
     try:
-        info = json.loads(_paths(air)[1].read_text())
+        info = json.loads(path.read_text())
     except (OSError, ValueError):
         return None
-    return info if alive(info.get("pid")) else None
+    return info if isinstance(info, dict) and alive(info.get("pid")) else None
+
+
+def _send(conn, msg: dict):
+    """A request or reply, as JSON: never pickle, which would run whatever the other end made of it"""
+    conn.send_bytes(json.dumps(msg, default=lambda o: o.tolist()).encode())   # (default: numpy scalars and arrays)
+
+
+def _recv(conn) -> dict:
+    msg = json.loads(conn.recv_bytes(settings.process.MAX_MESSAGE))
+    if not isinstance(msg, dict):
+        raise ValueError("a message is an object")
+    return msg
 
 
 def _link(air) -> dict:
@@ -75,6 +94,8 @@ class _Session:
         self.base = self.next = int(msg["first"])
         self.t_first = float(msg["t_first"])
         self.rx.anchor(self.t_first, self.base)
+        for ignored in msg.get("ignore", ()):
+            self.rx.ignore(ignored)
         self.generation += 1
         name = f"{RX_PREFIX}{air.name}.{os.getpid()}-{self.number}-{self.generation}"
         self.stream = ShmStream(name, self.rate, self.freq, capacity=msg.get("capacity"), directory=air.directory, clock="wall")
@@ -178,7 +199,7 @@ class AirProcess:
         """A receiver's requests, until it goes"""
         try:
             while True:
-                msg = session.conn.recv()
+                msg = _recv(session.conn)
                 what = msg.get("op")
                 with session.lock:
                     if what in ("open", "update"):
@@ -197,7 +218,7 @@ class AirProcess:
                         reply = {}
                     else:
                         reply = {"error": f"unknown request {what!r}"}
-                session.conn.send(reply)
+                _send(session.conn, reply)
                 self._wake.set()
         except (EOFError, OSError):
             pass
@@ -274,38 +295,78 @@ def serve(name="sim", directory=None, **kwargs):
 
 
 class RemoteRx(RxChannel):
-    """A receive channel whose mixing is done by the air's process: it registers, then reads what the process made for it"""
+    """A receive channel whose mixing is done by the air's process: it registers, then reads what the process made for it.
+    Should the process stop, it mixes for itself from then on (with a warning), as without one.
+
+    `receive` is the delivery thread's; `place`, `set_reference` and `ignore` may come from any"""
     def __init__(self, air, info, position, velocity, ppm, phase_noise, seed):
         super().__init__(air, position, velocity, ppm, phase_noise, seed)
         key = _paths(air)[2].read_bytes()
         self._conn = Client(info["address"], info["family"], authkey=key)
+        self._lock = threading.RLock()   # a request and its reply, and what has been told to the process
         self._reader = None
         self._key = None
         self._late = False
+        self._gone = False               # the process is gone: mixed here
         self._seed = seed
 
+    def anchor(self, t0, first=0):
+        super().anchor(t0, first)
+        self._key = None   # the process is told at the next block, though the frequency and rate may be the same
+
+    def _fall_back(self, why):
+        if not self._gone:
+            self._gone = True
+            warn.Dropped(f"the air process for {self.air.name} is gone ({why}): this receiver mixes for itself from here on")
+
     def _ask(self, **msg):
-        self._conn.send(msg)
-        reply = self._conn.recv()
+        """The process's reply to a request, or None when it is gone"""
+        with self._lock:
+            if self._gone:
+                return None
+            try:
+                _send(self._conn, msg)
+                reply = _recv(self._conn)
+            except (OSError, EOFError, ValueError) as exc:
+                self._fall_back(f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__)
+                return None
         if "error" in reply:
             raise err.NoDevice(f"the air process: {reply['error']}")
         return reply
+
+    def _hung_up(self) -> bool:
+        """The process has closed the connection (it sends nothing unasked, so anything to read is its end)"""
+        with self._lock:
+            try:
+                return self._conn.poll(0)
+            except (OSError, EOFError, ValueError):
+                return True
 
     def _session(self, first, t_first, freq, rate, op):
         from ..shm.ring import ShmReader
         if self.air.channel is not None:
             raise ValueError("an Air's channel= is not sent to the air process: give it `pysdrlib air NAME --channel module:name`")
-        reply = self._ask(op=op, freq=freq, rate=rate, first=first, t_first=t_first, link=_link(self.air),
-                          position=tuple(self.position), velocity=tuple(self.velocity), ppm=self.osc.ppm,
-                          phase_noise=self.osc.phase_noise, seed=self._seed)
-        if self._reader is not None:
-            self._reader.close()
-        self._reader = ShmReader(reply["segment"])
-        self._base = reply["base"]
-        self._key = (freq, rate)
-        self._link_sent = _link(self.air)
+        with self._lock:
+            reply = self._ask(op=op, freq=freq, rate=rate, first=first, t_first=t_first, link=_link(self.air),
+                              position=tuple(self.position), velocity=tuple(self.velocity), ppm=self.osc.ppm,
+                              phase_noise=self.osc.phase_noise, seed=self._seed, ignore=sorted(self._ignore))
+            if reply is None:
+                return
+            if self._reader is not None:
+                self._reader.close()
+                self._reader = None
+            try:
+                self._reader = ShmReader(reply["segment"])
+            except (OSError, ValueError) as exc:   # (it ended as it answered)
+                self._fall_back(f"{type(exc).__name__}: {exc}")
+                return
+            self._base = reply["base"]
+            self._key = (freq, rate)
+            self._link_sent = _link(self.air)
 
     def receive(self, first, n, freq, rate, clock):
+        if self._gone:
+            return super().receive(first, n, freq, rate, clock)
         rate_actual = float(rate) * self.osc.scale
         elapsed = self._elapsed(first, rate_actual)
         self._now = elapsed
@@ -314,30 +375,40 @@ class RemoteRx(RxChannel):
         elif self._link_sent != _link(self.air):
             self._ask(op="link", link=_link(self.air))
             self._link_sent = _link(self.air)
+        if self._gone:
+            return super().receive(first, n, freq, rate, clock)
         idx = first - self._base
         deadline = time.monotonic() + settings.process.WAIT
         while self._reader.head < idx + n and time.monotonic() < deadline:
             if self._reader.closed:
                 break
             time.sleep(0.0002)
-        if self._reader.head < idx + n and not self._late:
-            self._late = True
-            warn.Dropped(f"the air process for {self.air.name} is late: it has not made what this receiver hears yet")
+        if self._reader.head < idx + n:
+            if self._reader.closed or self._hung_up():
+                self._fall_back("it stopped")
+                return super().receive(first, n, freq, rate, clock)
+            if not self._late:
+                self._late = True
+                warn.Dropped(f"the air process for {self.air.name} is late: it has not made what this receiver hears yet")
         return read_ring(self._reader, idx, idx + n)
 
     def place(self, position, velocity=None):
-        super().place(position, velocity)
-        if self._reader is not None:
-            self._ask(op="place", position=tuple(self.position), velocity=None if velocity is None else tuple(self.velocity))
+        with self._lock:
+            super().place(position, velocity)
+            if self._reader is not None:
+                self._ask(op="place", position=tuple(self.position), velocity=None if velocity is None else tuple(self.velocity))
 
     def set_reference(self, ppm, phase_noise=None):
-        super().set_reference(ppm, phase_noise)
-        if self._reader is not None:
-            self._ask(op="reference", ppm=ppm, phase_noise=phase_noise)
+        with self._lock:
+            super().set_reference(ppm, phase_noise)
+            if self._reader is not None:
+                self._ask(op="reference", ppm=ppm, phase_noise=phase_noise)
 
     def ignore(self, name):
-        super().ignore(name)
-        self._ask(op="ignore", name=name)
+        with self._lock:
+            super().ignore(name)
+            if self._reader is not None:   # (before the first block there is no session: it is told when there is)
+                self._ask(op="ignore", name=name)
 
     def close(self):
         try:
@@ -347,3 +418,4 @@ class RemoteRx(RxChannel):
         if self._reader is not None:
             self._reader.close()
             self._reader = None
+        super().close()

@@ -3,6 +3,7 @@
 The simulated device with its streaming thread idle: each test delivers the blocks itself, and where it needs losses on
 one channel it wraps the device's `_rx_read_into`.
 """
+import dataclasses
 import threading
 import time
 
@@ -497,3 +498,97 @@ class TestWriteChannelsTogether:
         began = time.monotonic()
         done = s.write(np.zeros((channels, 400_000), np.complex64), timeout=0.3)
         assert 0 < done < 400_000 and time.monotonic() - began < 0.6
+
+
+# ---------------------------------------------------------------- refused values
+def test_a_retune_near_the_edge_with_an_offset_is_checked_where_the_radio_goes():
+    class Narrow(ManualSim):   # (rates below 2 MS/s are a DDC's, which an offset needs)
+        CAPS = dataclasses.replace(Sim.CAPS, rates=[Range(2e6, 20e6)], default_rate=2e6, freq=[Range(1e6, 6e9)])
+    s = sim(cls=Narrow)
+    s.set_rx_sample_rate(250e3)
+    s.set_rx_freq(6e9)
+    s.set_rx_offset(300e3)
+    centre = s.get_rx_freq()
+    assert centre == 6e9 + 300e3
+    assert s.set_rx_freq(centre) == centre        # the radio is at 6 GHz: in its range
+    s.set_freq_correction(0.0)                    # re-applied, and nothing moves
+    assert s.get_rx_freq() == centre
+    with pytest.raises(err.InvalidValue):
+        s.set_rx_freq(centre + 1.0)
+    with pytest.raises(err.InvalidValue):         # the radio would have to go below its range
+        s.set_rx_freq(1.1e6)
+    assert s.get_rx_freq() == centre
+
+
+class TwoPorts(ManualSim):
+    port = "B"
+    def _capabilities(self, caps):
+        caps = super()._capabilities(caps)
+        caps.antennas = {"rx": ["A", "B"], "tx": []}
+        return caps
+    def _get_antenna(self, direction, channel=0):
+        return self.port
+    def _set_antenna(self, direction, name, channel=0):
+        self.port = name
+
+
+@pytest.mark.parametrize("asked_first", [False, True])
+def test_a_refused_retune_puts_back_the_port_the_radio_was_on(asked_first):
+    s = sim(cls=TwoPorts)
+    s.set_chains([Chain(port="A", usable=[Range(5e9, 2e10)]), Chain(port="B", usable=[Range(1e6, 1e9)])])
+    if asked_first:
+        assert s.get_rx_antenna() == "B"
+    with pytest.raises(err.InvalidValue):
+        s.set_rx_freq(1.5e10)    # port A would suit it, but the radio can't tune it
+    assert s.port == "B" and s.get_rx_antenna() == "B"
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])
+def test_a_value_that_is_not_finite_is_refused(bad):
+    s = sim(cls=Sim, transmit=True)
+    before = (s.get_rx_freq(), s.get_rx_sample_rate(), s.get_freq_correction(), s.get_rx_gain_db())
+    stage = next(iter(s.rx_gain_stages()))
+    for call in (s.set_rx_freq, s.set_tx_freq, s.set_rx_sample_rate, s.set_tx_sample_rate, s.set_freq_correction,
+                 s.set_time, lambda v: s.set_rx_gain_db(v, stage), lambda v: s.start_rx(at=v)):
+        with pytest.raises(err.InvalidValue):
+            call(bad)
+    assert (s.get_rx_freq(), s.get_rx_sample_rate(), s.get_freq_correction(), s.get_rx_gain_db()) == before
+    assert not s.state["rx"]
+
+
+def test_a_sweep_sets_its_gain_once_tuned(monkeypatch):
+    s = sim(cls=Sim)
+    tuned = []
+    real = s.set_rx_gain
+    monkeypatch.setattr(s, "set_rx_gain", lambda *a, **k: tuned.append(s.get_rx_freq()) or real(*a, **k))
+    list(s.sweep([200e6, 300e6], count=100, gain=1.0, timeout=2))
+    assert tuned == [200e6]
+
+
+def test_gain_limits_that_are_not_round_numbers(recwarn):
+    low, high = -4.699999809265137, 90.39999771118164   # (an RX-888's, as float32)
+    s = sim()
+    top = gain_mod.settings_of({"A": GainStage(0, low, high, 0, values=(low, high))})
+    for g in (*top, -4.7, 90.4):
+        assert low <= s._clamp_gain(g, "RX", None, low, high) <= high
+    assert not [str(w.message) for w in recwarn if "gain must" in str(w.message)]
+    with pytest.warns(UserWarning, match="must be greater than"):
+        assert s._clamp_gain(-5, "RX", None, low, high) == low
+    s.close()
+
+
+@pytest.mark.parametrize("rate", [0, -1, -2.4e6])
+def test_a_rate_of_nothing_or_less_is_refused_not_clamped(rate):
+    s = sim()
+    before = s.get_rx_sample_rate()
+    with pytest.raises(err.InvalidValue, match="above 0"):
+        s.set_rx_sample_rate(rate)
+    assert s.get_rx_sample_rate() == before
+    s.close()
+
+
+def test_leaving_a_with_whose_device_was_closed_in_it():
+    with pytest.raises(KeyError):
+        with sim() as s:
+            s.close()
+            raise KeyError("the block's own")

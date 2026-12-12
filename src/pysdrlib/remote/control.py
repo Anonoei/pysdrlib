@@ -44,7 +44,7 @@ class Channel:
                 left = deadline - time.monotonic()
                 if left <= 0 or not self.sock.poll(int(left * 1000) + 1):
                     raise TimeoutError(f"no reply from {self.endpoint} to `{op}` within {wait}s")
-                msg = protocol.unpack(self.sock.recv())
+                msg = protocol.printable(protocol.unpack(self.sock.recv()))
                 if msg.get("id") == req_id:  # drop late replies to timed out requests
                     break
         if not msg.get("ok"):

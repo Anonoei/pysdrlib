@@ -15,6 +15,9 @@ void hackrf_init_checked();
 void hackrf_exit_checked();
 
 // Throws HardwareError(code, "<name>: <what>") when `result` is a libhackrf error.
+// A closed device's calls (libhackrf's codes have none for it)
+constexpr int HACKRF_PY_NOT_OPEN = -20001;
+
 void hackrf_check(int result, const char* what);
 
 class HackRFDevice : public HardwareDevice<hackrf_device*> {

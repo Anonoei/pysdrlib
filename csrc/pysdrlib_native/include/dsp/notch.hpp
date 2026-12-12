@@ -35,24 +35,35 @@ public:
     }
     bool empty() const { return notches_.empty(); }
 
+    // (The complex products are written out and the filter's state kept in locals: std::complex's operator* checks each
+    // result for NaN, to recover infinities, and the state would be stored through the struct at every sample)
     void process(cfloat* x, size_t n) {
+        float* v = reinterpret_cast<float*>(x);   // interleaved I/Q
         for (Notch& k : notches_) {
-            const cfloat step(static_cast<float>(std::cos(k.step)), static_cast<float>(-std::sin(k.step)));   // (down: e^-j...)
+            const float sr = static_cast<float>(std::cos(k.step)), si = static_cast<float>(-std::sin(k.step));   // (down: e^-j...)
             const float r = static_cast<float>(k.r), norm = static_cast<float>((1 + k.r) / 2);
+            float x1r = k.x1.real(), x1i = k.x1.imag(), y1r = k.y1.real(), y1i = k.y1.imag();
             size_t i = 0;
             while (i < n) {
                 const size_t run = std::min<size_t>(n - i, 4096);
-                cfloat p(static_cast<float>(std::cos(k.phase)), static_cast<float>(-std::sin(k.phase)));   // (resynced: no drift)
+                float pr = static_cast<float>(std::cos(k.phase)), pi = static_cast<float>(-std::sin(k.phase));   // (resynced: no drift)
                 for (size_t j = 0; j < run; j++, i++) {
-                    const cfloat m = x[i] * p;               // the notch's frequency to 0 Hz
-                    const cfloat y = m - k.x1 + r * k.y1;    // DC blocked
-                    k.x1 = m;
-                    k.y1 = y;
-                    x[i] = std::conj(p) * (y * norm);        // and back
-                    p *= step;
+                    const float xr = v[2 * i], xi = v[2 * i + 1];
+                    const float mr = xr * pr - xi * pi, mi = xr * pi + xi * pr;   // the notch's frequency to 0 Hz
+                    const float yr = mr - x1r + r * y1r, yi = mi - x1i + r * y1i;   // DC blocked
+                    x1r = mr, x1i = mi;
+                    y1r = yr, y1i = yi;
+                    const float wr = yr * norm, wi = yi * norm;
+                    v[2 * i] = pr * wr + pi * wi;      // and back (by the conjugate)
+                    v[2 * i + 1] = pr * wi - pi * wr;
+                    const float turned = pr * sr - pi * si;
+                    pi = pr * si + pi * sr;
+                    pr = turned;
                 }
                 k.phase = std::fmod(k.phase + k.step * static_cast<double>(run), 2 * kPi);
             }
+            k.x1 = {x1r, x1i};
+            k.y1 = {y1r, y1i};
         }
     }
 

@@ -115,6 +115,7 @@ void RTLSDRDevice::stop_stream() {
 }
 
 void RTLSDRDevice::set_freq(uint64_t freq_hz) {
+    std::lock_guard<std::recursive_mutex> life(life_);
     rtlsdr_dev_t* dev = require();
     if (freq_hz > std::numeric_limits<uint32_t>::max())
         throw HardwareError(RTLSDR_ERROR_INVALID_PARAM, "frequency is out of range for RTL-SDR");
@@ -123,6 +124,7 @@ void RTLSDRDevice::set_freq(uint64_t freq_hz) {
 }
 
 double RTLSDRDevice::set_sample_rate(double rate_hz) {
+    std::lock_guard<std::recursive_mutex> life(life_);
     rtlsdr_dev_t* dev = require();
     int result = retry_stall([&] { return rtlsdr_set_sample_rate(dev, static_cast<uint32_t>(std::llround(rate_hz))); });
     if (result == -EINVAL)
@@ -133,6 +135,7 @@ double RTLSDRDevice::set_sample_rate(double rate_hz) {
 }
 
 void RTLSDRDevice::set_freq_correction(int ppm) {
+    std::lock_guard<std::recursive_mutex> life(life_);
     rtlsdr_dev_t* dev = require();
     int result = retry_stall([&] { return rtlsdr_set_freq_correction(dev, ppm); });
     if (result == -2) return;   // already set to this
@@ -140,6 +143,7 @@ void RTLSDRDevice::set_freq_correction(int ppm) {
 }
 
 std::vector<double> RTLSDRDevice::gains() const {
+    std::lock_guard<std::recursive_mutex> life(life_);
     rtlsdr_dev_t* dev = require();
     int count = rtlsdr_get_tuner_gains(dev, nullptr);
     rtlsdr_check(count, "rtlsdr_get_tuner_gains");
@@ -151,6 +155,7 @@ std::vector<double> RTLSDRDevice::gains() const {
 }
 
 double RTLSDRDevice::set_rx_rf_gain(double gain_db) {
+    std::lock_guard<std::recursive_mutex> life(life_);
     rtlsdr_dev_t* dev = require();
     std::vector<double> steps = gains();
     if (steps.empty())
@@ -165,21 +170,25 @@ double RTLSDRDevice::set_rx_rf_gain(double gain_db) {
 }
 
 void RTLSDRDevice::set_agc(bool enable) {
+    std::lock_guard<std::recursive_mutex> life(life_);
     rtlsdr_dev_t* dev = require();
     rtlsdr_check(retry_stall([&] { return rtlsdr_set_tuner_gain_mode(dev, enable ? 0 : 1); }), "rtlsdr_set_tuner_gain_mode");
 }
 
 void RTLSDRDevice::set_bias_t(bool enable) {
+    std::lock_guard<std::recursive_mutex> life(life_);
     rtlsdr_dev_t* dev = require();
     rtlsdr_check(retry_stall([&] { return rtlsdr_set_bias_tee(dev, enable ? 1 : 0); }), "rtlsdr_set_bias_tee");
 }
 
 std::string RTLSDRDevice::tuner() const {
+    std::lock_guard<std::recursive_mutex> life(life_);
     const char* name = rtl::tuner_name(rtlsdr_get_tuner_type(require()));
     return name ? name : "unknown";
 }
 
 std::tuple<std::string, std::string, std::string> RTLSDRDevice::usb_strings() const {
+    std::lock_guard<std::recursive_mutex> life(life_);
     char manufacturer[256] = {0}, product[256] = {0}, serial[256] = {0};
     rtlsdr_check(rtlsdr_get_usb_strings(require(), manufacturer, product, serial), "rtlsdr_get_usb_strings");
     return {manufacturer, product, serial};

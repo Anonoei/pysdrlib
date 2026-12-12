@@ -8,6 +8,7 @@ import ctypes
 import json
 import os
 import re
+import stat
 import tempfile
 import threading
 import time
@@ -33,12 +34,24 @@ def stream_dir(directory=None) -> Path:
     return Path(directory or _env.get(DIR_ENV) or Path(tempfile.gettempdir()) / "pysdrlib-shm")
 
 
-def _trusted(directory) -> bool:
-    """The manifests in `directory` can be believed: it is ours, and no one else can add or replace one. (A manifest names a
-    segment a reader then maps and trusts: one a stranger planted in a shared temporary directory is a way to hand it one
-    of their own making.) Always true where that can't be asked (Windows)"""
+def _anothers_link(path) -> bool:
+    """`path` is a symlink another user made (not ours, nor root's): they can point it elsewhere at any moment"""
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return False
+    return stat.S_ISLNK(st.st_mode) and st.st_uid not in (0, os.getuid())
+
+
+def trusted(directory) -> bool:
+    """What is in `directory` can be believed: it is ours, and no one else can add or replace a file. (A manifest names a
+    segment a reader then maps and trusts, and an air process's files say what to connect to: one a stranger planted in a
+    shared temporary directory is a way to hand it one of their own making.) Always true where that can't be asked
+    (Windows)"""
     if os.name != "posix":
         return True
+    if _anothers_link(directory):
+        return False
     try:
         st = Path(directory).stat()
     except OSError:
@@ -54,7 +67,7 @@ def secure(directory) -> None:
     if os.name != "posix":
         return
     st = directory.stat()
-    if st.st_uid != os.getuid():
+    if st.st_uid != os.getuid() or _anothers_link(directory):
         raise PermissionError(f"{directory} belongs to another user: set {DIR_ENV}, or pass directory=, to a directory of your own")
     if st.st_mode & 0o022:
         directory.chmod(st.st_mode & ~0o022)
@@ -121,7 +134,7 @@ def streams(directory=None, live=True, prefix="") -> list:
     """The manifests of the streams published here, by name. live: only those whose writer is still running. prefix:
     only the streams whose name starts with it (the others' manifests aren't read)"""
     d = stream_dir(directory)
-    if not _trusted(d):
+    if not trusted(d):
         return []
     try:
         files = sorted(f for f in d.iterdir() if f.suffix == ".json" and f.name.startswith(prefix))

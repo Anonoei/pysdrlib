@@ -1,6 +1,7 @@
 """Errors of the compiled extension, made when it is imported (see hardware_pybind.hpp)"""
+from pysdrlib import err
 
-class HackRFError(Exception):
+class HackRFError(err.Error):
     ...
 
 class BUSY(HackRFError):
@@ -16,6 +17,9 @@ class NOT_FOUND(HackRFError):
     ...
 
 class NOT_LAST_DEVICE(HackRFError):
+    ...
+
+class NOT_OPEN(HackRFError, err.NotOpen):
     ...
 
 class NO_MEM(HackRFError):

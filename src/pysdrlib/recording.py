@@ -68,6 +68,29 @@ def _channel_path(path, ch):
     path = Path(path)
     return path.with_name(f"{path.stem}-ch{ch}{path.suffix}")
 
+def _read_block(sdr, chans, channel, count, wait):
+    """`read` up to `count` samples (with their meta), waiting up to `wait` seconds. What is queued of a stream that has
+    gone quiet is read as a shorter block: a `read` of all of `count` from one that ended would fail, losing it"""
+    deadline = time.monotonic() + wait
+    queued, since, n = 0, 0.0, count
+    while sdr.state["rx"]:   # (else `read` says what is wrong)
+        ready = min(sdr.wait_available(min(0.05, max(0.0, deadline - time.monotonic())), ch, count) for ch in chans)
+        now = time.monotonic()
+        if ready >= count:
+            break
+        if ready != queued:
+            queued, since = ready, now
+        if ready and (now - since >= 0.2 or now >= deadline):
+            n = ready
+            break
+        if not ready:
+            try:   # one sample, so a device that is gone raises now, with nothing of a block to lose
+                return sdr.read(1, timeout=0, meta=True, channel=channel)
+            except err.Timeout:
+                if now >= deadline:
+                    raise err.Timeout(f"{type(sdr).NAME}: got 0 of {count} samples in {wait:g}s") from None
+    return sdr.read(n, timeout=max(0.0, deadline - time.monotonic()), meta=True, channel=channel)
+
 @contextlib.contextmanager
 def _signals_held():
     """A Ctrl-C (or another signal the program handles) arriving in here is handled on the way out, so that what is
@@ -156,6 +179,8 @@ def record(sdr, path, fmt=None, *, samples=None, seconds=None, size=None, gain=N
     if started:
         sdr.start_rx(channels=None if set(chans) <= set(sdr.rx_channels) else chans)
     opened = []
+    failed = None   # a file that wouldn't close
+    done_well = False
     try:
         rate = sdr.get_rx_sample_rate(chans[0]) or 1e6
         if sigmf:   # (the chain, reference and gains: only the metadata keeps them)
@@ -164,6 +189,8 @@ def record(sdr, path, fmt=None, *, samples=None, seconds=None, size=None, gain=N
                     sink.set_context(sdr.get_rx_context(ch))
                 except err.NotSupported as e:   # (a server too old to say: the recording goes without it)
                     _log.info("recording without the receive context: %s", e)
+        # (at most 0.1 s at a time: `seconds` and `progress` are looked at often at a low rate too, and it fits the queue)
+        block = min(settings.recording.CHUNK_SAMPLES, max(1, int(rate * 0.1)))
         start = time.monotonic()
         for sink in sinks:
             sink.open()
@@ -172,8 +199,8 @@ def record(sdr, path, fmt=None, *, samples=None, seconds=None, size=None, gain=N
         while limit is None or count_done < limit:
             if seconds is not None and time.monotonic() - start >= seconds:
                 break
-            count = settings.recording.CHUNK_SAMPLES if limit is None else min(settings.recording.CHUNK_SAMPLES, limit - count_done)
-            x, m = sdr.read(count, timeout=timeout + count / rate, meta=True, channel=chans if multi else channel)
+            count = block if limit is None else min(block, limit - count_done)
+            x, m = _read_block(sdr, chans, chans if multi else channel, count, timeout + count / rate)
             rows, metas = (x, m) if multi else ((x,), (m,))
             with _signals_held():
                 for sink, part, row, meta in zip(sinks, parts, rows, metas):
@@ -196,14 +223,21 @@ def record(sdr, path, fmt=None, *, samples=None, seconds=None, size=None, gain=N
         out.elapsed = time.monotonic() - start
         for part in parts:
             part.elapsed = out.elapsed
+        done_well = True
     except KeyboardInterrupt as exc:
         for part in parts:
             part.elapsed = out.elapsed
         exc.recording = out
         raise
     finally:
-        for sink in opened:
-            sink.close()
+        for sink in opened:   # each, whatever the others do: and the radio is stopped
+            try:
+                sink.close()
+            except Exception as e:
+                _log.error("closing %s: %s", sink.path, e)
+                failed = failed or e
         if started and sdr.state["rx"]:
             sdr.stop_rx()
+        if failed is not None and done_well:   # (else what ended the recording is the one raised)
+            raise failed
     return out

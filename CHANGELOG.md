@@ -11,10 +11,16 @@ put. The simulated radios and the air model much more.
 ### Upgrading
 
 - The remote protocol is 8: upgrade servers and clients together.
+- A server that clients transmit through has to be started with `--allow-tx` (a relay too).
+- An installed service gets its memory limit when it is installed again (`pysdrlib server ... --install-service`).
+- A server that served `tcpiq`, `udpiq` or `shm` to clients has to name them now (`--devices`, `--open` or
+  `--allow-arg`).
 - A source or editable install has to rebuild the extensions (`python tools/builder.py -c`); a wheel has them built.
 
 ### Breaking
 
+- A server doesn't transmit for clients unless started with `--allow-tx` (`Server(allow_tx=True)`): without it every
+  radio is hosted as one that only receives.
 - A frequency the radio can't tune raises `err.InvalidValue`, whatever `strict` says (it was clamped with a warning:
   7 MHz on a B210 tuned 50 MHz). So does a transmit sample rate out of range. Gain, receive rate and filter are clamped as
   before, and receive rates the hardware can't make still come from the software DDC. A `shm` stream's frequency is its
@@ -26,10 +32,24 @@ put. The simulated radios and the air model much more.
 - A `Sim` given a `seed` makes different (equally random) noise than before. The air and `Sim` need the `_samples`
   extension: there is no numpy fallback.
 
+- A server no longer offers `tcpiq`, `udpiq` or `shm` to clients unless the operator names them: they reach sockets of
+  the server's machine and other programs' streams.
+- A udpiq port already in use is refused (only receivers of a multicast group share one).
+- The simulated radio's `channels` times `block_samples` is at most 4 Mi, and its channels share 32 Mi samples of queue.
+- Arrays the extensions write into (`ShmRing.read`, `decode_into`...) must be contiguous complex64: others raise
+  `TypeError` rather than being silently left unchanged.
+
 ### Added
+
+- `stop_tx(drain=True)` waits until everything written has been transmitted, then stops, on a local radio and over a
+  server. Without it `stop_tx` and `close` stop at once and drop what is still queued, as before: a program that writes a
+  burst and stops right away has to ask. `pysdrlib client ... transmit` does.
 
 Knowing less about the radio:
 
+- `get_rx_freq_range(channel)` and `get_tx_freq_range(channel)`: the frequencies over the air the setters accept now,
+  through converters, antenna ports and an offset.
+- `err.InvalidValue` is a `ValueError` too.
 - `caps.full_duplex`, and `caps.max_rate(channels)`: the highest rate to count on (a B210 with two channels carries
   half; an RTL-SDR drops samples above 2.56 MS/s). Choosing a radio by `need={"rate": ...}` counts by it.
 - `caps.gain_follows_freq`: the receive gain ranges depend on the frequency, and `caps` has the ones where the radio is
@@ -60,13 +80,64 @@ Antennas, the simulator and the air:
 - `pysdrlib air NAME`: the air in a process of its own, mixing once for wall-clock receivers, off their GIL and CPU.
   `Air(process=)` chooses; without one, receivers mix for themselves.
 
+### Security
+
+- Another user of a machine could make a server (or any receiver of an `Air`) run their code, by creating the shared
+  memory directory first: an air process is now believed only from a private directory, and talks JSON, not pickle.
+- The server's main socket limits the size of a request. One bad transmit token no longer stops a device transmitting,
+  and a flood of subscriptions no longer stops its stream.
+- A full `/dev/shm` no longer crashes the process that writes a ring there: clients use the socket.
+- Control characters are removed from what a server, or its announcement, says before it is printed.
+- Anyone who can reach a server can still switch on a bias-T, and with `--allow-tx` transmit: `pysdrlib.remote`,
+  Security.
+- The service `--install-service` writes may use half the machine's (or container's) memory (`--memory-max` to say
+  otherwise).
+- A transmitting `Sim` keeps only the latest samples written, so a server's client can't fill its memory with them.
+
 ### Changed
 
 - The air's mixing, and the simulated radios' noise, tones and receiver flaws, are C++ with the GIL released, vectorized
   (AVX2, AVX-512: the CPU picks, and `PYSDRLIB_SIMD` caps it), all giving the same bits for any block size: about 5x
   faster per transmitter and receiver pair for the mixing, 5-40x for the noise and tones.
+- `PYSDRLIB_HW=1 pytest` no longer transmits: the hardware tests that do are marked `transmit` and also need
+  `PYSDRLIB_TX=1`.
+
+- Faster: `File` reading cf32, cu8, cu16, cf16 and the other complex formats (4x and more), playing a recording with
+  many captures, receive notches (about 2x), and gain mode `"track"`, which lost samples from 10 MS/s up.
+- `sweep(gain=)` sets the gain after the first retune.
 
 ### Fixed
+
+- A USRP B210 cut the first 8 ms off anything sent after `start_tx`, or after its transmitter ran dry: the driver now
+  sends 12 ms of silence ahead.
+
+- `set_rx_offset` on a radio with two receive channels moved the reported frequency twice (B210, bladeRF 2.0).
+- An RTL-SDR no longer drops samples at its lowest rates (250 kS/s and below): the queue holds two of its transfers.
+- A driver's own library errors are `pysdrlib.err.Error`s, and a closed device's are `err.NotOpen` (a HackRF's was
+  `INVALID_PARAM`, now `NOT_OPEN`): they can be caught without knowing the radio.
+- `find_gain` on an RX-888 no longer warns that its own gain steps are out of range.
+- Leaving a `with` block after closing the device in it no longer raises `err.NotOpen` (which replaced the block's own
+  exception).
+- A sample rate of 0 or less raises `err.InvalidValue` (a receive rate was clamped to the radio's lowest).
+- HackRF, RTL-SDR and RX-888 controls called while another thread closes the device no longer use freed memory.
+- NaN and infinite frequencies, rates, gains, bandwidths, corrections and times raise `err.InvalidValue` (a NaN rate
+  wedged the RX-888's stream).
+- A rate or correction change before a timed start no longer raises `StreamStalled`. A USRP B2xx change that would
+  restart the stream before the start is due raises `err.Busy`.
+- With `set_rx_offset`, a frequency is accepted by where the radio has to tune, and `set_freq_correction` no longer moves
+  the stream at an end of the range. A refused retune no longer leaves the radio on another antenna port.
+- `pysdrlib record` no longer loses the last partial block when a stream ends or stalls, `-t` holds at low rates, and a
+  file that fails to close no longer leaves the radio receiving.
+- Writing raw samples over a recording removes its stale `.sigmf-meta`, which made `File` decode them wrongly.
+- The simulated radio works at low sample rates, and again after `disconnect`, close and reopen.
+- Receivers of an air process hear again after `stop_rx`/`start_rx`, accept settings from other threads, and carry on if
+  the process stops.
+- `open_tap` of a busy radio says `Busy` instead of stalling the server, and one bad server no longer breaks
+  `open("*/")`.
+- `pysdrlib air`, `bench`, `play` and `record` report ordinary mistakes without a traceback.
+- Crashes in the extensions on a corrupt shared memory ring, absurd queue sizes and one DDC used from several threads.
+- A tcpiq or udpiq port outside 0-65535 raises `err.InvalidValue`.
+- `options.apply_settings` raises `ValueError` for a value the radio refuses.
 
 - An RTL-SDR Blog V4 or V4L tunes HF (from 500 kHz): it was held to 24 MHz.
 - The RX-888's gain fraction spanned both inputs' ranges at once (on HF everything above 0.6 was the same gain), and a
@@ -74,7 +145,8 @@ Antennas, the simulator and the air:
 - `open("host/")` on a server with nothing attached falls back to the one type it offers with no radio (`openable`), not
   to the one type it was given: a server of `sim` and `hackrf` now opens the `sim`.
 - `discover` listed every driver a server could name as "openable", attached or not ("a new bladerf" on a host with
-  none). A server now says which of its types open with no radio (`Server.openable`: sim, tcpiq, udpiq, shm...), and
+  none). A server now says which of its types open with no radio (`Server.openable`: `sim`, and what it was told to
+  serve), and
   `discover` and `client list` offer only those unless a unit is attached.
 - A call to a server whose connection was lost (it restarted while the client ran) no longer blocks forever in the send:
   it raises `TimeoutError` within the call's timeout, as a missing reply does.

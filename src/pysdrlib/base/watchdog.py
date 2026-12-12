@@ -51,7 +51,7 @@ class Watchdog:
             now = self._clock()
             self._running = True
             self._rate = rate
-            self._last = now + delay
+            self._last = self._not_before = now + delay
             self._samples = self._stalls = self._missing = 0
             self._stalled = self._short = False
             self._max_chunk = 0
@@ -85,7 +85,8 @@ class Watchdog:
             self._restart_judging()
 
     def _restart_judging(self):
-        self._changed = self._last = self._clock()
+        self._changed = self._clock()
+        self._last = max(self._changed, self._not_before)   # (a timed start not yet due stays so)
         self._stalled = False
         self._win_t, self._win_n = None, 0
 

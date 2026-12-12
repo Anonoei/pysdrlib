@@ -134,7 +134,7 @@ sdr = pysdrlib.open("tcp://127.0.0.1:5556/hackrf-0", claim=True)    # the relay 
 ## Command line
 
 ```
-pysdrlib server [--lan] [--bind ENDPOINT] [--port-range LOW-HIGH|any] [--config FILE] [--install-service [--user]] [--devices a,b] [--open TYPE[:KEY=VALUE,...]]... [--allow-arg TYPE:KEY,KEY]... [--max-devices N] [--frontends FILE] [--wire FMT] [--lease S] [--no-shm] [--advertise [--advertise-name NAME]] [--stats-interval S] [-v]
+pysdrlib server [--lan] [--bind ENDPOINT] [--port-range LOW-HIGH|any] [--config FILE] [--install-service [--user]] [--allow-tx] [--devices a,b] [--open TYPE[:KEY=VALUE,...]]... [--allow-arg TYPE:KEY,KEY]... [--max-devices N] [--frontends FILE] [--wire FMT] [--lease S] [--no-shm] [--advertise [--advertise-name NAME]] [--stats-interval S] [-v]
 pysdrlib relay ADDRESS (DEVICE | --open TYPE) [--bind ENDPOINT] [--control auto|yes|no] [--name ID] [--timeout S] [--lease S] [--no-shm] [--advertise [--advertise-name NAME]] [-v]
 pysdrlib client [ADDRESS] [--timeout S] COMMAND
 pysdrlib discover [--timeout S] [--list] [--all-versions]
@@ -164,7 +164,7 @@ pysdrlib discover [--timeout S] [--list] [--all-versions]
 - `--port-range` limits the ports the per-device sockets use, which is what you open in a firewall.
 - `python -m pysdrlib` is the same as the `pysdrlib` command.
 
-Transmitting is a real RF emission: start with `--tx-gain 0`, into a load or an antenna you are licensed to use.
+A server transmits for clients only when started with `--allow-tx`. Transmitting is a real RF emission: start with `--tx-gain 0`, into a load or an antenna you are licensed to use.
 
 ## Running a server from Python
 

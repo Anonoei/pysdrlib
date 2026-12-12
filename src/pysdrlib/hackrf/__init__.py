@@ -72,7 +72,7 @@ falls behind, silence is sent and counted in `get_tx_stats()["underruns"]`.
 sdr.initialize(freq=915e6, rate=2e6, tx_gain=0)   # raise the TX gain gradually, into an antenna or load you intend
 sdr.start_tx()
 sdr.write(samples)        # complex64; blocks while the 0.25 s queue is full
-sdr.stop_tx()
+sdr.stop_tx(drain=True)   # once all of it is sent (without drain: at once)
 ```
 """
 from .._ext import hackrf as ext, utils

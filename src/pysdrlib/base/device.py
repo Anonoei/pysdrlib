@@ -90,6 +90,8 @@ class Device:
     START_STAYS_QUEUED = False   # a timed start stopped before its time stays in the radio: the next stream waits for it
     RETUNE_SETTLE = 0.0  # seconds after a retune the hardware may still be settling
     RETUNE_SAMPLES = 0   # samples from before a retune that may still arrive after it (in-flight transfers)
+    TX_IN_FLIGHT = 0     # transmit samples the vendor library and USB can still hold once the queue is empty
+    TX_TAIL_SECONDS = 0.0   # and what `stop_tx(drain=True)` waits beyond them
     SETTINGS: dict = {}  # {name: caps.Setting}: the device's own controls, see `set_setting`
     GAIN_RESERVE: dict = {}  # {"rx"/"tx": (stage, ...)}: stages a total gain uses only when the others can't reach it
     GAIN_BALANCE = "range"   # how a total is shared: "range" (each stage the same fraction of its range) or "db" (equal dB)
@@ -333,7 +335,8 @@ class Device:
             self.open()
         return self
     def __exit__(self, exc_type, exc_val, exc_tb):
-        self.close()
+        if self._state["open"]:   # (closed inside the block: raising here would replace what the block raised)
+            self.close()
 
     def start_rx(self, channels=None, ports=None, at=None):
         """Start receiving. channels: which to stream together (default: the last ones, at first channel 0);
@@ -354,6 +357,7 @@ class Device:
             if not self.caps.timed_start:
                 raise err.NotSupported(f"{type(self).NAME} can't start receiving at a time")
             at, now = float(at), self.get_time()
+            self._finite(at, "start_rx: at")
             if not at > now:
                 raise err.InvalidValue(f"start_rx: at={at:.3f} is not after the device's time now, {now:.3f}")
         found = []
@@ -434,16 +438,22 @@ class Device:
         self._txstate.restart()
         self._start_tx()
         self._state["tx"] = True
-    def stop_tx(self):
-        """Stop transmitting"""
+    def stop_tx(self, drain=False):
+        """Stop transmitting, at once: what `write` queued and the radio hasn't sent yet is dropped (up to a quarter of a
+        second of it, more over a server), as `close` drops it. drain: first wait until all of it has been transmitted, so
+        that a burst goes out whole (`err.StreamStalled` if the radio stops taking it; it is stopped either way)"""
         if not self._state["tx"]:
             self.log.warning("Device isn't transmitting!")
             return
-        self.log.trace("stop_tx()")
+        self.log.trace("stop_tx(drain=%s)", drain)
         self._ensure_open("stop_tx")
         self._txstate.restart()   # first: a `write` another thread is in ends, not waiting on a queue that is stopping
-        self._stop_tx()
-        self._state["tx"] = False
+        try:
+            if drain:
+                self._tx_drain()
+        finally:   # (also on Ctrl-C while waiting)
+            self._stop_tx()
+            self._state["tx"] = False
 
     # ------------------------------------------------------------------ tuning
     def set_rx_sample_rate(self, rate=None, channel=0, flush=False):
@@ -656,8 +666,12 @@ class Device:
         at = self._rx_mark()
         before, self._rx_offset = self._rx_offset, hz
         self._set_rx_shift(self._rx_shift())
-        for ch in range(self.caps.channels.get("rx") or 1):
-            freq = self._tuning.get(("freq", self._direction("rx", ch), ch), self._now_freq)
+        # Every channel's frequency is read before any is set: one never tuned reads as channel 0's, and channels sharing
+        # an oscillator are all set by the first
+        alone = self.caps.shared.get("freq", "channel") == "channel"
+        freqs = [self._tuning.get(("freq", self._direction("rx", ch), ch), self._now_freq)
+                 for ch in range(self.caps.channels.get("rx") or 1)]
+        for ch, freq in enumerate(freqs if alone else freqs[:1]):
             self._tuned("freq", freq + (hz - before), ("rx",), ch, flush, at)
     def _rx_offset_limit(self):
         """The most the offset may be [Hz], or None: no DDC to offset with"""
@@ -755,6 +769,10 @@ class Device:
         dirs = self._tuned_directions(direction, channel, "rate")
         if rate is None:
             rate, refuse = self.caps.default_rate, False
+        else:
+            self._finite(rate, "Sample rate")
+            if rate <= 0:   # (not a rate to hold to the range: a mistake)
+                raise err.InvalidValue(f"Sample rate must be above 0, not {rate:,}")
         receive = "rx" in dirs and direction != "tx"
         rate = self._within(rate, (self.caps.rx_rates or self.caps.rates) if receive else self.caps.rates, "Sample rate",
                             refuse)
@@ -803,22 +821,27 @@ class Device:
         self._need_tx(direction)
         dirs = self._tuned_directions(direction, channel, "freq")
         ports = {d: self._antenna.get((d, channel)) for d in dirs}
+        were = {}   # where none was selected: the port the radio was on before one was picked
         if freq is None:
             refuse = False
         else:
             for d in dirs:
-                self._auto_port(d, channel, freq)
+                self._auto_port(d, channel, freq, were)
         chain = self._chain(direction or "rx", channel)    # hardware between the radio and the air (None: none)
         if freq is None:
             freq = self.caps.default_freq if chain is None else chain.to_rf(self.caps.default_freq)
         radio = freq if chain is None else chain.to_if(freq)    # what the radio itself tunes
+        reach = self.caps.freq
+        if (direction or "rx") == "rx" and self._rx_offset:   # (the radio is tuned that far from the stream's centre)
+            shift = self._rx_shift()
+            reach = [_caps.Range(r.lo + shift, r.hi + shift, r.step) for r in reach]
         try:
-            held = self._within(radio, self.caps.freq, "Frequency", refuse)
+            held = self._within(radio, reach, "Frequency", refuse)
         except err.InvalidValue as exc:
-            self._restore_ports(ports, channel)
-            if chain is None:
+            self._restore_ports(ports, were, channel)
+            if chain is None or not math.isfinite(radio):
                 raise
-            lo, hi = chain.span_to_rf(min(r.lo for r in self.caps.freq), max(r.hi for r in self.caps.freq))
+            lo, hi = chain.span_to_rf(min(r.lo for r in reach), max(r.hi for r in reach))
             raise err.InvalidValue(f"{freq:,.0f} Hz is not between {lo:,.0f} and {hi:,.0f}, what the radio reaches "
                                    f"through {chain.name or 'its converter'}") from exc
         if held != radio:
@@ -855,16 +878,44 @@ class Device:
             return None   # another port's chain: not this one's
         return best
 
-    def _auto_port(self, d, channel, freq):
+    def _ports_to_pick(self, d, channel):
+        """The antenna ports tuning picks from (`_auto_port`): none where the program chose, there is one, or no chain
+        names a port"""
+        ports = list(self.caps.antennas.get(d) or ())
+        if (d, channel) in self._antenna_chosen or len(ports) < 2 or not any(
+                c.direction == d and c.port is not None and c.channel in (None, channel) for c in self.caps.chains):
+            return []
+        return ports
+
+    def _freq_range(self, d, channel):
+        self._need_tx(d)
+        lo, hi = min(r.lo for r in self.caps.freq), max(r.hi for r in self.caps.freq)   # (as `_within` holds it)
+        if d == "rx" and self._rx_offset:
+            shift = self._rx_shift()
+            lo, hi = lo + shift, hi + shift
+        chains = [self._chain_for_port(d, p, channel) for p in self._ports_to_pick(d, channel)] or [self._chain(d, channel)]
+        spans = [_caps.Range(*((lo, hi) if c is None else c.span_to_rf(lo, hi))) for c in chains]
+        return [_caps.Range(a, b) for a, b in _caps.merged(spans)]
+
+    def get_rx_freq_range(self, channel=0) -> list:
+        """The frequencies over the air that `set_rx_freq` accepts on this channel as things are, as [`Range`]
+        (`any(f in r for r in ranges)`): what the radio tunes, through the converter between it and the air (each antenna
+        port's, where tuning picks the port), moved by `set_rx_offset`. An antenna's usable band is not counted
+        (`caps.chains` has it)"""
+        return self._freq_range("rx", channel)
+
+    def get_tx_freq_range(self, channel=0) -> list:
+        """`get_rx_freq_range`, for `set_tx_freq`"""
+        return self._freq_range("tx", channel)
+
+    def _auto_port(self, d, channel, freq, were=None):
         """Select the antenna port of `d` on `channel` best at `freq` Hz over the air (and the band the rate spans around
         it), by the chains that say what is on each port (`caps.chains`: an antenna's `optimal`/`usable` ranges, a
         converter's reach). Not where the program chose the port itself, the radio has one port, or no chain names a port
-        (nothing to tell them apart). Ties keep the port selected, else the first listed"""
-        if (d, channel) in self._antenna_chosen:
-            return
-        ports = list(self.caps.antennas.get(d) or ())
-        if len(ports) < 2 or not any(c.direction == d and c.port is not None and c.channel in (None, channel)
-                                     for c in self.caps.chains):
+        (nothing to tell them apart). Ties keep the port selected, else the first listed. were: where none was selected
+        and one is now, {d: the port the radio was on} is put in it"""
+        ports = self._ports_to_pick(d, channel)
+        if not ports:
             return
         rate = self._tuning.get(("rate", d, channel), self._now_rate)
         current = self._antenna.get((d, channel))
@@ -874,24 +925,30 @@ class Device:
         best = min(enumerate(ports), key=score)[1]
         if best == current:
             return
+        if current is None and were is not None:
+            were[d] = self._get_antenna(d, channel)
         self._set_antenna(d, best, channel=channel)
         self._antenna[(d, channel)] = best
         self.log.debug("%s antenna port %s on channel %s: the best at %.6g Hz", d, best, channel, freq)
         if d == "rx":
             self._note("antenna", best, channel, False)
 
-    def _restore_ports(self, ports, channel):
-        """Put back the antenna ports {direction: name} that a tuning refused had picked others over"""
+    def _restore_ports(self, ports, were, channel):
+        """Put back the antenna ports that a tuning refused had picked others over. ports: {direction: the one selected
+        (None: none was)}; were: {direction: the one the radio was on}"""
         for d, name in ports.items():
             if self._antenna.get((d, channel)) == name:
                 continue
-            if name is None:
-                self._antenna.pop((d, channel), None)
+            back = were.get(d) if name is None else name
+            if back is None:   # (the radio can't say what it was on: what is selected is where it is)
                 continue
-            self._set_antenna(d, name, channel=channel)
-            self._antenna[(d, channel)] = name
+            self._set_antenna(d, back, channel=channel)
+            if name is None:
+                del self._antenna[(d, channel)]
+            else:
+                self._antenna[(d, channel)] = name
             if d == "rx":
-                self._note("antenna", name, channel, False)
+                self._note("antenna", back, channel, False)
 
     def _need_tx(self, direction):
         if direction == "tx" and not self.caps.channels.get("tx"):
@@ -906,6 +963,7 @@ class Device:
         self._check_channel("rx", channel)
         if accuracy is not None and not accuracy >= 0:
             raise ValueError(f"accuracy is a standard error in ppm (>= 0), not {accuracy!r}")
+        self._finite(float(ppm), "Frequency correction")
         self._ppm = float(ppm)
         self._ppm_accuracy = None if accuracy is None else float(accuracy)
         for kind, setter in (("freq", self._tune_freq), ("rate", self._tune_rate)):
@@ -1158,6 +1216,7 @@ class Device:
         if not ranges:
             raise err.NotSupported(f"{type(self).NAME} has no adjustable {d.upper()} filter")
         want = self._now_rate if bandwidth is None else bandwidth
+        self._finite(want, "Bandwidth")
         fits = [r for r in ranges if r.hi >= want]
         if fits:
             bw = min(max(want, r.lo) for r in fits)
@@ -1289,6 +1348,7 @@ class Device:
         """Set the device's time; at_pps: on the next PPS edge (to align several radios: see the clock and time sources).
         Raises `err.NotSupported` for a radio without a clock"""
         self._need_clock("set_time")
+        self._finite(float(seconds), "Time")
         self._set_time(float(seconds), bool(at_pps))
     def _need_clock(self, what):
         self._ensure_open(what)
@@ -1359,9 +1419,7 @@ class Device:
                 c.station = dict(self._info)
             _track.add_modes(c)
             if self._tx_disabled:
-                c.channels = {**c.channels, "tx": 0}
-                c.full_duplex = False
-                c.chains = [ch for ch in c.chains if ch.direction != "tx"]
+                c = _caps.without_tx(c)
             self._caps, self._caps_open = c, is_open
         return self._caps
     # --- the USB link (`base.usb`) --- #
@@ -1791,7 +1849,8 @@ class Device:
         meta: yield (frequency, samples, RxMeta). on_drop: "raise" (as `read`'s), or "retry": capture a step again
         when samples were lost inside it, up to `retries` times, then raise err.Dropped. Starts receiving if it wasn't,
         and stops it again when the sweep ends (or the loop breaks).
-        gain: what `set_rx_gain` takes, set before the sweep; "auto" (or "auto-snr"): `find_gain` at each step. With `meta`, each step's
+        gain: what `set_rx_gain` takes, set once, after the first retune (a fraction is of the range there, where it
+        follows the frequency: `caps.gain_follows_freq`); "auto" (or "auto-snr"): `find_gain` at each step. With `meta`, each step's
         `RxMeta.gain_db` is the total gain it was received at"""
         return _capture.sweep(self, start, stop, step, count, timeout, meta, channel, repeat, offset, skip, on_drop,
                               retries, gain)
@@ -2143,7 +2202,8 @@ class Device:
 
     def _within(self, value, ranges, label, refuse=False):
         """`value` held to the outer limits of `ranges` (a warning, or with `strict` an error, when it is moved).
-        refuse: an error whatever `strict` says"""
+        refuse: an error whatever `strict` says. Not a finite number: always an error"""
+        self._finite(value, label)
         lo, hi = min(r.lo for r in ranges), max(r.hi for r in ranges)
         if refuse and not lo <= value <= hi:
             raise err.InvalidValue(f"{label} {value:,.0f} is out of {type(self).NAME}'s range, {lo:,.0f} to {hi:,.0f}")
@@ -2154,6 +2214,11 @@ class Device:
             self._invalid(f"{label} must be less than {hi:,}")
             return hi
         return value
+
+    def _finite(self, value, label):
+        """`err.InvalidValue` for nan or infinity, which no range check catches and no radio can be given"""
+        if not math.isfinite(value):
+            raise err.InvalidValue(f"{label} must be a finite number, not {value}")
 
     def _ppm_scale(self):
         return 1.0 + self._ppm * 1e-6
@@ -2174,16 +2239,20 @@ class Device:
 
     def _clamp_gain(self, gain, label, step, lo, hi):
         """Round `gain` down to a multiple of `step` and clamp it to [lo, hi], warning if changed"""
+        self._finite(gain, f"{label} gain")
         if step:
             if gain % step:
                 if not _gain.rounding_is_quiet():   # (find_gain sets totals a split may round)
                     self._invalid(f"{label} gain must be a multiple of {step}")
                 gain -= gain % step # default to lowering gain to next valid value
+        # (a hair outside is the limit, not a mistake: a radio's float32 limits, -4.699999809265137, written as -4.7)
         if gain < lo:
-            self._invalid(f"{label} gain must greater than {lo}")
+            if lo - gain > 1e-5:
+                self._invalid(f"{label} gain must be greater than {lo}")
             gain = lo
         elif gain > hi:
-            self._invalid(f"{label} gain must be less than {hi}")
+            if gain - hi > 1e-5:
+                self._invalid(f"{label} gain must be less than {hi}")
             gain = hi
         return gain
 
@@ -2380,5 +2449,34 @@ class Device:
         raise err.NotSupported(f"{type(self).NAME} has no transmit path")
     def _tx_check(self):
         """Raise if transmitting has failed"""
+    def _tx_drain(self):
+        """Wait until what was written has been transmitted: the queues first (as `_tx_stats` counts them), then what is
+        beyond them (`_tx_unsent`)"""
+        try:
+            stats = [self._tx_stats(slot=k) for k in range(len(self._tx_channels))]
+        except err.NotSupported:   # a device that counts nothing has no queue to wait for
+            return
+        rate = self.get_tx_sample_rate(self._tx_channels[0]) or self._now_rate
+        stall = self.stall_timeout or settings.tx.STALL
+        left, moved = None, time.monotonic()
+        while True:
+            self._tx_check()
+            # (channels go out together: with one queue empty, what the others hold has nothing to go with)
+            pending = min(s.get("pending", 0) for s in stats)
+            if not pending:
+                break
+            now = time.monotonic()
+            if pending != left:
+                left, moved = pending, now
+            elif now - moved > stall + min(pending, settings.tx.BLOCK) / rate:
+                raise err.StreamStalled(f"{type(self).NAME} stopped transmitting with {pending} samples still to send")
+            time.sleep(0.005)
+            stats = [self._tx_stats(slot=k) for k in range(len(self._tx_channels))]
+        written = max(s.get("written", 0) for s in stats)
+        if written:
+            time.sleep(self._tx_unsent(written) / rate + self.TX_TAIL_SECONDS)
+    def _tx_unsent(self, written):
+        """The most samples that may still be on their way to the air once the queues are empty, of `written`"""
+        return min(self.TX_IN_FLIGHT, written)
     def _tx_stats(self, slot=0):
         raise err.NotSupported(f"{type(self).NAME} has no transmit statistics")

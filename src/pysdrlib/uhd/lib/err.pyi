@@ -1,6 +1,7 @@
 """Errors of the compiled extension, made when it is imported (see hardware_pybind.hpp)"""
+from pysdrlib import err
 
-class UHDError(Exception):
+class UHDError(err.Error):
     ...
 
 class ASSERTION(UHDError):
@@ -30,7 +31,7 @@ class NOT_FOUND(UHDError):
 class NOT_IMPLEMENTED(UHDError):
     ...
 
-class NOT_OPEN(UHDError):
+class NOT_OPEN(UHDError, err.NotOpen):
     ...
 
 class OS(UHDError):
