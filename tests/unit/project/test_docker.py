@@ -9,8 +9,10 @@ DOCKERFILE = Path(__file__).parents[3] / "docker" / "Dockerfile"
 
 
 def test_the_release_image_installs_this_release():
-    pinned = re.findall(r'"pysdrlib\[remote\]==([^"]+)"', DOCKERFILE.read_text())
-    assert len(pinned) == 1, "docker/Dockerfile pins one pysdrlib release"
+    text = DOCKERFILE.read_text()
+    assert re.findall(r'"pysdrlib\[remote\]==\$PYSDRLIB_VERSION"', text), "docker/Dockerfile installs PYSDRLIB_VERSION"
+    pinned = re.findall(r"^ARG PYSDRLIB_VERSION=(\S+)$", text, re.M)
+    assert len(pinned) == 1, "docker/Dockerfile defaults one pysdrlib release"
     assert re.fullmatch(r"\d+\.\d+\.\d+", pinned[0]), f"docker/Dockerfile pins {pinned[0]}, which is not a release"
     if "dev" not in pysdrlib.__version__:
         assert pinned[0] == pysdrlib.__version__, \

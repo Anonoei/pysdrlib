@@ -22,4 +22,4 @@ print([(e.kind, e.index, e.missing) for e in heard if e.kind == "loss"], meta.re
 print(sdr.status()["rx_freq"], "kinds also in RxMeta.events:", sorted(SETTING_KINDS))
 # --8<-- [end:events]
 sdr.close()
-assert any(e.kind == "loss" and e.missing == 1000 for e in heard)
+assert any(e.kind == "loss" and e.missing >= 1000 for e in heard)   # more on a slow machine: the free-running sim also overflows

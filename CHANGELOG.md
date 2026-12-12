@@ -51,6 +51,9 @@ put. The simulated radios and the air model much more.
 
 ### Added
 
+- The release workflow pushes the server image to `ghcr.io/anonoei/pysdrlib` (`X.Y.Z` and `latest`, amd64 and arm64) after
+  PyPI has the release; the `Dockerfile`'s `PYSDRLIB_VERSION` build argument picks the release.
+
 - `open(strict=True)` and `PYSDRLIB_STRICT=1` (every radio opened): a value out of range raises `err.InvalidValue`
   instead of being clamped with a warning. The two other places that held a value with a warning (an offset the DDC
   can't make, a LO offset the rate leaves no room for) follow `strict` too, and so does a call that changes nothing:

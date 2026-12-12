@@ -43,12 +43,14 @@ before the container opens it.
 
 ## The image
 
-No image is published to a registry: `docker compose` builds it from the `Dockerfile` the first time.
+Each release's image is published to `ghcr.io/anonoei/pysdrlib` (tags `X.Y.Z` and `latest`, for amd64 and arm64):
+`docker run --rm ghcr.io/anonoei/pysdrlib info`. `docker compose` builds the same image from the `Dockerfile` the first time
+(`--build-arg PYSDRLIB_VERSION=X.Y.Z` for another release).
 
 | To | Run |
 | --- | --- |
 | Build or rebuild it | `docker compose build` |
-| Move to another release | Change the version in the `Dockerfile`, `docker compose build --pull`, then `docker compose up -d` |
+| Move to another release | Change `PYSDRLIB_VERSION` in the `Dockerfile`, `docker compose build --pull`, then `docker compose up -d` |
 | Move it to a machine without internet | `docker save pysdrlib:release \| ssh HOST docker load` |
 
 The release in the `Dockerfile` has to be 0.10.0 or later: before it, a server let clients transmit without

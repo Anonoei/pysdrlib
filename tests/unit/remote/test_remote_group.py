@@ -1,7 +1,10 @@
 """RxGroup over a server: remote simulated radios (wall clock), over the socket and over shared memory"""
+import sys
 import time
 
 import pytest
+
+pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="ZeroMQ has no ipc:// transport on Windows")
 
 zmq = pytest.importorskip("zmq")
 

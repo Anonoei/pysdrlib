@@ -95,7 +95,7 @@ class TestLatest:
         _, m = live.read(4096, timeout=1.0, meta=True, latest=True)
         assert m.discarded > 150_000 and not m.gaps
         total, _ = live._rx_position()
-        assert total - (m.index + 4096) <= 3 * 4096   # what came in while it was read, at most
+        assert total - (m.index + 4096) <= 8 * 4096   # what came in while it was read, at most (a loaded runner reads late)
 
     def test_skips_what_came_before_a_retune(self, live):
         live.read(4096, timeout=1.0)

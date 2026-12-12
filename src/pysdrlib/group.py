@@ -99,8 +99,10 @@ def _sync(devices, clock_source, at, lead, name):
             pass
     if timed:
         time.sleep(settings.group.PPS_WAIT)
+    began = time.monotonic()
     times = [d.get_time() for d in devices]
-    if max(times) - min(times) > settings.group.CLOCK_AGREE:
+    reading = time.monotonic() - began   # the clocks are read one after another: that time passes between them
+    if max(times) - min(times) > settings.group.CLOCK_AGREE + reading:
         raise err.InvalidValue(
             f"{name}: the radios' clocks differ by {(max(times) - min(times)) * 1e3:.2f} ms: they share no time "
             f"(a shared reference and a PPS, or an air's wall clock)")
