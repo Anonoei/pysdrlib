@@ -17,6 +17,13 @@ class _Hooks:
             raise err.InvalidValue(msg.split(": using ")[0])   # (nothing is used: it isn't clamped)
         warn.InvalidValue(msg)
 
+    def _misuse(self, msg, exc):
+        """A call that changes nothing (starting what is started, stopping what is stopped): logged, or with `strict` an
+        error (`exc`) too, as a program that means to count on it wants"""
+        if self.strict:
+            raise exc(msg)
+        self.log.warning(msg)
+
     def _within(self, value, ranges, label, refuse=False):
         """`value` held to the outer limits of `ranges` (a warning, or with `strict` an error, when it is moved).
         refuse: an error whatever `strict` says. Not a finite number: always an error"""
@@ -305,6 +312,21 @@ class _Hooks:
         written = max(s.get("written", 0) for s in stats)
         if written:
             time.sleep(self._tx_unsent(written) / rate + self.TX_TAIL_SECONDS)
+    def _check_start_time(self, at, name, hardware):
+        """`at` as a float, refused unless it is in the future: of the radio's clock (`hardware`) or the computer's"""
+        at = float(at)
+        self._finite(at, f"{name}: at")
+        now = self.get_time() if hardware else time.time()
+        if not at > now:
+            raise err.InvalidValue(f"{name}: at={at:.3f} is not after the {'device' if hardware else 'computer'}'s time now, {now:.3f}")
+        return at
+    def _wait_until(self, at):
+        """Sleep until the computer's clock reaches `at` (a start by it: a few milliseconds, not to the sample)"""
+        while True:
+            left = at - time.time()
+            if left <= 0:
+                return
+            time.sleep(min(left, 0.05) if left > 0.003 else 0.0002)
     def _after_queued(self, wait, name):
         """With `wait` (`set_tx_freq(after_queued=True)`...), while transmitting: until what was written has gone out"""
         if wait:

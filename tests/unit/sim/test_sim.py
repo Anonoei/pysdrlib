@@ -251,6 +251,30 @@ class TestGain:
         finally:
             dev.close()
 
+    def test_strict_refuses_a_call_that_changes_nothing(self):
+        dev = Sim(transmit=True)
+        dev.open()
+        try:
+            dev.strict = True
+            with pytest.raises(err.Busy):
+                dev.open()
+            with pytest.raises(err.NotStreaming):
+                dev.stop_rx()
+            with pytest.raises(err.NotStreaming):
+                dev.stop_tx()
+            dev.start_rx()
+            with pytest.raises(err.Busy):
+                dev.start_rx()
+            dev.start_tx()
+            with pytest.raises(err.Busy):
+                dev.start_tx()
+            dev.strict = False   # (as before: said, and nothing changes)
+            dev.start_rx()
+            dev.stop_tx()
+            dev.stop_tx()
+        finally:
+            dev.close()
+
     def test_strict_follows_the_environment(self, monkeypatch):
         monkeypatch.setenv("PYSDRLIB_STRICT", "1")
         assert Sim().strict

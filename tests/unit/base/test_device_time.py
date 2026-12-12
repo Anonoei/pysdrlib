@@ -12,10 +12,32 @@ def test_every_driver_has_sensors_and_says_whether_it_has_a_clock(sdr, spec):
     clocked = spec.driver == "b210"
     assert sdr.caps.hardware_time == clocked and sdr.caps.timed_start == clocked
     if not clocked:
-        for call in (sdr.get_time, sdr.set_time, lambda: sdr.start_rx(at=1.0)):
+        for call in (sdr.get_time, sdr.set_time):
             with pytest.raises(err.NotSupported):
                 call()
+        with pytest.raises(err.InvalidValue):   # (it starts by the computer's clock: 1970 is past)
+            sdr.start_rx(at=1.0)
         assert not sdr.state["rx"]
+
+
+def test_a_radio_without_a_clock_starts_by_the_computers(make_sdr, spec):
+    sdr = make_sdr()
+    sdr.open()
+    if sdr.caps.timed_start:
+        return
+    at = time.time() + 0.3
+    sdr.start_rx_at(at)
+    try:
+        assert sdr.state["rx"] and 0 <= time.time() - at < 0.1
+    finally:
+        sdr.stop_rx()
+    if sdr.caps.channels.get("tx") and not sdr.caps.timed_tx:
+        at = time.time() + 0.3
+        sdr.start_tx_at(at)
+        try:
+            assert sdr.state["tx"] and 0 <= time.time() - at < 0.1
+        finally:
+            sdr.stop_tx()
 
 
 def test_a_usrp_starts_the_stream_at_the_time(make_sdr, spec):
@@ -105,7 +127,7 @@ def test_a_usrp_starts_transmitting_at_the_time(make_sdr, spec):
     if spec.driver != "b210":
         assert not sdr.caps.timed_tx
         if sdr.caps.channels.get("tx"):
-            with pytest.raises(err.NotSupported):
+            with pytest.raises(err.InvalidValue):   # (the computer's clock: 1970 is past)
                 sdr.start_tx(at=1.0)
         return
     assert sdr.caps.timed_tx

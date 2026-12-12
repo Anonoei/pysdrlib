@@ -53,8 +53,15 @@ put. The simulated radios and the air model much more.
 
 - `open(strict=True)` and `PYSDRLIB_STRICT=1` (every radio opened): a value out of range raises `err.InvalidValue`
   instead of being clamped with a warning. The two other places that held a value with a warning (an offset the DDC
-  can't make, a LO offset the rate leaves no room for) follow `strict` too. A server's clients may pass `strict`.
-- `set_tx_freq`, `set_tx_gain` and `set_tx_gain_db` take `after_queued=True`: they wait until the samples already
+  can't make, a LO offset the rate leaves no room for) follow `strict` too, and so does a call that changes nothing:
+  `open`, `start_rx` or `start_tx` on one that is, `err.Busy`, and `stop_rx` or `stop_tx` on one that isn't,
+  `err.NotStreaming` (a warning in the log otherwise, as before). A server's clients may pass `strict`.
+- A page of the guide, Contracts, says which calls of `Device` wait, which errors they raise and which values they
+  clamp; it is generated from the code (`tools/gen_contracts.py`) and checked by a test.
+- `start_rx_at(at)` and `start_tx_at(at)` on every radio (`start_rx(at=)` and `start_tx(at=)`). One with no clock of its
+  own (not `caps.timed_start` / `caps.timed_tx`) starts by the computer's (`time.time()`) and the call returns when it
+  does, within a few milliseconds; it raised `err.NotSupported`. A USRP is as before, to the sample.
+- `set_tx_freq`, `set_tx_gain`, `set_tx_gain_db` and each transmit stage's `set_tx_<stage>_gain` take `after_queued=True`: they wait until the samples already
   written have gone out (as `stop_tx(drain=True)` does) before the change, which otherwise lands ahead of them.
 - `logger.attempt(log, call, default, what)`: `call()`, or `default` where it raises, logged at debug with its
   traceback. The failures a caller goes on past (a driver that can't load, a control that can't be read back, an

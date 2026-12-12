@@ -107,3 +107,11 @@ def test_after_queued_with_nothing_transmitting_does_not_wait():
         sdr.set_tx_gain(0.5, after_queued=True)
     finally:
         sdr.close()
+
+
+def test_a_transmit_stage_takes_after_queued_and_a_receive_stage_does_not():
+    import inspect
+    from pysdrlib import devices
+    hackrf = devices.get("hackrf").Device
+    assert "after_queued" in inspect.signature(hackrf.set_tx_if_gain).parameters
+    assert "after_queued" not in inspect.signature(hackrf.set_rx_if_gain).parameters

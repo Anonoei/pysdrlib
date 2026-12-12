@@ -150,7 +150,7 @@ REMOTE_METHODS = frozenset("""
 # Never run for a client: lifecycle is C2's job, samples are streamed, `find` looks at the server's machine and network,
 # `sweep` is a generator (run client side), and what is between the radio and the air is the operator's (its frontends file)
 LOCAL_METHODS = frozenset("""
-    find open close get_samples read read_into read_available wait_available stream flush write sweep
+    find open close start_rx_at start_tx_at get_samples read read_into read_available wait_available stream flush write sweep
     on_event off_event set_description set_station disable_tx set_level_table set_chains set_rx_chain set_tx_chain set_ports set_rx_order stream_start take_stream_changes set_rx_overload_level take_rx_overload open_rx_tap
 """.split())
 

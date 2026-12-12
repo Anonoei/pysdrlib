@@ -25,6 +25,7 @@ nav = [
     "guide/custom-drivers.md",
     "guide/troubleshooting.md",
     "guide/reference.md",
+    "guide/contracts.md",
   ] },
   { "Examples" = "examples.md" },
   { "API" = [

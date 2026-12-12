@@ -102,3 +102,15 @@ def test_llms_files(tmp_path):
     assert full.startswith((ROOT / "AGENTS.md").read_text().strip()[:200])
     assert "def " not in full[:100] and "set_rx_gain(" in full and "## pysdrlib.remote" in full
     assert len(full.encode()) < 275_000, "llms-full.txt has outgrown its budget (~65k tokens)"
+
+
+def test_the_contracts_page_is_what_the_code_says():
+    """docs/guide/contracts.md is generated (tools/gen_contracts.py): a change that moves what a call raises or waits for
+    regenerates it"""
+    import importlib.util
+    from pathlib import Path
+    path = Path(__file__).resolve().parents[3] / "tools" / "gen_contracts.py"
+    spec = importlib.util.spec_from_file_location("gen_contracts", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    assert mod.main(["--check"]) == 0, "run: python tools/gen_contracts.py"

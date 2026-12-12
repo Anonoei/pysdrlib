@@ -93,6 +93,7 @@ python tools/builder.py -s         # pip install -e '.[dev]' (test and docs extr
 python tools/builder.py -c         # compile the extensions in place
 python tools/builder.py -t         # pytest (no hardware needed)
 python tools/builder.py -d         # docs site into site/ (+ llms.txt, llms-full.txt)
+python tools/gen_contracts.py     # docs/guide/contracts.md: which calls wait, raise and clamp, read from the code
 pytest -n auto                    # in parallel (what CI runs): skips are fine, failures are not
 PYSDRLIB_HW=1 pytest              # plus hardware tests, each skipping if its radio is absent
 PYSDRLIB_HW=1 PYSDRLIB_TX=1 pytest  # plus the ones that transmit (marked `transmit`)
