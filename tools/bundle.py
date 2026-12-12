@@ -279,6 +279,11 @@ def windows(drivers, libs, work: Path) -> None:
         to = OUT / "licenses" / package
         to.mkdir(parents=True, exist_ok=True)
         shutil.copy2(installed / TRIPLET / "share" / package / "copyright", to / "copyright")
+    for listing in sorted((installed / "vcpkg" / "info").glob(f"libusb_*_{TRIPLET}.list")):   # (the source a release attaches)
+        version = listing.name.split("_")[1].split("#")[0]
+        to = OUT / "licenses" / "libusb"
+        to.mkdir(parents=True, exist_ok=True)
+        (to / "SOURCE").write_text(f"https://github.com/libusb/libusb/releases/download/v{version}/libusb-{version}.tar.bz2\n")
     for path in sorted(OUT.glob("*/*.dll")):
         print(f"{path.stat().st_size / 1e6:6.2f} MB  {path.relative_to(ROOT)}")
 

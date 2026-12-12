@@ -248,14 +248,12 @@ def _remote(server, timeout):
                          program=d.get("program"), antennas=_chains(d.get("chains", [])),
                          receiving=bool((d.get("state") or {}).get("rx")),
                          extra={k: d.get(k) for k in ("freq", "rate", "state", "health") if k in d}))
-    attached = set()
-    for a in listing.get("available", []):
-        attached.add(a["driver"])
-        if a.get("hosted"):
-            continue   # listed above, as the device that has it open
+    from .remote import protocol
+    for a in protocol.free_units(listing):
         out.append(Radio(label=f"{a['label']} on {where}", target=format_target(server, a["driver"], a.get("serial")),
                          state="attached", driver=a["driver"], serial=a.get("serial"), server=server))
-    for t in listing.get("types", []):
+    attached = {a["driver"] for a in listing.get("available", [])}
+    for t in protocol.openable(listing):
         if t not in attached:
             out.append(Radio(label=f"{t} on {where}", target=format_target(server, t), state="openable", driver=t,
                              server=server))

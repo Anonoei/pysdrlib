@@ -358,6 +358,10 @@ class Server:
         """Device types clients may open: the `devices` given to the server, or every driver"""
         return self.allowed if self.allowed is not None else devices.ls()
 
+    def openable(self):
+        """The types to offer as a choice: those that open with no radio attached (`types` is what may be asked for)"""
+        return [t for t in self.types() if not devices.needs_hardware(t)]
+
     def client_args(self, dtype) -> dict:
         """{"init": names, "open": names}: what a client may pass to `dtype`'s constructor and `open`: what the driver's own
         class allows (not one it inherits from), and the operator (`Server(client_args=...)`). For a family name, what
@@ -375,9 +379,7 @@ class Server:
 
     def _check_type(self, dtype):
         """`err.NoDevice` unless clients may open this type"""
-        if not devices.accepts(dtype, self.types()):
-            raise err.NoDevice(f"device type {dtype!r} is not available on this server "
-                               f"(have: {devices.describe_drivers(self.types())})", reason="no_type")
+        devices.require_type(dtype, self.types())
 
     def _vet(self, dtype, init_args=(), init_kwargs=None, args=(), kwargs=None):
         """Refuse what a client may not pass to a driver (see `client_args`): positional arguments, any keyword not allowed,
@@ -538,8 +540,7 @@ class Server:
         worker = self.workers.get(name)
         if worker is not None:
             return worker.current_caps()
-        if not devices.accepts(name, self.types()):
-            raise err.NoDevice(f"no device or type {name!r} here (types: {devices.describe_drivers(self.types())})")
+        devices.require_type(name, self.types(), also=f"hosting no device of that id; ")
         if name in devices.families():
             name = self._member_attached(name)
         caps = self._class_caps(name)
@@ -752,12 +753,14 @@ class Server:
                 raise err.ProtocolError(why)
             self.log.info("client at %s: pysdrlib %s, protocol %s", self._request.peer or "this machine", _clean(msg.get("pysdrlib")),
                           _clean(msg.get("version")))
-            return {"version": protocol.VERSION, "pysdrlib": __version__, "lease": self.lease, "types": self.types()}
+            return {"version": protocol.VERSION, "pysdrlib": __version__, "lease": self.lease, "types": self.types(),
+                    "openable": self.openable()}
         if op == protocol.Op.METRICS:
             return self.metrics(msg.get("device"))
         if op == protocol.Op.LIST:
             return {"types": self.types(), "devices": [w.status() for w in self.workers.values()],
-                    "available": self.available(), "unanswered": self.unanswered()}
+                    "available": self.available(), "unanswered": self.unanswered()
+                    , "openable": self.openable()}
         if op == protocol.Op.CAPS:
             return self.caps_of(msg.get("device")).json()
         if op == protocol.Op.CHOOSE:

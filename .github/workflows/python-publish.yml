@@ -99,3 +99,29 @@ jobs:
         uses: pypa/gh-action-pypi-publish@release/v1
         with:
           packages-dir: dist/
+
+  # The source of the libraries the wheels carry (libusb, LGPL), from their own SOURCE files, onto the release
+  release-sources:
+    needs: [build_wheels]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write # upload release assets
+    if: github.event_name == 'release' && github.event.action == 'published'
+
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v6
+
+      - name: Retrieve wheels
+        uses: actions/download-artifact@v6
+        with:
+          path: wheels
+          pattern: cibw-wheels-*
+          merge-multiple: true
+
+      - name: Attach the sources to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: python3 tools/release_sources.py "$TAG" wheels

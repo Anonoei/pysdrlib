@@ -14,7 +14,7 @@ then fill in each `TODO`, checking as you go with `pysdrlib.testing`.
 | File | What it holds |
 | --- | --- |
 | `<name>/<name>.py` | The `Device` subclass: the hooks below |
-| `<name>/__init__.py` | Its docstring (the radio's page in the docs: what it is, specs, what to install), `Device = <class>` and `find()` |
+| `<name>/__init__.py` | Its docstring (the radio's page in the docs: what it is, specs, what to install), `Device = <class>`, `find()`, and `NEEDS_HARDWARE = False` if it opens with no radio attached (network, shared memory, simulated: `discover` lists such a driver as openable on a server) |
 | `<name>/lib/__init__.py` | The compiled extension's import (its error classes, `lib.err`, come from the extension) |
 | `_ext/<name>.py` | `LIB` (how the vendor library is found or built, and in `LIB.bundle` how a wheel carries it) and `get()` (the extension, for setup.py) |
 | `csrc/pysdrlib_native/<name>/` | `<name>_device.hpp/.cpp` (the wrapper) and `<name>_pybind.cpp` (its Python binding) |

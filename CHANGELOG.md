@@ -3,6 +3,18 @@
 What changed in each release, newest first. Each release is tagged `vX.Y.Z` on GitHub, and the same version is on
 PyPI.
 
+## Unreleased
+
+### Fixed
+
+- `open("host/")` on a server with nothing attached falls back to the one type it offers with no radio (`openable`), not to
+  the one type it was given: a server of `sim` and `hackrf` now opens the `sim`.
+- `discover` listed every driver a server could name as "openable", attached or not ("a new bladerf" on a host with
+  none). A server now says which of its types open with no radio (`Server.openable`: sim, tcpiq, udpiq, shm...),
+  and `discover` and `client list` offer only those unless a unit is attached.
+- A call to a server whose connection was lost (it restarted while the client ran) no longer blocks forever in the
+  send: it raises `TimeoutError` within the call's timeout, as a missing reply does.
+
 ## 0.9.2 (2026-12-09)
 
 ### Upgrading a deployment

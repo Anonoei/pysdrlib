@@ -390,7 +390,6 @@ def list_rows(res) -> tuple:
     """`list`'s table: (header, rows, details) from the server's LIST reply. One row a radio: those it has open first
     (with who has it and where it is tuned), then the rest attached, then those on its USB bus that didn't answer"""
     rows, details = [], []
-    hosted = {d["id"]: d for d in res["devices"]}
     by_worker = {a["hosted"]: a for a in res.get("available", []) if a["hosted"]}
     for d in res["devices"]:
         unit = by_worker.get(d["id"], {})
@@ -404,9 +403,7 @@ def list_rows(res) -> tuple:
         lines = [f"{key}: {d[key]}" for key in ("need", "want") if d.get(key)]
         lines += [format_chain(chain) for chain in d.get("chains", [])]
         details.append(lines)
-    for a in res.get("available", []):
-        if a["hosted"] in hosted:
-            continue
+    for a in protocol.free_units(res):
         rows.append(("-", a["driver"], a["serial"] or "-", _radio_name(a["label"], a["serial"], a.get("description", "")), "free"))
         details.append([])
     for u in res.get("unanswered", []):
@@ -419,7 +416,7 @@ def print_list(c):
     res = c.listing()
     header, rows, details = list_rows(res)
     if not rows:   # (a server of simulated radios, or one whose radios are unplugged: say what it would open)
-        types = res.get("types") or []
+        types = protocol.openable(res)
         print("no radios on this server" + (f"; it opens {devices_mod.describe_drivers(types)}" if types else ""))
         return
     widths = [max(len(r[i]) for r in (header, *rows)) for i in range(4)]

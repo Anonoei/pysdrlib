@@ -576,7 +576,7 @@ def test_a_type_clients_may_not_open_is_not_handed_over(monkeypatch):
     with Server("tcp://127.0.0.1:0", lease=0) as s:
         worker, _ = s.open_device("sim", init_kwargs=SIM)
         monkeypatch.setattr(s, "types", lambda: [])
-        with pytest.raises(err.NoDevice, match="not available"):
+        with pytest.raises(err.NoDevice, match="cannot open"):
             RemoteDevice(s.endpoint, "sim").open()
         assert worker.token is None and list(s.workers) == [worker.id]
 

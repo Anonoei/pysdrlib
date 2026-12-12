@@ -9,6 +9,7 @@ reference.
 """
 from .sim import Sim
 Device = Sim
+NEEDS_HARDWARE = False   # opens with no radio attached (`devices.needs_hardware`)
 
 def find():
     """The simulated device, and one in each air with a transmit channel open (`pysdrlib.air.airs`: a transmitting sim
