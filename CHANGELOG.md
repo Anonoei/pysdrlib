@@ -7,8 +7,7 @@ PyPI.
 
 ### Added
 
-- The release workflow pushes the server image to Docker Hub (`anonoei/pysdrlib`) as well as ghcr.io: the same tags, one build
-  (the repository's `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` secrets log in).
+- The server image is also on Docker Hub (`anonoei/pysdrlib`), with the same tags as on ghcr.io.
 
 ## 0.10.0 (2026-12-11)
 
