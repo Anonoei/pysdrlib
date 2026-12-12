@@ -25,6 +25,12 @@ a receiver in another, such as pyspecan opening `sim` with `air="lab"`. A realti
 --8<-- "examples/air.py:realtime"
 ```
 
+A realtime sim in an air has a clock to start by (`caps.timed_start`, and `caps.timed_tx` when it transmits): `start_rx(at=)`
+and `start_tx(at=)` take times of `get_time()`, the wall clock. A burst started at T is heard at T plus the air's `latency`
+and `delay` (and the distance between the two), to the sample and the same every shot, so a program's timed transmit and
+receive, and its calibration against `Air(delay=, phase=)` and `loss_db`, are tested with no radio.
+`measure_tx_rx_latency()` on one sim in an air measures them. An untimed shot moves by the sim's blocks.
+
 `pysdrlib.find(virtual=True)` lists a simulated radio in each air with a transmitter in it: a transmitting sim joins the
 listing at its first `write`, not when it opens. Each transmit channel is also a `shm` stream,
 so `pysdrlib.open("shm@air-lab.<pid>-0")` receives one transmitter raw.

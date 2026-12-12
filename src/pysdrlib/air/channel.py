@@ -73,9 +73,18 @@ class TxChannel:
         for i in range(0, len(x), step):   # paced a piece at a time: a long write never laps its own ring
             self._publish(x[i:i + step])
             ahead = self.t0 + self.index / self.rate - time.time()
-            if ahead > self.air.lead:
+            if ahead > self.air.lead and self.t0 <= time.time():   # (a start still to come is waited for by the receivers)
                 time.sleep(ahead - self.air.lead)
         return len(x)
+
+    def start_at(self, t):
+        """The next sample written leaves at the wall time `t` (seconds since the epoch; a new generation of the stream, after
+        what is queued still). What is written ahead of `t` is held for it, not waited for: a burst can be written before its
+        time. Only on the wall clock"""
+        if self.clock != "wall":
+            raise ValueError("a transmit channel on the samples clock has no wall time to start at")
+        self._retune(self.rate, self.freq)
+        self.t0 = max(float(t), self.t0)
 
     def _publish(self, x):
         if len(x):

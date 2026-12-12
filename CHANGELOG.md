@@ -93,6 +93,9 @@ Knowing less about the radio:
 - `start_tx(at=)`: a USRP's transmit stream starts at a time of its clock (`caps.timed_tx`), as `start_rx(at=)` does.
   `measure_tx_rx_latency()` transmits a burst into the receiver (a cable and attenuator) and measures the time from one to
   the other, kept in `caps.tx_rx_latency` (seconds; `caps.tx_rx_latency_measured`).
+- A simulated radio in a realtime air has `caps.timed_start` and, with `transmit=True`, `caps.timed_tx`, so a timed
+  transmit and receive runs with no radio: a burst started at T comes back at T plus the air's `latency` and `delay`, to
+  the sample, every shot. One sim in an air hears itself, so `measure_tx_rx_latency()` measures the air's delay.
 - `RxMeta.overload` (a DDC's input at full scale) reaches a server's clients too, a few times a second.
 - `set_rx_gain_mode("track" or "track-clip", seconds=, headroom_db=)`: how long each look of a search is, and how far below
   the gain found to stay.

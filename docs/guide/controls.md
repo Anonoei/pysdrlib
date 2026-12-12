@@ -21,6 +21,9 @@ the radio:
 | `max_rate(channels)` | the highest receive rate to count on with that many channels streaming |
 | `gain_follows_freq` | the gain ranges are those at the frequency it is tuned to: ask again after a retune |
 | `hardware_time`, `timed_start` | it has a clock (`get_time`, `set_time`), and can start receiving at a time of it |
+| `timed_tx`, `tx_rx_latency` | it can start transmitting at a time of its clock (`start_tx(at=)`); the seconds from a sample leaving to it being received, once measured (`tx_rx_latency_measured`) |
+| `loss_detection` | what a program sees of lost samples: "none", "rate_only", "partial" or "complete" (every gap in `RxMeta.gaps`) |
+| `sensors` | the standard readings it has, under the names `sensors()` gives every radio |
 
 `get_rx_antenna()` and `get_rx_bandwidth()` also say what the radio chose on its own, where it can tell.
 
@@ -178,13 +181,19 @@ Bias tee (DC power on the antenna port; check your equipment takes it):
 
 ## Sensors and the radio's clock
 
-`sdr.sensors()` is what the radio measures of itself ({} on one that measures nothing). A radio with a clock
+`sdr.sensors()` is what the radio measures of itself ({} on one that measures nothing), and always under the same names where it has them: `ref_locked`, `lo_locked`, `temperature` (°C), `clock_source`. A radio with a clock
 (`caps.hardware_time`: a USRP, the simulator) answers `get_time` and `set_time`, stamps blocks with it
 (`RxMeta.hw_time`), and, with `caps.timed_start`, starts receiving at a time:
 
 ```python
 --8<-- "examples/controls.py:time"
 ```
+
+`start_tx(at=)` starts a transmit stream at a time of that clock (`caps.timed_tx`): start receiving at an earlier time,
+write the burst before the time, and `stop_tx(drain=True)` sends it whole. With the transmitter cabled to the receiver,
+`measure_tx_rx_latency()` finds how long a sample takes from one to the other and keeps it in `caps.tx_rx_latency`. **It
+transmits**: choose a frequency you may use and a low gain. On the simulator, one in an
+[air](simulating.md) hears itself, so it runs with no radio.
 
 Radios that share a reference and a PPS (`set_clock_source("external")`, the `time_source` setting) and are given the same
 time with `set_time(0.0, at_pps=True)` receive the same instants after `start_rx(at=...)`.

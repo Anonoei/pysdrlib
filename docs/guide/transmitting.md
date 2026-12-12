@@ -38,6 +38,12 @@ one clock, receiving at a rate the DDC made leaves the transmitter at the hardwa
 `start_tx(ports="TRX1")` selects a [named port](frontends.md#ports). Controls mirror receive: `set_tx_freq`,
 `set_tx_sample_rate`, `set_tx_gain`, `set_tx_gain_db`, `set_tx_antenna`, `set_tx_bandwidth` ([Controls](controls.md)).
 
+## At a time
+
+A radio with a clock (`caps.timed_tx`: a USRP, and a simulated radio in an air) starts transmitting at a time of it:
+`start_tx(at=t)` after `start_rx(at=t0)`, then write the burst, then `stop_tx(drain=True)`. See
+[Sensors and the radio's clock](controls.md#sensors-and-the-radios-clock).
+
 ## While receiving
 
 | Radio | |

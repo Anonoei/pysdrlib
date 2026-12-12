@@ -36,7 +36,10 @@ is the front end's (it grows with the gain), and these are not:
 
 Sims can share an air (`air="lab"`, `pysdrlib.air`): what one transmits, every one in it hears, in this process or
 another, shifted to its frequency and resampled to its rate. The transmit gain (the "PA" stage, 0-47 dB, full scale at
-47) scales what goes into it.
+47) scales what goes into it. In a realtime air a sim has a clock to start by (`caps.timed_start`, and transmitting `caps.timed_tx`):
+`start_rx(at=)` and `start_tx(at=)` line up on the wall clock, and what it hears of its own transmission comes back after
+the air's `latency` (and the distance, `set_position`), `loss_db` and the transmit gain down: a loopback to test a timed
+transmit-and-receive (`measure_tx_rx_latency`) with no radio.
 """
 import threading
 import time
@@ -153,6 +156,7 @@ class Sim(_Hooks, NativeDevice):
         self._stamp = False     # stamp the next block with the time (RxMeta.hw_time)
         self._epoch = 0.0       # the wall time the sim's clock reads zero at (`set_time`)
         self._start_at = None   # the time a timed start is for
+        self._tx_start = None   # the time the next write into the air leaves at (`start_tx(at=)`)
         self._stop = threading.Event()
         self._gains = [self._default_gains() for _ in range(self.channels)]
         self.channel_db = [0.0] * self.channels
