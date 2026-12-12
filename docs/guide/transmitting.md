@@ -19,6 +19,10 @@ Radios with `caps.channels["tx"] > 0` take `complex64` at full scale ±1:
 
 A queue that stops moving raises `err.StreamStalled` (`err.Lost`: the radio is gone).
 
+A frequency or sample rate the transmitter can't make raises `err.InvalidValue`: it never transmits somewhere else, or
+at another speed. There is no DDC on transmit, so `caps.rates` (not `caps.rx_rates`) is what it takes: on a radio with
+one clock, receiving at a rate the DDC made leaves the transmitter at the hardware's (`get_tx_sample_rate()`).
+
 ## Channels and controls
 
 `start_tx(channels=(0, 1))` takes a `(2, n)` array, sent sample for sample together.

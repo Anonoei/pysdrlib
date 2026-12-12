@@ -133,6 +133,7 @@ class Replay(NativeDevice):
         if self._freq is not None:
             caps.default_freq = self._freq
         caps.channels = {"rx": 1, "tx": 1 if self.sink is not None else 0}
+        caps.full_duplex = self.sink is not None
         caps.shared = {**caps.shared, "freq": "direction", "rate": "direction"}   # a recording and a file: unrelated
         return caps
 

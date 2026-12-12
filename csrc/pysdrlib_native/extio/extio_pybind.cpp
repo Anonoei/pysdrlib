@@ -29,6 +29,7 @@ PYBIND11_MODULE(_extio, m) {
         // device-specific controls
         .def("set_rx_rf_gain", &ExtIODevice::set_rx_rf_gain)
         .def("set_rx_if_gain", &ExtIODevice::set_rx_if_gain)
+        .def("rx_gain_steps", &ExtIODevice::rx_gain_steps)
         .def("set_bias_t", &ExtIODevice::set_bias_t)
         .def("set_dither", &ExtIODevice::set_dither)
         .def("set_random", &ExtIODevice::set_random)

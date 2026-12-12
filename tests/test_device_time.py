@@ -1,0 +1,88 @@
+"""Sensors, the device's clock and a timed start: the same calls on every radio, `caps` saying which has them"""
+import time
+
+import pytest
+
+import pysdrlib
+from pysdrlib import err
+
+
+def test_every_driver_has_sensors_and_says_whether_it_has_a_clock(sdr, spec):
+    assert isinstance(sdr.sensors(), dict)
+    clocked = spec.driver == "b210"
+    assert sdr.caps.hardware_time == clocked and sdr.caps.timed_start == clocked
+    if not clocked:
+        for call in (sdr.get_time, sdr.set_time, lambda: sdr.start_rx(at=1.0)):
+            with pytest.raises(err.NotSupported):
+                call()
+        assert not sdr.state["rx"]
+
+
+def test_a_usrp_starts_the_stream_at_the_time(make_sdr, spec):
+    if spec.driver != "b210":
+        return
+    sdr = make_sdr()
+    sdr.open()
+    sdr.device._returns["time_now"] = lambda: 10.0
+    sdr.set_time(5.0, at_pps=True)
+    assert sdr.device.of("set_time_next_pps")[-1] == (5.0,)
+    with pytest.raises(err.InvalidValue):
+        sdr.start_rx(at=9.0)
+    sdr.start_rx(at=12.5)
+    assert sdr.device.of("start_rx_at")[-1] == (12.5,) and not sdr.device.of("start_rx")
+    sdr.stop_rx()
+    sdr.start_rx()
+    assert sdr.device.of("start_rx")
+    sdr.close()
+
+
+def test_a_start_stopped_before_its_time_stays_queued_in_a_usrp(make_sdr, spec):
+    if spec.driver != "b210":
+        return
+    sdr = make_sdr()
+    sdr.open()
+    sdr.device._returns["time_now"] = lambda: 10.0
+    sdr.start_rx(at=15.0)
+    sdr.stop_rx()
+    with pytest.raises(err.Busy):
+        sdr.start_rx(at=11.0)
+    assert not sdr.state["rx"]
+    sdr.stall_timeout = 0.05
+    sdr.start_rx()                 # waits behind the queued one: no stall meanwhile
+    time.sleep(0.15)
+    sdr.get_samples()
+    sdr.stop_rx()
+    sdr.close()
+    sdr.open()
+    sdr.device._returns["time_now"] = lambda: 10.0
+    sdr.start_rx(at=11.0)          # opened again: nothing queued
+    sdr.close()
+
+
+def test_a_timed_start_on_the_sim():
+    with pysdrlib.open("sim") as sdr:
+        sdr.initialize(freq=100e6, rate=1e6)
+        sdr.set_time(100.0)
+        assert 100.0 <= sdr.get_time() < 101.0
+        sdr.stall_timeout = 0.2        # (shorter than the wait for the start: that is not a stall)
+        began = time.monotonic()
+        sdr.start_rx(at=100.6)
+        x, m = sdr.read(1000, timeout=3.0, meta=True)
+        assert time.monotonic() - began >= 0.4
+        assert m.hw_time == pytest.approx(100.6, abs=1e-3) and len(x) == 1000
+
+
+def test_time_and_a_timed_start_over_a_server():
+    from pysdrlib.remote import Server
+    with Server("tcp://127.0.0.1:0", devices=["sim"], lease=0) as server:
+        sdr = pysdrlib.device("remote", server.endpoint, "sim")
+        sdr.open()
+        try:
+            sdr.initialize(freq=100e6, rate=1e6)
+            assert sdr.caps.timed_start and sdr.sensors() == {}
+            sdr.set_time(50.0)
+            sdr.start_rx(at=sdr.get_time() + 0.3)
+            x, m = sdr.read(1000, timeout=3.0, meta=True)
+            assert 50.0 < m.hw_time < 52.0
+        finally:
+            sdr.close()

@@ -42,7 +42,6 @@ class BladeRF(MultiChannelNativeDevice):
     TUNE_AT_OPEN = True
     NAME = "bladeRF"
     CLIENT_OPEN_ARGS = ("serial", "serial_number")
-    REMOTE_METHODS = ("sensors",)
     RX_ORDERABLE = False   # libbladeRF streams both channels as 0 then 1
     # The receive gain range depends on the frequency (libbladeRF clamps to it): 1 to 77 dB below 1.3 GHz, -4 to 71 up to
     # 4 GHz, -10 to 62 above. The transmit gain is the attenuator's: -89 (libbladeRF takes whole dB) to 0 dB
@@ -73,6 +72,7 @@ class BladeRF(MultiChannelNativeDevice):
 
     def __init__(self):
         super().__init__()
+        self._asked_gain = {}   # {rx channel: dB asked for}: what a retune to another band gives it again
         lib.bladerf.init()
 
     def _open(self, serial_number=None, args=""):
@@ -106,13 +106,29 @@ class BladeRF(MultiChannelNativeDevice):
         return self._set_rx_sample_rate(rate, channel)
 
     def _set_rx_freq(self, freq, channel=0):
+        before = self.caps.gains["rx"]["FULL"]
         self.device.set_rx_freq(int(freq), channel)
+        if self._rx_gain_stage() != before:   # another band: each channel's gain held to its range, and reported as is
+            self._forget_caps()
+            for ch, gain in dict(self._asked_gain).items():
+                self._regain({"FULL": gain}, ch)
+                self._asked_gain[ch] = gain
     def _set_tx_freq(self, freq, channel=0):
         self.device.set_tx_freq(int(freq), channel)
 
     # --- gain: one stage per direction --- #
     def _set_rx_full_gain(self, gain, channel=0):
         self.device.set_rx_gain_stage("full", int(round(gain)), channel)
+        self._asked_gain[channel] = gain
+
+    def _rx_gain_stage(self):
+        """The receive gain stage where the radio is tuned now (one synthesizer: every channel's)"""
+        stage = type(self).CAPS.gains["rx"]["FULL"]
+        got = self.device.rx_gain_stage_range("full", 0)
+        if got is None:   # (an extension that can't say: the outer limits)
+            return stage
+        lo, hi = float(got[0]), float(got[1])
+        return GainStage(stage.step, lo, hi, min(max(stage.default, lo), hi))
     def _set_tx_dsa_gain(self, gain, channel=0):
         self.device.set_tx_gain_stage("dsa", int(round(gain)), channel)
 
@@ -127,16 +143,21 @@ class BladeRF(MultiChannelNativeDevice):
         # one synthesizer per direction; one sample clock for everything; the rest is per channel
         caps.shared = {"freq": "direction", "rate": "device", "gain": "channel", "bandwidth": "channel", "antenna": "channel"}
         caps.bandwidths = {"rx": [Range(*d.rx_bandwidth_range(0)[:2])], "tx": [Range(*d.tx_bandwidth_range(0)[:2])]}
-        caps.gain_modes = {"rx": ["manual", "auto"], "tx": ["manual"]}
+        caps.gain_modes = {"rx": ["manual", "agc"], "tx": ["manual"]}
+        caps.gain_follows_freq = True
+        caps.gains["rx"]["FULL"] = self._rx_gain_stage()
         caps.clock_sources = list(CLOCK_SOURCES)
         caps.info.update({k: v for k, v in d.info().items() if v})
         return caps
 
+    def _get_bandwidth(self, direction, channel=0):
+        return (self.device.get_rx_bandwidth if direction == "rx" else self.device.get_tx_bandwidth)(channel)
+
     def _set_gain_mode(self, direction, mode, channel=0):
         if direction == "tx":
             raise err.NotSupported(f"{type(self).NAME} has no TX gain modes")
-        # "auto" is libbladeRF's default mode: the AD9361's slow-attack AGC
-        self.device.set_rx_gain_mode(GAIN_MODE.DEFAULT if mode == "auto" else GAIN_MODE.MGC, channel)
+        # "agc" is libbladeRF's default mode: the AD9361's slow-attack AGC
+        self.device.set_rx_gain_mode(GAIN_MODE.DEFAULT if mode == "agc" else GAIN_MODE.MGC, channel)
     def _set_clock_source(self, name):
         self.device.set_clock_select(name)
 
@@ -147,10 +168,7 @@ class BladeRF(MultiChannelNativeDevice):
         return self.device.get_clock_output()
 
     # --- sensors --- #
-    def sensors(self):
-        """{name: value} of the board's sensors: `rfic_temperature` [deg C] and `pll_locked`"""
-        self._ensure_open("sensors")
-        out = {}
-        for key, value in self.device.sensors().items():
-            out[key] = float(value) if key == "rfic_temperature" else value == "true"
-        return out
+    def _sensors(self, channel):
+        """The board's: "mboard.rfic_temperature" [deg C] and "mboard.pll_locked" """
+        return {f"mboard.{k}": float(v) if k == "rfic_temperature" else v == "true"
+                for k, v in self.device.sensors().items()}

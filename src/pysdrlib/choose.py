@@ -8,7 +8,8 @@ Both are dicts with any of these keys:
 
     freq        Hz over the air to tune to, or a (low, high) pair of Hz the radio has to be able to tune across without a gap
                 (through whatever LNB or converter the server says is on the radio: see `Chain`)
-    rate        samples/s; a radio can run at it or faster (the client decimates), never slower
+    rate        samples/s; a radio can run at it or faster (the client decimates), never slower. Counted by what arrives
+                whole with that many channels (`Capabilities.max_rate`)
     bandwidth   Hz of spectrum seen (the analog filter where the radio has one, else its sample rate)
     channels    how many channels
     tx          True if it must be able to transmit
@@ -169,9 +170,10 @@ def problems(caps, spec) -> list:
         if spec.get("tx") and caps.channels.get("tx", 0) and not _freq_ok(caps, spec["freq"], "tx"):
             out.append(f"cannot transmit on {wanted} (transmits {_reach_text(caps, 'tx')})")
     rx_rates = caps.rx_rates or caps.rates
-    if "rate" in spec and rx_rates and _caps.at_least(rx_rates, spec["rate"]) is None:
+    top = caps.max_rate(spec.get("channels", 1))
+    if "rate" in spec and rx_rates and (_caps.at_least(rx_rates, spec["rate"]) is None or spec["rate"] > top):
         # a faster radio will do (the client decimates), a slower one is of no use
-        out.append(f"top sample rate is {units.format(_widest(rx_rates), 'Hz')}, not {units.format(spec['rate'], 'Hz')}")
+        out.append(f"top sample rate is {units.format(top, 'Hz')}, not {units.format(spec['rate'], 'Hz')}")
     if "bandwidth" in spec:
         top = _bandwidth_limit(caps)
         if top is not None and spec["bandwidth"] > top:
@@ -200,7 +202,8 @@ def granted(caps, spec) -> dict:
                 out["inverted"] = chain.invert
         elif key == "rate":
             rx_rates = caps.rx_rates or caps.rates
-            out[key] = (_caps.at_least(rx_rates, value) or _widest(rx_rates)) if rx_rates else value
+            top = caps.max_rate(spec.get("channels", 1))
+            out[key] = min(_caps.at_least(rx_rates, value) or top, top) if rx_rates else value
         elif key == "bandwidth":
             top = _bandwidth_limit(caps)
             out[key] = min(value, top) if top is not None else value

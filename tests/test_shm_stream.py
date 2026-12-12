@@ -133,8 +133,10 @@ class TestReceiving:
         with ShmStream("t.ch1", rate=250e3, freq=433.92e6, directory=d):
             sdr = pysdrlib.open("shm", name="t.ch1", directory=d)
             try:
+                with pytest.raises(err.InvalidValue):   # another frequency than the publisher's can't be had
+                    sdr.initialize(freq=100e6)
                 with pytest.warns(UserWarning):
-                    sdr.initialize(freq=100e6, rate=2e6)
+                    sdr.initialize(rate=2e6)
                 assert (sdr.get_rx_freq(), sdr.get_rx_sample_rate()) == (433.92e6, 250e3)
                 sdr.strict = True
                 with pytest.raises(err.InvalidValue):

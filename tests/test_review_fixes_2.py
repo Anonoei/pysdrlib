@@ -29,7 +29,7 @@ def test_a_cut_piece_is_timed_at_each_rate_before_it():
 def test_remote_reads_are_readonly():
     pytest.importorskip("zmq")
     from pysdrlib.remote import protocol
-    for method in ("sensors", "time", "rx_antenna_info", "get_rx_freq"):
+    for method in ("sensors", "get_time", "rx_antenna_info", "get_rx_freq"):
         assert protocol.is_readonly(method)
     assert not protocol.is_readonly("set_time")
 

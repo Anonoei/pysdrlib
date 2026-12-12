@@ -20,7 +20,7 @@ class ShmDevice(NativeDevice):
         sdr.initialize()                                  # the stream's rate and frequency
         x, m = sdr.read(65536, meta=True)
 
-    The rate and frequency are the publisher's: setting them only clamps to them (raises with `strict`). When the
+    The rate and frequency are the publisher's: another frequency raises, another rate is clamped to it (raises with `strict`). When the
     publisher retunes, the stream follows, with a "freq" or "rate" `Event` in `RxMeta`. Receiving starts with what is
     published next, not what the ring still holds.
 

@@ -60,6 +60,19 @@ def hw_time_follows_a_rate_change():
     sdr.close()
 
 
+def a_stream_starts_at_the_time_asked():
+    sdr = radio(1e6)
+    at = sdr.get_time() + 100.0
+    sdr.start_rx(at=at)
+    x, m = sdr.read(1000, timeout=2.0, meta=True)
+    assert abs(m.hw_time - at) < 1e-3, (m.hw_time, at)
+    sdr.stop_rx()
+    sdr.start_rx()                    # the next stream starts at once, not at the last one's time
+    x, m = sdr.read(1000, timeout=2.0, meta=True)
+    assert len(x) == 1000
+    sdr.close()
+
+
 def close_waits_for_a_control_call():
     sdr = radio(1e6)
     device = sdr.device

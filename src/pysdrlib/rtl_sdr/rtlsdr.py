@@ -22,9 +22,12 @@ class RTLSDR(NativeDevice):
     CAPS = Capabilities(
         driver="",
         freq=[Range(24_000_000, 1_766_000_000)], default_freq=100_000_000,
-        rates=[Range(225_001, 300_000), Range(900_001, 3_200_000)], default_rate=2_400_000,
+        rates=[Range(225_001, 300_000), Range(900_001, 3_200_000)], default_rate=2_400_000, reliable_rate=2_560_000,
         gains={"rx": {"RF": GainStage(0, 0, 50, 30)}, "tx": {}},
     )
+    # The RTL-SDR Blog V4 (and V4L) has an upconverter that librtlsdr switches in below 28.8 MHz: HF from 500 kHz
+    UPCONVERTING = (("RTLSDRBlog", "Blog V4"), ("RTLSDRBlog", "Blog V4L"))
+    UPCONVERTER_MIN = 500_000
     SAMPLE_RATE_GAP = (300_000, 900_001)   # rates between these are not accepted (exclusive low, inclusive high)
     CAN_TRANSMIT = False
     DUPLEX = False
@@ -86,8 +89,8 @@ class RTLSDR(NativeDevice):
         self._record_gain_mode("rx", "manual", channel)   # setting a gain turns the tuner's automatic gain off
 
     def set_agc(self, enable):
-        """Let the tuner choose its gain, or (False) return to the gain last set: `set_rx_gain_mode("auto" / "manual")`"""
-        self.set_rx_gain_mode("auto" if enable else "manual")
+        """Let the tuner choose its gain, or (False) return to the gain last set: `set_rx_gain_mode("agc" / "manual")`"""
+        self.set_rx_gain_mode("agc" if enable else "manual")
 
     def _set_bias_t(self, bias):
         """Bias tee on the antenna port (RTL-SDR Blog V3 and V4 only; no effect on other dongles)"""
@@ -110,7 +113,7 @@ class RTLSDR(NativeDevice):
         low, high = self.SAMPLE_RATE_GAP
         lo, hi = caps.rates[0].lo, caps.rates[-1].hi
         caps.rates = [Range(lo, low), Range(high, hi)]
-        caps.gain_modes["rx"] = ["manual", "auto"]
+        caps.gain_modes["rx"] = ["manual", "agc"]
         try:
             tuner = self.device.tuner
             if isinstance(tuner, str):
@@ -123,9 +126,11 @@ class RTLSDR(NativeDevice):
             pass
         try:
             caps.info["manufacturer"], caps.info["product"], caps.info["serial"] = self.device.usb_strings()
+            if (caps.info["manufacturer"], caps.info["product"]) in self.UPCONVERTING:
+                caps.freq = [Range(self.UPCONVERTER_MIN, caps.freq[-1].hi)]
         except Exception:
             pass
         return caps
 
     def _set_gain_mode(self, direction, mode, channel=0):
-        self.device.set_agc(mode == "auto")
+        self.device.set_agc(mode == "agc")

@@ -29,7 +29,7 @@ in place of the manifest.
 
 - `pysdrlib.open("shm@NAME")` (the end of a name will do, if only one stream has it), `pysdrlib.open("shm", name=...)`,
   or `pysdrlib.open("shm")` when only one stream is published. `directory=` reads another directory.
-- The rate and frequency are the publisher's: setting them only clamps to them (raises with `sdr.strict`). There is no
+- The rate and frequency are the publisher's: another frequency raises, another rate is clamped to it (raises with `sdr.strict`). There is no
   gain. `sdr.manifest` is the manifest of the generation being received.
 - Receiving starts with what is published next. A reader that falls a whole ring behind loses the oldest samples, a gap
   in `RxMeta` like a radio's overflow; the publisher never waits for a reader.

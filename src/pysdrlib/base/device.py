@@ -20,8 +20,9 @@ channels, or the whole device's). A multi-channel device streams several channel
     sdr.start_rx(channels=(0, 1)); x = sdr.read(65536, channel=(0, 1))     # (2, 65536), the same instants
     sdr.start_tx(channels=(0, 1)); sdr.write(np.stack((a, b)))              # sent sample for sample together
 
-A device that lacks a control raises `err.NotSupported`. Values out of range are clamped with a warning, or raise
-`err.InvalidValue` with `strict = True`.
+A device that lacks a control raises `err.NotSupported`. A frequency out of range, or a transmit rate out of range,
+raises `err.InvalidValue`: the radio is never put somewhere else. Other values out of range (gain, receive rate, filter)
+are clamped with a warning, or raise too with `strict = True`.
 """
 import contextlib
 import dataclasses
@@ -86,6 +87,7 @@ class Device:
     USB_BYTES = None      # bytes a sample of one channel takes over USB (None: as SAMPLE_FORMAT has it); see `_usb_most`
     TUNE_AT_OPEN = False  # a hardware driver: `open` puts the reported rate and frequency on the radio
     RX_ORDERABLE = True   # whether several channels can be asked for in any order (`set_rx_order`)
+    START_STAYS_QUEUED = False   # a timed start stopped before its time stays in the radio: the next stream waits for it
     RETUNE_SETTLE = 0.0  # seconds after a retune the hardware may still be settling
     RETUNE_SAMPLES = 0   # samples from before a retune that may still arrive after it (in-flight transfers)
     SETTINGS: dict = {}  # {name: caps.Setting}: the device's own controls, see `set_setting`
@@ -159,6 +161,9 @@ class Device:
         self._gain_mode = {}        # (direction, channel) -> mode
         self._bandwidth = {}        # (direction, channel) -> Hz
         self._antenna = {}          # (direction, channel) -> name
+        self._port_found = {}       # (direction, channel) -> the port the radio was on before any was selected
+        self._rx_at = None          # in `_start_rx`: the device time the stream is to start at (`start_rx(at=)`)
+        self._queued_start = 0.0    # (monotonic) until when a timed start stays queued in the radio (`START_STAYS_QUEUED`)
         self._antenna_chosen = set()   # (direction, channel) whose port the program chose: not picked by frequency
         self._notched = False       # notches are in the driver
         self._digital_db = 0.0      # [dB] the gain after the radio, in software (`set_rx_digital_gain`)
@@ -233,6 +238,8 @@ class Device:
         self.device = self._open(*args, **kwargs)
         self._state["open"] = True
         self._caps = None
+        self._port_found = {}
+        self._queued_start = 0.0   # (a radio opened has nothing queued)
         lifetime.opened(self)
         try:
             self._select_as_reported()
@@ -271,30 +278,32 @@ class Device:
     def _tune_as_reported(self):
         """Put the receive rate and frequencies `get_rx_*` report on a radio just opened (`TUNE_AT_OPEN`): it powers on
         with its own, and a stream started without tuning must get what is reported"""
-        self.set_rx_sample_rate(self.get_rx_sample_rate())
-        for ch in range(self.caps.channels.get("rx") or 1):
-            self.set_rx_freq(self.get_rx_freq(ch), channel=ch)
+        self._tune_rate(self.get_rx_sample_rate(), "rx", 0, False)
+        for ch in range(self.caps.channels.get("rx") or 1):   # (held to this unit's range: not a value anyone asked for)
+            self._tune_freq(self.get_rx_freq(ch), "rx", ch, False)
     def initialize(self, freq=None, rate=None, rx_gain=None, tx_gain=None):
         """Tune the receiver (and the transmitter, where it has its own synthesizer) to `freq` and `rate`, and set the gains.
         Each gain is what `set_rx_gain` takes (a fraction, `units.dB(30)` or, to receive, "auto"), None (the defaults), or
-        a dict of stages, `{"IF": units.dB(16), "BB": 0.5}` (see `rx_gain_stages()`; a stage not named keeps the device's)"""
+        a dict of stages, `{"IF": units.dB(16), "BB": 0.5}` (see `rx_gain_stages()`; a stage not named keeps the device's).
+        Returns channel 0's `get_rx_context()`: the frequency, rate, gains and port in effect"""
         self.log.trace("initialize(freq=%s, rate=%s, rx_gain=%s, tx_gain=%s)", freq, rate, rx_gain, tx_gain)
         self._ensure_open("initialize")
         freq = self.set_rx_freq(freq)
         rate = self.set_rx_sample_rate(rate)
         can_tx = type(self).CAN_TRANSMIT and bool(self.caps.channels.get("tx"))   # (this unit, as opened, may not)
         if can_tx and self.caps.shared.get("freq") != "device":   # a transmitter of its own
-            self.set_tx_freq(freq)
+            self._tune_freq(freq, "tx", 0, False)   # (held: its chain may not reach where the receiver's does)
         if can_tx and self.caps.shared.get("rate") != "device":
             # (a receive rate made by a DDC may be below any the transmitter has, which has no DDC: it runs at the lowest)
             low = min((r.lo for r in self.caps.rates), default=rate) if self.caps.rx_rates else rate
-            self.set_tx_sample_rate(max(rate, low))
+            self._tune_rate(max(rate, low), "tx", 0, False)
         auto = isinstance(rx_gain, str) and rx_gain in _capture.AUTO   # measured once the radio is set up
         self._initial_gain("rx", None if auto else rx_gain)
         if can_tx:
             self._initial_gain("tx", tx_gain)
         if auto:
             self.find_gain(goal=_capture.AUTO[rx_gain])
+        return self.get_rx_context()
 
     def _initial_gain(self, d, gain):
         """Set a direction's gain from initialize's argument"""
@@ -326,18 +335,27 @@ class Device:
     def __exit__(self, exc_type, exc_val, exc_tb):
         self.close()
 
-    def start_rx(self, channels=None, ports=None):
+    def start_rx(self, channels=None, ports=None, at=None):
         """Start receiving. channels: which to stream together (default: the last ones, at first channel 0);
         `read(..., channel=...)` reads them. ports: or the named connectors to receive on (`set_ports`), a name or
-        several: their antennas are selected and their channels streamed in that order (`read(..., port=...)`). While
-        receiving it changes nothing (a warning); asking for other ports than the stream's then raises
+        several: their antennas are selected and their channels streamed in that order (`read(..., port=...)`). at: the
+        device time (`get_time`) of the first sample, where the radio can (`caps.timed_start`; give it a second or two:
+        radios sharing a clock and PPS, started at one time, receive the same instants). Reads wait for it, so their
+        `timeout` has to cover it. A USRP can't cancel one: after a `stop_rx` before its time, the next stream starts only
+        then (a new `at` before it raises `err.Busy`; closing the device clears it). While receiving it changes nothing (a warning); asking for other ports than the stream's then raises
         `err.InvalidValue`: `stop_rx` first"""
         if self._state["rx"]:
             self._refuse_other_ports("rx", ports, channels)
             self.log.warning("Device is already receiving!")
             return
-        self.log.trace("start_rx(%s, ports=%s)", channels, ports)
+        self.log.trace("start_rx(%s, ports=%s, at=%s)", channels, ports, at)
         self._ensure_open("start_rx")
+        if at is not None:
+            if not self.caps.timed_start:
+                raise err.NotSupported(f"{type(self).NAME} can't start receiving at a time")
+            at, now = float(at), self.get_time()
+            if not at > now:
+                raise err.InvalidValue(f"start_rx: at={at:.3f} is not after the device's time now, {now:.3f}")
         found = []
         if ports is not None:
             found = self._resolve_ports("rx", ports, channels)
@@ -356,7 +374,11 @@ class Device:
         self._usb_check(self.get_rx_sample_rate(self._rx_channels[0]), len(self._rx_channels))
         for tracker in self._trackers.values():   # (a new stream: searched again at its first read)
             tracker.started = False
-        self._start_rx()
+        self._rx_at = at
+        try:
+            self._start_rx()
+        finally:
+            self._rx_at = None
         self._state["rx"] = True
     @property
     def rx_channels(self):
@@ -427,11 +449,14 @@ class Device:
     def set_rx_sample_rate(self, rate=None, channel=0, flush=False):
         """Set the receive sample rate (the nominal one: a frequency correction is applied to what the hardware is asked
         for). What else changes with it: `caps.shared["rate"]` (a device with one clock for both directions sets both).
-        flush: while receiving, discard the samples from before the change. Returns the rate in effect"""
+        flush: while receiving, discard the samples from before the change. A rate beyond what the radio makes is held to
+        it with a warning (`strict`: raises). Returns the rate in effect"""
         return self._tune_rate(rate, "rx", channel, flush)
     def set_tx_sample_rate(self, rate=None, channel=0):
-        """Set the transmit sample rate (see `set_rx_sample_rate`). Raises `err.NotSupported` on a receiver"""
-        return self._tune_rate(rate, "tx", channel, False)
+        """Set the transmit sample rate (see `set_rx_sample_rate`). A rate beyond `caps.rates` raises `err.InvalidValue`
+        (a waveform sent at another rate is another signal): there is no DDC to transmit through. Raises
+        `err.NotSupported` on a receiver"""
+        return self._tune_rate(rate, "tx", channel, False, refuse=True)
     def get_rx_sample_rate(self, channel=0):
         """Receive sample rate [Hz] last set for this channel"""
         return self._tuning.get(("rate", self._direction("rx", channel), channel), self._now_rate)
@@ -443,11 +468,12 @@ class Device:
         """Set the receive center frequency (corrected by `set_freq_correction`). What else moves with it:
         `caps.shared["freq"]` (channels sharing a synthesizer, or both directions on a device with one).
         flush: while receiving, discard what was received before the change and the device's settling time
-        after it (`caps.retune_settle`), so the next `read` is all at the new frequency. Returns the frequency"""
-        return self._tune_freq(freq, "rx", channel, flush)
+        after it (`caps.retune_settle`), so the next `read` is all at the new frequency. Returns the frequency.
+        A frequency the radio can't tune (`caps.freq`, through its chain) raises `err.InvalidValue`: nothing is moved"""
+        return self._tune_freq(freq, "rx", channel, flush, refuse=True)
     def set_tx_freq(self, freq=None, channel=0):
         """Set the transmit center frequency (see `set_rx_freq`). Raises `err.NotSupported` on a receiver"""
-        return self._tune_freq(freq, "tx", channel, False)
+        return self._tune_freq(freq, "tx", channel, False, refuse=True)
     def get_rx_inverted(self, channel=0):
         """Whether the receive spectrum comes mirrored, from a converter whose LO is above the signal (see `caps.Chain`):
         flip it (`samples[::-1]` of the spectrum, or conjugate the samples) to read it the right way round, or
@@ -720,16 +746,18 @@ class Device:
         local device's start only with `start_rx`: 0"""
         return 0
 
-    def _tune_rate(self, rate, direction, channel, flush):
-        """The work of `set_*_sample_rate`; `direction` None: both (what a correction re-applies)"""
+    def _tune_rate(self, rate, direction, channel, flush, refuse=False):
+        """The work of `set_*_sample_rate`; `direction` None: both (what a correction re-applies). refuse: a rate out of
+        range raises (one the caller named for the transmitter), else it is held to the range"""
         self.log.trace("set_sample_rate(%s, %s)", rate, direction)
         self._ensure_open(f"set_{direction or 'rx'}_sample_rate")
         self._need_tx(direction)
         dirs = self._tuned_directions(direction, channel, "rate")
         if rate is None:
-            rate = self.caps.default_rate
+            rate, refuse = self.caps.default_rate, False
         receive = "rx" in dirs and direction != "tx"
-        rate = self._within(rate, (self.caps.rx_rates or self.caps.rates) if receive else self.caps.rates, "Sample rate")
+        rate = self._within(rate, (self.caps.rx_rates or self.caps.rates) if receive else self.caps.rates, "Sample rate",
+                            refuse)
         # A rate the receiver can't make: the hardware's rate from which a DDC makes it (NativeDevice), else None
         source = self._rx_ddc_for(rate) if receive else None
         nominal = source or rate
@@ -767,20 +795,32 @@ class Device:
                 self._tuning[("rate", "tx", ch)] = hardware
         self._usb_check(hardware, len(self._rx_channels) if "rx" in dirs else 1)
         return rate
-    def _tune_freq(self, freq, direction, channel, flush):
-        """The work of `set_*_freq`; `direction` None: both (what a correction re-applies)"""
+    def _tune_freq(self, freq, direction, channel, flush, refuse=False):
+        """The work of `set_*_freq`; `direction` None: both (what a correction re-applies). refuse: a frequency the radio
+        can't tune raises (one the caller named), else it is held to the range"""
         self.log.trace("set_freq(%s, %s)", freq, direction)
         self._ensure_open(f"set_{direction or 'rx'}_freq")
         self._need_tx(direction)
         dirs = self._tuned_directions(direction, channel, "freq")
-        if freq is not None:
+        ports = {d: self._antenna.get((d, channel)) for d in dirs}
+        if freq is None:
+            refuse = False
+        else:
             for d in dirs:
                 self._auto_port(d, channel, freq)
         chain = self._chain(direction or "rx", channel)    # hardware between the radio and the air (None: none)
         if freq is None:
             freq = self.caps.default_freq if chain is None else chain.to_rf(self.caps.default_freq)
         radio = freq if chain is None else chain.to_if(freq)    # what the radio itself tunes
-        held = self._within(radio, self.caps.freq, "Frequency")
+        try:
+            held = self._within(radio, self.caps.freq, "Frequency", refuse)
+        except err.InvalidValue as exc:
+            self._restore_ports(ports, channel)
+            if chain is None:
+                raise
+            lo, hi = chain.span_to_rf(min(r.lo for r in self.caps.freq), max(r.hi for r in self.caps.freq))
+            raise err.InvalidValue(f"{freq:,.0f} Hz is not between {lo:,.0f} and {hi:,.0f}, what the radio reaches "
+                                   f"through {chain.name or 'its converter'}") from exc
         if held != radio:
             radio, freq = held, held if chain is None else chain.to_rf(held)
         at = self._rx_mark()
@@ -839,6 +879,19 @@ class Device:
         self.log.debug("%s antenna port %s on channel %s: the best at %.6g Hz", d, best, channel, freq)
         if d == "rx":
             self._note("antenna", best, channel, False)
+
+    def _restore_ports(self, ports, channel):
+        """Put back the antenna ports {direction: name} that a tuning refused had picked others over"""
+        for d, name in ports.items():
+            if self._antenna.get((d, channel)) == name:
+                continue
+            if name is None:
+                self._antenna.pop((d, channel), None)
+                continue
+            self._set_antenna(d, name, channel=channel)
+            self._antenna[(d, channel)] = name
+            if d == "rx":
+                self._note("antenna", name, channel, False)
 
     def _need_tx(self, direction):
         if direction == "tx" and not self.caps.channels.get("tx"):
@@ -1007,13 +1060,14 @@ class Device:
         return spec.min, spec.max
 
     def rx_gain_modes(self, channel=0):
-        """["manual"] and, when the receiver can set its own gain, "auto\""""
+        """["manual"] and, when the receiver can set its own gain, "agc"; and pysdrlib's "track" and "track-snr\""""
         return list(self.caps.gain_modes[self._direction("rx", channel)])
     def tx_gain_modes(self, channel=0):
         """The transmitter's gain modes (["manual"])"""
         return list(self.caps.gain_modes[self._direction("tx", channel)])
     def set_rx_gain_mode(self, mode, channel=0):
-        """"auto": the receiver sets its own gain (AGC), "manual": the gain last set. "track" and "track-snr" (every
+        """"agc": the radio sets its own gain as it receives, "manual": the gain last set (`set_rx_gain("auto")` is another
+        thing: pysdrlib measures and sets a gain once, on any radio). "track" and "track-snr" (every
         receiver with gain stages): `find_gain` (goal "clip" or "snr") searched again between reads when receiving
         starts, the channel is retuned, a read clips, or the noise floor moves and stays moved (`pysdrlib.base.track`).
         Raises `err.NotSupported` for a mode the device lacks"""
@@ -1085,11 +1139,17 @@ class Device:
         """Transmit analog filter bandwidth [Hz] (see `set_rx_bandwidth`). Returns the bandwidth set"""
         return self._set_bandwidth_of("tx", bandwidth, channel)
     def get_rx_bandwidth(self, channel=0):
-        """Receive analog filter bandwidth [Hz] last set (None: never set)"""
-        return self._bandwidth.get((self._direction("rx", channel), channel))
+        """Receive analog filter bandwidth [Hz]: the one last set, else the radio's own choice where it can say (None:
+        it can't, or it has no filter)"""
+        return self._bandwidth_now("rx", channel)
     def get_tx_bandwidth(self, channel=0):
-        """Transmit analog filter bandwidth [Hz] last set (None: never set)"""
-        return self._bandwidth.get((self._direction("tx", channel), channel))
+        """Transmit analog filter bandwidth [Hz] (see `get_rx_bandwidth`)"""
+        return self._bandwidth_now("tx", channel)
+
+    def _bandwidth_now(self, d, channel):
+        self._direction(d, channel)
+        found = self._bandwidth.get((d, channel))
+        return self._get_bandwidth(d, channel) if found is None and self._state["open"] else found
 
     def _set_bandwidth_of(self, d, bandwidth, channel):
         self._direction(d, channel)
@@ -1152,11 +1212,21 @@ class Device:
         `set_rx_antenna` says"""
         return self._set_antenna_of("tx", name, channel)
     def get_rx_antenna(self, channel=0):
-        """The receive antenna port last selected (None: never set)"""
-        return self._antenna.get((self._direction("rx", channel), channel))
+        """The receive antenna port: the one last selected, else the one the radio is on (None: it has no ports to
+        name, or can't say)"""
+        return self._antenna_now("rx", channel)
     def get_tx_antenna(self, channel=0):
-        """The transmit antenna port last selected (None: never set)"""
-        return self._antenna.get((self._direction("tx", channel), channel))
+        """The transmit antenna port (see `get_rx_antenna`)"""
+        return self._antenna_now("tx", channel)
+
+    def _antenna_now(self, d, channel):
+        self._direction(d, channel)
+        found = self._antenna.get((d, channel))
+        if found is not None or not self._state["open"]:
+            return found
+        if (d, channel) not in self._port_found:   # (asked once: until a port is selected the radio stays on it)
+            self._port_found[(d, channel)] = self._get_antenna(d, channel)
+        return self._port_found[(d, channel)]
 
     def _set_antenna_of(self, d, name, channel):
         self._direction(d, channel)
@@ -1203,6 +1273,27 @@ class Device:
         self._ensure_open("set_bias_t")
         self._set_bias_t(bias)
         self._settings[("bias_t", 0)] = bool(bias)
+
+    # ------------------------------------------------------------------ sensors and the device's clock
+    def sensors(self, channel=0):
+        """{name: value} of what the radio measures of itself and a channel ({}: nothing). Names are the radio's own,
+        after "mboard.", "rx." or "tx.": mboard.ref_locked, rx.lo_locked, rx.rssi"""
+        self._ensure_open("sensors")
+        self._check_channel("rx", channel)
+        return self._sensors(channel)
+    def get_time(self):
+        """The device's time [s]. Raises `err.NotSupported` for a radio without a clock (`caps.hardware_time`)"""
+        self._need_clock("get_time")
+        return self._get_time()
+    def set_time(self, seconds=0.0, at_pps=False):
+        """Set the device's time; at_pps: on the next PPS edge (to align several radios: see the clock and time sources).
+        Raises `err.NotSupported` for a radio without a clock"""
+        self._need_clock("set_time")
+        self._set_time(float(seconds), bool(at_pps))
+    def _need_clock(self, what):
+        self._ensure_open(what)
+        if not self.caps.hardware_time:
+            raise err.NotSupported(f"{type(self).NAME} has no clock of its own")
 
     # ------------------------------------------------------------------ device-specific settings
     def settings(self):
@@ -1269,6 +1360,7 @@ class Device:
             _track.add_modes(c)
             if self._tx_disabled:
                 c.channels = {**c.channels, "tx": 0}
+                c.full_duplex = False
                 c.chains = [ch for ch in c.chains if ch.direction != "tx"]
             self._caps, self._caps_open = c, is_open
         return self._caps
@@ -1693,7 +1785,7 @@ class Device:
 
         step: Hz between steps (default: 80% of the sample rate, as a band's edges roll off). offset: tune this far
         above each frequency and shift the samples back, so the device's DC spike (its LO leaking through) lands
-        `offset` Hz off the middle of each step's spectrum, not on it (the samples of an inverting chain stay mirrored,
+        `offset` Hz off the middle of each step's spectrum (below, at the top of the radio's range), not on it (the samples of an inverting chain stay mirrored,
         see `get_rx_inverted`). skip: samples to discard after each retune on top
         of the device's own settling (`caps.retune_settle`). repeat: sweep again and again, until the loop breaks.
         meta: yield (frequency, samples, RxMeta). on_drop: "raise" (as `read`'s), or "retry": capture a step again
@@ -2049,9 +2141,12 @@ class Device:
             raise err.InvalidValue(msg.split(": using ")[0])   # (nothing is used: it isn't clamped)
         warn.InvalidValue(msg)
 
-    def _within(self, value, ranges, label):
-        """`value` held to the outer limits of `ranges` (a warning, or with `strict` an error, when it is moved)"""
+    def _within(self, value, ranges, label, refuse=False):
+        """`value` held to the outer limits of `ranges` (a warning, or with `strict` an error, when it is moved).
+        refuse: an error whatever `strict` says"""
         lo, hi = min(r.lo for r in ranges), max(r.hi for r in ranges)
+        if refuse and not lo <= value <= hi:
+            raise err.InvalidValue(f"{label} {value:,.0f} is out of {type(self).NAME}'s range, {lo:,.0f} to {hi:,.0f}")
         if value < lo:
             self._invalid(f"{label} must be greater than {lo:,}")
             return lo
@@ -2184,6 +2279,16 @@ class Device:
     def _set_tx_gain(self, gain, channel=0):
         return self._set_total_gain("tx", gain, channel)
 
+    def _regain(self, asked, channel=0):
+        """For a driver whose receive gain ranges depend on the frequency (`caps.gain_follows_freq`), called by its tuning
+        hook after a retune moved them: `caps` is read again, and each stage of `asked` ({stage: dB the program asked
+        for}) gets that, as near as the new range allows"""
+        self._forget_caps()
+        for stage, gain in asked.items():
+            spec = self.caps.stage("rx", stage)
+            setter = getattr(self, f"_set_rx_{stage.lower()}_gain")
+            self._set_gain_stage("rx", stage, min(max(gain, spec.min), spec.max), setter, channel)
+
     def _set_total_gain(self, direction, gain, channel=0):
         """Set every stage of a direction: their defaults ("default"), or `_split_gain`'s share of a total.
         Returns {stage (lower case): gain}"""
@@ -2248,6 +2353,19 @@ class Device:
     def _set_bandwidth(self, direction, bandwidth, channel=0):
         """Set the analog filter; return the bandwidth the hardware chose (None: the one asked for)"""
         raise err.NotSupported(f"{type(self).NAME} has no adjustable filter")
+    def _sensors(self, channel):
+        """{name: value} of the sensors, for `sensors`"""
+        return {}
+    def _get_time(self):
+        """The device's time [s] (`caps.hardware_time`)"""
+        raise NotImplementedError
+    def _set_time(self, seconds, at_pps):
+        """Set it (`caps.hardware_time`)"""
+        raise NotImplementedError
+    def _get_antenna(self, direction, channel=0):
+        """The antenna port the radio is on, by `caps.antennas`' name (None: not known)"""
+    def _get_bandwidth(self, direction, channel=0):
+        """The analog filter's bandwidth [Hz] as the radio has it (None: not known)"""
     def _set_antenna(self, direction, name, channel=0):
         raise err.NotSupported(f"{type(self).NAME} has no antenna selection")
     def _set_clock_source(self, name):

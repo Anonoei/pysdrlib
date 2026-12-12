@@ -73,8 +73,8 @@ class TestGain:
 
     def test_agc_is_a_receive_gain_mode(self, sdr):
         from pysdrlib.bladerf.lib import bladerf as native
-        assert sdr.rx_gain_modes() == ["manual", "auto", "track", "track-snr"] and sdr.tx_gain_modes() == ["manual"]
-        sdr.set_rx_gain_mode("auto")
+        assert sdr.rx_gain_modes() == ["manual", "agc", "track", "track-snr"] and sdr.tx_gain_modes() == ["manual"]
+        sdr.set_rx_gain_mode("agc")
         sdr.set_rx_gain_mode("manual")
         assert calls(sdr, "set_rx_gain_mode")[-2:] == [(native.GAIN_MODE.DEFAULT, 0), (native.GAIN_MODE.MGC, 0)]
 
@@ -119,7 +119,7 @@ class TestControls:
         assert sdr.caps.shared["freq"] == "direction"    # one synthesizer per direction
 
     def test_sensors(self, sdr):
-        assert sdr.sensors() == {"rfic_temperature": 41.5, "pll_locked": True}
+        assert sdr.sensors() == {"mboard.rfic_temperature": 41.5, "mboard.pll_locked": True}
 
 
 class TestRate:

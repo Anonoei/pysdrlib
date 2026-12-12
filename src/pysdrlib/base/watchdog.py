@@ -45,13 +45,13 @@ class Watchdog:
         self.start(0)
         self.stop()
 
-    def start(self, rate):
-        """Begin watching a stream of `rate` samples per second"""
+    def start(self, rate, delay=0.0):
+        """Begin watching a stream of `rate` samples per second, whose first is `delay` seconds from now"""
         with self._lock:
             now = self._clock()
             self._running = True
             self._rate = rate
-            self._last = now
+            self._last = now + delay
             self._samples = self._stalls = self._missing = 0
             self._stalled = self._short = False
             self._max_chunk = 0

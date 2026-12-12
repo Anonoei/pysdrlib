@@ -52,6 +52,8 @@ class device:
         """
     def rx_counters(self, slot: typing.SupportsInt | typing.SupportsIndex = 0) -> tuple[int, int, int, int, float]:
         ...
+    def rx_gain_steps(self, arg0: str) -> list[float]:
+        ...
     def rx_overload(self, slot: typing.SupportsInt | typing.SupportsIndex = 0) -> tuple[int, int]:
         """
         (over, total): the samples of the input of a DDC at full scale, and all, counted so far

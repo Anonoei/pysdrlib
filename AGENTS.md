@@ -55,8 +55,10 @@ public signatures in one file).
   built on it. `get_samples()` is the low-level "whatever has arrived".
 - Every control that differs by direction has `set_rx_*` and `set_tx_*`. There is no `direction=` argument. Every
   control takes `channel=0`. `start_rx(channels=(0, 1))` with `read(n, channel=(0, 1))` returns `(2, n)`.
-- `sdr.caps` says what the radio can do. A control it lacks raises `err.NotSupported`. Out-of-range values are
-  clamped, or raise with `sdr.strict = True`.
+- `sdr.caps` says what the radio can do. A control it lacks raises `err.NotSupported`. A frequency or transmit rate out of
+  range raises `err.InvalidValue`; other values are clamped, or raise with `sdr.strict = True`.
+- **A program shouldn't need to know which radio it has.** A fact that differs between radios belongs in `caps` (duplex,
+  `max_rate`, a clock, gain ranges that follow the frequency), refined in `_capabilities` for the unit attached.
 - **Two gain layers, both kept.** The generic `set_rx_gain(gain)` takes one value: a fraction of the range (portable,
   0-1), `units.dB(30)` or `"auto"`. *And* each driver's own per-stage setters (`set_rx_lna_gain`...), generated from
   `CAPS` stage names, with `set_rx_gain_db(db, stage)`. Never remove one for the other.

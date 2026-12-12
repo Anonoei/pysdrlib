@@ -83,13 +83,13 @@ class TestPerChannelControls:
     def test_bandwidth_antenna_agc_settings(self, b210):
         b210.set_rx_bandwidth(1e6, channel=1)
         b210.set_rx_antenna("TX/RX", channel=1)
-        b210.set_rx_gain_mode("auto", channel=1)
+        b210.set_rx_gain_mode("agc", channel=1)
         b210.set_setting("dc_offset_auto", False, channel=1)
         assert calls(b210, "set_rx_bandwidth")[-1] == (1e6, 1) and b210.get_rx_bandwidth(channel=1) == 1e6
         assert calls(b210, "set_rx_antenna")[-1] == ("TX/RX", 1) and b210.get_rx_antenna(channel=1) == "TX/RX"
-        assert calls(b210, "set_rx_agc")[-1] == (True, 1) and b210.get_rx_gain_mode(channel=1) == "auto"
+        assert calls(b210, "set_rx_agc")[-1] == (True, 1) and b210.get_rx_gain_mode(channel=1) == "agc"
         assert calls(b210, "set_rx_dc_offset")[-1] == (False, 1) and b210.get_setting("dc_offset_auto", channel=1) is False
-        assert b210.get_rx_antenna(channel=0) is None and b210.get_rx_gain_mode(channel=0) == "manual"
+        assert all(ch == 1 for _, ch in calls(b210, "set_rx_antenna")) and b210.get_rx_gain_mode(channel=0) == "manual"
 
     def test_no_third_channel(self, b210):
         for call in (lambda: b210.set_rx_gain(units.dB(10), channel=2), lambda: b210.set_rx_freq(1e9, channel=2),

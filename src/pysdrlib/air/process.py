@@ -268,7 +268,8 @@ def serve(name="sim", directory=None, **kwargs):
     """Run the air process of `name` in this process, until SIGINT or SIGTERM (what `pysdrlib air NAME` does)"""
     proc = AirProcess(name, directory, **kwargs)
     for sig in (signal.SIGINT, signal.SIGTERM):
-        signal.signal(sig, lambda *_: proc.stop())
+        # on a thread of its own: the handler runs on the main thread, which may hold a lock `stop` takes
+        signal.signal(sig, lambda *_: threading.Thread(target=proc.stop, name="pysdrlib-air-stop").start())
     proc.run()
 
 

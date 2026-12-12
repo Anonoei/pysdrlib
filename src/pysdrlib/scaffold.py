@@ -129,7 +129,7 @@ class @CLASS@(NativeDevice):
     def _capabilities(self, caps):
         # caps.bandwidths = {"rx": [Range(lo, hi)], "tx": []}
         # caps.antennas = {"rx": [...], "tx": []}
-        # caps.gain_modes["rx"] = ["manual", "auto"]      (then implement _set_gain_mode)
+        # caps.gain_modes["rx"] = ["manual", "agc"]      (then implement _set_gain_mode)
         # caps.info["serial"] = ...
         return caps
 '''

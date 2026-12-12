@@ -35,7 +35,14 @@ def sweep(dev, start, stop, step, count, timeout, meta, channel, repeat, offset,
             dev.set_rx_gain(gain, channel=channel, flush=True)
         while True:
             for f in freqs:
-                tuned = dev.set_rx_freq(float(f) + offset, channel=channel, flush=True) - offset
+                # at the end of the radio's range the offset goes the other way, or not at all: `f` itself is what's asked
+                for off in dict.fromkeys((offset, -offset, 0.0)):
+                    try:
+                        tuned = dev.set_rx_freq(float(f) + off, channel=channel, flush=True) - off
+                        break
+                    except err.InvalidValue:
+                        if not off:
+                            raise
                 if auto:
                     dev.find_gain(channel=channel, timeout=timeout, skip=skip, goal=AUTO[gain], near=near)
                     near = dev.get_rx_gain_db(channel=channel)
@@ -50,14 +57,14 @@ def sweep(dev, start, stop, step, count, timeout, meta, channel, repeat, offset,
                         if on_drop != "retry" or attempt == int(retries):
                             raise
                         dev.log.debug("sweep at %g Hz lost %d samples: capturing it again", tuned, e.lost)
-                if offset:
-                    # the signal at `tuned` sat at -offset (+offset where the chain mirrors the spectrum)
-                    up = -offset if dev.get_rx_inverted(channel) else offset
+                if off:
+                    # the signal at `tuned` sat at -off (+off where the chain mirrors the spectrum)
+                    up = -off if dev.get_rx_inverted(channel) else off
                     if shift is None or len(shift) != count or shift_of != (up, m.rate):
                         shift_of = (up, m.rate)
                         shift = np.exp(2j * np.pi * up / m.rate * np.arange(count)).astype(np.complex64)
                     x *= shift   # bring it to the middle
-                    m = dataclasses.replace(m, freq=m.freq - offset)
+                    m = dataclasses.replace(m, freq=m.freq - off)
                 if meta:
                     m = dataclasses.replace(m, gain_db=dev.get_rx_gain_db(channel=channel))
                 yield (tuned, x, m) if meta else (tuned, x)

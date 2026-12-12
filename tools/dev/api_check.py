@@ -41,7 +41,7 @@ def main():
         if c.bandwidths["rx"]:
             print("bandwidth for", lo, "->", sdr.set_rx_bandwidth(lo))
         if len(c.gain_modes["rx"]) > 1:
-            print("gain mode ->", sdr.set_rx_gain_mode("auto"), sdr.set_rx_gain_mode("manual"))
+            print("gain mode ->", sdr.set_rx_gain_mode("agc"), sdr.set_rx_gain_mode("manual"))
         print("freq correction 15 ppm ->", sdr.set_freq_correction(15.0), "| freq", sdr.get_rx_freq(), "| rate", sdr.get_rx_sample_rate())
         sdr.set_freq_correction(0)
 

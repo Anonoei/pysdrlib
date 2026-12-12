@@ -22,7 +22,7 @@ print(sdr.get_rx_gain(), sdr.get_rx_gain_db(), sdr.get_rx_gains_db())   # fracti
 # --8<-- [start:other]
 print(sdr.rx_gain_modes(), sdr.settings())   # automatic gain modes, everything else the device has
 for call in (lambda: sdr.set_rx_bandwidth(1.5e6),     # analog filter (caps.bandwidths)
-             lambda: sdr.set_rx_gain_mode("auto")):   # automatic gain where the device has it
+             lambda: sdr.set_rx_gain_mode("agc")):   # the radio's own AGC, where it has one
     try:
         call()
     except pysdrlib.err.NotSupported as e:            # the simulator has neither
@@ -72,11 +72,21 @@ print(f"{report.gain_db:g} dB (clips above {report.clip_db:g}); SNR {report.snr_
 sdr.dc_correction = report.dc_db > 10    # DC doesn't go with gain: take it out
 # --8<-- [end:find-gain-snr]
 
+# --8<-- [start:time]
+print(sdr.sensors())                     # what the radio measures of itself (the simulator: nothing)
+if sdr.caps.timed_start:
+    sdr.set_time(0.0)                    # at_pps=True: on the next PPS edge, for radios that share one
+    sdr.start_rx(at=sdr.get_time() + 0.2)
+    block, meta = sdr.read(1024, timeout=2.0, meta=True)
+    print(meta.hw_time)                  # the time of its first sample
+    sdr.stop_rx()
+# --8<-- [end:time]
+
 # --8<-- [start:strict]
-sdr.strict = True                        # out-of-range values raise instead of being clamped
 try:
-    sdr.set_rx_freq(20e9)
+    sdr.set_rx_freq(20e9)                # a frequency the radio can't tune raises: nothing is moved
 except pysdrlib.err.InvalidValue as e:
     print(e)
+sdr.strict = True                        # a gain, receive rate or filter out of range raises too, instead of being clamped
 # --8<-- [end:strict]
 sdr.close()
