@@ -63,6 +63,7 @@ del _kind
 class Antenna:
     """name: how a chain refers to it. usable: [Range] of Hz it works at at all (empty: no limit known).
     optimal: [Range] of Hz it is best at (empty: none declared, so it is never preferred or avoided).
+    tx_optimal: the same for transmit chains, where the match (SWR) counts for more than on receive (empty: `optimal`).
     kind: what type it is: a key or name from `KINDS`, or any text for one that is not there. size: (smallest, largest) in metres
     of what that type measures (length of a whip, diameter of a dish; `Kind.measures`), the same twice for a fixed one.
     impedance: ohms"""
@@ -73,6 +74,7 @@ class Antenna:
     kind: Optional[str] = None
     size: Optional[tuple] = None
     impedance: Optional[float] = None
+    tx_optimal: list = field(default_factory=list)
 
     def __post_init__(self):
         if self.size is not None:

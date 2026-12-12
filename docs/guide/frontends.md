@@ -118,7 +118,9 @@ with one port, or where no chain names a port (nothing tells them apart).
 ```
 
 `kind`: whip, dipole, biconical, lpda, yagi, dish, horn, discone, patch, helical, loop, or any text. `size` in metres,
-`impedance` in ohms, `usable` and `optimal` as in a chain.
+`impedance` in ohms, `usable` and `optimal` as in a chain. `tx_optimal` takes the place of `optimal` on transmit chains,
+for an antenna that receives well over more than it is matched for: `"optimal": [[75e6, 1e9]], "tx_optimal":
+[[245e6, 265e6]]` (written out in full in JSON). Like `optimal` it is a preference: it doesn't stop a transmission.
 
 ## Receive order
 
@@ -142,7 +144,7 @@ takes its channels in one order only, so it refuses one.
 | `polarization` | `"H"`, `"V"`, `"RHCP"` or `"LHCP"` |
 | `antenna` | An antenna by name: `ANT500`, or one defined under `antenna` in the file |
 | `usable` | `[low, high]` pairs of over-the-air Hz it works at (left out: the antenna's) |
-| `optimal` | Where it is best (left out: the antenna's): of radios that fit a request, and of a radio's ports at a frequency, the better one is picked |
+| `optimal` | Where it is best (left out: the antenna's, on `"tx"` its `tx_optimal` if it has one): of radios that fit a request, and of a radio's ports at a frequency, the better one is picked |
 | `name` | Text to show for it |
 | `gain_db` | Gain from the antenna to the radio's connector, negative for a loss: a number, or `[[Hz, dB], ...]` (interpolated) |
 | `azimuth`, `elevation`, `height` | Where the antenna points [degrees] and is [m]. Only told |

@@ -134,6 +134,17 @@ def test_the_radio_whose_antenna_is_best_at_the_frequency_comes_first():
     assert choose.met(whip, {"freq": 2.4e9})     # outside optimal is a preference, not a limit
 
 
+def test_an_antennas_tx_optimal_is_for_transmit_chains(tmp_path):
+    path = tmp_path / "f.json"
+    path.write_text(json.dumps({
+        "antenna": {"TXWHIP": {"optimal": [[1e8, 1e9]], "tx_optimal": [[2e8, 3e8]]}, "PLAIN": {"optimal": [[1e8, 1e9]]}},
+        "radio": [{"serial": "1", "chain": [{"antenna": "TXWHIP"}, {"antenna": "TXWHIP", "direction": "tx"},
+                                            {"antenna": "TXWHIP", "direction": "tx", "optimal": [[4e8, 5e8]]},
+                                            {"antenna": "PLAIN", "direction": "tx"}]}]}))
+    got = [c.optimal_ranges() for c in frontends.load(path).chains_for("uhd", "1")]
+    assert got == [[Range(1e8, 1e9)], [Range(2e8, 3e8)], [Range(4e8, 5e8)], [Range(1e8, 1e9)]]
+
+
 # --- tuning --- #
 @pytest.fixture
 def sim():

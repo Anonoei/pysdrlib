@@ -7,6 +7,8 @@ PyPI.
 
 ### Added
 
+- An antenna can have a `tx_optimal`, the ranges transmit chains use in place of its `optimal` (frontends files and
+  `base.antennas.Antenna`).
 - An `Air` has a link: `delay` and `delay_rate`, `doppler` and `doppler_rate` (phase-continuous), `phase`, and `noise` (with a
   `seed`), set at any time, heard by every receiver of it; `poll` and `lead` make an air as little as a millisecond late
   (`Air(latency=0.001, poll=0.001, lead=0.001)` with sims of matching `block_samples`). A transmit channel in the receiver's
