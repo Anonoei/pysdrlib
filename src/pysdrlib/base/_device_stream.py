@@ -368,7 +368,7 @@ class _Stream:
     def _rx_lost(self):
         """Why the device is known to be gone (unplugged...), or None, saying what to do about it. A driver that can tell
         overrides it, so `read` raises err.Lost, not err.StreamStalled after `stall_timeout`"""
-        return None
+        return
 
     def _rx_idle(self):
         """`read` got nothing for a moment: raise err.Lost / err.StreamStalled if the device is gone or stopped

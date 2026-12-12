@@ -28,7 +28,9 @@ radio isn't changed by them).
 from dataclasses import asdict, dataclass
 from typing import Optional
 
-from . import units
+from . import logger, units
+
+_log = logger.new("controls")
 
 __all__ = ["Control", "controls", "apply", "label", "show", "parse_bool"]
 
@@ -91,10 +93,8 @@ def _kind(setting) -> str:
 
 
 def _read(read, default=None):
-    try:
-        return read()
-    except Exception:   # a value the radio can't read back is shown as not set
-        return default
+    """`read()`: a value the radio can't read back is shown as not set"""
+    return logger.attempt(_log, read, default, "reading a control")
 
 
 def controls(dev, channel: int = 0) -> list:

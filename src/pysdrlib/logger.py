@@ -77,3 +77,12 @@ def new(name: str, level=None) -> TraceLogger:
     if level is not None:
         logger.setLevel(level)
     return logger
+
+def attempt(log, call, default=None, what="", catch=Exception):
+    """`call()`, or `default` where it raises `catch`: logged at debug with what it was for (`what`) and the traceback, so a
+    failure that a caller is right to go on past can still be found with `logging.basicConfig(level=logging.DEBUG)`"""
+    try:
+        return call()
+    except catch:
+        log.debug("%s failed: using %r", what or getattr(call, "__name__", "call"), default, exc_info=True)
+        return default

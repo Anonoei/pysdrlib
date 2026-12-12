@@ -215,13 +215,12 @@ def _chains(chains):
 
 
 def _local_antennas(driver):
-    try:
+    def chains():
         from . import devices
         caps = devices.get(driver).Device().caps
         return _chains([{"direction": c.direction, "port": c.port, "name": c.name, "antenna": c.describe()}
                         for c in caps.chains])
-    except Exception:
-        return ()
+    return logger.attempt(_log, chains, (), f"the antennas of {driver}")
 
 
 def _local(virtual):

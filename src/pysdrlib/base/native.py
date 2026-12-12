@@ -391,7 +391,7 @@ class NativeDevice(Device):
         """Why the receive stream ended on an error while the device is still there (the driver's thread gave up), or None.
         A driver that can tell overrides it: once nothing is left to read, `read` raises err.StreamStalled with the reason,
         without waiting for `stall_timeout`"""
-        return None
+        return
 
     def _start_rx(self):
         self._overload_warned = False

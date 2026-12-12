@@ -210,10 +210,10 @@ class _Hooks:
     # --- a DDC on the receive stream (NativeDevice's): none here --- #
     def _rx_ddc_rates(self, caps):
         """The receive rates with a DDC's ([Range]), or None: `caps.rx_rates`"""
-        return None
+        return
     def _rx_ddc_for(self, rate):
         """The hardware rate a DDC makes receive rate `rate` from, or None (the hardware makes it, or nothing can)"""
-        return None
+        return
     def _rx_ddc_wanted(self, rate, source):
         """Before the hardware's rate is set: a DDC from `source` to `rate` from now on (rate None: none). Returns what it
         was, as the arguments to give it back if the hardware refuses the rate (None: nothing to give back)"""
@@ -226,7 +226,7 @@ class _Hooks:
         """The share of each of `channels`' input at full scale since `who` last asked, as a DDC took it (what its output
         can't show: a strong signal outside its band still overloads the converter), or None: the samples read are the
         input. `find_gain` counts that as clipping, and `read` reports it (`RxMeta.overload`)"""
-        return None
+        return
 
     def _set_bias_t(self, bias):
         raise err.NotSupported(f"{type(self).NAME} has no bias tee")

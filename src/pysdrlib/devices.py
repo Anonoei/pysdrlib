@@ -290,7 +290,8 @@ def usb_units(driver: Optional[str] = None, root=None) -> list:
             continue
         try:
             cls = getattr(get(name), "Device", None)
-        except Exception:
+        except Exception:   # (a driver that can't be loaded has no USB IDs to look for)
+            _log.debug("usb units: %s can't be loaded", name, exc_info=True)
             continue
         for u in usb.units(usb.ids_of(cls) if cls is not None else (), root):
             if u["path"] not in seen:

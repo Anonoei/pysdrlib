@@ -322,7 +322,7 @@ class _Tuning:
             self._tuned("freq", freq + (hz - before), ("rx",), ch, flush, at)
     def _rx_offset_limit(self):
         """The most the offset may be [Hz], or None: no DDC to offset with"""
-        return None
+        return
     def _set_rx_shift(self, hz):
         """The DDC's shift [Hz]: what it moves to 0 Hz"""
 
