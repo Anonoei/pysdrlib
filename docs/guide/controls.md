@@ -96,7 +96,9 @@ the distortion test passes over them. The floor is the median bin of the quiet s
 don't raise it while there are gaps between them of about 320 samples or more (16 us at 20 MS/s). Where the floors along
 the search's gains can't be of one signal, the bursts are longer than a look of `count` samples, and the search reads
 them again with looks of 0.25 s (at most 4 Mi samples): it then takes seconds. Bursts longer than that, or traffic with
-only shorter gaps, still read as the floor and get too little gain: give a longer `count`, or `"auto-clip"`.
+only shorter gaps, still read as the floor and get too little gain: give a longer `count`, or `"auto-clip"`. And a search
+that happens to run wholly inside one long burst (it takes a second or so) sees a signal that is always there: about 1 start in
+12 with 200 ms bursts every 300 ms.
 
 The distortion test compares two pairs of reads, so a burst isn't taken for distortion. A signal
 that is always there and fills more than half the band reads as the floor. The search allows for that: a floor that

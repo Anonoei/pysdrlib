@@ -52,6 +52,7 @@ PYBIND11_MODULE(_bladerf, m) {
     auto device = hw::bind_device<BladeRFDevice>(m, "device");
     device
         // tuning, per channel: every call takes the channel
+        .def("set_transfer", &BladeRFDevice::set_transfer, py::arg("buffers"), py::arg("samples"), py::arg("in_flight"), nogil)
         .def("set_rx_rate", [](BladeRFDevice& d, double v, size_t c) { return d.set_rate(Dir::RX, v, c); }, py::arg("rate"), py::arg("channel") = 0, nogil)
         .def("set_tx_rate", [](BladeRFDevice& d, double v, size_t c) { return d.set_rate(Dir::TX, v, c); }, py::arg("rate"), py::arg("channel") = 0, nogil)
         .def("get_rx_rate", [](BladeRFDevice& d, size_t c) { return d.rate(Dir::RX, c); }, py::arg("channel") = 0, nogil)

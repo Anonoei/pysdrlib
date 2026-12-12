@@ -8,7 +8,7 @@ from ..base import convert
 from ..base.caps import Capabilities, GainStage, Range, Setting
 from .. import err, warn
 
-from . import images, lib
+from . import images, lib, settings
 
 TIME_SOURCES = ("none", "internal", "external", "gpsdo")
 
@@ -59,6 +59,10 @@ class USRP(MultiChannelNativeDevice):
         # a B2xx is asked for as one: else UHD asks every kind of radio it knows, probing the network for X series
         if type(self).LOADS_IMAGES and "type=" not in args:
             parts.insert(0, "type=b200")
+        for key, value in (("recv_frame_size", settings.transport.RECV_FRAME_SIZE),
+                           ("num_recv_frames", settings.transport.NUM_RECV_FRAMES)):
+            if value is not None and key not in args:
+                parts.append(f"{key}={int(value)}")
         args = ",".join(x for x in parts if x)
         if type(self).LOADS_IMAGES and images.prepare(lib, args) is None:
             self.log.warning(images.HELP)

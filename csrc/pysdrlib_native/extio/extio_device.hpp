@@ -73,6 +73,9 @@ public:
     std::vector<double> rx_gain_steps(const std::string& stage) const;
 
     void set_bias_t(bool enable);   // on the active input
+    // USB transfers in flight in the next stream (of 128 KiB each: 1 ms of the ADC's samples). The libusb handler's; the
+    // Windows one has a queue of its own
+    void set_transfer(uint32_t count);
     void set_dither(bool enable);
     void set_random(bool enable);
     void set_pga(bool enable);

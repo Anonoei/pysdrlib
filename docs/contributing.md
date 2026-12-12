@@ -147,10 +147,16 @@ Each driver's vendor library ships as a trimmed snapshot under `src/pysdrlib/<dr
 changing `ref` in `tools/vendor/<driver>/vendor.toml` and running `python tools/vendor.py snapshot <driver>`. Check the
 result with `pysdrlib build <driver> --force` and the tests.
 
+pysdrlib's own changes to a library are patches, `tools/vendor/<driver>/patches/*.patch` (unified diffs of the snapshot's
+directory, `a/` and `b/`), which `snapshot` applies after copying and names in the snapshot's `PROVENANCE`; a bump they no
+longer fit stops there to have them redone. Today: libhackrf's `hackrf_set_transfer_queue` (upstream's 4 transfers of 256 KiB
+are fixed) and the RX-888 core's `sddc_set_concurrent_transfers` (its USB transfers in flight), so a driver's transfer
+length is a setting (`tools/bench_stream.py` measures them). Never edit a snapshot by hand.
+
 ## Benchmarks
 
 The benchmarks are `tools/bench_*.py`, each one a question, as in RPPS and pyspecan. They all run on the simulated
-radio, but for `bench_overhead.py --hardware`:
+radio, but for `bench_overhead.py --hardware` and `bench_stream.py`, which run on the radios attached:
 
 | Benchmark | Measures |
 | --- | --- |
@@ -160,6 +166,7 @@ radio, but for `bench_overhead.py --hardware`:
 | `bench_files.py` | `FileSink.write` (what `pysdrlib record` does) and `File.read`, per format |
 | `bench_remote.py` | What a client receives from a server, over the socket and shared memory: unpaced, and at 20 MS/s |
 | `bench_open.py` | `import pysdrlib`, the command, `find()` and opening a radio, cold and warm |
+| `bench_stream.py` | **Radios** (receive only): each attached radio's stream by sample rate and by the length of its driver's USB transfers (what a driver's `settings.py` says): start, a flushed gain step, samples from before a change that got through, read jitter, lost samples and CPU (`--device`, `--rates`, `--values`, `--load N`, `--no-sweep`, `--sim`) |
 | `bench_vs_numpy.py` | The C++ against the numpy oracles in `tests/support/reference/` |
 
 Timings differ between machines, so each benchmark keeps its results in `.benchmarks/<bench>/` (gitignored), through

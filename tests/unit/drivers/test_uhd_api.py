@@ -37,6 +37,19 @@ def test_open_by_serial_goes_into_the_device_address(make_sdr, monkeypatch):
     assert opened == ["serial=31B92DD,type=b200"]
 
 
+def test_the_transport_settings_go_into_the_device_address(make_sdr, monkeypatch):
+    from pysdrlib.uhd import settings
+    import sys
+    sdr = make_sdr()
+    opened = []
+    native = sys.modules[sdr.__class__.__module__].lib.uhd
+    monkeypatch.setattr(native, "open", lambda args="": opened.append(args) or FakeDevice(UHD_FAKE))
+    monkeypatch.setattr(settings.transport, "RECV_FRAME_SIZE", 8192)
+    monkeypatch.setattr(settings.transport, "NUM_RECV_FRAMES", 64)
+    sdr.open(serial="31B92DD", args="type=b200,num_recv_frames=8")
+    assert opened == ["serial=31B92DD,type=b200,num_recv_frames=8,recv_frame_size=8192"]   # (what the arguments say stays)
+
+
 def test_a_server_matches_a_frontends_serial_when_opened_by_type(make_sdr):
     """No scan picked the unit, so the serial is what the opened radio says"""
     pytest.importorskip("zmq")

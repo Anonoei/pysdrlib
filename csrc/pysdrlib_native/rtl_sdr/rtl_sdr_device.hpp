@@ -42,6 +42,8 @@ public:
     // Streaming
     void start_rx() override;
     void stop_rx() override;
+    // The USB transfers of the next stream: each about `seconds` of samples, `count` of them in flight
+    void set_transfer(double seconds, uint32_t count);
     bool is_streaming() const override { return running_; }
 
     // Tuning
@@ -77,6 +79,8 @@ private:
     std::thread reader_;
     std::atomic<bool> running_{false};
     std::atomic<uint32_t> transfer_samples_{0};
+    double transfer_seconds_ = 0.005;   // (until set_transfer: settings.py's)
+    uint32_t transfers_ = 128;
     bool manual_ = false;   // the tuner is known to be in manual gain
 };
 

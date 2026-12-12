@@ -27,13 +27,12 @@ template <class F> int past_stall(rtlsdr_dev_t* dev, F call) {
     return result == USB_PIPE_STALL ? call() : result;
 }
 
-// librtlsdr's own transfers are 256 KiB, 55 ms at 2.4 MS/s, and a change takes two of them to show: here one holds
-// about 5 ms (measured on a Blog V4: a flushed gain step takes 86 ms, 99 at 10 ms, 190 at 55; below 5 ms it gains 3 ms
-// for over half as much CPU again), with as many on the way as give about 0.6 s of buffering
-constexpr double TRANSFER_SECONDS = 0.005;
-constexpr uint32_t TRANSFER_STEP = 512, TRANSFER_LEAST = 2048, TRANSFER_MOST = 65536, TRANSFERS = 128;   // (bytes, bytes, bytes, count)
-uint32_t transfer_bytes(uint32_t rate) {
-    auto bytes = static_cast<uint32_t>(rate * 2.0 * TRANSFER_SECONDS);
+// librtlsdr's own transfers are 256 KiB, 55 ms at 2.4 MS/s, and a change takes two of them to show: a stream asks for
+// ones of `transfer_seconds_` (set_transfer; the package's settings.py says how long and how many, and why), of the
+// sizes librtlsdr takes
+constexpr uint32_t TRANSFER_STEP = 512, TRANSFER_LEAST = 2048, TRANSFER_MOST = 262144;   // bytes
+uint32_t transfer_bytes(uint32_t rate, double seconds) {
+    auto bytes = static_cast<uint32_t>(rate * 2.0 * seconds);
     return std::clamp((bytes + TRANSFER_STEP - 1) / TRANSFER_STEP * TRANSFER_STEP, TRANSFER_LEAST, TRANSFER_MOST);
 }
 }
@@ -105,12 +104,20 @@ void RTLSDRDevice::start_rx() {
     if (reader_.joinable()) reader_.join();   // a stream that ended by itself
     rtlsdr_check(rtlsdr_reset_buffer(dev), "rtlsdr_reset_buffer");
     running_ = true;
-    uint32_t length = transfer_bytes(rtlsdr_get_sample_rate(dev));
+    uint32_t length = transfer_bytes(rtlsdr_get_sample_rate(dev), transfer_seconds_), count = transfers_;
     transfer_samples_ = length / 2;
-    reader_ = std::thread([this, dev, length] {
-        rtlsdr_read_async(dev, &RTLSDRDevice::rx_trampoline, this, TRANSFERS, length);   // blocks until cancelled
+    reader_ = std::thread([this, dev, length, count] {
+        rtlsdr_read_async(dev, &RTLSDRDevice::rx_trampoline, this, count, length);   // blocks until cancelled
         running_ = false;
     });
+}
+
+void RTLSDRDevice::set_transfer(double seconds, uint32_t count) {
+    if (!(seconds > 0) || count < 2)
+        throw HardwareError(RTLSDR_ERROR_INVALID_PARAM, "a transfer takes a positive time, and at least two are needed");
+    std::lock_guard<std::mutex> lock(stream_mutex_);
+    transfer_seconds_ = seconds;
+    transfers_ = count;
 }
 
 void RTLSDRDevice::stop_rx() {

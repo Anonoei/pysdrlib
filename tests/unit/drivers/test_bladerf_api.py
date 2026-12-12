@@ -177,3 +177,14 @@ def test_config_limits_are_the_micros():
     assert (config.freq[0].lo, config.freq[0].hi) == (70e6, 6e9)
     assert config.rates[0].lo == 520_834 and config.rates[0].hi == 61.44e6
     assert config.stage("tx", "DSA").min == -89
+
+
+def test_a_stream_asks_for_the_buffers_the_settings_say(sdr, monkeypatch):
+    from pysdrlib.bladerf import settings
+    monkeypatch.setattr(settings.stream, "BUFFERS", 64)
+    monkeypatch.setattr(settings.stream, "BUFFER_SAMPLES", 8192)
+    monkeypatch.setattr(settings.stream, "IN_FLIGHT", 8)
+    sdr.initialize(freq=100e6, rate=2e6)
+    sdr.start_rx()
+    assert calls(sdr, "set_transfer")[-1] == (64, 8192, 8)
+    assert sdr.caps.retune_samples == 8192 and sdr.TX_IN_FLIGHT == 65 * 8192

@@ -63,6 +63,7 @@ PYBIND11_MODULE(_hackrf, m) {
         .def("set_rx_bb_gain", &HackRFDevice::set_rx_bb_gain, nogil)
         .def("set_tx_rf_gain", &HackRFDevice::set_tx_rf_gain, nogil)
         .def("set_tx_if_gain", &HackRFDevice::set_tx_if_gain, nogil)
+        .def("set_transfer", &HackRFDevice::set_transfer, nogil)
         .def("set_antenna_enable", &HackRFDevice::set_antenna_enable, nogil)
 
         // queries

@@ -34,6 +34,10 @@ public:
     // libhackrf delivers interleaved signed 8-bit I/Q
     SampleFormat rx_sample_format() const override { return {SampleKind::Int, 8, 8, false}; }
 
+    // The USB transfers of the next stream: `count` of `bytes` each (pysdrlib's libhackrf has this: upstream's are fixed at
+    // 4 of 262144). Not while streaming
+    void set_transfer(uint32_t count, uint32_t bytes);
+
     // Streaming
     void start_rx() override;
     void stop_rx() override;

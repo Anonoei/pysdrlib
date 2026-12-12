@@ -49,6 +49,17 @@ put. The simulated radios and the air model much more.
 
 ### Added
 
+Measuring the stream:
+
+- `tools/bench_stream.py` measures each attached radio's stream by sample rate and by the length of its driver's USB
+  transfers: start, a flushed gain step, samples from before a change that got through, read jitter, lost samples and
+  CPU (`--device`, `--rates`, `--values`, `--load N`; saved per machine like the other benchmarks).
+- The transfers are settings of each driver (`pysdrlib.<driver>.settings`, read when a stream starts, UHD's when the
+  radio is opened): RTL-SDR, HackRF (through a patch of the vendored libhackrf), bladeRF, RX-888 (the transfers in flight,
+  through a patch of its core) and UHD's receive frames. The defaults are the ones before, but for the RTL-SDR's and the
+  HackRF's receive (32 KiB transfers, not 256: a flushed gain step takes 46 ms, not 91, with nothing lost).
+  `tools/vendor.py` applies a recipe's `patches/` to a snapshot.
+
 Finding servers:
 
 - `pysdrlib.remote.Browser` listens for announced servers until closed: `servers()` lists them without waiting, and
@@ -163,7 +174,8 @@ Running a server and transmitting:
 - `find_gain(goal="snr")` took frequent bursts for the noise floor and set far too little gain (20 dB where 66 was
   right, 39 dB of their SNR lost), and gain tracking took them for a floor that moved, searching again and again.
   So did bursts longer than a look (the search now reads again with looks of 0.25 s, at most 4 Mi samples, which takes
-  seconds), and bursts with gaps of 16 us at 20 MS/s.
+  seconds), and bursts with gaps of 16 us at 20 MS/s. (A search that happens to run wholly inside one long burst still
+  takes it for a signal that is always there: about 1 start in 12 with 200 ms bursts every 300 ms.)
   A front end near its limit, whose floor rises by more than the gain, no longer sets it off (a B210 at 98 MHz: 4 s).
 - `find_gain`, gain `"auto"`/`"auto-clip"` and tracking passed a gain as clean while a short strong burst in a long look
   clipped: 8 clipped samples within 64 now count, whatever share of the look they are.

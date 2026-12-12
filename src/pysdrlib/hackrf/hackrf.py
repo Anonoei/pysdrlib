@@ -5,7 +5,7 @@ from ..base import convert
 from ..base.caps import Capabilities, GainStage, Range
 from .. import err
 
-from . import lib
+from . import lib, settings
 
 # The analog baseband filter bandwidths [Hz] the MAX2837 has
 BASEBAND_FILTERS = (
@@ -18,7 +18,7 @@ BASEBAND_FILTERS = (
 class HackRF(NativeDevice):
     TUNE_AT_OPEN = True
     NAME = "HackRF"
-    TX_IN_FLIGHT = 5 * 131072   # libhackrf's four USB transfers, and one for the radio's own buffer
+    TX_IN_FLIGHT = 5 * 131072   # libhackrf's four USB transfers, and one for the radio's own buffer (`_set_transfers`: the stream's)
     TX_TAIL_SECONDS = 0.02
     FIRST_SAMPLES_WAIT = 0.5   # the longest a rate change waits for a stream that has just started to deliver
     CLIENT_OPEN_ARGS = ("serial", "serial_number")
@@ -41,7 +41,7 @@ class HackRF(NativeDevice):
     # and the synthesizer settles ~0.6 ms later. Measured on a HackRF One (firmware 2024.02.1) at 2, 10 and 20 MS/s,
     # retuning at random moments onto an FM station: at most 131072 + 12352 samples after the mark (20 MS/s);
     # skipping one transfer + 5 ms gave 120/120 clean blocks
-    RETUNE_SAMPLES = 131072
+    RETUNE_SAMPLES = 131072   # (one transfer of upstream's; the receive stream's own: `_capabilities`, `_set_transfers`)
     RETUNE_SETTLE = 0.005
     # Great Scott Gadgets: start at RF off, IF 16, baseband 16 (the defaults); raise or lower IF and baseband roughly
     # equally; turn the RF amp on when weak signals need it. So a total keeps IF and baseband about equal in dB, and
@@ -120,6 +120,7 @@ class HackRF(NativeDevice):
         return self.TX_IN_FLIGHT   # however little was written, it waits behind the transfers of silence already queued
 
     def _capabilities(self, caps):
+        caps.retune_samples = settings.stream.RX_TRANSFER_BYTES // 2   # what a client sees before a stream starts
         filters = [Range(bw, bw) for bw in BASEBAND_FILTERS]
         caps.bandwidths = {"rx": filters, "tx": list(filters)}
         try:
@@ -142,9 +143,21 @@ class HackRF(NativeDevice):
 
     # --- transmit --- #
     # HackRF is half-duplex: one synthesizer and one data path, so it receives or transmits, never both at once.
+    def _set_transfers(self, direction):
+        """The USB transfers of the stream about to start (`settings.stream`), and what depends on them: the samples one
+        holds are what a retune leaves from before it, and the transmit queue is that many deep (and one of the radio's own)"""
+        count = settings.stream.RX_TRANSFERS if direction == "rx" else settings.stream.TX_TRANSFERS
+        size = settings.stream.RX_TRANSFER_BYTES if direction == "rx" else settings.stream.TX_TRANSFER_BYTES
+        self.device.set_transfer(count, size)
+        if direction == "rx":
+            self.caps.retune_samples = size // 2
+        else:
+            self.TX_IN_FLIGHT = (count + 1) * (size // 2)
+
     def _start_rx(self):
         if self.state["tx"]:
             raise err.Busy(f"{type(self).NAME} is half-duplex: stop_tx() before start_rx()")
+        self._set_transfers("rx")
         self._switch_amp("rx", self._amp["rx"])
         super()._start_rx()
         self._starting = True
@@ -152,5 +165,6 @@ class HackRF(NativeDevice):
     def _start_tx(self):
         if self.state["rx"]:
             raise err.Busy(f"{type(self).NAME} is half-duplex: stop_rx() before start_tx()")
+        self._set_transfers("tx")
         self._switch_amp("tx", self._amp["tx"])
         super()._start_tx()
