@@ -176,7 +176,7 @@ class Publisher:
         taken = self.device.take_stream_changes()
         events, stamps, discard = taken.events, taken.stamps, taken.discard
         settle, overload = taken.settle, self._overload_news(taken.overload)
-        lock = self._lock_news()
+        lock = self._lock_news(start is not None or bool(events))
         if (start is None and not events and not stamps and discard == self._sent_discard and overload is None
                 and settle == self._sent_settle and lock is None):
             return None
@@ -187,11 +187,12 @@ class Publisher:
         self._changes.append(change)
         return change
 
-    def _lock_news(self):
-        """Whether the radio's reference is locked, when it is new to the clients: it changed, or no one was told yet. Looked at
-        every `settings.publisher.LOCK_EVERY` seconds. None: nothing to say (or the radio doesn't say)"""
+    def _lock_news(self, why):
+        """Whether the radio's reference is locked, when it is new to the clients. The hardware says nothing of its own, so it is
+        looked at when something may have changed it (`why`: a stream starting, a setting changed), at most every
+        `settings.publisher.LOCK_MIN` seconds, never on a timer. None: nothing to say (or the radio doesn't say)"""
         now = time.monotonic()
-        if now - self._lock_at < settings.publisher.LOCK_EVERY:
+        if not why or now - self._lock_at < settings.publisher.LOCK_MIN:
             return None
         self._lock_at = now
         try:

@@ -144,8 +144,7 @@ events with `radio` set.
 --8<-- "examples/events.py:events"
 ```
 
-The same listener hears a transmit stream's `underrun` and `tx_stall`, and `sdr.poll_events()` looks for events between
-reads (a program that is not reading). `RxMeta.events` carries the setting kinds with the samples too (`SETTING_KINDS`): a
+The same listener hears a transmit stream's `underrun` and `tx_stall`. Events are found while reading or writing, so a program that does neither hears nothing. `RxMeta.events` carries the setting kinds with the samples too (`SETTING_KINDS`): a
 program that reads them passes `kinds=` to skip them here.
 
 ## Two radios, one start

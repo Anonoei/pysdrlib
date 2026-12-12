@@ -50,7 +50,7 @@ class worker:
 
 class publisher:
     SHM_SECONDS = 0.25      # a shared-memory ring holds this much of the stream at the device's highest rate
-    LOCK_EVERY = 2.0       # [s] how often the server looks at its radio's reference lock, to tell clients when it changes
+    LOCK_MIN = 0.25        # [s] the least between the server's looks at its radio's reference lock (for a stream start or a setting that changed)
     OVERLOAD_EVERY = 0.2   # [s] how often clients are told the converter's full-scale counts, while there is news
     BATCH_SECONDS = 0.002   # the stream is published in blocks of about this long (the latency a client sees, and no less)
     MIN_BATCH = 1024        # ... but not smaller than this many samples

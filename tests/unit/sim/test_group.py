@@ -206,26 +206,6 @@ def test_a_retune_while_reading_reaches_on_event():
     assert [(e.kind, e.value) for e in got if e.kind == "freq"] == [("freq", 101e6)]
 
 
-def test_poll_events_sees_a_stall_nobody_read_into():
-    sdr = pysdrlib.device("sim", stall_timeout=0.2)
-    sdr.open()
-    sdr.initialize(freq=100e6, rate=1e6)
-    sdr.start_rx()
-    got = []
-    sdr.on_event(got.append)
-    try:
-        sdr.read(1000)
-        assert sdr.poll_events() == []
-        sdr.stall(2.0)
-        import time
-        time.sleep(0.5)
-        found = sdr.poll_events()
-        assert [e.kind for e in found] == ["stall"] and [e.kind for e in got] == ["stall"]
-        assert sdr.poll_events() == []        # once per stall
-    finally:
-        sdr.close()
-
-
 # --- TxGroup ---
 
 @pytest.fixture

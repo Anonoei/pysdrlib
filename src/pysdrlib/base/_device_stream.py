@@ -459,7 +459,8 @@ class _Stream:
     def _meta(self, first, count, channel, gaps, discarded):
         meta = self._rxstate.meta(first, count, channel, gaps, discarded, rate=self._now_rate, freq=self._now_freq,
                                   position=lambda: self._read_position(self._slot(channel)))
-        self._refresh_locks()
+        self._refresh_locks(trigger=self._lock_fresh or bool(meta.gaps or meta.events))
+        self._lock_fresh = False
         if self._ref_now is not None:
             meta = dataclasses.replace(meta, ref_locked=self._ref_now)
         seen = self.take_rx_overload((channel,), "read")

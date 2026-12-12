@@ -83,4 +83,5 @@ class events:
     KEEP = 100          # the events `Device.events` keeps (the newest)
     OVERLOAD = 0.001    # the share of a block's samples at full scale that is an "overload" event
     TX_CHECK = 0.25     # seconds between reading the transmit counts for "underrun" events (a message to a remote server), while someone listens
-    LOCK_CHECK = 2.0    # seconds between asking a radio whether it is locked, while someone listens (`Device.on_event`)
+    TRIGGER_CHECK = 0.25  # seconds the least between asking the radio about its locks for a reason (a stream start, a setting changed, a loss)
+    LOCK_CHECK = 2.0    # seconds between asking a radio whether it is locked, on a timer: only while a listener wants lock events (`Device.on_event`)

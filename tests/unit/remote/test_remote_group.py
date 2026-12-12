@@ -53,7 +53,7 @@ def test_events_work_on_a_remote_radio(pair):
 
 def test_a_servers_reference_lock_comes_with_the_stream(pair, monkeypatch):
     from pysdrlib.remote import settings as remote_settings
-    monkeypatch.setattr(remote_settings.publisher, "LOCK_EVERY", 0.0)
+    monkeypatch.setattr(remote_settings.publisher, "LOCK_MIN", 0.0)
     r = pair[0]
     seen = []
     r.on_event(seen.append, kinds={"locked", "unlocked"})   # (no query to the server: it says so itself)

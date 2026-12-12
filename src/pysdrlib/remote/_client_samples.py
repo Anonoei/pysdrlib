@@ -294,8 +294,10 @@ class _Samples:
             raise _Restarted
 
     @_rx_synced
-    def _refresh_locks(self):
-        pass   # (the server says when its reference lock changes, with the stream: `_set_ref_lock`)
+    def _refresh_locks(self, trigger=False):
+        # (the server says what moved its reference lock, with the stream: `_set_ref_lock`, so no message for a trigger)
+        if not trigger:
+            super()._refresh_locks(False)
 
     def _meta(self, first, count, channel, gaps, discarded):
         return super()._meta(first, count, channel, gaps, discarded)   # (not while another thread starts a new stream)

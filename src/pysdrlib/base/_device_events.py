@@ -14,12 +14,11 @@ class _Events:
         self.events = collections.deque(maxlen=settings.events.KEEP)   # the newest `RxEvent`s, the newest last (`on_event`)
         self._listeners = []
         self._pending = collections.deque()   # events found in another thread, announced by the next read
-        self._stall_told = False    # `poll_events` has said the stream is stalled (till it delivers again)
-        self._emitted = 0           # events made, ever (what `poll_events` counts by)
         self._lock_state = None     # whether everything was locked at the last ask (None: not asked yet)
         self._ref_now = None        # the reference's lock at the last ask: `RxMeta.ref_locked`
         self._tx_underruns = 0      # the underruns of the transmit stream already reported
         self._tx_asked = 0.0        # time.monotonic() the transmit counts were last read for events
+        self._lock_fresh = True     # a stream just started: the next block asks about the locks
         self._lock_asked = 0.0      # time.monotonic() the locks were last asked about
 
     def on_event(self, callback, kinds=None):
@@ -41,8 +40,9 @@ class _Events:
         - "tx_stall": the transmit queue took nothing for `stall_timeout` seconds (before `err.StreamStalled` is raised from
           `write`)
         - "unlocked" / "locked": the reference clock (`ref_locked`) or the synthesizers (`lo_locked`) lost or regained lock
-          (`detail` says which). Asked of the radio every `settings.events.LOCK_CHECK` seconds, and only while someone is
-          listening (a query to the radio, over a network for a remote one)
+          (`detail` says which). The hardware gives no notice of it, so the radio is asked when something may have changed it
+          (a stream starting, a setting changed, samples lost), and on a timer every `settings.events.LOCK_CHECK` seconds only
+          while a listener wants these kinds (`kinds=` without them asks nothing on a timer)
 
         Every event is also kept in `events` (the newest 100), whether or not anyone listens.
 
@@ -64,7 +64,6 @@ class _Events:
 
     def _emit(self, event):
         self.events.append(event)
-        self._emitted += 1
         for callback, wanted in list(self._listeners):
             if wanted is not None and event.kind not in wanted:
                 continue
@@ -72,21 +71,6 @@ class _Events:
                 callback(event)
             except Exception:
                 _log.exception("an on_event callback raised")
-
-    def poll_events(self):
-        """Look for events without reading: for a program that isn't reading just now (a viewer, a monitor between blocks).
-        Asks about locks (when anyone listens) and, on a radio that can tell, whether the stream has stalled (a stall nobody
-        read into is otherwise noticed at the next read). Returns the events it found (also given to the listeners, and kept
-        in `events`). It starts no thread: call it as often as you want to know, at most every `settings.events.LOCK_CHECK`
-        seconds asks the radio anything"""
-        before = self._emitted
-        if self._state["open"] and self._state["rx"]:
-            self._poll_stall()
-        self._refresh_locks()
-        return list(self.events)[len(self.events) - (self._emitted - before):] if self._emitted > before else []
-
-    def _poll_stall(self):
-        """A radio that can see a stall without a read says so here (`_announce_stall`, once per stall)"""
 
     def _set_ref_lock(self, locked):
         """The reference lock was learned from elsewhere than a query (a remote device's server says it with the stream, in
@@ -135,16 +119,26 @@ class _Events:
         channel = self._rx_channels[0] if channel is None else channel
         self._emit(RxEvent("stall", channel, int(self._rxstate.expected(channel)), detail=str(exc), time=time.monotonic()))
 
-    def _refresh_locks(self):
-        """Ask the radio whether it is locked (at most every `settings.events.LOCK_CHECK` seconds), keep the answer for
-        `RxMeta.ref_locked`, and report a change as an event to the listeners"""
+    def _lock_wanted(self):
+        """Whether a listener asked for lock events (all kinds, or "locked"/"unlocked"): the only thing that makes the radio
+        be asked about its locks on a timer"""
+        return any(wanted is None or wanted & {"locked", "unlocked"} for _, wanted in self._listeners)
+
+    def _refresh_locks(self, trigger=False):
+        """Ask the radio whether it is locked and keep the answer for `RxMeta.ref_locked`, reporting a change as an event.
+        There is no notification from the hardware, so the radio is asked only when something may have changed it
+        (`trigger`: a stream starting, a setting changed, samples lost: at most every `settings.events.TRIGGER_CHECK`
+        seconds), and on a timer (`settings.events.LOCK_CHECK`) only while a listener wants lock events"""
+        watched = self._lock_wanted()
+        if not (trigger or watched):
+            return
         try:
             if not self.caps.sensors:
                 return
         except Exception:   # (not open enough to say)
             return
         now = time.monotonic()
-        if now - self._lock_asked < settings.events.LOCK_CHECK:
+        if now - self._lock_asked < (settings.events.TRIGGER_CHECK if trigger else settings.events.LOCK_CHECK):
             return
         self._lock_asked = now
         try:

@@ -19,7 +19,6 @@ sdr.set_locked(ref=False)         # ... and its reference lock, and overloads (`
 for _ in range(40):
     x, meta = sdr.read(65536, meta=True)
 print([(e.kind, e.index, e.missing) for e in heard if e.kind == "loss"], meta.ref_locked)
-print(sdr.poll_events())          # between reads: locks, and a stall nobody read into
 print(sdr.status()["rx_freq"], "kinds also in RxMeta.events:", sorted(SETTING_KINDS))
 # --8<-- [end:events]
 sdr.close()

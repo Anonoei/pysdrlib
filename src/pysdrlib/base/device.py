@@ -373,6 +373,7 @@ class Device(_Tuning, _Gain, _Controls, _Info, _Stream, _Events, _Hooks):
             self._rx_channels = chs
         self._select_antennas("rx", found)   # after the channels: a driver that refuses those has had nothing switched
         self._rxstate.reset()
+        self._lock_fresh = True
         for ch in self._rx_channels:   # what the stream starts at: a block from before a later change keeps saying so
             d = self._direction("rx", ch)
             self._rxstate.starts_at("freq", ch, self._tuning.get(("freq", d, ch), self._now_freq))
