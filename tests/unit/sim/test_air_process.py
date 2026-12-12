@@ -19,12 +19,19 @@ from pysdrlib.sim import Sim
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="the air process's socket is a Unix one here")
 
 
+# `pysdrlib air`, which also ends when its stdin does: a test run that is killed gets no teardown to stop it in
+TIED = ("import os, sys, threading\n"
+        "threading.Thread(target=lambda: (os.read(0, 1), os._exit(1)), daemon=True).start()\n"
+        "from pysdrlib.cli import main\n"
+        "main(sys.argv[1:])\n")
+
+
 @pytest.fixture
 def running(tmp_path):
     air = Air("proc", directory=str(tmp_path), latency=0.01, poll=0.002, lead=0.01)
-    proc = subprocess.Popen([sys.executable, "-m", "pysdrlib.cli", "air", "proc", "--directory", str(tmp_path),
+    proc = subprocess.Popen([sys.executable, "-c", TIED, "air", "proc", "--directory", str(tmp_path),
                              "--latency", "0.01", "--poll", "0.002", "--lead", "0.01"],
-                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                            stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     end = time.time() + 15
     while process.running(air) is None and time.time() < end:
         time.sleep(0.05)
@@ -32,7 +39,11 @@ def running(tmp_path):
     air.proc = proc
     yield air
     proc.terminate()
-    proc.wait(10)
+    try:
+        proc.wait(10)
+    finally:
+        proc.kill()   # (one that didn't stop fails the test, and is not left running)
+        proc.stdin.close()
 
 
 def radios(air, block=2000, rate=1e6):

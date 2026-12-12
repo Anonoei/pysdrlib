@@ -1,3 +1,5 @@
+import time
+
 from ..base.native import NativeDevice
 from ..base import convert
 from ..base.caps import Capabilities, GainStage, Range
@@ -18,6 +20,7 @@ class HackRF(NativeDevice):
     NAME = "HackRF"
     TX_IN_FLIGHT = 5 * 131072   # libhackrf's four USB transfers, and one for the radio's own buffer
     TX_TAIL_SECONDS = 0.02
+    FIRST_SAMPLES_WAIT = 0.5   # the longest a rate change waits for a stream that has just started to deliver
     CLIENT_OPEN_ARGS = ("serial", "serial_number")
     CAPS = Capabilities(
         driver="",
@@ -52,6 +55,7 @@ class HackRF(NativeDevice):
         super().__init__()
         self._amp = {"rx": False, "tx": False}   # the one RF amplifier, as each direction wants it
         self._filter = None                      # the baseband filter bandwidth last chosen (None: libhackrf's own)
+        self._starting = False                   # receiving was started, and has not been seen to deliver
         lib.hackrf.init()
 
     def _open(self, serial_number=None):
@@ -64,7 +68,19 @@ class HackRF(NativeDevice):
                 raise err.NoDevice("No HackRF devices found!") from exc
         return device
 
+    def _await_first_samples(self):
+        """A rate changed within a few milliseconds of `start_rx` leaves a HackRF's stream stalled, or delivering a
+        fraction of the rate, until it is stopped and started again. Seen on a HackRF One (firmware 2024.02.1): at once it
+        failed 9 times in 10, from 10 ms on never. So a change that early waits for the stream's first samples"""
+        if not (self._starting and self.state["rx"]):
+            return
+        end = time.monotonic() + self.FIRST_SAMPLES_WAIT
+        while not self.device.rx_stats(0)["total"] and time.monotonic() < end:
+            time.sleep(0.001)
+        self._starting = False
+
     def _set_rx_sample_rate(self, rate, channel=0):
+        self._await_first_samples()
         self.device.set_sample_rate(int(rate))
         if self._filter is not None:   # libhackrf picks a filter for the rate: put the chosen one back
             self.device.set_baseband_filter_bandwidth(self._filter)
@@ -131,6 +147,7 @@ class HackRF(NativeDevice):
             raise err.Busy(f"{type(self).NAME} is half-duplex: stop_tx() before start_rx()")
         self._switch_amp("rx", self._amp["rx"])
         super()._start_rx()
+        self._starting = True
 
     def _start_tx(self):
         if self.state["rx"]:

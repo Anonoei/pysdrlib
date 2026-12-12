@@ -26,7 +26,8 @@ machine (`tcp://127.0.0.1:5555`).
 | `--allow-arg TYPE:KEY,...` | Extra `open()` arguments clients may pass |
 | `--lease S` | Seconds a silent controller keeps control, and an unused radio of a client stays open (default 15) |
 | `--config FILE` | Options from a TOML file (below) |
-| `--install-service [--user]` | Install this server, with these options, as a systemd service (below) |
+| `--install-service [--user]` | Install this server, with these options, as a service that starts at boot: [systemd](#as-a-systemd-service) or [Windows](#on-windows) |
+| `--log-file FILE` | Log to a file instead of the terminal; past 10 MB it moves to `FILE.1` |
 | `-v` | Debug log |
 
 `pysdrlib server --help` lists the rest.
@@ -71,6 +72,54 @@ installed it, and restarts it on failure. `--user` installs a user service inste
 `loginctl enable-linger` keeps it running without a login). Options and the frontends file are read at startup:
 restart after changing them (this disconnects clients, and a client opened with `reconnect=True` reconnects).
 
+## On Windows
+
+Install [Python](https://www.python.org/downloads/windows/) 3.12 or later and Microsoft's
+[Visual C++ Redistributable](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist). The wheel carries the
+radios' libraries, so there is nothing to build. A radio needs the WinUSB driver: a HackRF gets it by itself, an RTL-SDR
+needs [Zadig](https://zadig.akeo.ie/) ([Installing](installing.md)).
+
+Then, in PowerShell run as administrator:
+
+```powershell
+py -m venv $HOME\pysdrlib
+& $HOME\pysdrlib\Scripts\pip install "pysdrlib[remote]"
+& $HOME\pysdrlib\Scripts\pysdrlib ls                        # your radios
+& $HOME\pysdrlib\Scripts\pysdrlib server --lan --install-service
+Start-ScheduledTask pysdrlib
+```
+
+Windows lets nothing in to a service by itself. Once, for a server of the network (`--install-service` prints these with
+the server's ports):
+
+```powershell
+New-NetFirewallRule -Direction Inbound -Action Allow -Profile Private,Domain -DisplayName pysdrlib -Protocol TCP -LocalPort 5555,5565-5660
+New-NetFirewallRule -Direction Inbound -Action Allow -Profile Private,Domain -DisplayName pysdrlib-mDNS -Protocol UDP -LocalPort 5353
+```
+
+The rules apply to networks Windows calls private (or a domain's): `Get-NetConnectionProfile` says what yours is, and
+`Set-NetConnectionProfile -InterfaceAlias Ethernet -NetworkCategory Private` changes it.
+
+The service is a [scheduled task](https://learn.microsoft.com/windows/win32/taskschd/task-scheduler-start-page) named
+`pysdrlib`. It starts when the machine does, with nobody logged in, and runs as you without storing your password. If
+the server stops, the task starts it again within a minute. `--user` makes one that starts when you log in instead, and
+needs no administrator.
+
+| | PowerShell |
+| --- | --- |
+| Is it running? | `Get-ScheduledTask pysdrlib` (`Running`), `& $HOME\pysdrlib\Scripts\pysdrlib client list` |
+| Its log | `Get-Content -Wait -Tail 20 $env:LOCALAPPDATA\pysdrlib\server.log` |
+| Stop it | `Disable-ScheduledTask pysdrlib; Stop-ScheduledTask pysdrlib` (disabled first, or it starts again) |
+| Start it | `Enable-ScheduledTask pysdrlib; Start-ScheduledTask pysdrlib` |
+| Change its options | Stop it, run `--install-service` again with the new ones, `Start-ScheduledTask pysdrlib` |
+| Upgrade it | Stop it, `& $HOME\pysdrlib\Scripts\pip install -U "pysdrlib[remote]"`, start it |
+| Remove it | Stop it, `Unregister-ScheduledTask pysdrlib`; the rules: `Remove-NetFirewallRule -DisplayName pysdrlib*` |
+
+Stopping the task ends the server at once, without closing its radios or telling clients: check `client list` shows
+nobody using it first. `Stop-ScheduledTask` returns before the server has gone, so one started straight after may find its
+port still taken (the log says so): the task starts it at the next minute. A server also needs a machine that stays awake: `powercfg /change standby-timeout-ac 0` keeps it
+from sleeping on mains power.
+
 ## In Docker
 
 The repository's `docker/` folder has Dockerfiles and a `compose.yaml` for a server in a container: see [Docker](docker.md).
@@ -98,7 +147,7 @@ A server started with `-v` also logs every request with its time.
 
 ## Upgrading
 
-Run the same version on server and clients. Check `list` shows nobody using it, then:
+On Windows, see the table [above](#on-windows). Run the same version on server and clients. Check `list` shows nobody using it, then:
 
 ```
 systemctl stop pysdrlib

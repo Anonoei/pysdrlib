@@ -104,6 +104,17 @@ sdr = pysdrlib.open("*/", need={"freq": 433e6, "rate": 2e6})           # */: the
 sdr = pysdrlib.open("*/hackrf")                                      # a server with a HackRF attached
 ```
 
+A program that shows the servers as they come and go keeps listening with a `Browser`, rather than calling
+`discover` again and again:
+
+```python
+from pysdrlib.remote import Browser
+
+with Browser(on_change=lambda servers: print([s["name"] for s in servers])) as browser:
+    ...
+    browser.servers()                                                 # who is there now, without waiting
+```
+
 `PYSDRLIB_SERVERS` lists the servers `pysdrlib.discover()` and `pysdrlib ls --servers` ask by default. `PYSDRLIB_RADIO=radiohost/` points every program that opens "a radio" (`pysdrlib.open()`, or a command given none) at a server's.
 
 ## Sharing a radio between programs on one machine
@@ -134,7 +145,7 @@ sdr = pysdrlib.open("tcp://127.0.0.1:5556/hackrf-0", claim=True)    # the relay 
 ## Command line
 
 ```
-pysdrlib server [--lan] [--bind ENDPOINT] [--port-range LOW-HIGH|any] [--config FILE] [--install-service [--user]] [--allow-tx] [--devices a,b] [--open TYPE[:KEY=VALUE,...]]... [--allow-arg TYPE:KEY,KEY]... [--max-devices N] [--frontends FILE] [--wire FMT] [--lease S] [--no-shm] [--advertise [--advertise-name NAME]] [--stats-interval S] [-v]
+pysdrlib server [--lan] [--bind ENDPOINT] [--port-range LOW-HIGH|any] [--config FILE] [--install-service [--user]] [--allow-tx] [--devices a,b] [--open TYPE[:KEY=VALUE,...]]... [--allow-arg TYPE:KEY,KEY]... [--max-devices N] [--frontends FILE] [--wire FMT] [--lease S] [--no-shm] [--advertise [--advertise-name NAME]] [--stats-interval S] [--log-file FILE] [-v]
 pysdrlib relay ADDRESS (DEVICE | --open TYPE) [--bind ENDPOINT] [--control auto|yes|no] [--name ID] [--timeout S] [--lease S] [--no-shm] [--advertise [--advertise-name NAME]] [-v]
 pysdrlib client [ADDRESS] [--timeout S] COMMAND
 pysdrlib discover [--timeout S] [--list] [--all-versions]

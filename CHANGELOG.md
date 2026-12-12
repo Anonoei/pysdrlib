@@ -42,8 +42,18 @@ put. The simulated radios and the air model much more.
 
 ### Added
 
+Finding servers:
+
+- `pysdrlib.remote.Browser` listens for announced servers until closed: `servers()` lists them without waiting, and
+  `on_change` hears them come and go. A server that vanishes without saying so is left out within seconds.
+- `discover(zeroconf=True, errors=[])`, `remote.discover(errors=[])` and `pysdrlib.open("*/")` say which announced
+  servers speak another protocol, and which side to update. They were left out without a word.
+
 Knowing less about the radio:
 
+- `set_rx_gain_mode("track" or "track-snr", seconds=, headroom_db=)`: how long each look of a search is, and how far below
+  the gain found to stay.
+- `capabilities()` of a radio not open lists the radio's own gain control, `"agc"` (RTL-SDR, B2xx, bladeRF).
 - `get_rx_freq_range(channel)` and `get_tx_freq_range(channel)`: the frequencies over the air the setters accept now,
   through converters, antenna ports and an offset.
 - `err.InvalidValue` is a `ValueError` too.
@@ -79,6 +89,9 @@ Antennas, the simulator and the air:
 
 Running a server and transmitting:
 
+- `pysdrlib server --install-service` works on Windows: a scheduled task that starts at boot with nobody logged in, and
+  starts the server again if it stops (the server guide).
+- `pysdrlib server --log-file FILE` logs to a file.
 - `docker/`: a `Dockerfile` and `compose.yaml` that run a server in Docker from the release, and `Dockerfile.source` with
   `compose.source.yaml` for one built from the checkout (the Docker guide).
 - `stop_tx(drain=True)` waits until everything written has been transmitted, then stops, on a local radio and over a
@@ -116,6 +129,12 @@ Running a server and transmitting:
 ### Fixed
 
 - A server that could not start (its port taken, say) could hang the program later, in Python's garbage collector.
+- A HackRF whose sample rate was changed straight after `start_rx` stalled, or delivered a fifth of the rate, until
+  stopped and started again.
+- A gain `find_gain` or gain mode `"track"` changed while receiving is a `"gain"` event in `RxMeta.events` (none was),
+  and `read_into` drives `"track"` as `read` does.
+- On Windows a server took a HackRF (or RTL-SDR) it was using for another, free radio, and the one it had for
+  unplugged: a second client got `NoDevice` instead of the radio it asked for or `Busy`.
 - A USRP B210 cut the first 8 ms off anything sent after `start_tx`, or after its transmitter ran dry: the driver now
   sends 12 ms of silence ahead.
 - `set_rx_offset` on a radio with two receive channels moved the reported frequency twice (B210, bladeRF 2.0).

@@ -10,14 +10,15 @@ A tracked channel's gain is searched again (`find_gain(goal=...)`, from the gain
   every `settings.track.MIN_INTERVAL` seconds.
 
 The search runs between reads, never inside one: after the `read` that saw the change, before the next. Its own reads
-take samples from the stream, so the next read starts later (its `RxMeta.index` jumps), and the gain change is in its
-`RxMeta.events` as any other. The hold keeps the gain from hunting on a signal that comes and goes. A remote device
+take samples from the stream, so the next read starts later (its `RxMeta.index` jumps), and a gain it changed is a
+"gain" event of that read's `RxMeta.events`, as any `find_gain` while receiving leaves. The hold keeps the gain from hunting on a signal that comes and goes. A remote device
 tracks on the client: the server is set to "manual" and searches when asked (`find_gain` there).
 
 The radio's own AGC is off while tracking. `set_rx_gain` doesn't stop it (the next search may move the gain again):
 `set_rx_gain_mode("manual")` does."""
 import math
 
+from .. import err
 from . import gain as _gain
 from . import settings
 
@@ -30,10 +31,26 @@ def add_modes(caps):
         caps.gain_modes["rx"] = list(modes) + [m for m in MODES if m not in modes]
     return caps
 
+def check_search(mode, seconds, headroom_db):
+    """(seconds or None, headroom_db) as `set_rx_gain_mode` takes them: only a tracking mode searches"""
+    if (seconds is not None or headroom_db) and mode not in MODES:
+        raise err.InvalidValue(f"set_rx_gain_mode: seconds and headroom_db are a tracking mode's ({', '.join(MODES)}), "
+                               f"not {mode!r}'s")
+    if seconds is not None and not (math.isfinite(seconds) and seconds > 0):
+        raise err.InvalidValue(f"set_rx_gain_mode: seconds is more than 0, not {seconds!r}")
+    if not (math.isfinite(headroom_db) and headroom_db >= 0):
+        raise err.InvalidValue(f"set_rx_gain_mode: headroom_db is 0 or more, not {headroom_db!r}")
+    return None if seconds is None else float(seconds), float(headroom_db)
+
+def samples(seconds, rate):
+    """`find_gain`'s count for looks of `seconds` at `rate`: no fewer than a floor can be taken from, no more than
+    `settings.track.MOST`"""
+    return int(min(max(seconds * rate, settings.track.LEAST), settings.track.MOST))
+
 class Tracker:
     """One channel's: what its last search found, and what has changed since"""
-    def __init__(self, goal):
-        self.goal = goal
+    def __init__(self, goal, seconds=None, headroom_db=0.0):
+        self.goal, self.seconds, self.headroom_db = goal, seconds, headroom_db
         self.started = False    # it has searched since tracking began
         self.floor = None       # the floor seen after it (dB per bin)
         self.since = None       # when the floor first stood away from that (monotonic seconds)

@@ -91,13 +91,14 @@ class _Calls:
     initialize.__doc__ = Device.initialize.__doc__
 
     # "track" is the client's: its reads are what the tracker looks at, and the server is "manual" and searches when asked
-    def set_rx_gain_mode(self, mode, channel=0):
+    def set_rx_gain_mode(self, mode, channel=0, seconds=None, headroom_db=0.0):
+        search = _track.check_search(mode, seconds, headroom_db)
         if mode in _track.MODES:
             if mode not in self.caps.gain_modes.get("rx", ()):
                 raise err.NotSupported(f"{self.id} has no RX gain mode {mode!r}")
             if self._call("get_rx_gain_mode", channel=channel) != "manual":
                 self._call("set_rx_gain_mode", "manual", channel=channel)
-            self._trackers[channel] = _track.Tracker(_track.MODES[mode])
+            self._trackers[channel] = _track.Tracker(_track.MODES[mode], *search)
             self._gain_mode[("rx", channel)] = mode
             return mode
         self._trackers.pop(channel, None)

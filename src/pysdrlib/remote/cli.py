@@ -91,16 +91,20 @@ def add_parsers(sub):
     s.add_argument("--uhd-log", metavar="LEVEL", help="how much of UHD's own console log to show: trace, debug, info, warning, error, fatal or off "
                    "(default: error, or UHD_LOG_CONSOLE_LEVEL if set)")
     s.add_argument("--log-timestamps", action="store_true", help="prefix log lines with a time (default off: journald adds one)")
+    s.add_argument("--log-file", metavar="FILE", help="log to this file, with times, instead of stderr; past 10 MB it "
+                   "moves to FILE.1")
     s.add_argument("--stats-interval", type=units.parse_time, default=60.0, metavar="S",
                    help="seconds between log lines per streaming device: rate published, subscribers, drops; 0 = none (default %(default)s)")
     s.add_argument("-v", "--verbose", action="store_true", help="also log debug detail")
     s.add_argument("--config", metavar="FILE", help="read options from a TOML file (keys: the options without dashes); "
                    "options given here win (see pysdrlib.remote.service)")
-    s.add_argument("--install-service", action="store_true", help="write a systemd unit that runs this server with these "
-                   "options, and say how to start it (as root, through sudo; --user: a user service)")
+    s.add_argument("--install-service", action="store_true", help="install a service that runs this server with these "
+                   "options and starts at boot (a systemd unit, through sudo; on Windows a scheduled task, from an "
+                   "administrator terminal), and say how to start it")
     s.add_argument("--memory-max", metavar="SIZE", help="with --install-service: the most memory the service may use, as "
                    "systemd's MemoryMax= takes it (4G, infinity...; default: half this machine's memory)")
-    s.add_argument("--user", action="store_true", help="with --install-service: a user service (systemctl --user)")
+    s.add_argument("--user", action="store_true", help="with --install-service: a service that starts when you log in "
+                   "(systemctl --user; a task at logon)")
 
     y = sub.add_parser("relay", help="host a device of another server here, so programs on this machine share one connection to it")
     y.add_argument("address", help="the far server: host, host:port or tcp://host:port")
@@ -257,8 +261,8 @@ def _transmit(dev, args):
     print(f"transmitted {total:,} samples from {args.input}")
 
 def run_server(args):
-    """`pysdrlib server`: host devices until Ctrl+C or SIGTERM. Logs to stderr (the journal, under systemd).
-    --install-service writes the unit instead (`service.install`, given `args.argv`: the options as typed)"""
+    """`pysdrlib server`: host devices until Ctrl+C or SIGTERM. Logs to stderr (the journal, under systemd) or --log-file.
+    --install-service installs the service instead (`service.install`, given `args.argv`: the options as typed)"""
     import logging
     import os
     from .. import logger
@@ -269,9 +273,23 @@ def run_server(args):
         raise SystemExit("error: --user and --memory-max go with --install-service")
     if args.uhd_log:   # UHD reads this when its library loads (the first scan), so set it before then
         os.environ["UHD_LOG_CONSOLE_LEVEL"] = args.uhd_log
-    logger.configure(logging.DEBUG if args.verbose else logging.INFO, timestamps=args.log_timestamps)
+    level = logging.DEBUG if args.verbose else logging.INFO
     try:
-        _serve(args, logger.new("remote.cli"))
+        logger.configure(level, timestamps=args.log_timestamps or bool(args.log_file), path=args.log_file,
+                         max_bytes=settings.cli.LOG_BYTES)
+    except OSError as e:
+        raise SystemExit(f"error: --log-file {args.log_file}: {e.strerror}")
+    log = logger.new("remote.cli")
+    try:
+        _serve(args, log)
+    except SystemExit as e:   # (what stderr would have said belongs in the log: a task has no one else to tell)
+        if args.log_file and isinstance(e.code, str):
+            log.error("%s", e.code)
+        raise
+    except Exception:
+        if args.log_file:
+            log.exception("the server failed")
+        raise
     finally:
         logger.unconfigure()
 

@@ -675,3 +675,26 @@ def test_blocks_of_a_stopped_transmit_are_not_the_next_ones(server, opened):
     dev.write(zeros[:1000])
     dev.stop_tx(drain=True)
     assert worker.counters["tx_samples"] - before == 1000, (worker.counters, worker.tx_refused)
+
+
+def test_a_block_being_written_does_not_go_on_into_the_next_transmit(server, opened):
+    dev = controller(opened, server, init_kwargs={"transmit": True}, rate=1e6)
+    worker = server.workers[dev.id]
+    dev.set_tx_sample_rate(1e6)
+    write, writing = worker.device.write, threading.Event()
+    def slow(*args, **kwargs):
+        done = write(*args, **kwargs)
+        writing.set()
+        time.sleep(0.2)   # (the server's TX thread is between two pieces of the block when the stream is stopped)
+        return done
+    worker.device.write = slow
+    pieces = []
+    dev.start_tx()
+    dev.write(np.zeros(100_000, np.complex64))
+    assert writing.wait(5)
+    dev.stop_tx()
+    worker.device.write = lambda samples, **kwargs: pieces.append(len(samples)) or write(samples, **kwargs)
+    dev.start_tx()
+    dev.write(np.zeros(1000, np.complex64))
+    dev.stop_tx(drain=True)
+    assert sum(pieces) == 1000, pieces

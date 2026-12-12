@@ -135,6 +135,97 @@ def test_a_stream_is_tracked_as_reads_are():
         sdr.stop_rx()
 
 
+def _gain_events(sdr, reads=40):
+    """The "gain" events of the next reads, up to the first read that has any"""
+    for _ in range(reads):
+        events = [e for e in sdr.read(65536, meta=True, timeout=10)[1].events if e.kind == "gain"]
+        if events:
+            return [e.value for e in events]
+    return []
+
+
+def test_a_gain_the_tracker_changed_is_an_event():
+    with pysdrlib.open("sim", **SIM) as sdr:
+        sdr.initialize(freq=100e6, rate=1e6, rx_gain=units.dB(0))
+        sdr.set_rx_gain_mode("track")
+        sdr.start_rx()
+        first = sdr.read(65536, meta=True)[1]   # (read at the old gain: searched after it)
+        assert not first.events and sdr.get_rx_gain_db() > 20
+        assert _gain_events(sdr, 1) == [sdr.get_rx_gain_db()]
+        assert _gain_events(sdr, 3) == []       # (once)
+        sdr.find_gain()                         # the same gain again: nothing changed
+        assert _gain_events(sdr, 3) == []
+        sdr.stop_rx()
+
+
+def test_a_gain_found_over_a_server_is_an_event(transport):
+    pytest.importorskip("zmq")
+    from pysdrlib.remote import Server
+    with Server("tcp://127.0.0.1:0", devices=["sim"], lease=30) as server:
+        init = {k: v for k, v in SIM.items() if k != "sample_format"}
+        with pysdrlib.open(f"{server.endpoint}/sim", init_kwargs=init, transport=transport) as sdr:
+            sdr.initialize(freq=100e6, rate=1e6, rx_gain=units.dB(0))
+            sdr.start_rx()
+            sdr.read(65536, timeout=10)
+            sdr.find_gain()
+            assert _gain_events(sdr) == [sdr.get_rx_gain_db()]
+            sdr.stop_rx()
+
+
+def test_read_into_is_tracked_as_reads_are():
+    with pysdrlib.open("sim", **SIM) as sdr:
+        sdr.initialize(freq=100e6, rate=1e6, rx_gain=units.dB(0))
+        sdr.set_rx_gain_mode("track")
+        sdr.start_rx()
+        sdr.read_into(np.empty(65536, dtype=np.complex64))
+        assert sdr.get_rx_gain_db() > 20
+        sdr.stop_rx()
+
+
+@pytest.mark.parametrize("remote", [False, True])
+def test_a_tracker_searches_with_the_window_and_headroom_asked(monkeypatch, remote):
+    pytest.importorskip("zmq")
+    from pysdrlib.remote import Server
+    server = Server("tcp://127.0.0.1:0", devices=["sim"], lease=30).start() if remote else None
+    try:
+        init = {k: v for k, v in SIM.items() if k != "sample_format"}
+        sdr = (pysdrlib.open(f"{server.endpoint}/sim", init_kwargs=init) if remote else pysdrlib.open("sim", **SIM))
+        with sdr:
+            sdr.initialize(freq=100e6, rate=1e6, rx_gain=units.dB(0))
+            ceiling = sdr.get_rx_gain_db(), sdr.find_gain(), sdr.get_rx_gain_db()
+            asked = []
+            find = sdr.find_gain
+            monkeypatch.setattr(sdr, "find_gain", lambda **k: (asked.append(k), find(**k))[1])
+            sdr.set_rx_gain_mode("track", seconds=0.1, headroom_db=6)
+            sdr.start_rx()
+            sdr.read(65536, timeout=10)
+            assert asked[0]["count"] == 100_000 and asked[0]["headroom_db"] == 6.0
+            assert sdr.get_rx_gain_db() <= ceiling[2] - 5
+            sdr.stop_rx()
+    finally:
+        if server:
+            server.stop()
+
+
+@pytest.mark.parametrize("mode, kwargs", [("manual", {"seconds": 0.1}), ("manual", {"headroom_db": 6}),
+                                          ("track", {"seconds": 0}), ("track", {"seconds": float("nan")}),
+                                          ("track", {"headroom_db": -1})])
+def test_what_a_search_cannot_take_is_refused(mode, kwargs):
+    with pysdrlib.open("sim", **SIM) as sdr:
+        with pytest.raises(pysdrlib.err.InvalidValue):
+            sdr.set_rx_gain_mode(mode, **kwargs)
+        assert sdr.get_rx_gain_mode() == "manual"
+
+
+def test_the_radios_own_modes_are_known_before_it_is_opened():
+    for name, agc in (("rtl_sdr", True), ("b210", True), ("bladerf", True), ("hackrf", False), ("x310", False)):
+        try:
+            modes = pysdrlib.capabilities(name).gain_modes["rx"]
+        except ImportError:   # (a vendor library not built here)
+            continue
+        assert ("agc" in modes) is agc, name
+
+
 def test_the_tracker_looks_at_the_floor_only_so_often(monkeypatch):
     monkeypatch.setattr(settings.track, "FLOOR_EVERY", 0.1)
     looks = []

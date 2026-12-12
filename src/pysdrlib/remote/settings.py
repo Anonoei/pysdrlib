@@ -4,6 +4,9 @@ class control:
     TIMEOUT = 5.0              # seconds a request waits for its reply, unless the caller says
     PROBE = 1.0                # seconds a TCP connection may take, to tell why a server didn't answer (`unreachable`)
 
+class cli:
+    LOG_BYTES = 10 << 20       # `pysdrlib server --log-file`'s file moves to `.1` past this
+
 class client:
     QUEUE_SECONDS = 0.5        # [s] of samples waiting past which a read that needs no more takes nothing in
     TX_FLUSH_STALL = 3.0       # seconds `stop_tx(drain=True)` waits on a server that has stopped taking what was written
@@ -16,6 +19,10 @@ class client:
     RECONNECT_MAX_DELAY = 5.0  # ... up to this
     OPEN_TIMEOUT = 30.0        # seconds the server may take to open a radio (a USRP's first open loads its FPGA), when
                                # the client's `timeout` is less
+
+class discovery:
+    CHECK = 5.0                # seconds between a `Browser`'s tries to connect to each server it lists ...
+    MISSES = 2                 # ... and how many in a row must fail before it is no longer listed
 
 class receive:
     STALE_LIMIT = 512          # blocks of the last stream that may still arrive after a new one is announced in a reply

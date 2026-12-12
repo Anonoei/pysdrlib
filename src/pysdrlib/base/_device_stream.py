@@ -138,6 +138,8 @@ class _Stream:
             raise TypeError("read_into needs a contiguous complex64 array")
         m = self._read_into(out, timeout, channel)
         gap_check(on_drop, out, m)
+        if self._trackers:
+            self._track_read((channel,), out[None], [m])
         return (len(out), m) if meta else len(out)
     def stream(self, count, timeout=None, meta=False, channel=0, flush=True, on_drop=None, latest=False, stop=None,
                cut=False):
@@ -260,8 +262,20 @@ class _Stream:
         goal="clip" (the clip search's reads serve as the floor's where they fall near the gains it wants).
         report: return a `gain.GainReport` (for several channels, one for each) instead of the fraction: the gain, the
         ceiling, and with goal="snr" the knee, the floors measured, the SNR given up, distortion and DC"""
-        return _capture.find_gain(self, channel, count, max_clip, clip_level, headroom_db, confirm, timeout, skip, capture,
-                                  goal, report, knee_margin_db, near)
+        channels = (channel,) if np.isscalar(channel) else tuple(channel)
+        before = {ch: self.get_rx_gains_db(channel=ch) for ch in channels} if self._state["rx"] else {}
+        found = _capture.find_gain(self, channel, count, max_clip, clip_level, headroom_db, confirm, timeout, skip, capture,
+                                   goal, report, knee_margin_db, near)
+        self._mark_found_gains(before)
+        return found
+
+    def _mark_found_gains(self, before):
+        """Say in the stream where a search left a gain it changed: every setting it made was flushed past, so none is
+        an event by itself. before: {channel: its stages' gains before the search}"""
+        for ch, was in before.items():
+            if ch in self._rx_channels and self.get_rx_gains_db(channel=ch) != was:
+                # (just past the flush: a remote client applies a change before the flush that came with it)
+                self._rxstate.record(self._rxstate.discard + 1, "gain", self.get_rx_gain_db(channel=ch), ch)
 
     def read_available(self, channel=0, count=None):
         """What is queued for a channel now (up to `count`), without waiting: (samples, index of the first). Stops at a

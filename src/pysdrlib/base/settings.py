@@ -22,6 +22,7 @@ class tx:
 class track:
     LOOK = 65536             # samples at the end of each read the tracker looks at (clipping, the floor)
     LEAST = 4096             # fewer than this in a read: no floor from it (clipping is still looked for)
+    MOST = 1 << 20           # the longest look a search takes for `set_rx_gain_mode(seconds=)` (its last is 4 times it)
     FLOOR_EVERY = 0.1        # seconds between looks at the floor (a spectrum of each read would not keep up at 10 MS/s)
     MAX_CLIP = 1e-4          # a read with more of its samples clipping is searched again at once (gain.MAX_CLIP, find_gain's own)
     CLIP_HOLD = 0.5          # seconds between searches for clipping (a burst that clips every read doesn't make it hunt)

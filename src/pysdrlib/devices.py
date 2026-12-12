@@ -384,8 +384,12 @@ def _connect_anywhere(device, claim, reuse, discover_timeout=2.0, servers=None, 
     from . import targets
     from .remote import discovery
     if servers is None:
-        servers = discovery.discover(discover_timeout)
+        skipped = []
+        servers = discovery.discover(discover_timeout, errors=skipped)
         if not servers:
+            if skipped:
+                raise err.NoDevice("no server announcing itself can be used: "
+                                   + " | ".join(f"{address}: {why}" for address, why in skipped))
             raise err.NoDevice("no pysdrlib server announces itself on this network: start one with --advertise, or give its address")
     else:
         servers = [{"address": a, "name": targets.short(a)}

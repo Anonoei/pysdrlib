@@ -1,4 +1,8 @@
 """HackRF's own Python behaviour over a fake driver. What every device does is in test_device_contract.py."""
+import threading
+import time
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 
@@ -195,3 +199,61 @@ class TestBandwidth:
     def test_with_none_chosen_libhackrfs_stays(self, sdr):
         sdr.set_rx_sample_rate(10e6)
         assert calls(sdr, "set_baseband_filter_bandwidth") == []
+
+
+class TestRateRightAfterStart:
+    """A HackRF's rate changed as its stream starts breaks the stream: the change waits for the first samples"""
+
+    def test_it_waits_for_them(self, sdr):
+        sdr.start_rx()
+        arrived = []
+        def transfer():
+            arrived.append(len(calls(sdr, "set_sample_rate")))
+            sdr.device.deliver(bytes(4096))
+        before = len(calls(sdr, "set_sample_rate"))
+        timer = threading.Timer(0.05, transfer)
+        timer.start()
+        sdr.set_rx_sample_rate(8e6)
+        timer.join()
+        assert arrived == [before] and len(calls(sdr, "set_sample_rate")) == before + 1   # (nothing set until they came)
+
+    def test_a_stream_that_has_delivered_or_a_stopped_one_does_not_wait(self, sdr):
+        sdr.FIRST_SAMPLES_WAIT = 30
+        began = time.monotonic()
+        sdr.set_rx_sample_rate(8e6)
+        sdr.start_rx()
+        sdr.device.deliver(bytes(4096))
+        sdr.set_rx_sample_rate(4e6)
+        sdr.set_rx_sample_rate(8e6)   # (the queue is new, and empty: the stream is not)
+        assert time.monotonic() - began < 5
+
+    def test_a_stream_that_delivers_nothing_is_not_waited_for_for_ever(self, sdr):
+        sdr.FIRST_SAMPLES_WAIT = 0.1
+        sdr.start_rx()
+        sdr.set_rx_sample_rate(8e6)
+        assert calls(sdr, "set_sample_rate")[-1] == (8_000_000,)
+
+
+def test_a_radio_open_here_keeps_its_serial_in_find(sdr, monkeypatch):
+    """Windows gives no serial for a USB radio that is open: it must not look like another one"""
+    import pysdrlib.hackrf
+    sdr.caps.info["serial"] = "held-serial"
+
+    class Listing:
+        def __init__(self, serials):
+            self.serial_numbers, self.usb_board_ids = serials, [0x6089] * len(serials)
+
+        def close(self):
+            pass
+
+    def found(*serials):
+        lib = SimpleNamespace(hackrf=SimpleNamespace(device_list=lambda: Listing(list(serials))))
+        monkeypatch.setattr(pysdrlib.hackrf, "lib", lib)
+        return [(i.serial, i.open_args["serial"]) for i in pysdrlib.hackrf.find()]
+
+    assert found(None) == [("held-serial", "held-serial")]
+    assert found("other", None) == [("other", "other"), ("held-serial", "held-serial")]
+    assert found(None, None) == [("held-serial", "held-serial"), (None, None)]   # (one is another program's)
+    assert found("held-serial", None) == [("held-serial", "held-serial"), (None, None)]   # (not twice)
+    sdr.close()
+    assert found(None) == [(None, None)]

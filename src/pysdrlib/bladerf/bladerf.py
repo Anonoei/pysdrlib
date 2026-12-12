@@ -52,6 +52,7 @@ class BladeRF(MultiChannelNativeDevice):
         freq=[Range(70_000_000, 6_000_000_000)], default_freq=915_000_000,
         rates=[Range(520_834, 61_440_000)], default_rate=10_000_000,
         gains={"rx": {"FULL": GainStage(1, -10, 77, 30)}, "tx": {"DSA": GainStage(1, -89, 0, -60)}},
+        gain_modes={"rx": ["manual", "agc"], "tx": ["manual"]},
     )
     CAN_TRANSMIT = True
     DUPLEX = True
@@ -145,7 +146,6 @@ class BladeRF(MultiChannelNativeDevice):
         # one synthesizer per direction; one sample clock for everything; the rest is per channel
         caps.shared = {"freq": "direction", "rate": "device", "gain": "channel", "bandwidth": "channel", "antenna": "channel"}
         caps.bandwidths = {"rx": [Range(*d.rx_bandwidth_range(0)[:2])], "tx": [Range(*d.tx_bandwidth_range(0)[:2])]}
-        caps.gain_modes = {"rx": ["manual", "agc"], "tx": ["manual"]}
         caps.gain_follows_freq = True
         caps.gains["rx"]["FULL"] = self._rx_gain_stage()
         caps.clock_sources = list(CLOCK_SOURCES)

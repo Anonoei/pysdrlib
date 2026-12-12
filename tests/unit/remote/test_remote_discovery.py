@@ -9,7 +9,7 @@ pytest.importorskip("zmq")
 pytest.importorskip("zeroconf")
 
 from pysdrlib import err
-from pysdrlib.remote import Client, Server, discover, discovery, protocol
+from pysdrlib.remote import Browser, Client, Server, discover, discovery, protocol
 from pysdrlib.remote.cli import main as cli
 
 
@@ -80,6 +80,102 @@ class TestAdvertise:
         assert advertised.endpoint in out
         assert advertised.advertised_name in out
         assert "no radios on this server" in out
+
+
+def _until(done, seconds=10):
+    deadline = time.monotonic() + seconds
+    while not done():
+        assert time.monotonic() < deadline
+        time.sleep(0.05)
+
+
+class TestBrowser:
+    def test_hears_a_server_come_and_go(self):
+        heard = []
+        with Browser(on_change=lambda servers: heard.append([s["name"] for s in servers])) as browser:
+            server = Server(f"tcp://{_lan_address()}:0", lease=0, advertise=True, name="pytest-browser").start()
+            try:
+                name = server.advertised_name
+                _until(lambda: _mine(browser.servers(), server))
+                assert _mine(browser.servers(), server)[0]["address"] == server.endpoint
+            finally:
+                server.stop()
+            _until(lambda: not [s for s in browser.servers() if s["name"] == name])
+        assert any(name in names for names in heard) and name not in heard[-1]
+
+    def test_a_callback_that_raises_or_closes_does_not_stick(self, advertised):
+        calls = []
+        def on_change(servers):
+            calls.append(servers)
+            browser.close()
+            raise RuntimeError("the program's own")
+        browser = Browser(on_change=on_change)
+        _until(lambda: calls)
+        _until(lambda: not browser._thread.is_alive())
+        browser.close()
+
+
+class TestVanished:
+    def test_a_server_that_takes_no_connection_is_left_out_until_it_does(self):
+        """Its announcement stands (nothing said it went), as when a server's machine loses power"""
+        host = _lan_address()
+        with socket.socket() as first:
+            first.bind((host, 0))
+            first.listen()
+            port = first.getsockname()[1]
+            advertiser = discovery.Advertiser(f"tcp://{host}:{port}", name="pytest-vanished").start()
+        try:
+            heard = []
+            with Browser(on_change=lambda servers: heard.append(bool(_mine_by_name(servers, advertiser.name))),
+                         check=0.2) as browser:
+                _until(lambda: True in heard)
+                _until(lambda: not _mine_by_name(browser.servers(), advertiser.name))
+                assert heard[-1] is False
+                with socket.socket() as again:
+                    again.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                    again.bind((host, port))
+                    again.listen(64)
+                    _until(lambda: _mine_by_name(browser.servers(), advertiser.name))
+                    assert heard[-1] is True
+        finally:
+            advertiser.stop()
+
+
+class TestOtherProtocol:
+    @pytest.fixture
+    def outdated(self, monkeypatch):
+        """A server announcing the protocol before this one"""
+        with monkeypatch.context() as m:
+            m.setattr(protocol, "VERSION", protocol.VERSION - 1)
+            advertiser = discovery.Advertiser(f"tcp://{_lan_address()}:5999", name="pytest-outdated").start()
+        yield advertiser
+        advertiser.stop()
+
+    def test_left_out_and_said_why(self, outdated):
+        errors = []
+        assert not _mine_by_name(discover(LISTEN, errors=errors), outdated.name)
+        why = [e for address, e in errors if address.endswith(":5999")]
+        assert why and isinstance(why[0], err.ProtocolError) and "update the server" in str(why[0])
+        assert _mine_by_name(discover(LISTEN, all_versions=True), outdated.name)
+
+    def test_discover_and_open_report_it(self, outdated, monkeypatch):
+        import pysdrlib
+        real = discovery.discover
+        def only_this_one(*args, errors=None, **kwargs):   # (not others on the network)
+            mine = []
+            real(*args, errors=mine, **kwargs)
+            errors.extend(e for e in mine if e[0].endswith(":5999"))
+            return []
+        monkeypatch.setattr(discovery, "discover", only_this_one)
+        errors = []
+        assert pysdrlib.discover(local=False, zeroconf=True, timeout=LISTEN, errors=errors) == []
+        assert [type(e) for _, e in errors] == [err.ProtocolError]
+        with pytest.raises(err.NoDevice, match="update the server"):
+            pysdrlib.open("*/sim", discover_timeout=LISTEN)
+
+
+def _mine_by_name(found, name):
+    return [f for f in found if f["name"] == name]
 
 
 class TestNotAdvertisable:

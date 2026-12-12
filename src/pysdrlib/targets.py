@@ -269,7 +269,8 @@ def discover(servers=None, local=True, zeroconf=False, timeout=2.0, virtual=Fals
     servers: addresses (see `endpoint`), or a string of them; None: $PYSDRLIB_SERVERS. Asked at once, each given
     `timeout` seconds; one that doesn't answer is left out (and, when `errors` is a list, (server, exception) is
     added to it). local: list the radios attached here (`pysdrlib.find`; `virtual` adds simulated ones).
-    zeroconf: also the servers announcing themselves on the local network (needs zeroconf). quiet: what the vendor
+    zeroconf: also the servers announcing themselves on the local network (needs zeroconf); one speaking another
+    protocol version is left out, and in `errors` as an err.ProtocolError. quiet: what the vendor
     libraries print while looking is logged at debug level, not written to stderr (`devices.stderr_to_log`)"""
     if quiet:
         from .devices import stderr_to_log
@@ -278,8 +279,15 @@ def discover(servers=None, local=True, zeroconf=False, timeout=2.0, virtual=Fals
     addresses = _servers(servers)
     if zeroconf:
         from .remote import discovery
-        for s in discovery.discover(timeout):
+        skipped = []   # (announced, and speaking another protocol)
+        for s in discovery.discover(timeout, errors=skipped):
             addresses.append(endpoint(s["address"]))
+        for server, why in skipped:
+            server = endpoint(server)
+            if server not in addresses:   # (one named too is asked below, and says so itself)
+                _log.info("discover: %s: %s", server, why)
+                if errors is not None:
+                    errors.append((server, why))
     addresses = list(dict.fromkeys(addresses))   # once each, in order
     found = _local(virtual) if local else []
     if not addresses:

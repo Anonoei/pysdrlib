@@ -240,7 +240,7 @@ What it cannot stop: anyone who can reach the sockets can still list devices, cl
 and consume the server's CPU, bandwidth and **memory**. The size limit is ZeroMQ's, which is per frame: a message of many
 frames is held whole before it is refused, and every distinct topic subscribed to is remembered for as long as its
 subscriber stays. Simulated radios (`sim`) take memory too, up to `--max-devices` of them. Where that matters, limit the
-process (`--install-service` sets `MemoryMax=`) or who can reach it. A slow `open` (a radio that takes seconds to come up) still holds
+process (`--install-service` sets `MemoryMax=` under systemd) or who can reach it. A slow `open` (a radio that takes seconds to come up) still holds
 the C2 thread while it opens.
 
 ## Layout
@@ -257,6 +257,6 @@ except ImportError as e:
 from .client import RemoteDevice
 from .control import Client
 from .server import Server
-from .discovery import discover
+from .discovery import Browser, discover
 
 Device = RemoteDevice
