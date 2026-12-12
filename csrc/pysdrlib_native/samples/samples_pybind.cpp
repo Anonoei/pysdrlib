@@ -8,8 +8,11 @@
 #include <memory>
 #include <mutex>
 #include <shared_mutex>
+#include <array>
 #include <string>
+#include <vector>
 
+#include "air/mix.hpp"
 #include "dsp/ddc.hpp"
 #include "hardware_convert.hpp"
 #include "hardware_pybind.hpp"
@@ -94,6 +97,15 @@ private:
 
 }  // namespace
 
+// The build `level` names ("generic", "avx2", "avx512"), or the process's (None)
+const air::Kernels& air_kernels(const py::object& level) {
+    if (level.is_none()) return air::kernels();
+    const std::string name = level.cast<std::string>();
+    for (const hw::Simd l : {hw::Simd::generic, hw::Simd::avx2, hw::Simd::avx512})
+        if (name == hw::simd_name(l)) return air::kernels(l);
+    throw std::invalid_argument("air level is generic, avx2 or avx512, not " + name);
+}
+
 PYBIND11_MODULE(_samples, m) {
     m.doc() = "Sample conversion and ring buffer (pybind11)";
 
@@ -105,6 +117,97 @@ PYBIND11_MODULE(_samples, m) {
         .def("set_format", [](NullDevice& d, const std::string& kind, int bits, int storage, bool packed) {
             d.set_format(make_format(kind, bits, storage, packed, false));
         }, "The layout of the raw samples `dispatch_rx` is given (default int8), before the first set_rx_buffer");
+
+    // What a receiver in an air hears of one transmitter (air/mix.hpp), with the GIL released for the sample loops
+    m.def("air_range", [](py::array_t<double, py::array::c_style | py::array::forcecast> params, int64_t n) {
+        if (params.size() != air::COUNT) throw std::invalid_argument("air_range: params is " + std::to_string(air::COUNT) + " numbers");
+        double lo, hi;
+        bool delayed;
+        air::range(params.data(), n, lo, hi, delayed);
+        return py::make_tuple(lo, hi, delayed);
+    }, py::arg("params"), py::arg("n"),
+       "(least, greatest stream index, whether any is delayed) of n samples of what a receiver hears of a transmitter");
+    m.def("air_mix", [](py::array_t<cfloat, py::array::c_style> out, py::array_t<cfloat, py::array::c_style | py::array::forcecast> buf,
+                        int64_t k0, py::array_t<double, py::array::c_style | py::array::forcecast> params, bool nearest, py::object level) {
+        if (params.size() != air::COUNT) throw std::invalid_argument("air_mix: params is " + std::to_string(air::COUNT) + " numbers");
+        const air::Kernels& k = air_kernels(level);
+        const int64_t n = int64_t(out.size());
+        cfloat* o = out.mutable_data();
+        const cfloat* b = buf.data();
+        const int64_t len = int64_t(buf.size());
+        const double* p = params.data();
+        py::gil_scoped_release release;
+        k.mix(o, n, b, len, k0, p, nearest);
+    }, py::arg("out"), py::arg("buf"), py::arg("k0"), py::arg("params"), py::arg("nearest") = false, py::arg("level") = py::none(),
+       "out += what a receiver hears of a transmitter's stream `buf` (its first sample is stream index k0); `level`: a build to "
+       "run (\"generic\", \"avx2\", \"avx512\"; default: the widest this CPU has, PYSDRLIB_SIMD caps it)");
+    m.def("air_rotate", [](py::array_t<cfloat, py::array::c_style> out, double cyc0, double freq, double rate, double fs, py::object level) {
+        const air::Kernels& k = air_kernels(level);
+        const int64_t n = int64_t(out.size());
+        cfloat* o = out.mutable_data();
+        py::gil_scoped_release release;
+        k.rotate(o, n, cyc0, freq, rate, fs);
+    }, py::arg("out"), py::arg("cyc0"), py::arg("freq"), py::arg("rate"), py::arg("fs"), py::arg("level") = py::none(),
+       "out *= exp(2 pi i (cyc0 + freq s + rate s^2 / 2)), s = k / fs, in place");
+    m.def("tone_add", [](py::array_t<cfloat, py::array::c_style> out, double first, double cycles, float amp, py::object level) {
+        const air::Kernels& k = air_kernels(level);
+        const int64_t n = int64_t(out.size());
+        cfloat* o = out.mutable_data();
+        py::gil_scoped_release release;
+        k.tone_add(o, n, first, cycles, amp);
+    }, py::arg("out"), py::arg("first"), py::arg("cycles"), py::arg("amp") = 1.0f, py::arg("level") = py::none(),
+       "out[k] += amp exp(2 pi i cycles (first + k)), the phase wrapped to a cycle in float64");
+    m.def("noise_add", [](py::array_t<cfloat, py::array::c_style> out, std::array<uint32_t, 4> key, uint64_t counter, float sigma,
+                          py::object level) {
+        const air::Kernels& k = air_kernels(level);
+        const int64_t n = int64_t(out.size());
+        cfloat* o = out.mutable_data();
+        py::gil_scoped_release release;
+        k.noise_add(o, n, key.data(), counter, sigma);
+    }, py::arg("out"), py::arg("key"), py::arg("counter"), py::arg("sigma"), py::arg("level") = py::none(),
+       "out[k] += sigma (a + ib), a and b standard normal and a function of (key, counter + k) alone: any block size, "
+       "build or thread gives the same noise. key: four 32-bit words");
+    m.def("phase_walk", [](py::array_t<cfloat, py::array::c_style> out, double theta0, double step, std::array<uint32_t, 4> key,
+                           uint64_t counter, py::object level) {
+        const air::Kernels& k = air_kernels(level);
+        const int64_t n = int64_t(out.size());
+        cfloat* o = out.mutable_data();
+        py::gil_scoped_release release;
+        return k.phase_walk(o, n, theta0, step, key.data(), counter);
+    }, py::arg("out"), py::arg("theta0"), py::arg("step"), py::arg("key"), py::arg("counter"), py::arg("level") = py::none(),
+       "out *= exp(i theta), theta a running sum of step * standard normals from theta0 (noise as noise_add's); "
+       "returns the phase at the end, in [0, 2 pi)");
+    m.def("receiver_flaws", [](py::array_t<cfloat, py::array::c_style> out, py::array_t<cfloat, py::array::c_style | py::array::forcecast> x,
+                               cfloat scale, py::object leak, float a2, float oip3, py::object dc, py::object level) {
+        if (x.size() != out.size()) throw std::invalid_argument("receiver_flaws: out and x are one size");
+        const air::Kernels& k = air_kernels(level);
+        const int64_t n = int64_t(out.size());
+        cfloat* o = out.mutable_data();
+        const cfloat* in = x.data();
+        const bool has_leak = !leak.is_none(), has_dc = !dc.is_none();
+        const float lk = has_leak ? leak.cast<float>() : 0.0f;
+        const cfloat d = has_dc ? dc.cast<cfloat>() : cfloat(0.0f, 0.0f);
+        py::gil_scoped_release release;
+        k.flaws(o, in, n, scale, has_leak, lk, a2, oip3, has_dc, d);
+    }, py::arg("out"), py::arg("x"), py::arg("scale"), py::arg("leak") = py::none(), py::arg("a2") = 0.0f, py::arg("oip3") = 0.0f,
+       py::arg("dc") = py::none(), py::arg("level") = py::none(),
+       "out = x scale, + leak (real), compressed (a2 = a^2 of the 1 dB point, 0: not), minus its third order (oip3 as a power "
+       "ratio, 0: not), + dc: a receiver's flaws in one pass");
+    m.def("clip_unit", [](py::array_t<cfloat, py::array::c_style> out, py::object level) {
+        const air::Kernels& k = air_kernels(level);
+        const int64_t n = int64_t(out.size());
+        cfloat* o = out.mutable_data();
+        py::gil_scoped_release release;
+        k.clip(o, n);
+    }, py::arg("out"), py::arg("level") = py::none(), "I and Q limited to +-1 in place (an ADC's range)");
+    m.def("air_simd", [] { return std::string(air::kernel_name(air::kernels())); },
+          "The build of the air's mixing loops this process runs: \"avx512\", \"avx2\" or \"generic\"");
+    m.def("air_levels", [] {
+        std::vector<std::string> names;
+        for (const hw::Simd l : {hw::Simd::generic, hw::Simd::avx2, hw::Simd::avx512})
+            if (std::string(air::kernel_name(air::kernels(l))) == hw::simd_name(l)) names.push_back(hw::simd_name(l));
+        return names;
+    }, "The builds of the air's mixing loops this CPU can run, narrowest first");
 
     // Which build of the conversion's loops runs here (convert/loops.inl), and what the CPU has
     m.def("simd", [] { return std::string(converter().avx2 ? "avx2" : "generic"); },

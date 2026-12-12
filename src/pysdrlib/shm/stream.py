@@ -46,7 +46,7 @@ def _trusted(directory) -> bool:
     return st.st_uid == os.getuid() and not st.st_mode & 0o022
 
 
-def _secure(directory) -> None:
+def secure(directory) -> None:
     """Make `directory` if there is none (private to us), and raise PermissionError for one that isn't ours. One of ours that
     others could write to (made by an older pysdrlib) is tightened"""
     directory = Path(directory)
@@ -154,7 +154,7 @@ class ShmStream:
             raise ValueError(f"{name!r}: a stream name is letters, digits, '_', '.' and '-'")
         self.name = name
         self.directory = stream_dir(directory)
-        _secure(self.directory)
+        secure(self.directory)
         self.path = manifest_path(name, self.directory)
         self.pid = os.getpid()
         self.writer = None

@@ -5,6 +5,26 @@ PyPI.
 
 ## Unreleased
 
+### Added
+
+- An `Air` has a link: `delay` and `delay_rate`, `doppler` and `doppler_rate` (phase-continuous), `phase`, and `noise` (with a
+  `seed`), set at any time, heard by every receiver of it; `poll` and `lead` make an air as little as a millisecond late
+  (`Air(latency=0.001, poll=0.001, lead=0.001)` with sims of matching `block_samples`). A transmit channel in the receiver's
+  own process is seen at once, not at the next poll.
+- `Air(channel=factory)`: each transmitter and receiver pair gets its own channel function, `fn(samples, first, rate)`, with its own state (fading,
+  multipath, a filter). A `Sim` has `ref_ppm` (its LO and sample clock together, on receive and transmit), `phase_noise` (a free-running
+  oscillator's 1/f^2 skirt), and on transmit `tx_iq` (I/Q imbalance) and `tx_lo_leak`; `set_reference` changes the first two.
+- `pysdrlib air NAME`: the air in a process of its own. Wall-clock receivers in it have the process mix for them (one run
+  of the mixing, off their GIL and CPU); `Air(process=)` chooses. Without one, receivers mix for themselves as before.
+- The air's per-pair mixing (delay, interpolation, carrier, loss) is C++ with the GIL released, in the `_samples` extension
+  (about 5x faster per transmitter and receiver pair, and receivers mix in parallel); numpy does it where the extension lacks it.
+- The air's mixing loops are vectorized: built for any CPU, with AVX2 and with AVX-512 (the CPU picks; `PYSDRLIB_SIMD` caps it, now also `avx512`), all giving the same bits.
+- The simulated radios' noise, tones, receiver flaws and the air's noise and phase noise are C++ too (counter-based noise, the same for any
+  block size and CPU; 5-40x faster than numpy). A given `seed` now makes different (equally random) noise than before, and the air and
+  `Sim` need the `_samples` extension: the numpy fallback of the air's mixing is gone.
+- A `Sim` has a `position` and `velocity` (`set_position`): the air delays what passes between two radios by their distance, stretches
+  time and shifts the carrier by their range rate (the Doppler), and with `Air(path_loss=True)` loses it to free space.
+
 ### Fixed
 
 - `open("host/")` on a server with nothing attached falls back to the one type it offers with no radio (`openable`), not to
