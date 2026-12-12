@@ -144,7 +144,7 @@ REMOTE_METHODS = frozenset("""
     rx_antennas tx_antennas rx_antenna_info tx_antenna_info set_rx_antenna set_tx_antenna get_rx_antenna get_tx_antenna
     clock_sources set_clock_source get_clock_source set_bias_t settings set_setting get_setting
     get_chains get_ports get_rx_ports get_tx_ports get_rx_order
-    sensors get_time set_time get_rx_freq_range get_tx_freq_range measure_tx_rx_latency
+    sensors get_time set_time get_rx_freq_range get_tx_freq_range measure_tx_rx_latency calibrate_tx
 """.split())
 
 # Never run for a client: lifecycle is C2's job, samples are streamed, `find` looks at the server's machine and network,

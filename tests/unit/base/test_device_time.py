@@ -129,3 +129,34 @@ def test_a_server_that_does_not_transmit_has_no_timed_transmit():
     caps = _caps.Capabilities(driver="x", channels={"rx": 1, "tx": 1}, timed_tx=True, tx_rx_latency=1e-6, full_duplex=True)
     quiet = _caps.without_tx(caps)
     assert not quiet.timed_tx and quiet.tx_rx_latency is None
+
+
+def test_a_usrp_tunes_its_transmitter_when_a_transmit_stream_starts(make_sdr, spec):
+    """The first tuning of a B2xx's transmit synthesizer puts a short carrier on the air: a program that only receives
+    never makes it (`initialize` tunes the transmitter in name only), and one that transmits makes it at `start_tx`"""
+    if spec.driver != "b210":
+        return
+    sdr = make_sdr()
+    sdr.open()
+    try:
+        sdr.initialize(freq=915e6, rate=1e6)
+        assert sdr.get_tx_freq() == 915e6 and not sdr.device.of("set_tx_freq")
+        sdr.start_rx()
+        sdr.stop_rx()
+        assert not sdr.device.of("set_tx_freq")
+        sdr.start_tx()
+        assert {f for f, _ in sdr.device.of("set_tx_freq")} == {915e6}
+        sdr.set_tx_freq(916e6)   # (while transmitting, it is at once)
+        assert sdr.device.of("set_tx_freq")[-1][0] == 916e6
+        sdr.stop_tx()
+        sdr.set_tx_freq(917e6)
+        assert sdr.device.of("set_tx_freq")[-1][0] == 916e6
+        sdr.start_tx()
+        assert sdr.device.of("set_tx_freq")[-1][0] == 917e6
+        sdr.stop_tx()
+        count = len(sdr.device.of("set_tx_freq"))
+        sdr.start_tx()
+        assert len(sdr.device.of("set_tx_freq")) == count   # (already there)
+        sdr.stop_tx()
+    finally:
+        sdr.close()

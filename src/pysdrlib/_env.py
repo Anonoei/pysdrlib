@@ -26,6 +26,11 @@ def set_ours(name: str, value: str):
     """Put pysdrlib's own choice in `name`"""
     os.environ[name] = os.environ[MARK + name] = value
 
+def unset_ours(name: str):
+    """Take `name` out of the environment again (a value `set_ours` put there for a while)"""
+    os.environ.pop(name, None)
+    os.environ.pop(MARK + name, None)
+
 def set_default(name: str, value: str):
     """`set_ours`, unless `name` is set already"""
     if name not in os.environ:

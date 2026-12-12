@@ -38,6 +38,13 @@ one clock, receiving at a rate the DDC made leaves the transmitter at the hardwa
 `start_tx(ports="TRX1")` selects a [named port](frontends.md#ports). Controls mirror receive: `set_tx_freq`,
 `set_tx_sample_rate`, `set_tx_gain`, `set_tx_gain_db`, `set_tx_antenna`, `set_tx_bandwidth` ([Controls](controls.md)).
 
+## Calibrating the transmitter
+
+A radio whose transmitter has a calibration (`caps.tx_calibration`: a B2xx) runs it only when asked, because a calibration
+puts a short carrier pulse on the air, which nothing asked for at a stream start or a tune. Until then its I/Q balance and
+LO leakage are as the chip was reset. For a transmission whose spectral purity matters, call `calibrate_tx()` after
+`set_tx_freq` (and after a retune of 100 MHz or more); it raises `err.NotSupported` on a radio without one.
+
 ## At a time
 
 A radio with a clock (`caps.timed_tx`: a USRP, and a simulated radio in an air) starts transmitting at a time of it:

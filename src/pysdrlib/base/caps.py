@@ -336,6 +336,7 @@ class Capabilities:
     # the antenna ports looped back (`Device.measure_tx_rx_latency`; None: not measured)
     tx_rx_latency: Optional[float] = None
     tx_rx_latency_measured: bool = False   # that figure was measured on this unit (False: a nominal figure the driver gives)
+    tx_calibration: bool = False   # `calibrate_tx()`: the transmitter is calibrated only when asked (a calibration puts a short carrier pulse on the air)
     loss_detection: str = "none"   # how much of the samples a receive stream loses it can show: see LOSS_DETECTION
     # the standard sensors `Device.sensors` gives on this radio, of ref_locked, lo_locked, temperature and clock_source
     sensors: tuple = ()
@@ -394,6 +395,7 @@ class Capabilities:
             "timed_tx": self.timed_tx,
             "tx_rx_latency": self.tx_rx_latency,
             "tx_rx_latency_measured": self.tx_rx_latency_measured,
+            "tx_calibration": self.tx_calibration,
             "loss_detection": self.loss_detection,
             "sensors": list(self.sensors),
             "freq": ranges(self.freq),
@@ -429,6 +431,7 @@ def without_tx(caps):
     out.timed_tx = False
     out.tx_rx_latency = None
     out.tx_rx_latency_measured = False
+    out.tx_calibration = False
     out.chains = [ch for ch in caps.chains if ch.direction != "tx"]
     return out
 
@@ -449,6 +452,7 @@ def from_json(obj) -> Capabilities:
         timed_tx=obj.get("timed_tx", False),
         tx_rx_latency=obj.get("tx_rx_latency"),
         tx_rx_latency_measured=obj.get("tx_rx_latency_measured", False),
+        tx_calibration=obj.get("tx_calibration", False),
         loss_detection=obj.get("loss_detection", "none"),
         sensors=tuple(obj.get("sensors", ())),
         freq=ranges(obj["freq"]),

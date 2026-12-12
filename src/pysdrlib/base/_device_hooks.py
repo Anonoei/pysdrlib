@@ -247,6 +247,11 @@ class _Hooks:
         {"ref_locked": bool, "lo_locked": bool, "temperature": deg C, "clock_source": str}, whichever it knows. Declare them in
         `caps.sensors`"""
         return {}
+    def _calibrate_tx(self, channel):
+        """Calibrate the transmitter at the frequency it is tuned to now (`calibrate_tx`; declare `caps.tx_calibration`). A radio
+        that calibrates it of its own accord at stream starts or tunes, as most do, is made to do so only here: a calibration puts
+        a carrier pulse on the air"""
+        raise err.NotSupported(f"{type(self).NAME} has no transmitter calibration to run")
     def _get_clock_source(self):
         """The reference in use, as the hardware says (default: the one last selected)"""
         return self._clock_source

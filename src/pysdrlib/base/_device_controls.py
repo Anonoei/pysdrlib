@@ -174,6 +174,26 @@ class _Controls:
         self._need_clock("set_time")
         self._finite(float(seconds), "Time")
         self._set_time(float(seconds), bool(at_pps))
+    def calibrate_tx(self, channel=0):
+        """Calibrate the transmitter (its I/Q balance and LO leakage) at the frequency it is tuned to now. A radio with
+        `caps.tx_calibration` calibrates it only here, never at a stream start, a tune or when it opens: a calibration sends a
+        short tone through the transmitter, a carrier pulse on the air (a B2xx: two, 11 ms apart, stronger than a minimum-gain
+        transmission), which a radio that did it of its own accord would put on the air with nothing asked for. So the
+        transmitter stays as it was reset (a mirror image and a carrier a few tens of dB below the signal) until this: call it
+        after `set_tx_freq`, again after a retune of 100 MHz or more, and before a transmission whose spectral purity matters.
+        **This transmits** (the calibration tone, at no gain you set). Raises `err.NotSupported` on a radio without it
+        (`caps.tx_calibration`), `err.Busy` while transmitting, and `err.InvalidValue` before the transmit frequency is set"""
+        self._ensure_open("calibrate_tx")
+        self._need_tx("tx")
+        self._check_channel("tx", channel)
+        if not self.caps.tx_calibration:
+            raise err.NotSupported(f"{type(self).NAME} has no transmitter calibration to run (caps.tx_calibration)")
+        if self._state["tx"]:
+            raise err.Busy("calibrate_tx: stop_tx() first")
+        if self.get_tx_freq(channel) is None:
+            raise err.InvalidValue("calibrate_tx: set the transmit frequency first (it calibrates where the transmitter is tuned)")
+        self.log.info("calibrate_tx(%s)", channel)
+        self._calibrate_tx(channel)
     def measure_tx_rx_latency(self, burst_seconds=0.002, repeat=3, timeout=10.0):
         """Measure the time from a sample leaving the transmitter (at a time of the radio's clock: `start_tx(at=)`) to the same
         sample in what the receiver reads (`RxMeta.hw_time`'s clock), and keep it in `caps.tx_rx_latency` (seconds, with

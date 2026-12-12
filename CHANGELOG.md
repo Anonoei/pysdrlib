@@ -3,7 +3,7 @@
 What changed in each release, newest first. Each release is tagged `vX.Y.Z` on GitHub, and the same version is on
 PyPI.
 
-## 0.10.0 (2026-12-10)
+## 0.10.0 (2026-12-11)
 
 A program needs to know less about which radio it has, and a radio no longer goes somewhere other than where it was
 put. The simulated radios and the air model much more.
@@ -89,6 +89,8 @@ Knowing less about the radio:
   falls short), "partial" or "complete" (every gap is in `RxMeta.gaps`). USRPs, the simulated radio and replays are complete.
 - `sensors()` names what every radio that has them reads the same way: `ref_locked`, `lo_locked`, `temperature` (°C) and
   `clock_source`; `caps.sensors` lists which. `get_clock_source()` reads the clock source back.
+- `calibrate_tx()`: calibrate the transmitter at the frequency it is tuned to, when you ask (`caps.tx_calibration`; a B2xx
+  has it, another radio raises `err.NotSupported`). It transmits the calibration tone, a short carrier pulse.
 - A level calibration point can carry `date` (ISO) and `temperature` (°C) of its measurement.
 - `start_tx(at=)`: a USRP's transmit stream starts at a time of its clock (`caps.timed_tx`), as `start_rx(at=)` does.
   `measure_tx_rx_latency()` transmits a burst into the receiver (a cable and attenuator) and measures the time from one to
@@ -185,6 +187,14 @@ Running a server and transmitting:
   from bladeRF 2025.10 (was 2024.05) and libhackrf from HackRF 2026.01.3 (was a commit from late 2025).
 
 ### Fixed
+
+- A B2xx puts nothing on the air until `start_tx`: UHD ran the AD9361's TX quadrature calibration, which sends a tone
+  through the transmitter (a short carrier pulse, two 11 ms apart, at the tuned frequency, well above a minimum-gain
+  transmission), when the radio was opened or the transmitter first tuned (`initialize` did, for a program that only
+  receives) and each time a transmit stream started. A patch of the vendored UHD (`tools/vendor/uhd/patches`) never runs
+  it, so the transmitter's I/Q balance keeps the chip's reset values (a tone's image 36 dBc below it, 49 dBc after) until
+  `calibrate_tx()` (below) runs; `PYSDRLIB_UHD_TX_CAL=auto` brings UHD's own calibration back. The transmitter is also tuned when `start_tx` starts the stream (`get_tx_freq` says the frequency
+  asked for meanwhile).
 
 - RTL-SDR: on a host where the first USB write while streaming stalls, a change of sample rate (or of LO offset) could
   leave the tuner's narrow filter of the old rate on, without an error: what was away from the centre was cut off.
