@@ -13,9 +13,10 @@ RUN useradd --uid 1000 --create-home pysdrlib \
     && chmod 1777 /home/pysdrlib /home/pysdrlib/.cache
 ENV HOME=/home/pysdrlib PYTHONUNBUFFERED=1
 WORKDIR /data
-# The release installed. 0.10.0 on: before it, a server let clients transmit without --allow-tx
-# (--only-binary: no wheel is an error, not a build)
-RUN pip install --no-cache-dir --only-binary=pysdrlib "pysdrlib[remote]==0.10.0" \
+# The release installed (the release workflow passes the tag's version). 0.10.0 on: before it, a server let clients
+# transmit without --allow-tx (--only-binary: no wheel is an error, not a build)
+ARG PYSDRLIB_VERSION=0.10.0
+RUN pip install --no-cache-dir --only-binary=pysdrlib "pysdrlib[remote]==$PYSDRLIB_VERSION" \
     && python -c "from pysdrlib.base.lib import _samples"
 USER pysdrlib
 # Eight radios, three ports each
