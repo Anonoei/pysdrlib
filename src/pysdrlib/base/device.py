@@ -427,6 +427,30 @@ class Device(_Tuning, _Gain, _Controls, _Info, _Stream, _Events, _Hooks):
         finally:
             self._rx_at = None
         self._state["rx"] = True
+    def set_rx_channels(self, channels):
+        """The channels the receive stream carries, changed while receiving: the stream is stopped and started again with
+        `channels` (one or several), and put back as it was if that fails. Not receiving: what the next `start_rx` carries.
+        A radio's stream can't change its channels without a gap, in the channels that stay as well: `RxMeta.index`
+        jumps, and the tracked gains are searched again, as at any start. Returns the channels"""
+        self._ensure_open("set_rx_channels")
+        chs = self._channel_list("rx", channels)
+        if chs == self._rx_channels:
+            return chs
+        if not self._state["rx"]:
+            self._set_rx_channels(self._hardware_rx_channels(chs))
+            self._rx_channels = chs
+            return chs
+        old = self._rx_channels
+        self.stop_rx()
+        try:
+            self.start_rx(channels=chs)
+        except BaseException:
+            try:
+                self.start_rx(channels=old)
+            except Exception:
+                self.log.exception("set_rx_channels: the stream of %s could not be started again", list(old))
+            raise
+        return chs
     def start_rx_at(self, at, channels=None, ports=None):
         """`start_rx(channels, ports, at=at)`: start receiving at a time (the radio's clock where it has one, else the
         computer's: see `start_rx`)"""

@@ -29,6 +29,12 @@ PyPI.
   server, not a driver", naming what to write instead.
 - `Browser.servers(wait=)` waits for a browser just made to hear its first answers, and `discover(errors=[])` without pyzmq
   lists the radios attached here and reports the servers it could not ask (it raised).
+- `tune_rx(freq)` centres the stream at a frequency the cheapest way: with the DDC where the band captured reaches it (no
+  retune, no gap), else with a retune, and an automatic antenna port is picked again either way.
+- `stream(heard={"stall", "unlocked", ...})` gives each block the events of those kinds heard since the last one
+  (`RxMeta.heard`, with the stream's `index`), so a program places them without a listener of its own.
+- `set_rx_channels(channels)` changes the channels of a running stream (stopped and started again, and put back if that
+  fails; there is a gap), and `rate_warning(rate)` says in words what the radio cannot do at a rate.
 - `RxMeta.join(pieces)` is the meta of blocks read one after another as one (gaps and events keep their place, samples
   missing between two pieces are a gap), and `RxGroup.read(latest=True)` reads the newest samples of every radio: what
   queued up is left out of each by the same time, so they stay aligned (`Aligned.skipped`).

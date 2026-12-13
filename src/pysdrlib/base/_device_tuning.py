@@ -34,6 +34,30 @@ class _Tuning:
         after it (`caps.retune_settle`), so the next `read` is all at the new frequency. Returns the frequency.
         A frequency the radio can't tune (`caps.freq`, through its chain) raises `err.InvalidValue`: nothing is moved"""
         return self._tune_freq(freq, "rx", channel, flush, refuse=True)
+    def tune_rx(self, freq, channel=0, flush=True):
+        """Centre the receive stream at `freq` [Hz, over the air] the cheapest way there is: with the software DDC
+        (`set_rx_offset`) where the band the radio captures reaches it, which doesn't retune the radio, so there is no wait for
+        its synthesizer and no gap in the samples, else with `set_rx_freq`. The antenna port stays the best one at `freq`
+        while it is left to the frequency (`is_rx_antenna_auto`), which only a retune does by itself. Not through the DDC
+        while `set_rx_lo_offset` keeps the LO off the centre (a pan would undo it). Returns the centre, as `get_rx_freq` says.
+        One call on a server, so what it does is not interleaved with another client's"""
+        self._ensure_open("tune_rx")
+        self._check_channel("rx", channel)
+        freq = float(freq)
+        if not math.isfinite(freq):
+            raise err.InvalidValue(f"the frequency is a number of Hz, not {freq:g}")
+        limit = self._rx_offset_limit()
+        if limit is not None and not self.get_rx_lo_offset(channel):
+            offset = self._rx_offset + freq - self.get_rx_freq(channel)
+            if abs(offset) <= limit + 1e-6:
+                if self.is_rx_antenna_auto(channel) and self._ports_to_pick("rx", channel):
+                    before = self._chain("rx", channel)
+                    self._auto_port("rx", channel, freq)
+                    if self._chain("rx", channel) is not before:   # (another chain moves frequencies differently: a retune says where)
+                        return self.set_rx_freq(freq, channel, flush)
+                self.set_rx_offset(offset, channel, flush)
+                return float(self.get_rx_freq(channel))
+        return self.set_rx_freq(freq, channel, flush)
     def set_tx_freq(self, freq=None, channel=0, after_queued=False):
         """Set the transmit center frequency (see `set_rx_freq`). Raises `err.NotSupported` on a receiver. A change takes
         effect at once, ahead of samples already written (a quarter of a second or more); after_queued=True first waits

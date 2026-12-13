@@ -47,6 +47,7 @@ Each call of `Device` below, as the generic code behaves (a driver's page says w
 | `set_tx_sample_rate` |  | `InvalidValue`, `Lost`, `NotOpen`, `NotSupported`, `StreamStalled` | yes |
 | `stream_start` |  |  |  |
 | `take_stream_changes` |  |  |  |
+| `tune_rx` | `flush` | `InvalidValue`, `Lost`, `NotOpen`, `NotSupported`, `StreamStalled` |  |
 
 ## Gain
 
@@ -125,6 +126,7 @@ Each call of `Device` below, as the generic code behaves (a driver's page says w
 | `get_rx_order` |  |  |  |
 | `get_rx_ports` |  |  |  |
 | `get_tx_ports` |  |  |  |
+| `rate_warning` |  | `InvalidValue`, `NotOpen` |  |
 | `set_chains` |  | `Lost`, `StreamStalled` |  |
 | `set_description` |  |  |  |
 | `set_level_table` |  |  |  |
@@ -165,6 +167,7 @@ Each call of `Device` below, as the generic code behaves (a driver's page says w
 | `get_samples` | `timeout` | `NotOpen` |  |
 | `initialize` | yes | `Busy`, `InvalidValue`, `Lost`, `NotOpen`, `NotStreaming`, `NotSupported`, `StreamStalled`, `Timeout` | yes |
 | `open` |  | `Busy`, `InvalidValue`, `Lost`, `NotOpen`, `NotSupported`, `StreamStalled` |  |
+| `set_rx_channels` | yes | `Busy`, `InvalidValue`, `NotOpen`, `NotStreaming` |  |
 | `start_rx` | yes | `Busy`, `InvalidValue`, `NotOpen` |  |
 | `start_rx_at` | yes | `Busy`, `InvalidValue`, `NotOpen` |  |
 | `start_tx` | yes | `Busy`, `InvalidValue`, `NotOpen`, `NotSupported` |  |

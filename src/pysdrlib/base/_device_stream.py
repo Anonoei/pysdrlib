@@ -166,7 +166,7 @@ class _Stream:
             self._track_read((channel,), out[None], [m])
         return (len(out), m) if meta else len(out)
     def stream(self, count, timeout=None, meta=False, channel=0, flush=True, on_drop=None, latest=False, stop=None,
-               cut=False):
+               cut=False, heard=None):
         """Blocks of `count` samples, in a `with` block that starts receiving (and stops it after) when it wasn't:
 
             with sdr.stream(65536) as s:
@@ -179,9 +179,12 @@ class _Stream:
         is being waited for (that partial block is discarded). Receiving a file that has ended (the `file` driver without
         `loop`), the loop ends too, after a last block of what was left, which is shorter.
         cut: end a block early where the frequency or rate changed inside it, and yield the rest as the next one, so each
-        block has one of each (`RxMeta.freq`, `.rate`)"""
+        block has one of each (`RxMeta.freq`, `.rate`)
+        heard: kinds of `on_event` ("stall", "unlocked", "locked"...) to collect for the loop: each block's `RxMeta.heard` has
+        the events of those kinds heard since the last one, `RxEvent`s with the stream's `index`, so a program places them
+        in what it reads without a listener of its own (`s.heard`: those no block has carried, after the loop ends)"""
         check_on_drop(on_drop)
-        return RxStream(self, count, timeout, meta, channel, flush, on_drop, latest, stop, cut, block=self._stream_block)
+        return RxStream(self, count, timeout, meta, channel, flush, on_drop, latest, stop, cut, heard, block=self._stream_block)
     def _stream_block(self, count, timeout, channel, latest, stop):
         """The next (samples, meta) for a `stream` loop, or None where it ends: `stop` was set, or the recording ran out"""
         ended = [False, False]   # [was over at the last empty wait, is over]

@@ -1,5 +1,6 @@
 """`Device`'s capabilities, station information and USB link"""
 import dataclasses
+from .. import units as _units
 from .. import warn
 from .. import err
 from . import caps as _caps
@@ -85,6 +86,19 @@ class _Info:
         warn.SlowLink(f"{type(self).NAME} is on a USB {_usb.name(speed)} link ({speed:g} Mbit/s), which {carries}, and "
                       f"{rate / 1e6:.4g} MS/s is set: expect dropped samples. A faster port, not shared through a hub, "
                       f"carries more (caps.info['usb_max_rate'])")
+
+    def rate_warning(self, rate=None, channels=None):
+        """What the radio can't do at `rate` [S/s] (default: the receive rate now) with `channels` streaming (default: those
+        the stream carries): "" when nothing, else a sentence for a log or a status line. Past `caps.max_rate` it is expected
+        to lose samples: an RTL-SDR over 2.56 MS/s, a B210 with two channels streaming over half its rate"""
+        self._ensure_open("rate_warning")
+        rate = float(self.get_rx_sample_rate() if rate is None else rate)
+        channels = len(self._rx_channels) if channels is None else (channels if isinstance(channels, int) else len(tuple(channels)))
+        most = self.caps.max_rate(channels)
+        if most is None or rate <= most * (1 + 1e-9):
+            return ""
+        return (f"{type(self).NAME} at {_units.format(rate, 'S/s')}: over the {_units.format(most, 'S/s')} it can keep up with"
+                + (f" streaming {channels} channels" if channels > 1 else "") + ", it is expected to lose samples")
 
     def set_description(self, text):
         """What this unit is to its owner ("BlackSDR B210"), as `caps.description` then says; None or "": nothing. For a

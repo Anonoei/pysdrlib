@@ -6,6 +6,7 @@ samples were received (`Device.get_rx_context`: what a recording keeps of the re
             if m.dropped: ...                      # samples were lost before or inside this block (m.gaps)
             if m.events: ...                       # the frequency / rate / gain changed inside it (m.events)
 """
+import collections
 import dataclasses
 import math
 import time
@@ -172,6 +173,7 @@ class RxMeta:
     gain_db: Optional[float] = None   # the total gain the block was received at, where the reader says (`sweep`)
     ref_locked: Optional[bool] = None  # the reference clock was locked when the block was read, as the radio last said (checked every `settings.events.LOCK_CHECK` s; False: part of the block may be off frequency; None: not known, or not asked: a remote device asks only while someone listens, `on_event`)
     overload: Optional[float] = None  # the share of the converter's samples at full scale since the last read, where a DDC took them (see below)
+    heard: tuple = ()  # what `Device.stream(heard=kinds)` heard of those kinds since the last block: `RxEvent`s, `index` the stream's (see `RxStream`)
 
     @property
     def dropped(self):
@@ -276,12 +278,23 @@ class RxStream:
     stop, cut and the end of a file: see `Device.stream`.
     """
     def __init__(self, device, count, timeout=None, meta=False, channel=0, flush=True, on_drop=None, latest=False,
-                 stop=None, cut=False, *, block):
+                 stop=None, cut=False, heard=None, *, block):
         self._block = block     # the device's: the next (samples, meta), or None where the loop ends
         self.device, self.count, self.timeout, self.meta, self.channel = device, int(count), timeout, meta, channel
         self.on_drop, self.latest, self.stop, self.cut = on_drop, latest, stop, cut
         self._flush = flush
         self._started = False
+        self._kinds = None if heard is None else frozenset(heard)
+        self._heard = collections.deque()   # events of those kinds, until a block says them (`heard`)
+
+    @property
+    def heard(self) -> tuple:
+        """The events of the kinds asked for with `stream(heard=)` not given to a block yet: after the loop ends, or an error
+        ends it (a stall's `RxEvent("stall")` comes before the `err.StreamStalled`), what the last block did not carry"""
+        return tuple(self._heard)
+
+    def _hear(self, event):
+        self._heard.append(event)
 
     def __enter__(self):
         if not self.device.state["rx"]:
@@ -291,9 +304,16 @@ class RxStream:
             self._started = True
         elif self._flush:
             self.device.flush()
+        if self._kinds is not None:
+            self.device.on_event(self._hear, kinds=self._kinds)
         return self
 
     def __exit__(self, *exc):
+        if self._kinds is not None:
+            try:
+                self.device.off_event(self._hear)
+            except ValueError:
+                pass
         if self._started and self.device.state["rx"]:
             self.device.stop_rx()
         self._started = False
@@ -309,7 +329,17 @@ class RxStream:
                 return
             x, m = block
             for x, m in (_cut(x, m) if self.cut else ((x, m),)):
-                yield (x, m) if self.meta else x
+                yield (x, self._with_heard(m)) if self.meta else x
+
+    def _with_heard(self, m):
+        """`m` with the events heard since the last block (`RxMeta.heard`; the first channel's, of several)"""
+        if not self._heard:
+            return m
+        heard = tuple(self._heard)
+        self._heard.clear()
+        if isinstance(m, list):
+            return [dataclasses.replace(m[0], heard=heard), *m[1:]]
+        return dataclasses.replace(m, heard=heard)
 
     def _next(self):
         """The next (samples, meta) for the loop, or None where it ends"""
