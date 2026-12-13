@@ -33,9 +33,8 @@ class TcpIq(NativeDevice):
     STALL_TIMEOUT = None          # the sender sets the pace, and a server may have no client yet
     MAX_BUFFER_SAMPLES = 2**24    # the rate is only declared: don't let it size a huge queue
     SAMPLE_FORMAT = convert.FLOAT32   # the default; `open(sample_format=...)` gives an instance its own
-    RATE_TOLERANCE = 0.1   # warn when samples arrive this far (relatively) from the declared rate ...
+    RATE_TOLERANCE = 0.05  # warn when samples arrive this far (relatively) from the declared rate ...
     RATE_WINDOWS = 3       # ... in this many measurements in a row (about a second each)
-    RATE_TOLERANCE = 0.05   # the share the rate samples arrive at may be off the one set before it is said
     WATCH = 0.5            # seconds between looks at the connection, to log what happens to it
 
     device: lib.tcpiq.device   # the extension's device (None until `open`)
