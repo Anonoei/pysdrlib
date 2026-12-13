@@ -13,6 +13,7 @@ import numpy as np
 import pytest
 
 import pysdrlib
+from pysdrlib.tcpiq import settings
 from pysdrlib import devices, err, testing
 from pysdrlib.base import convert
 
@@ -168,7 +169,7 @@ class TestServer:
             listening.on_event(late.append, kinds={"peer_connected", "peer_rate"})
             assert [e.kind for e in late] == ["peer_connected"] and late[0].detail   # (said to it at once)
 
-    def test_a_rate_that_is_not_the_one_set_is_said_again_when_the_rate_set_changes(self, listening):
+    def test_a_rate_that_is_not_the_one_set_is_said_again_when_the_rate_set_changes(self, listening, monkeypatch):
         import threading
         from types import SimpleNamespace
         fake = SimpleNamespace(listening=True, connections=1, replaced=0, peer="127.0.0.1:1", eof=False, rtl_header=False,
@@ -176,7 +177,7 @@ class TestServer:
         heard = []
         listening.on_event(heard.append, kinds={"peer_rate"})
         stop = threading.Event()
-        listening.WATCH = 0.01
+        monkeypatch.setattr(settings.tcpiq, "WATCH", 0.01)
         t = threading.Thread(target=listening._watch, args=(fake, stop), daemon=True)
         t.start()
         try:
@@ -396,8 +397,8 @@ class TestMeasuredRate:
         assert not [w for w in recwarn if "rate is declared" in str(w.message)]
         sender.join()
 
-    def test_a_mismatch_is_warned_once(self, listening):
-        listening.RATE_WINDOWS = 1
+    def test_a_mismatch_is_warned_once(self, listening, monkeypatch):
+        monkeypatch.setattr(settings.tcpiq, "RATE_WINDOWS", 1)
         listening.start_rx()   # declared 1 MS/s; the sender streams 200 kS/s
         sender = paced_sender(listening.port, 200e3, 3.0)
         with pytest.warns(UserWarning, match="rate is declared as 1,000,000") as caught:   # warn.RateMismatch
@@ -459,9 +460,9 @@ class TestMeasuredRate:
         assert listening.reconnect_timeout == 10.0
 
 
-def test_what_happens_to_the_connection_is_logged(listening, caplog):
+def test_what_happens_to_the_connection_is_logged(listening, caplog, monkeypatch):
     import logging
-    listening.WATCH = 0.02
+    monkeypatch.setattr(settings.tcpiq, "WATCH", 0.02)
     with caplog.at_level(logging.INFO, logger="pysdrlib"):
         with client(listening) as c:
             c.sendall(rtl_header() + tone(20_000).tobytes())
