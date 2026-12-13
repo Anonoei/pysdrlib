@@ -197,12 +197,14 @@ class RadioBrowser:
         self._uevents = self._listen_usb() if listen else None
         self.errors = []         # (server, exception) of the last look
         self._announcing = None
+        self._announce_error = None
         if announced:
             try:
                 from .remote.discovery import Browser
                 self._announcing = Browser(on_change=lambda servers: self._wake())
-            except Exception as exc:   # (no zeroconf: the listed servers are still looked at)
+            except Exception as exc:   # (no zeroconf: the listed servers are still looked at, and `errors` says so)
                 self.log.warning("servers announcing themselves can't be listened for: %s", exc)
+                self._announce_error = exc
         self._thread = threading.Thread(target=self._run, name="pysdrlib-radios", daemon=True)
         if block and not self._paused:
             self._look()         # (the first listing is ready when this returns)
@@ -288,11 +290,11 @@ class RadioBrowser:
         except OSError:
             pass
 
-    def _asked(self) -> list:
+    def _asked(self, errors=None) -> list:
         with self._lock:
             asked = list(targets._servers(self._servers))
         if self._announcing is not None:
-            asked += [targets.endpoint(s["address"]) for s in self._announcing.servers()]
+            asked += [targets.endpoint(s["address"]) for s in self._announcing.servers(errors=errors)]
         return targets.distinct_servers(asked)
 
     def _listen_usb(self):
@@ -332,7 +334,10 @@ class RadioBrowser:
     def _look(self):
         errors = []
         try:
-            found = targets.discover(servers=self._asked(), local=self._local, virtual=self._virtual, errors=errors,
+            asked = self._asked(errors)   # (a server announcing another protocol version is in `errors`)
+            if self._announce_error is not None:
+                errors.append(("announced", self._announce_error))
+            found = targets.discover(servers=asked, local=self._local, virtual=self._virtual, errors=errors,
                                      timeout=settings.radios.TIMEOUT, quiet=True)
         except Exception as exc:   # (a look that fails is tried again at the next one)
             self.log.warning("looking for radios failed: %s", exc)
