@@ -36,6 +36,27 @@ Radios
 - A server looks at its radios the moment Linux tells it a USB device came or went, not only every `--scan-interval`
   (a container is not told, and keeps to the interval). Its `list` reply carries a `revision` that changes when the radios do.
 
+Radios
+- `open("a,b/")` (and `"a,b/<driver>"`) picks among the servers named, as `open("*/", servers=[...])` does; `--remote` given twice
+  does the same. `open("*/", watch=True)` looks at a radio one of the servers hosts, the one receiving first.
+- `Device.now()` is the time `start_tx(at=)` and `start_rx(at=)` take, now: the radio's clock where it times transmits, else the
+  computer's, so a program needs no `get_time()` for one radio and `time.time()` for another.
+- `set_rx_sample_rate(rate, exact=True)` and `initialize(rate=..., exact_rate=True)` raise when the radio can only come near the
+  rate (it keeps the one it had), instead of settling for the nearest.
+- `set_rx_lo_offset("auto")` (and `initialize(lo_offset="auto")`) puts the LO just outside the band received, 0.6 of the rate off.
+- The file radio takes `speed=` (and `pysdrlib play --speed`): the recording is played faster or slower, with its own rate and times.
+- A viewer that does not read the stream hears the controls set while it runs (`on_event`), from the server's news, and
+  `get_controls_revision` counts them.
+
+Recording and gain
+- `pysdrlib.record(..., stop=event)` ends the recording when a `threading.Event` is set.
+- `read(count, progress=f)` reads a long block in pieces, calling `f(done, count, piece)` after each (True ends it early), and
+  returns the whole.
+- `find_gain(signal=(lo, hi), empty=(lo, hi))` finds the gain with the best SNR of one band over another that has none, less any
+  line that shows in the empty band at some gains only (distortion and spurs); `report=True` has the empty band's floor at each.
+- `sweep(keep=True)` holds the gain from tile to tile for a sweep that goes on: a tile that clips steps it down and is read
+  again, and every few tiles a step up is tried. A sweep with `gain="auto"` reads a tile that clips again at a lower gain too.
+
 Gain
 - `set_rx_gain_mode("track", inline=False)` leaves the gain search to the program: `read` only notes that one is due
   (`track_due()`), and `track_gain()` runs it where the program can wait. A search is a few dozen reads of its own, which

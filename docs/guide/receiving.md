@@ -51,6 +51,18 @@ arrived, any number, without waiting.
 `RxMeta` ([reference](../api/stream.md)) says where the block is in the stream and what happened inside it: lost
 samples (`gaps`), retunes (`events`), and the radio's own timestamp where it has one (UHD, a replayed recording).
 
+A long read can say how far it is, and end early:
+
+```python
+x, meta = sdr.read(10_000_000, meta=True,
+                   progress=lambda done, total, piece: print(done, total) or stop.is_set())   # True ends it there
+```
+
+`pysdrlib.record(sdr, path, stop=event)` ends a recording the same way, when the `threading.Event` is set.
+
+`sdr.now()` is the time `start_tx(at=)` and `start_rx(at=)` take, now: the radio's clock where it has one that times
+transmits, else the computer's, so `sdr.now() + 2` is two seconds ahead on any radio.
+
 ## Retuning
 
 ```python
@@ -185,6 +197,10 @@ on simulated radios in an air never touches a radio on the bench.
 ```
 
 ## Streams and sweeps
+
+A sweep that goes on (`repeat=True`) holds its gain from tile to tile with `keep=True`: a tile that clips has the gain
+stepped down (3 dB) and is read again, and every few tiles one step up is tried and kept unless that clips. With `gain="auto"`
+a tile that clips is read again at a lower gain too.
 
 ```python
 --8<-- "examples/receiving.py:stream"

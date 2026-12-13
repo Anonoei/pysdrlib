@@ -150,6 +150,17 @@ for block in sdr.stream(65536):   # searched after the first block, then when ne
     ...
 ```
 
+A program that knows where its signal is and where there is none asks for the gain between them:
+
+```python
+sdr.find_gain(signal=(99.6e6, 99.9e6), empty=(100.3e6, 100.6e6))   # Hz over the air
+```
+
+The gain it sets is the least that is within 0.5 dB of the best SNR of the first band over the second, less the strongest
+line in the empty band that shows at that gain and not at all the others (distortion, a spur). `set_rx_lo_offset("auto")`
+puts the LO just outside the band received (0.6 of the rate off); `set_rx_sample_rate(rate, exact=True)` raises where the
+radio can only make a rate near it.
+
 ## Antennas
 
 ```python

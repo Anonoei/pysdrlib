@@ -46,6 +46,10 @@ The recording is delivered on a thread, paced to its sample rate (`realtime=Fals
 SigMF capture is a retune. Retuning it changes only the frequency reported, not the samples. A server hosts it like a radio:
 `pysdrlib server --open file:path=capture.sigmf,loop=true`.
 
+A recording plays faster or slower than it was made with `speed=`: `pysdrlib.open("file", path="cap.sigmf", speed=4)` delivers
+it four times as fast, with its own rate and times (opening it at `rate=fs*4` would mislabel it); `pysdrlib play --speed 4` does
+the same.
+
 ## Transmitting into a file
 
 ```python

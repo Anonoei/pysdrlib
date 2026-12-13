@@ -141,6 +141,13 @@ On Linux and Windows a USB plug or unplug is noticed at once; elsewhere, and in 
 at every `settings.radios.INTERVAL` seconds. A server does the same on its side, so what a client sees is as fresh as the
 server's scan (`--scan-interval`) or its USB events. Ask `pysdrlib.has("RadioBrowser")` before using it.
 
+One string can name several servers to pick among: `pysdrlib.open("radiohost,lab:5556/")` (`"a,b/<driver>"` too) is
+`open("*/", servers=["radiohost", "lab:5556"])`, and `--remote` given twice does the same. `open("*/", watch=True)` looks at
+a radio one of them hosts, the one receiving first.
+
+A program that only watches (it does not read the stream) hears the controls its controller sets, while a stream runs too:
+`sdr.on_event(callback, kinds={"gain", "freq"})` is called from the server's news, and `get_controls_revision()` moves.
+
 `PYSDRLIB_SERVERS` lists the servers `pysdrlib.discover()` and `pysdrlib ls --servers` ask by default. `PYSDRLIB_RADIO=radiohost/` points every program that opens "a radio" (`pysdrlib.open()`, or a command given none) at a server's.
 
 ## Sharing a radio between programs on one machine
