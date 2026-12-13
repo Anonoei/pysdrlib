@@ -396,7 +396,8 @@
    "tx_gain",
    "lo_offset",
    "gain_seconds",
-   "headroom_db"
+   "headroom_db",
+   "exact_rate"
   ],
   "is_controller": null,
   "is_rx_antenna_auto": [
@@ -420,6 +421,7 @@
    "repeat",
    "timeout"
   ],
+  "now": [],
   "off_event": [
    "callback"
   ],
@@ -588,7 +590,8 @@
   "set_rx_sample_rate": [
    "rate",
    "channel",
-   "flush"
+   "flush",
+   "exact"
   ],
   "set_setting": [
    "name",
@@ -853,6 +856,6 @@
    "timeout"
   ]
  },
- "digest": "028bed2d03a3d101cf323b54a499d4878b63388e",
+ "digest": "dcaf4e6f7e075df080e6bcde77840e8ab90e59a3",
  "level": 2
 }

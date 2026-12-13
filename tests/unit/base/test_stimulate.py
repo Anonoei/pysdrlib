@@ -140,3 +140,29 @@ def test_a_queue_held_back_by_a_timed_start_is_not_a_stall(sdr):
         sdr._tx_drain()
     held = time.monotonic() - began
     assert free < 0.4 and held >= 0.5 + 0.1 - 0.05
+
+
+def test_now_is_a_time_start_tx_takes_on_a_radio_with_or_without_a_clock():
+    import time
+    import pysdrlib
+    with pysdrlib.open("sim") as sdr:
+        t = sdr.now()
+        assert abs(t - (sdr.get_time() if sdr.caps.timed_tx and not sdr._tx_by_host else time.time())) < 1.0
+        assert pysdrlib.has("now")
+
+
+def test_an_exact_rate_refuses_what_the_radio_can_only_come_near():
+    import pytest
+    import pysdrlib
+    from pysdrlib import err
+    with pysdrlib.open("sim") as sdr:
+        sdr.set_rx_sample_rate(1e6)
+        real = sdr._tune_rate
+        def near(rate, *a, **k):
+            made = real(rate, *a, **k)
+            return made if rate == 1e6 else made + 500.0    # (a radio that makes the rate nearest the one asked for)
+        sdr._tune_rate = near
+        with pytest.raises(err.InvalidValue):
+            sdr.set_rx_sample_rate(2e6, exact=True)
+        assert sdr.get_rx_sample_rate() == 1e6
+        assert sdr.set_rx_sample_rate(2e6, exact=1000) is not None

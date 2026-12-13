@@ -188,6 +188,14 @@ class _Controls:
         """The device's time [s]. Raises `err.NotSupported` for a radio without a clock (`caps.hardware_time`)"""
         self._need_clock("get_time")
         return self._get_time()
+    def now(self):
+        """The time `start_tx(at=)` and `start_rx(at=)` take, now: the radio's clock (`get_time`) where it times transmits, else the
+        computer's (`time.time()`). `now() + 2` is two seconds from now, on any radio (`get_time` raises for one with no clock).
+        Over a server it is the server's"""
+        self._ensure_open("now")
+        if self.caps.timed_tx and not self._tx_by_host:
+            return self.get_time()
+        return time.time()
     def sample_time(self, meta, offset=0):
         """When sample `offset` of the block `meta` describes was received, as a time `start_tx(at=)` takes: the radio's
         clock (`RxMeta.hw_time`) where it times transmits, else the computer's (`time.time()`, seconds since 1970), which

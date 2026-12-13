@@ -99,6 +99,7 @@ Each call of `Device` below, as the generic code behaves (a driver's page says w
 | `measure_rx_start_latency` | `timeout` | `NotSupported` |  |
 | `measure_tx_rx_latency` | `timeout` | `Busy`, `InvalidValue`, `NotOpen`, `NotSupported` |  |
 | `measure_tx_start_latency` | `timeout` | `Busy`, `InvalidValue`, `NotOpen`, `NotSupported` |  |
+| `now` |  | `NotOpen`, `NotSupported` |  |
 | `rx_antenna_info` |  | `InvalidValue` |  |
 | `rx_antennas` |  | `InvalidValue` |  |
 | `sample_time` |  | `NotSupported` |  |

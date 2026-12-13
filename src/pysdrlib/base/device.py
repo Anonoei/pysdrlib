@@ -317,11 +317,13 @@ class Device(_Tuning, _Gain, _Controls, _Info, _Stream, _Events, _Hooks):
         self._tune_rate(self.get_rx_sample_rate(), "rx", 0, False)
         for ch in range(self.caps.channels.get("rx") or 1):   # (held to this unit's range: not a value anyone asked for)
             self._tune_freq(self.get_rx_freq(ch), "rx", ch, False)
-    def initialize(self, freq=None, rate=None, rx_gain=None, tx_gain=None, lo_offset=None, gain_seconds=None, headroom_db=None):
+    def initialize(self, freq=None, rate=None, rx_gain=None, tx_gain=None, lo_offset=None, gain_seconds=None, headroom_db=None,
+                   exact_rate=False):
         """Tune the receiver (and the transmitter, where it has its own synthesizer) to `freq` and `rate`, and set the gains.
         Each gain is what `set_rx_gain` takes (a fraction, `units.dB(30)` or, to receive, "auto" or "auto-clip"), None (the defaults), or
         a receive gain mode kept (`set_rx_gain_mode`: "agc", "track" or "track-clip"), or
         a dict of stages, `{"IF": units.dB(16), "BB": 0.5}` (see `rx_gain_stages()`; a stage not named keeps the device's).
+        exact_rate: as `set_rx_sample_rate(exact=)`: a rate the radio can only come near raises (the frequency is set by then).
         lo_offset: `set_rx_lo_offset` [Hz], set before a gain is searched for (the search is of what the radio then reads).
         gain_seconds, headroom_db: how long each look of a gain search is, and how far below the gain found to stay, for
         "auto", "auto-clip", "track" and "track-clip" (`find_gain`, `set_rx_gain_mode`)
@@ -329,7 +331,7 @@ class Device(_Tuning, _Gain, _Controls, _Info, _Stream, _Events, _Hooks):
         self.log.trace("initialize(freq=%s, rate=%s, rx_gain=%s, tx_gain=%s)", freq, rate, rx_gain, tx_gain)
         self._ensure_open("initialize")
         freq = self.set_rx_freq(freq)
-        rate = self.set_rx_sample_rate(rate)
+        rate = self.set_rx_sample_rate(rate, exact=exact_rate)
         can_tx = type(self).CAN_TRANSMIT and bool(self.caps.channels.get("tx"))   # (this unit, as opened, may not)
         if can_tx and self.caps.shared.get("freq") != "device":   # a transmitter of its own
             self._tune_freq(freq, "tx", 0, False)   # (held: its chain may not reach where the receiver's does)

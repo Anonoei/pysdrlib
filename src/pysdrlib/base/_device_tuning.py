@@ -9,12 +9,26 @@ from .stream import RxContext, StreamChanges
 
 class _Tuning:
     # ------------------------------------------------------------------ tuning
-    def set_rx_sample_rate(self, rate=None, channel=0, flush=False):
+    def set_rx_sample_rate(self, rate=None, channel=0, flush=False, exact=False):
         """Set the receive sample rate (the nominal one: a frequency correction is applied to what the hardware is asked
         for). What else changes with it: `caps.shared["rate"]` (a device with one clock for both directions sets both).
         flush: while receiving, discard the samples from before the change. A rate beyond what the radio makes is held to
-        it with a warning (`strict`: raises). Returns the rate in effect"""
-        return self._tune_rate(rate, "rx", channel, flush)
+        it with a warning (`strict`: raises). Returns the rate in effect.
+        exact: a rate the radio can only come near (it makes the nearest it has) raises `err.InvalidValue` instead, and the rate
+        stays what it was; a number is the most it may differ by, in Hz (True: a millionth of the rate)"""
+        before = self._tuning.get(("rate", self._direction("rx", channel), channel), self._now_rate) if exact else None
+        made = self._tune_rate(rate, "rx", channel, flush)
+        if exact and rate is not None:
+            self._check_exact(rate, made, exact, before, channel)
+        return made
+    def _check_exact(self, rate, made, exact, before, channel):
+        """Refuse (and put the receive rate back) when `made` is not the `rate` asked for, within `exact`"""
+        slack = 1e-6 * abs(rate) if exact is True else float(exact)
+        if abs(made - rate) <= slack:
+            return
+        if before:
+            self._tune_rate(before, "rx", channel, False)
+        raise err.InvalidValue(f"{type(self).NAME} can't make a sample rate of {rate:,.0f} Hz: the nearest it has is {made:,.0f} Hz")
     def set_tx_sample_rate(self, rate=None, channel=0):
         """Set the transmit sample rate (see `set_rx_sample_rate`). A rate beyond `caps.rates` raises `err.InvalidValue`
         (a waveform sent at another rate is another signal): there is no DDC to transmit through. Raises

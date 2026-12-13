@@ -83,11 +83,13 @@ class _Calls:
             return self.set_rx_gain_mode(gain, channel=channel)
         return self._call("set_rx_gain", gain, stage=stage, channel=channel, flush=flush)
 
-    def initialize(self, freq=None, rate=None, rx_gain=None, tx_gain=None, lo_offset=None, gain_seconds=None, headroom_db=None):
+    def initialize(self, freq=None, rate=None, rx_gain=None, tx_gain=None, lo_offset=None, gain_seconds=None, headroom_db=None,
+                   exact_rate=False):
         auto = isinstance(rx_gain, str) and rx_gain in _capture.AUTO
         kept = rx_gain if isinstance(rx_gain, str) and rx_gain in units.GAIN_MODES else None
         _track.check_search("track" if auto else kept or "manual", gain_seconds, headroom_db)
-        context = self._call("initialize", freq=freq, rate=rate, rx_gain=None if auto or kept else rx_gain, tx_gain=tx_gain)
+        context = self._call("initialize", freq=freq, rate=rate, rx_gain=None if auto or kept else rx_gain, tx_gain=tx_gain,
+                             exact_rate=exact_rate)
         if lo_offset is not None:   # (before a gain is searched for: it is of what the radio then reads)
             self.set_rx_lo_offset(lo_offset)
         if kept:
