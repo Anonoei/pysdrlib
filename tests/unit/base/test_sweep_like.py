@@ -1,4 +1,6 @@
 """sweep(like=): a channel swept as another is received"""
+import pytest
+
 import pysdrlib
 from pysdrlib import units
 
@@ -31,3 +33,16 @@ def test_every_step_with_meta_says_its_clip_share_before_the_offset_shift():
         ((_, _, m),) = list(sdr.sweep([100e6], count=4096, meta=True, offset=100e3))
         assert m.clip is not None and m.clip > 0.1
         assert list(sdr.sweep([100e6], count=1024))[0][1].shape == (1024,)
+
+
+def test_sweep_find_gives_the_search_its_options():
+    import pysdrlib
+    with pysdrlib.open("sim") as sdr:
+        sdr.initialize(freq=100e6, rate=1e6)
+        seen = []
+        real = sdr.find_gain
+        sdr.find_gain = lambda **kw: (seen.append(kw), real(**kw))[1]
+        list(sdr.sweep(100e6, 101e6, 1e6, count=4096, gain="auto-clip", find={"max_clip": 0.01, "headroom_db": 3}))
+        assert seen and all(k["max_clip"] == 0.01 and k["headroom_db"] == 3 for k in seen)
+        with pytest.raises(pysdrlib.err.InvalidValue):
+            list(sdr.sweep(100e6, 101e6, 1e6, gain="auto", find={"nope": 1}))

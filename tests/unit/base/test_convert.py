@@ -264,3 +264,22 @@ class TestFourBitAndHalf:
     def test_listed_for_tcpiq(self):
         from pysdrlib import tcpiq
         assert {"ci4", "cf16", "cf16_be"} <= set(tcpiq.FORMATS)
+
+
+@pytest.mark.parametrize("name", ALL)
+def test_a_call_can_cap_the_loops_it_runs_and_gets_the_same_samples(name):
+    fmt = ALL[name]
+    iq = tone(1003)
+    raw = fmt.from_complex64(iq)
+    assert np.array_equal(fmt.from_complex64(iq, simd="generic"), raw)
+    assert np.array_equal(fmt.to_complex64(raw, simd="generic"), fmt.to_complex64(raw))
+    out = np.zeros(len(iq), np.complex64)
+    assert fmt.decode_into(raw, out, simd="generic") == len(iq)
+
+
+def test_a_cap_is_one_call_and_a_bad_level_is_refused():
+    fmt = convert.INT16
+    raw = fmt.from_complex64(tone(64))
+    with pytest.raises(ValueError):
+        fmt.to_complex64(raw, simd="sse9")
+    assert fmt.outside(tone(64), simd="generic") == fmt.outside(tone(64))

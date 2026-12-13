@@ -318,7 +318,9 @@ class _Hooks:
         self._finite(at, f"{name}: at")
         now = self.get_time() if hardware else time.time()
         if not at > now:
-            raise err.InvalidValue(f"{name}: at={at:.3f} is not after the {'device' if hardware else 'computer'}'s time now, {now:.3f}")
+            late = err.Late(f"{name}: at={at:.3f} is not after the {'device' if hardware else 'computer'}'s time now, {now:.3f}")
+            late.at, late.now = at, now
+            raise late
         return at
     def _start_by_host(self, direction, at):
         """Start a stream by the computer's clock, for a radio with none of its own: wait for `at`, then start (a driver

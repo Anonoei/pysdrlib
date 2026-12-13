@@ -101,6 +101,7 @@ Each call of `Device` below, as the generic code behaves (a driver's page says w
 | `measure_tx_start_latency` | `timeout` | `Busy`, `InvalidValue`, `NotOpen`, `NotSupported` |  |
 | `rx_antenna_info` |  | `InvalidValue` |  |
 | `rx_antennas` |  | `InvalidValue` |  |
+| `sample_time` |  | `NotSupported` |  |
 | `sensors` |  | `InvalidValue`, `NotOpen` |  |
 | `set_bias_t` |  | `NotOpen` |  |
 | `set_clock_source` |  | `Lost`, `NotOpen`, `NotSupported`, `StreamStalled` |  |
@@ -121,16 +122,22 @@ Each call of `Device` below, as the generic code behaves (a driver's page says w
 
 | Call | Waits | Raises | Clamps |
 | --- | --- | --- | --- |
+| `abilities` | yes | `NotOpen` |  |
+| `can` | yes | `NotOpen` |  |
 | `disable_tx` | yes | `NotOpen`, `NotStreaming` |  |
 | `get_caps` |  |  |  |
 | `get_chains` |  |  |  |
+| `get_gain_table` |  |  |  |
 | `get_ports` |  |  |  |
+| `get_rx_gain_actual_db` |  | `InvalidValue`, `NotOpen` |  |
+| `get_rx_gain_error_db` |  | `InvalidValue`, `NotOpen` |  |
 | `get_rx_order` |  |  |  |
 | `get_rx_ports` |  |  |  |
 | `get_tx_ports` |  |  |  |
 | `rate_warning` |  | `InvalidValue`, `NotOpen` |  |
 | `set_chains` |  | `Lost`, `StreamStalled` |  |
 | `set_description` |  |  |  |
+| `set_gain_table` |  |  |  |
 | `set_level_table` |  |  |  |
 | `set_ports` |  | `InvalidValue`, `NotOpen` |  |
 | `set_rx_chain` |  | `InvalidValue`, `Lost`, `NotOpen`, `NotSupported`, `StreamStalled` |  |
@@ -146,6 +153,7 @@ Each call of `Device` below, as the generic code behaves (a driver's page says w
 | `flush` |  | `Lost`, `NotOpen`, `StreamStalled` |  |
 | `get_controls_revision` |  |  |  |
 | `get_tx_stats` |  |  |  |
+| `put_on_gain` |  | `InvalidValue`, `NotOpen`, `NotSupported` |  |
 | `read` | `timeout` | `InvalidValue`, `Lost`, `NotOpen`, `NotStreaming`, `NotSupported`, `StreamStalled`, `Timeout` |  |
 | `read_available` | yes | `InvalidValue`, `Lost`, `NotOpen`, `StreamStalled` |  |
 | `read_into` | `timeout` | `InvalidValue`, `Lost`, `NotOpen`, `NotStreaming`, `NotSupported`, `StreamStalled`, `Timeout` |  |
@@ -155,6 +163,7 @@ Each call of `Device` below, as the generic code behaves (a driver's page says w
 | `tx_pipeline` |  | `InvalidValue` |  |
 | `wait_available` | `timeout` | `InvalidValue`, `NotOpen` |  |
 | `write` | `timeout` | `InvalidValue`, `NotOpen`, `NotStreaming`, `NotSupported` |  |
+| `write_burst` | `timeout` | `Busy`, `InvalidValue`, `NotOpen`, `NotStreaming`, `NotSupported` |  |
 
 ## Events
 

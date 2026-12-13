@@ -99,13 +99,19 @@ def is_target(text) -> bool:
     return isinstance(text, str) and ("/" in text or "@" in text)
 
 
-_SERVER_LIKE = re.compile(r"^(tcp|ipc|inproc)://|^\[?[\w.\-:]+\]?:\d{1,5}$|^\d{1,3}(\.\d{1,3}){3}$")
+_SERVER_LIKE = re.compile(r"^(tcp|ipc|inproc)://|^\[?[\w.\-:]+\]?:\d{1,5}$|^\d{1,3}(\.\d{1,3}){3}$|^[A-Za-z0-9]([A-Za-z0-9\-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9\-]*[A-Za-z0-9])?)+$")
+
+_FILE_SUFFIXES = {"sigmf", "sigmf-data", "sigmf-meta", "json", "wav", "iq", "raw", "bin", "dat", "txt", "toml", "csv", "npy"}
 
 def is_server_address(text) -> bool:
     """Whether `text` is written as a server's address rather than a driver's name or a target: "192.168.1.10:5555",
-    "radiohost:5556", "10.0.0.5", "tcp://host", "ipc:///run/pysdrlib" (a bare host name is not told from a driver's: the
-    server is "radiohost/")"""
-    return isinstance(text, str) and bool(_SERVER_LIKE.search(text.strip()))
+    "radiohost:5556", "10.0.0.5", "radiohost.lan" (a name with a dot: no driver has one), "tcp://host", "ipc:///run/pysdrlib" (a bare
+    host name is not told from a driver's: the server is "radiohost/")"""
+    if not isinstance(text, str) or not _SERVER_LIKE.search(text.strip()):
+        return False
+    from .base.formats import EXTENSIONS
+    last = text.strip().rpartition(".")[2].lower()   # (a file's name: "capture.sigmf", "rec.cf32")
+    return not ("://" not in text and ":" not in text and (last in EXTENSIONS or last in _FILE_SUFFIXES))
 
 
 STREAMS = ("tcpiq", "udpiq")   # the URL schemes that name a stream of raw I/Q (the driver of the same name)

@@ -25,6 +25,7 @@ raises `err.InvalidValue`: the radio is never put somewhere else. Other values o
 are clamped with a warning, or raise too with `strict = True`.
 """
 import inspect
+import time
 from types import MappingProxyType
 from typing import Any
 
@@ -201,12 +202,14 @@ class Device(_Tuning, _Gain, _Controls, _Info, _Stream, _Events, _Hooks):
         self._description = None   # given with set_description (or a server's frontends file)
         self._info = {}       # set_station
         self._tx_disabled = False   # disable_tx
+        self._gain_table = []    # set_gain_table (`station.GainPoint`s)
         self._level_table = []   # set_level_table (`station.LevelPoint`s)
         self._rx_order = None   # the order the hardware is asked for several channels in (see set_rx_order)
         self._caps = None
         self._caps_open = False
         self._usb_speed = None      # the USB link's Mbit/s, once known (`base.usb`)
         self._trackers = {}         # channel -> `track.Tracker` (gain mode "track" or "track-clip")
+        self._tuned_at = None       # time.monotonic() of the last retune made while not receiving (its settling may run into the next start)
         self._gain_seen = {}        # channel -> the total gain at the end of the last block `read(at_gain=)` gave
         self._control_rev = 0       # controls set so far (`controls_revision`)
         self._headroom = {}         # channel -> the headroom a tracking mode is given (`set_rx_gain_headroom`)
@@ -430,6 +433,16 @@ class Device(_Tuning, _Gain, _Controls, _Info, _Stream, _Events, _Hooks):
         finally:
             self._rx_at = None
         self._state["rx"] = True
+        self._skip_settling_at_start()
+    def _skip_settling_at_start(self):
+        """A retune made just before the stream started is still settling (`caps.retune_settle`): skip what remains of it, as
+        for a retune made while receiving, so the first block is all at the new frequency"""
+        tuned, self._tuned_at = self._tuned_at, None
+        if tuned is None or not self.caps.retune_settle or not self._now_rate:
+            return
+        left = self.caps.retune_settle - (time.monotonic() - tuned)
+        if left > 0:
+            self._rxstate.discard_before(int(left * self._now_rate))
     def set_rx_channels(self, channels):
         """The channels the receive stream carries, changed while receiving: the stream is stopped and started again with
         `channels` (one or several), and put back as it was if that fails. Not receiving: what the next `start_rx` carries.

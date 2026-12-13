@@ -53,7 +53,7 @@ class _Stream:
         port: in place of `channel`, a named port of `rx_ports`, or several.
         at_gain: the total gain [dB] to put the samples on: what was received while the gain changed (tracking, a search,
         another program's change: the "gain" events of `RxMeta.events`) is scaled by what each stretch's gain was against it, so
-        a signal that stays does not move as the gain follows it. The block's `RxMeta.gain_db` is then `at_gain`. A program
+        a signal that stays does not move as the gain follows it. The block's `RxMeta.gain_db` is then `at_gain`, and `gain_end_db` the gain it was received at, at its end. A program
         keeps the reference (the gain it began at); the first block read after a stream starts takes the gain then in effect
         for what came before its first change
         channel: one of `rx_channels` (default 0), or several (a sequence): then a (channels, count) array whose rows start at
@@ -68,16 +68,31 @@ class _Stream:
         so a read made as one is still on its way returns samples from before it, and `RxMeta.freq` says so"""
         check_on_drop(on_drop)
         try:
-            if at_gain is None:
-                return self._read(count, timeout, meta, channel, on_drop, latest, port)
-            samples, metas = self._on_gain(self._read(count, timeout, True, channel, on_drop, latest, port), channel, port, float(at_gain))
+            if not meta and at_gain is None:
+                if self._gain_seen:
+                    self._gain_seen.clear()   # (the gain is not followed through a read that has no meta: the next one starts from the radio's)
+                return self._read(count, timeout, False, channel, on_drop, latest, port)
+            samples, metas = self._on_gain(self._read(count, timeout, True, channel, on_drop, latest, port), channel, port,
+                                           None if at_gain is None else float(at_gain), latest)
             return (samples, metas) if meta else samples
         except err.StreamStalled as exc:
             self._announce_stall(exc, None if channel is None or port is not None else channel if np.isscalar(channel) else channel[0])
             raise
 
-    def _on_gain(self, out, channel, port, ref):
-        """A read's (samples, meta) put on gain `ref` (`read(at_gain=)`)"""
+    def _gain_start(self, ch, m, latest=False):
+        """The total gain [dB] at the first sample of the block `m` of channel `ch` as this device's reads followed it (None: the
+        radio has no gain to say)"""
+        start = self._gain_seen.get(ch)
+        changes = _levels.gain_changes(m)
+        if start is None or ((latest or m.discarded) and not changes):
+            # (the first block, or samples were skipped: a gain change among them is not in this block's events, so it began
+            # at the radio's gain now, nothing having changed since)
+            start = changes[0][1] if changes and start is None else self.get_rx_gain_db(channel=ch)
+        return start
+
+    def _on_gain(self, out, channel, port, ref, latest=False):
+        """A read's (samples, meta) with each block's `gain_start_db` and `gain_end_db`, and put on gain `ref` (`read(at_gain=)`)
+        unless that is None"""
         samples, metas = out
         chans = (0 if channel is None else channel) if port is None else self._port_channels(port, channel)
         many = not np.isscalar(chans)
@@ -85,13 +100,35 @@ class _Stream:
         rows = samples if many else samples[None]
         metas = list(metas) if many else [metas]
         for i, (ch, m) in enumerate(zip(chans, metas)):
-            start = self._gain_seen.get(ch)
+            try:
+                start = self._gain_start(ch, m, latest)
+            except (err.Error, TimeoutError, OSError):   # (a radio that can't say its gain: a read that only wants the samples goes on)
+                if ref is not None:
+                    raise
+                continue
             if start is None:
-                changes = _levels.gain_changes(m)
-                start = changes[0][1] if changes else self.get_rx_gain_db(channel=ch)
-            rows[i], self._gain_seen[ch] = _levels.to_gain(rows[i], m, start, ref)
-            metas[i] = dataclasses.replace(m, gain_db=ref)
+                continue
+            changes = _levels.gain_changes(m)
+            if ref is None:
+                self._gain_seen[ch] = changes[-1][1] if changes else start
+                metas[i] = dataclasses.replace(m, gain_start_db=start, gain_end_db=self._gain_seen[ch])
+            else:
+                rows[i], self._gain_seen[ch] = _levels.to_gain(rows[i], m, start, ref)
+                metas[i] = dataclasses.replace(m, gain_db=ref, gain_start_db=start, gain_end_db=self._gain_seen[ch])
         return (rows if many else rows[0]), (metas if many else metas[0])
+
+    def put_on_gain(self, samples, meta, ref_db, actual=False):
+        """Samples of a block already read (one channel's, as received) as they would have been at `ref_db` of total gain: each stretch
+        scaled by what its gain was against it, from `RxMeta.gain_start_db` (set on every block read with `meta=True`) and the
+        block's gain events. actual: by the gains the radio really has (`set_gain_table`, `get_rx_gain_error_db`) in place of those it
+        reports. For a program that keeps the samples as received too (peak and clip detection, recording). Raises
+        `err.NotSupported` for a block with no `gain_start_db`"""
+        if meta.gain_start_db is None:
+            raise err.NotSupported("put_on_gain: the block has no gain_start_db (read it with meta=True from a radio with a gain)")
+        adjust = None
+        if actual:
+            adjust = lambda g: g + self.get_rx_gain_error_db(meta.channel, g)
+        return _levels.to_gain(np.asarray(samples), meta, meta.gain_start_db, float(ref_db), adjust)[0]
 
     def _read(self, count, timeout, meta, channel, on_drop, latest, port):
         if port is not None:
@@ -211,8 +248,9 @@ class _Stream:
         the events of those kinds heard since the last one, `RxEvent`s with the stream's `index`, so a program places them
         in what it reads without a listener of its own (`s.heard`: those no block has carried, after the loop ends)
         context: `RxMeta.context` is `get_rx_context(channel)` on each channel's first block and on any block a setting changed
-        in (`RxMeta.events`), so a recording keeps how its samples were received without asking at each block. It is the
-        context as of when the block was read: with `cut=True`, the piece before a retune carries the one after it"""
+        in (`RxMeta.events`), so a recording keeps how its samples were received without asking at each block. Its
+        frequency and rate are those of the block's first sample (a piece `cut` at a retune says where it was), the rest as of
+        when the block was read"""
         check_on_drop(on_drop)
         return RxStream(self, count, timeout, meta, channel, flush, on_drop, latest, stop, cut, heard, context, block=self._stream_block)
     def _stream_block(self, count, timeout, channel, latest, stop):
@@ -255,8 +293,9 @@ class _Stream:
         began before the burst left and ends `tail` seconds after it, so the radio's own latency and a device under test's
         delay are inside it. The burst goes out at a time of the radio's clock where it keeps one (`caps.timed_tx` and
         `timed_start`: a USRP), so the delay is the same every time; any other radio starts it by the host's clock, within
-        what that allows (`tx_pipeline`); over a server the latter also carries the network's delay, so the delay measured is no
-        better than it (a radio with a clock is as exact as it is locally). The transmit gain is the radio's own setting, and the transmitter must be cabled
+        what that allows (`tx_pipeline`). Over a server both starts wait for the round trip more (measured when it is called: the burst
+        is written from here), so the burst is in the window; a radio with a clock is as exact as it is locally, and one without
+        carries the network's jitter. The transmit gain is the radio's own setting, and the transmitter must be cabled
         to what it should reach.
 
         clean: the transmitter is calibrated first where it can be (`set_tx_quality("clean")`), at the price of a carrier pulse
@@ -272,7 +311,8 @@ class _Stream:
         fs = float(self.get_rx_sample_rate(channel))
         timeout = timeout or max(2.0, 4 * (len(burst) / fs + tail))
         timed = bool(caps.timed_tx and caps.timed_start)
-        lead = {True: cfg.LEAD_TIMED, False: cfg.LEAD_UNTIMED}[timed]
+        net = self._stimulus_network()
+        lead = {True: cfg.LEAD_TIMED, False: cfg.LEAD_UNTIMED}[timed] + net
         if abs(float(self.get_tx_sample_rate(0)) - fs) > 1e-6 * fs:
             self.set_tx_sample_rate(fs, 0)
         quality = {True: "clean", False: "quiet"}[bool(clean)]
@@ -283,7 +323,7 @@ class _Stream:
             self.stop_rx()
         try:
             if timed:
-                at = self.get_time() + cfg.START_IN
+                at = self.get_time() + cfg.START_IN + net
                 self.start_rx(channels=channels, at=at)
                 self.start_tx(at=at + lead)
             else:
@@ -302,8 +342,12 @@ class _Stream:
                 self.start_rx(channels=channels)
         return out
 
+    def _stimulus_network(self):
+        """Seconds a stimulus allows for the path to the radio (0: this machine's own): a remote device's round trip"""
+        return 0.0
+
     def sweep(self, start, stop=None, step=None, count=65536, timeout=None, meta=False, channel=0, repeat=False,
-              offset=0.0, skip=0, on_drop=None, retries=3, gain=None, like=None):
+              offset=0.0, skip=0, on_drop=None, retries=3, gain=None, like=None, find=None):
         """Step the receiver across frequencies, yielding (frequency, samples): `count` samples at each, all received
         after its retune and settling (`set_rx_freq(..., flush=True)`):
 
@@ -324,9 +368,11 @@ class _Stream:
         With `meta`, each step's `RxMeta.clip` is the share of its samples at full scale (`gain.clip_fraction`), counted as read,
         before the `offset` shift.
         like: another channel to sweep as: `channel` takes its antenna choice (auto stays auto, a named port is the same
-        port) and its gain (a tracking mode is a search at each step), unless `gain` says one"""
+        port) and its gain (a tracking mode is a search at each step), unless `gain` says one.
+        find: for `gain="auto"` or `"auto-clip"`, the options of each step's `find_gain`: a dict of `max_clip`, `clip_level`,
+        `headroom_db`, `count`, `confirm`, `knee_margin_db` or `seconds`"""
         return _capture.sweep(self, start, stop, step, count, timeout, meta, channel, repeat, offset, skip, on_drop,
-                              retries, gain, like)
+                              retries, gain, like, find)
     def find_gain(self, channel=0, count=65536, max_clip=_gain.MAX_CLIP, clip_level=_gain.CLIP_LEVEL, headroom_db=None, confirm=None,
                   timeout=None, skip=0, capture=None, goal="clip", report=False, knee_margin_db=6.0, near=None, seconds=None):
         """The highest receive gain at which the signal doesn't clip (or with goal="snr", the least below it with the
@@ -631,6 +677,8 @@ class _Stream:
                 self._tuning[(kind, d, ch)] = value
         if kind == "freq":
             self._now_freq = self._tuning.get(("freq", "rx", 0), self._now_freq)
+            if "rx" in hit and flush and not self._state["rx"]:
+                self._tuned_at = time.monotonic()   # (the settling runs on into a stream started soon after: `start_rx`)
         if "rx" in hit:
             self._note(kind, value, channel, flush, hit["rx"], at)
 
@@ -685,6 +733,22 @@ class _Stream:
             self._announce_tx_stall(exc)
             raise
         self._announce_tx()
+        return queued
+
+    def write_burst(self, samples, at=None, channel=None, timeout=None):
+        """Transmit `samples` once and stop: `start_tx(at=at)` (a time of the clock `start_tx` takes: see `sample_time`; None: now),
+        `write`, then `stop_tx(drain=True)` so the burst goes out whole. channel: one of `tx_channels`, or several with a
+        (channels, n) array (default: channel 0). Returns how many samples (per channel) were queued. A start already past
+        raises `err.Late`. Not while transmitting already (`err.Busy`)"""
+        x = np.asarray(samples, dtype=np.complex64)
+        chans = (0,) if channel is None else ((channel,) if np.isscalar(channel) else tuple(channel))
+        self.start_tx(channels=chans, at=at)
+        try:
+            queued = self.write(x, timeout=timeout, channel=chans if len(chans) > 1 else chans[0])
+            self.stop_tx(drain=True)
+        finally:
+            if self._state["tx"]:
+                self.stop_tx()
         return queued
 
     def _tx_gone(self, exc):

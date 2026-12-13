@@ -349,7 +349,8 @@ PYBIND11_MODULE(_samples, m) {
     // raw bytes in `kind/bits/storage/packed/big_endian` layout -> complex64 in [-1, 1]. `valid` is how many
     // bytes of `raw` count (default all); a trailing partial sample is ignored.
     m.def("decode", [](py::buffer raw, const std::string& kind, int bits, int storage, bool packed, bool big_endian,
-                       py::object valid) {
+                       py::object valid, py::object simd) {
+        const hw::SimdCap cap(simd_of(simd));
         const SampleFormat f = make_format(kind, bits, storage, packed, big_endian);
         py::buffer_info info = raw.request();
         auto [ptr, nbytes] = contiguous_bytes(info);
@@ -362,11 +363,12 @@ PYBIND11_MODULE(_samples, m) {
         }
         return out;
     }, py::arg("raw"), py::arg("kind"), py::arg("bits"), py::arg("storage"), py::arg("packed") = false,
-       py::arg("big_endian") = false, py::arg("valid") = py::none());
+       py::arg("big_endian") = false, py::arg("valid") = py::none(), py::arg("simd") = py::none());
 
     // `decode` into a complex64 array of the caller's: as many samples as both hold; returns how many
     m.def("decode_into", [](py::buffer raw, py::array_t<cfloat, py::array::c_style> out, const std::string& kind, int bits,
-                            int storage, bool packed, bool big_endian) {
+                            int storage, bool packed, bool big_endian, py::object simd) {
+        const hw::SimdCap cap(simd_of(simd));
         const SampleFormat f = make_format(kind, bits, storage, packed, big_endian);
         py::buffer_info info = raw.request();
         auto [ptr, nbytes] = contiguous_bytes(info);
@@ -378,11 +380,12 @@ PYBIND11_MODULE(_samples, m) {
         }
         return count;
     }, py::arg("raw"), py::arg("out").noconvert(), py::arg("kind"), py::arg("bits"), py::arg("storage"), py::arg("packed") = false,
-       py::arg("big_endian") = false);
+       py::arg("big_endian") = false, py::arg("simd") = py::none());
 
     // complex64 -> raw bytes (uint8) in that layout, rounded to the nearest value and clamped to its range
     m.def("encode", [](py::array_t<cfloat, py::array::c_style | py::array::forcecast> iq, const std::string& kind, int bits,
-                       int storage, bool packed, bool big_endian) {
+                       int storage, bool packed, bool big_endian, py::object simd) {
+        const hw::SimdCap cap(simd_of(simd));
         const SampleFormat f = make_format(kind, bits, storage, packed, big_endian);
         const size_t count = static_cast<size_t>(iq.size());
         py::array_t<unsigned char> out(count * f.bytes_per_sample());
@@ -392,15 +395,16 @@ PYBIND11_MODULE(_samples, m) {
         }
         return out;
     }, py::arg("iq"), py::arg("kind"), py::arg("bits"), py::arg("storage"), py::arg("packed") = false,
-       py::arg("big_endian") = false);
+       py::arg("big_endian") = false, py::arg("simd") = py::none());
 
     m.def("outside", [](py::array_t<cfloat, py::array::c_style | py::array::forcecast> iq, const std::string& kind, int bits,
-                        int storage) {
+                        int storage, py::object simd) {
+        const hw::SimdCap cap(simd_of(simd));
         const SampleFormat f = make_format(kind, bits, storage, false, false);
         const size_t count = static_cast<size_t>(iq.size());
         py::gil_scoped_release release;
         return outside_samples(f, iq.data(), count);
-    }, py::arg("iq"), py::arg("kind"), py::arg("bits"), py::arg("storage"),
+    }, py::arg("iq"), py::arg("kind"), py::arg("bits"), py::arg("storage"), py::arg("simd") = py::none(),
        "How many components (I or Q) of `iq` `encode` would saturate to this format's range: outside it before "
        "rounding, or NaN. Integer formats of 8 or 16 bits, not packed (ValueError for another).");
 

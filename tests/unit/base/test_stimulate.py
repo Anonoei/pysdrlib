@@ -51,3 +51,60 @@ def test_a_receiver_or_a_radio_already_transmitting_refuses():
                 dev.stimulate(np.zeros(100, np.complex64))
         finally:
             dev.stop_tx()
+
+
+def test_the_path_to_the_radio_lengthens_the_window(sdr):
+    burst = np.full(2_000, 0.5 + 0j, np.complex64)
+    near, _ = sdr.stimulate(burst, tail=0.005)
+    sdr._stimulus_network = lambda: 0.1   # (a radio on a server: its round trip, more lead before the burst)
+    far, _ = sdr.stimulate(burst, tail=0.005)
+    assert len(far) - len(near) == pytest.approx(0.1 * 1e6, abs=2)
+
+
+def test_over_a_server_it_allows_for_the_round_trip():
+    pytest.importorskip("zmq")
+    from pysdrlib.remote import Server
+    with Server("tcp://127.0.0.1:0", devices=["sim"], lease=0, allow_tx=True) as server:
+        host = server.endpoint.removeprefix("tcp://")
+        dev = pysdrlib.open(f"{host}/sim", init_kwargs={"transmit": True, "realtime": False})
+        try:
+            dev.initialize(freq=100e6, rate=1e6)
+            assert 0.0 <= dev._stimulus_network() < 0.5
+            x, meta = dev.stimulate(np.full(2_000, 0.5 + 0j, np.complex64), tail=0.005)
+            assert len(x) >= 2_000 and meta.count == len(x)
+        finally:
+            dev.close()
+
+
+def test_a_blocks_sample_time_is_in_the_clock_a_timed_start_takes(sdr):
+    import time
+    sdr.start_rx()
+    _, meta = sdr.read(1000, meta=True)
+    sdr.stop_rx()
+    t = sdr.sample_time(meta)
+    clock = sdr.get_time() if sdr.caps.timed_tx and not sdr._tx_by_host else time.time()
+    assert abs(t - clock) < 5.0                      # the clock start_tx(at=) is checked against, not time.monotonic()
+    assert sdr.sample_time(meta, 500) > t
+
+
+def test_a_burst_goes_out_whole_and_a_past_start_is_late(sdr):
+    burst = np.full(2000, 0.1 + 0j, np.complex64)
+    assert sdr.write_burst(burst) == len(burst) and not sdr.state["tx"]
+    with pytest.raises(err.Late) as raised:
+        sdr.write_burst(burst, at=sdr.get_time() - 1.0 if sdr.caps.timed_tx else 1.0)
+    assert isinstance(raised.value, err.InvalidValue) and raised.value.now > raised.value.at
+    assert not sdr.state["tx"]
+
+
+def test_a_retune_just_before_start_rx_has_its_settling_skipped(sdr):
+    import dataclasses
+    sdr.caps   # (made)
+    sdr._caps = dataclasses.replace(sdr._caps, retune_settle=0.05)
+    sdr.tune_rx(101e6)                  # (flush=True, the default: its settling is skipped, here after the start)
+    sdr.start_rx()
+    _, meta = sdr.read(1000, meta=True)
+    assert meta.discarded > 0 or meta.index > 0
+    sdr.stop_rx()
+    sdr.start_rx()                      # (nothing was tuned since: nothing left to settle)
+    _, meta = sdr.read(1000, meta=True)
+    assert meta.discarded == 0

@@ -45,7 +45,7 @@ def _read_step(dev, count, timeout, channel, on_drop, retries, tuned):
                 raise
             dev.log.debug("sweep at %g Hz lost %d samples: capturing it again", tuned, e.lost)
 
-def sweep(dev, start, stop, step, count, timeout, meta, channel, repeat, offset, skip, on_drop, retries, gain, like=None):
+def sweep(dev, start, stop, step, count, timeout, meta, channel, repeat, offset, skip, on_drop, retries, gain, like=None, find=None):
     """`Device.sweep`"""
     if on_drop not in (None, "raise", "retry"):
         raise ValueError(f"on_drop is None, 'raise' or 'retry', not {on_drop!r}")
@@ -56,6 +56,9 @@ def sweep(dev, start, stop, step, count, timeout, meta, channel, repeat, offset,
     if started:
         dev.start_rx(channels=None if channel in dev.rx_channels else (channel,))
     shift, shift_of = None, None
+    find = dict(find or {})
+    if set(find) - FIND_OPTIONS:
+        raise err.InvalidValue(f"sweep: find takes {', '.join(sorted(FIND_OPTIONS))}, not {', '.join(sorted(set(find) - FIND_OPTIONS))}")
     auto = isinstance(gain, str) and gain in AUTO
     near = None   # (auto: the last step's gain, where the next step's search starts)
     to_set = None if auto else gain   # (set once tuned: a range may follow the frequency)
@@ -67,7 +70,7 @@ def sweep(dev, start, stop, step, count, timeout, meta, channel, repeat, offset,
                     dev.set_rx_gain(to_set, channel=channel, flush=True)
                     to_set = None
                 if auto:
-                    dev.find_gain(channel=channel, timeout=timeout, skip=skip, goal=AUTO[gain], near=near)
+                    dev.find_gain(channel=channel, timeout=timeout, skip=skip, goal=AUTO[gain], near=near, **find)
                     near = dev.get_rx_gain_db(channel=channel)
                 if skip:
                     dev.read(int(skip), timeout=timeout, channel=channel)
@@ -95,16 +98,18 @@ def _like(dev, like, channel, gain):
     """`sweep(like=)`: `channel` takes `like`'s antenna choice (auto stays auto) and, unless `gain` says one, its gain"""
     if like == channel:
         return gain
+    port = None if dev.is_rx_antenna_auto(like) else dev.get_rx_antenna(like)
     if dev.is_rx_antenna_auto(like):
         dev.set_rx_antenna("auto", channel)
-    elif dev.get_rx_antenna(like) is not None:
-        dev.set_rx_antenna(dev.get_rx_antenna(like), channel)
+    elif port is not None and port in dev.rx_antennas(channel):   # (a channel without that port keeps its own)
+        dev.set_rx_antenna(port, channel)
     if gain is not None:
         return gain
     mode = dev.get_rx_gain_mode(like)
     return units.GainSearch.AUTO if mode == units.GainMode.TRACK else \
         units.GainSearch.AUTO_CLIP if mode == units.GainMode.TRACK_CLIP else units.dB(dev.get_rx_gain_db(channel=like))
 
+FIND_OPTIONS = {"max_clip", "clip_level", "headroom_db", "count", "confirm", "knee_margin_db", "seconds"}   # `sweep(find=)`: what `find_gain` takes for a step
 # What `set_rx_gain` (and `sweep(gain=)`, `initialize(rx_gain=)`, `record --gain`) take for `find_gain`: its goal
 AUTO = {units.GainSearch.AUTO: "snr", units.GainSearch.AUTO_CLIP: "clip"}   # gain search -> find_gain's goal
 GOALS = ("clip", "snr")

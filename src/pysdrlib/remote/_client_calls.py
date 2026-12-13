@@ -221,6 +221,13 @@ class _Calls:
             self._remote_caps = None   # (the server's `caps.tx_rx_latency` is the measured one now)
         return reply.get("result")
 
+    def _stimulus_network(self):
+        """The round trip to the server (`sync_clock`, a few exchanges): what a stimulus waits for more than a local radio's"""
+        try:
+            return float(self.sync_clock(rounds=3).get("rtt") or 0.0)
+        except Exception:
+            return 0.0
+
     def sync_clock(self, rounds=None):
         """Find how far the server's clock (`time.time()` there) is from this computer's, as a program that starts a
         radio at a time of the computer's needs: `rounds` exchanges (default `settings.client.CLOCK_ROUNDS`), the one

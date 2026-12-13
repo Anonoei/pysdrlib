@@ -71,3 +71,46 @@ def test_the_gain_event_is_the_total_also_for_a_stage():
                 break
         assert seen and seen[-1] == pytest.approx(sdr.get_rx_gain_db())
         sdr.stop_rx()
+
+
+@pytest.mark.parametrize("flush", [True, False])
+def test_at_gain_follows_a_change_a_latest_read_skipped(flush):
+    """`read(latest=True)` skips what was queued, a gain change with it: the block is still put on the gain asked for"""
+    import time
+    import pysdrlib
+    from pysdrlib import units
+    with pysdrlib.open("sim") as d:
+        d.initialize(freq=100e6, rate=1e6)
+        d.set_rx_gain(units.dB(20))
+        d.start_rx()
+        d.read(20000, at_gain=20)
+        d.set_rx_gain(units.dB(40), flush=flush)
+        time.sleep(0.3)
+        x, m = d.read(20000, meta=True, at_gain=20, latest=True)
+        assert m.gain_end_db == 40.0
+        assert abs(20 * np.log10(np.sqrt(np.mean(abs(x) ** 2))) - -26.0) < 0.5   # the sim's level is the same at any gain
+
+
+def test_a_block_read_as_received_can_be_put_on_a_gain_after():
+    import time
+    import pysdrlib
+    from pysdrlib import units
+    with pysdrlib.open("sim") as d:
+        d.initialize(freq=100e6, rate=1e6)
+        d.set_rx_gain(units.dB(20))
+        d.start_rx()
+        d.read(20000, meta=True)
+        d.set_rx_gain(units.dB(40), flush=False)
+        time.sleep(0.3)
+        x, m = d.read(20000, meta=True, latest=True)   # (the change was among the skipped samples)
+        assert m.gain_start_db == 40.0 and m.gain_end_db == 40.0
+        y = d.put_on_gain(x, m, 20)
+        assert np.allclose(np.abs(y), np.abs(x) * 10 ** (-20 / 20), rtol=1e-4)
+        assert y is not x
+
+
+def test_join_takes_the_gain_at_the_end_from_the_last_piece():
+    a = RxMeta(0, 10, 1e6, 1e6, gain_start_db=20.0, gain_end_db=20.0)
+    b = RxMeta(10, 10, 1e6, 1e6, gain_start_db=20.0, gain_end_db=30.0)
+    j = RxMeta.join([a, b])
+    assert j.gain_start_db == 20.0 and j.gain_end_db == 30.0

@@ -24,3 +24,20 @@ def test_without_it_there_is_none():
     with pysdrlib.open("sim", realtime=False) as sdr:
         with sdr.stream(1024, meta=True) as s:
             assert next(iter(s))[1].context is None
+
+
+def test_a_piece_cut_before_a_retune_says_where_it_was():
+    with pysdrlib.open("sim", realtime=False) as sdr:
+        sdr.initialize(freq=100e6, rate=1e6)
+        with sdr.stream(4096, meta=True, context=True, cut=True) as s:
+            seen = []
+            for i, (x, m) in enumerate(s):
+                if i == 1:
+                    sdr.set_rx_freq(101e6)
+                seen.append(m)
+                if len(seen) > 80 or (m.freq == 101e6 and m.context is not None):
+                    break
+        before = [m for m in seen if m.freq == 100e6 and m.context is not None]
+        after = [m for m in seen if m.freq == 101e6 and m.context is not None]
+        assert before and all(m.context.freq == 100e6 for m in before)
+        assert after and after[-1].context.freq == 101e6

@@ -543,3 +543,79 @@ def test_set_rx_chain_changes_one_field():
 def test_a_channel_without_a_chain_gets_one():
     with pysdrlib.open("sim") as sdr:
         assert sdr.set_rx_chain(0, lo=1e6).lo == 1e6 and len(sdr.get_chains()) == 1
+
+
+def test_save_puts_what_was_measured_in_the_radios_entry(tmp_path):
+    import json
+    import pysdrlib
+    from pysdrlib import frontends
+    from pysdrlib.remote import frontends as reader
+    path = tmp_path / "frontends.json"
+    path.write_text(json.dumps({"radio": [{"driver": "sim", "chain": [{"direction": "rx", "port": "RX2", "lo": 1e9}]}]}))
+    with pysdrlib.open("sim") as sdr:
+        point = {"freq": 433e6, "span": 20e6, "gain_db": 40, "offset_db": -52.5}
+        frontends.save(path, sdr, ppm=-1.3, ppm_accuracy=0.1, level=[point], lo=1.5e9)
+        frontends.save(path, sdr, level=[{**point, "offset_db": -53.0}, {**point, "gain_db": 30}])
+        with pytest.raises(ValueError):
+            frontends.save(path, sdr, lo=1e9, chain=3)
+        with pytest.raises(ValueError):
+            frontends.save(path, sdr, nonsense=1)
+    entry = json.loads(path.read_text())["radio"][0]
+    assert entry["ppm"] == -1.3 and entry["chain"][0]["lo"] == 1.5e9
+    assert sorted((p["gain_db"], p["offset_db"]) for p in entry["level"]) == [(30, -52.5), (40, -53.0)]
+    assert reader.load(path)
+
+
+def test_a_gain_table_says_what_a_gain_really_is():
+    from pysdrlib.base import station
+    pts = [station.GainPoint.make(p) for p in (
+        {"freq": 100e6, "span": 10e6, "gain_db": 20, "error_db": 1.0},
+        {"freq": 100e6, "span": 10e6, "gain_db": 40, "error_db": -1.0},
+        {"freq": 900e6, "span": 10e6, "gain_db": 30, "error_db": 5.0})]
+    assert station.gain_error(pts, 0, 100e6, None, 30) == 0.0           # between the gains measured
+    assert station.gain_error(pts, 0, 100e6, None, 10) == 1.0           # the end one beyond them
+    assert station.gain_error(pts, 0, 100e6, None, 60) == -1.0
+    assert station.gain_error(pts, 0, 900e6, None, 30) == 5.0           # the points of the nearest frequency only
+    assert station.gain_error(pts, 0, 500e6, None, 30) is None
+    with pytest.raises(ValueError):
+        station.GainPoint.make({"freq": 1e6, "span": 1e6, "gain_db": 1})
+
+
+def test_a_radio_with_a_gain_table_reports_the_actual_gain_and_scales_by_it():
+    import numpy as np
+    with pysdrlib.open("sim", realtime=False) as sdr:
+        sdr.initialize(freq=100e6, rate=1e6)
+        sdr.set_rx_gain(pysdrlib.units.dB(30))
+        assert sdr.get_rx_gain_actual_db() == sdr.get_rx_gain_db()
+        sdr.set_gain_table([{"freq": 100e6, "span": 10e6, "gain_db": 30, "error_db": -2.0}])
+        assert sdr.get_rx_gain_error_db() == -2.0 and sdr.get_rx_gain_actual_db() == sdr.get_rx_gain_db() - 2.0
+        assert sdr.get_rx_gain_db() == 30.0                              # what was set and is reported stays
+        sdr.start_rx()
+        x, m = sdr.read(1000, meta=True)
+        sdr.set_gain_table([{"freq": 100e6, "span": 10e6, "gain_db": 30, "error_db": -2.0},
+                            {"freq": 100e6, "span": 10e6, "gain_db": 40, "error_db": 0.0}])
+        reported = sdr.put_on_gain(x, m, 40.0)                           # 30 reported against 40: +10 dB
+        actual = sdr.put_on_gain(x, m, 40.0, actual=True)                # 28 actual against 40 actual: +12 dB
+        assert np.allclose(np.abs(reported), np.abs(x) * 10 ** (10 / 20), rtol=1e-4)
+        assert np.allclose(np.abs(actual), np.abs(x) * 10 ** (12 / 20), rtol=1e-4)
+        sdr.set_gain_table([{"freq": 100e6, "span": 10e6, "gain_db": 30, "error_db": -2.0}])
+        assert sdr.get_gain_table()[0]['error_db'] == -2.0
+        sdr.set_gain_table(None)
+        assert sdr.get_rx_gain_error_db() == 0.0 and sdr.get_gain_table() == []
+
+
+def test_a_frontends_file_can_hold_a_gain_table(tmp_path):
+    import json
+    from pysdrlib import frontends
+    from pysdrlib.remote import frontends as reader
+    path = tmp_path / "f.json"
+    point = {"freq": 100e6, "span": 10e6, "gain_db": 30, "error_db": -2.0}
+    with pysdrlib.open("sim") as sdr:
+        frontends.save(path, sdr, gain_table=[point])
+        frontends.save(path, sdr, gain_table=[{**point, "error_db": -2.5}])
+        radio = json.loads(path.read_text())["radio"][0]
+        assert radio["gain_table"] == [{**point, "error_db": -2.5}]
+        reader.apply_to(sdr, reader._profile(radio))
+        assert sdr.get_rx_gain_error_db(gain=30) == -2.5
+    with pytest.raises(ValueError):
+        reader.parse({"radio": [{"driver": "sim", "gain_table": [{"freq": 1}]}]})

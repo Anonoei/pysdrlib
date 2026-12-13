@@ -157,8 +157,8 @@ REMOTE_METHODS = frozenset("""
 # Never run for a client: lifecycle is C2's job, samples are streamed, `find` looks at the server's machine and network,
 # `sweep` is a generator (run client side), and what is between the radio and the air is the operator's (its frontends file)
 LOCAL_METHODS = frozenset("""
-    find open close track_due track_gain describe_rx_antennas describe_status stimulate set_rx_channels rate_warning set_rx_gain_headroom get_rx_gain_headroom start_rx_at start_tx_at host_clock_starts get_samples read read_into read_available wait_available stream flush write sweep
-    on_event off_event set_description set_station disable_tx set_level_table set_chains set_rx_chain set_tx_chain set_ports set_rx_order stream_start take_stream_changes set_rx_overload_level take_rx_overload open_rx_tap
+    find open close track_due track_gain can abilities sample_time describe_rx_antennas describe_status stimulate set_rx_channels rate_warning set_rx_gain_headroom get_rx_gain_headroom start_rx_at start_tx_at write_burst put_on_gain host_clock_starts get_samples read read_into read_available wait_available stream flush write sweep
+    on_event off_event set_description set_station disable_tx set_level_table set_gain_table get_gain_table get_rx_gain_error_db get_rx_gain_actual_db set_chains set_rx_chain set_tx_chain set_ports set_rx_order stream_start take_stream_changes set_rx_overload_level take_rx_overload open_rx_tap
 """.split())
 
 # Errors are re-raised on the client as the same type if it is one of these: pysdrlib's own, and some builtins
@@ -169,7 +169,7 @@ _ERRORS = {
     )
 }
 # What an error carries besides its message that code relies on (`err.NoDevice.reason`, `err.Dropped.lost`)
-_ERROR_ATTRS = ("reason", "lost")
+_ERROR_ATTRS = ("reason", "lost", "at", "now")
 
 def openable(reply: dict) -> list:
     """The types a `hello` or `list` reply offers as a choice (`Server.openable`); an older server: all its types"""

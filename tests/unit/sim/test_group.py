@@ -287,3 +287,26 @@ def test_a_group_that_is_not_started_is_only_set(pair):
     assert not pair[0].state["rx"]
     with pytest.raises(err.InvalidValue):
         g.tune(freq=[1e6, 2e6, 3e6])
+
+
+def test_a_radio_that_refuses_puts_the_others_back(pair):
+    g = RxGroup(pair)
+    before = [d.get_rx_freq() for d in pair]
+    real = pair[1].tune_rx
+    pair[1].tune_rx = lambda *a, **k: (_ for _ in ()).throw(err.InvalidValue("refused"))
+    try:
+        with pytest.raises(err.InvalidValue):
+            g.tune(freq=[916e6, 917e6], rate=2e6)
+    finally:
+        pair[1].tune_rx = real
+    assert [d.get_rx_freq() for d in pair] == before and [d.get_rx_sample_rate() for d in pair] == [1e6, 1e6]
+
+
+def test_a_group_reads_on_a_gain_and_says_what_it_was_received_at(pair):
+    with RxGroup(pair) as g:
+        g.start(lead=0.3)
+        got = g.read(10_000, at_gain=[30.0, 40.0])
+        assert [m.gain_db for m in got.meta] == [30.0, 40.0]
+        assert all(m.gain_end_db is not None for m in got.meta)
+        with pytest.raises(err.InvalidValue):
+            g.read(1000, at_gain=[1.0])

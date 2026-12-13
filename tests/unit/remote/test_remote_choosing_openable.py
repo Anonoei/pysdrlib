@@ -38,3 +38,17 @@ def test_watch_takes_the_hosted_radio_that_is_receiving():
             idle.close()
         nothing = pysdrlib.open(f"{host}/", watch=True)   # (hosting none now: one is opened, as without `watch`)
         nothing.close()
+
+
+def test_watch_with_a_need_or_want_still_attaches_to_the_hosted_radio():
+    with Server("tcp://127.0.0.1:0", devices=["sim"], lease=0) as server:
+        host = server.endpoint.removeprefix("tcp://")
+        busy = pysdrlib.open(f"{host}/sim")
+        try:
+            watcher = pysdrlib.open(f"{host}/", watch=True, want={"rx": True})
+            try:
+                assert watcher.id == busy.id
+            finally:
+                watcher.close()
+        finally:
+            busy.close()

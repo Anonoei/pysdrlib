@@ -35,6 +35,7 @@ inline void check_format(const SampleFormat& f) {
 
 // The build of the loops this CPU runs, chosen at the first call (so PYSDRLIB_SIMD for them is the process's)
 inline const Convert& converter() {
+    if (simd_call_cap() < Simd::avx2) return convert_generic;   // a call's own `simd=` (SimdCap)
     static const Convert& c = []() -> const Convert& {
 #ifdef HW_X86
         if (simd_level() >= Simd::avx2 && convert_avx2.avx2) return convert_avx2;

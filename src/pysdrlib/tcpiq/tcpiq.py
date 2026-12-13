@@ -86,6 +86,18 @@ class TcpIq(NativeDevice):
     PEER_EVENTS = {"takeover": "peer_takeover", "connected": "peer_connected", "dropped": "peer_dropped", "closed": "peer_closed",
                    "rate": "peer_rate"}
 
+    def on_event(self, callback, kinds=None):
+        """`Device.on_event`; a sender already connected is said to the new listener at once (`peer_connected`: it connected
+        before anyone listened, as a client does at `open`)"""
+        super().on_event(callback, kinds)
+        peer = self.peer
+        if peer and (kinds is None or "peer_connected" in kinds):
+            try:
+                callback(RxEvent(self.PEER_EVENTS["connected"], 0, 0, detail=f"{peer} is connected", time=time.monotonic()))
+            except Exception:
+                self.log.exception("an on_event callback raised")
+        return callback
+
     def _said(self, what, detail, value=None):
         self._emit(RxEvent(self.PEER_EVENTS[what], 0, 0, value=value, detail=detail, time=time.monotonic()))
 
@@ -94,7 +106,7 @@ class TcpIq(NativeDevice):
         dropped or took over, the server closed the stream, the rate the samples arrive at when it is not the one set), on a
         thread of its own, until `stop`"""
         log, listening = self.log, d.listening
-        peer, conns, replaced, rtl, rated = None, d.connections, d.replaced, False, False
+        peer, conns, replaced, rtl, rated = None, d.connections, d.replaced, False, None   # (rated: the rate set when it was said)
         while not stop.wait(self.WATCH):
             try:
                 now, n, r = d.peer or None, d.connections, d.replaced
@@ -109,7 +121,7 @@ class TcpIq(NativeDevice):
                         log.info("sender %s %s", now, "connected" if listening else "is the server")
                         self._said("connected", f"{now} " + ("connected" if listening else "is the server"))
                 if now != peer or n != conns:   # a new sender: said afresh
-                    rtl, rated = False, False
+                    rtl, rated = False, None
                 peer, conns, replaced = now, n, r
                 if not listening and d.eof:
                     log.warning("the server %s closed the stream", peer or "")
@@ -118,10 +130,11 @@ class TcpIq(NativeDevice):
                 if now and not rtl and d.rtl_header:
                     rtl = True
                     log.info("rtl_tcp server, tuner %s", d.rtl_tuner_name or f"type {d.rtl_tuner}")
-                if now and not rated and d.rx_rate:
-                    rated = True
-                    log.info("samples arriving at %s/s", f"{d.rx_rate:,.0f}")
-                    set_rate = float(self.get_rx_sample_rate())
+                set_rate = float(self.get_rx_sample_rate())
+                if now and d.rx_rate and rated != set_rate:   # (once for a sender, and again when the rate set changes)
+                    if rated is None:
+                        log.info("samples arriving at %s/s", f"{d.rx_rate:,.0f}")
+                    rated = set_rate
                     if set_rate and abs(d.rx_rate - set_rate) > self.RATE_TOLERANCE * set_rate:
                         self._said("rate", f"samples arrive at {d.rx_rate:,.0f}/s, not the {set_rate:,.0f}/s set", d.rx_rate)
             except Exception as e:   # (never let watching take anything down)

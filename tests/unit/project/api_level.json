@@ -113,6 +113,8 @@
    "events",
    "hw_time",
    "gain_db",
+   "gain_start_db",
+   "gain_end_db",
    "ref_locked",
    "overload",
    "clip",
@@ -131,12 +133,16 @@
    "advanced",
    "when"
   ],
+  "abilities": [],
   "add_rx_notch": [
    "freq",
    "width"
   ],
   "calibrate_tx": [
    "channel"
+  ],
+  "can": [
+   "what"
   ],
   "caps": null,
   "clock_sources": [],
@@ -274,6 +280,7 @@
   "get_freq_correction_accuracy": [
    "channel"
   ],
+  "get_gain_table": [],
   "get_level_calibration": [
    "channel"
   ],
@@ -300,9 +307,16 @@
    "stage",
    "channel"
   ],
+  "get_rx_gain_actual_db": [
+   "channel"
+  ],
   "get_rx_gain_db": [
    "stage",
    "channel"
+  ],
+  "get_rx_gain_error_db": [
+   "channel",
+   "gain"
   ],
   "get_rx_gain_headroom": [
    "channel"
@@ -418,6 +432,12 @@
    "kwargs"
   ],
   "port": null,
+  "put_on_gain": [
+   "samples",
+   "meta",
+   "ref_db",
+   "actual"
+  ],
   "rate_warning": [
    "rate",
    "channels"
@@ -461,6 +481,10 @@
   ],
   "rx_ports": null,
   "rx_start_latency": null,
+  "sample_time": [
+   "meta",
+   "offset"
+  ],
   "sensors": [
    "channel"
   ],
@@ -480,6 +504,9 @@
    "ppm",
    "channel",
    "accuracy"
+  ],
+  "set_gain_table": [
+   "points"
   ],
   "set_level_calibration": [
    "offset_db",
@@ -691,7 +718,8 @@
    "on_drop",
    "retries",
    "gain",
-   "like"
+   "like",
+   "find"
   ],
   "take_rx_overload": [
    "channels",
@@ -817,8 +845,14 @@
    "samples",
    "timeout",
    "channel"
+  ],
+  "write_burst": [
+   "samples",
+   "at",
+   "channel",
+   "timeout"
   ]
  },
- "digest": "67c7804cabeb2978284760e8f63b8d2c004835ee",
+ "digest": "028bed2d03a3d101cf323b54a499d4878b63388e",
  "level": 2
 }

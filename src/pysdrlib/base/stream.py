@@ -172,6 +172,8 @@ class RxMeta:
     events: tuple = ()
     hw_time: Optional[float] = None
     gain_db: Optional[float] = None   # the total gain the block was received at, where the reader says (`sweep`)
+    gain_start_db: Optional[float] = None   # the total gain at the block's first sample, as the reads followed it (every block read with meta; None: no gain, or a block built elsewhere)
+    gain_end_db: Optional[float] = None   # `read(at_gain=)`: the total gain the block was received at, at its end (`gain_db` is then the gain it was put on)
     ref_locked: Optional[bool] = None  # the reference clock was locked when the block was read, as the radio last said (checked every `settings.events.LOCK_CHECK` s; False: part of the block may be off frequency; None: not known, or not asked: a remote device asks only while someone listens, `on_event`)
     overload: Optional[float] = None  # the share of the converter's samples at full scale since the last read, where a DDC took them (see below)
     clip: Optional[float] = None  # the share of this block's samples at full scale (`gain.clip_fraction`), where the reader counted it (`sweep(like=)`); not `overload`, which is the converter's, ahead of a DDC
@@ -202,7 +204,7 @@ class RxMeta:
         program that reads a long block in pieces, showing each as it comes, has to give for the whole. Counts add up; a
         gap, or an event, keeps its place (shifted by the pieces before it); samples missing between two pieces (one
         that doesn't start where the last ended) are a gap at the start of the second; overload is the highest, and a lock
-        lost in any piece is lost. The rest is the first piece's: where the block begins"""
+        lost in any piece is lost. The gain at its end is the last piece's, the rest the first piece's: where the block begins"""
         parts = list(parts)
         if not parts:
             raise err.InvalidValue("RxMeta.join: no blocks")
@@ -222,7 +224,7 @@ class RxMeta:
         counted = [m for m in parts if m.clip is not None]
         clip = sum(m.clip * m.count for m in counted) / sum(m.count for m in counted) if counted and sum(m.count for m in counted) else None
         return replace(parts[0], count=at, gaps=tuple(gaps), events=tuple(events), overload=max(over) if over else None, clip=clip,
-                       ref_locked=None if not locks else all(locks))
+                       ref_locked=None if not locks else all(locks), gain_end_db=parts[-1].gain_end_db)
 
     def follows(self, prev: "RxMeta") -> bool:
         """Whether this block starts right where `prev` ended (same channel, nothing lost or discarded between). Gaps
@@ -350,7 +352,8 @@ class RxStream:
 
     def _with_context(self, m):
         """`m` with how it was received (`RxMeta.context`) where `stream(context=True)` asked, on a channel's first block and
-        on one a setting changed in (as of when this was called: a change made since then may be in it)"""
+        on one a setting changed in: the frequency and rate of the block's first sample (so a piece `cut` before a retune says
+        where it was), the rest as of when this was called (a change made since then may be in it)"""
         if not self._context:
             return m
         metas = m if isinstance(m, list) else [m]
@@ -358,7 +361,11 @@ class RxStream:
         for one in metas:
             if one.channel not in self._said or any(e.kind in SETTING_KINDS for e in one.events):
                 self._said.add(one.channel)
-                one = dataclasses.replace(one, context=self.device.get_rx_context(one.channel))
+                context = self.device.get_rx_context(one.channel)
+                # (the frequency and rate are the block's first sample's: a piece before a retune says where it was)
+                context = dataclasses.replace(context, freq=one.freq if one.freq is not None else context.freq,
+                                              rate=one.rate if one.rate is not None else context.rate)
+                one = dataclasses.replace(one, context=context)
             out.append(one)
         return out if isinstance(m, list) else out[0]
 
@@ -388,8 +395,14 @@ def _piece(m, a, b):
     lead = sum(n for at, n in m.gaps if at == a)   # lost just before the piece
     gaps = (((0, lead),) if lead else ()) + tuple((at - a, n) for at, n in m.gaps if a < at < b)
     later = _elapsed(m, a)
+    gain = {"start": m.gain_start_db, "end": m.gain_start_db}   # (a gain event is the total from its offset on)
+    for e in sorted((e for e in m.events if e.kind == "gain" and e.channel == m.channel and isinstance(e.value, (int, float))), key=lambda e: e.offset):
+        if e.offset <= a:
+            gain["start"] = gain["end"] = e.value
+        elif e.offset < b:
+            gain["end"] = e.value
     return dataclasses.replace(
-        m, index=m.index_at(a), count=b - a, freq=now["freq"], rate=now["rate"], gaps=gaps,
+        m, gain_start_db=gain["start"], gain_end_db=gain["end"] if m.gain_start_db is not None else m.gain_end_db, index=m.index_at(a), count=b - a, freq=now["freq"], rate=now["rate"], gaps=gaps,
         discarded=m.discarded if a == 0 else 0,
         events=tuple(dataclasses.replace(e, offset=e.offset - a) for e in m.events if a <= e.offset < b),
         time=None if m.time is None else m.time + later, hw_time=None if m.hw_time is None else m.hw_time + later)

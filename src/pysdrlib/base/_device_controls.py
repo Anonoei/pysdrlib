@@ -1,5 +1,6 @@
 """`Device`'s filter, antenna, clock, sensors and device-specific settings"""
 import contextlib
+import time
 
 from .. import err
 from . import capture as _capture, settings
@@ -187,6 +188,20 @@ class _Controls:
         """The device's time [s]. Raises `err.NotSupported` for a radio without a clock (`caps.hardware_time`)"""
         self._need_clock("get_time")
         return self._get_time()
+    def sample_time(self, meta, offset=0):
+        """When sample `offset` of the block `meta` describes was received, as a time `start_tx(at=)` takes: the radio's
+        clock (`RxMeta.hw_time`) where it times transmits, else the computer's (`time.time()`, seconds since 1970), which
+        `RxMeta.time` (`time.monotonic()`) is not. `sample_time(meta) + delay` is when to start a reply `delay` later.
+        Raises `err.NotSupported` for a block with no time"""
+        from .stream import _elapsed
+        later = _elapsed(meta, offset % meta.count if meta.count else 0)
+        if self.caps.timed_tx and not self._tx_by_host:
+            if meta.hw_time is None:
+                raise err.NotSupported(f"{type(self).NAME}: the block has no radio time (hw_time)")
+            return meta.hw_time + later
+        if meta.time is None:
+            raise err.NotSupported("the block has no time")
+        return time.time() - time.monotonic() + meta.time + later
     def set_time(self, seconds=0.0, at_pps=False):
         """Set the device's time; at_pps: on the next PPS edge (to align several radios: see the clock and time sources).
         Raises `err.NotSupported` for a radio without a clock"""

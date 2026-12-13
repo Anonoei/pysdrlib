@@ -283,11 +283,11 @@ def cpu() -> dict:
     """
     What the CPU has that the conversion can use: {"avx2": bool}
     """
-def decode(raw: collections.abc.Buffer, kind: str, bits: typing.SupportsInt | typing.SupportsIndex, storage: typing.SupportsInt | typing.SupportsIndex, packed: bool = False, big_endian: bool = False, valid: typing.Any = None) -> numpy.typing.NDArray[numpy.complex64]:
+def decode(raw: collections.abc.Buffer, kind: str, bits: typing.SupportsInt | typing.SupportsIndex, storage: typing.SupportsInt | typing.SupportsIndex, packed: bool = False, big_endian: bool = False, valid: typing.Any = None, simd: typing.Any = None) -> numpy.typing.NDArray[numpy.complex64]:
     ...
-def decode_into(raw: collections.abc.Buffer, out: numpy.typing.NDArray[numpy.complex64], kind: str, bits: typing.SupportsInt | typing.SupportsIndex, storage: typing.SupportsInt | typing.SupportsIndex, packed: bool = False, big_endian: bool = False) -> int:
+def decode_into(raw: collections.abc.Buffer, out: numpy.typing.NDArray[numpy.complex64], kind: str, bits: typing.SupportsInt | typing.SupportsIndex, storage: typing.SupportsInt | typing.SupportsIndex, packed: bool = False, big_endian: bool = False, simd: typing.Any = None) -> int:
     ...
-def encode(iq: typing.Annotated[numpy.typing.ArrayLike, numpy.complex64], kind: str, bits: typing.SupportsInt | typing.SupportsIndex, storage: typing.SupportsInt | typing.SupportsIndex, packed: bool = False, big_endian: bool = False) -> numpy.typing.NDArray[numpy.uint8]:
+def encode(iq: typing.Annotated[numpy.typing.ArrayLike, numpy.complex64], kind: str, bits: typing.SupportsInt | typing.SupportsIndex, storage: typing.SupportsInt | typing.SupportsIndex, packed: bool = False, big_endian: bool = False, simd: typing.Any = None) -> numpy.typing.NDArray[numpy.uint8]:
     ...
 def fft_fits(n: typing.SupportsInt | typing.SupportsIndex) -> bool:
     ...
@@ -321,7 +321,7 @@ def noise_add(out: numpy.typing.NDArray[numpy.complex64], key: typing.Annotated[
     """
     out[k] += sigma (a + ib), a and b standard normal and a function of (key, counter + k) alone: any block size, build or thread gives the same noise. key: four 32-bit words
     """
-def outside(iq: typing.Annotated[numpy.typing.ArrayLike, numpy.complex64], kind: str, bits: typing.SupportsInt | typing.SupportsIndex, storage: typing.SupportsInt | typing.SupportsIndex) -> int:
+def outside(iq: typing.Annotated[numpy.typing.ArrayLike, numpy.complex64], kind: str, bits: typing.SupportsInt | typing.SupportsIndex, storage: typing.SupportsInt | typing.SupportsIndex, simd: typing.Any = None) -> int:
     """
     How many components (I or Q) of `iq` `encode` would saturate to this format's range: outside it before rounding, or NaN. Integer formats of 8 or 16 bits, not packed (ValueError for another).
     """

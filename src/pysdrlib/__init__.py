@@ -117,7 +117,7 @@ def has(feature: str) -> bool:
     """Whether this pysdrlib has a call, or a keyword of one, by name, for a program that runs on more than one release and keeps
     its workaround for an older one in place of a version it would have to pin:
 
-        pysdrlib.has("tune_rx")               # a call of `Device`
+        pysdrlib.has("tune_rx")               # a call of `Device` (also "Device.tune_rx")
         pysdrlib.has("read.at_gain")          # a keyword of one
         pysdrlib.has("RxMeta.clip")           # a field of a data class (RxMeta, Event, RxContext, Setting, Capabilities, Control...)
         pysdrlib.has("fft.rfft.simd")         # a keyword of a call of a module (fft, controls, targets, units)
@@ -130,6 +130,8 @@ def has(feature: str) -> bool:
     parts = str(feature).split(".")
     if not all(parts) or any(p.startswith("_") for p in parts):
         return False
+    if parts[0] == "Device" and len(parts) > 1:   # (`Device.tune_rx` is `tune_rx`)
+        parts = parts[1:]
     target = _surface().get(parts[0])
     if target is not None:
         rest = parts[1:]

@@ -14,6 +14,12 @@ class Error(Exception):
 class InvalidValue(Error, ValueError):
     """Error thrown when an invalid value is provided. A `ValueError`"""
 
+class Late(InvalidValue):
+    """Error thrown when a timed start (`start_tx(at=)`, `start_rx(at=)`) names a time that has already passed (`at`, and `now` in
+    the same clock, are on it). An `InvalidValue`, so code that catches that still does"""
+    at = None
+    now = None
+
 class NoDevice(Error):
     """Error thrown when unable to connect to device. `reason` says why, where a server could tell (None otherwise):
 

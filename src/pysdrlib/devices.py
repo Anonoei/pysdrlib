@@ -354,6 +354,8 @@ def _connect(address: Optional[str] = None, device: Optional[str] = None, *, cla
         if not pool:
             raise err.Busy(f"every radio on {targets.short(address)} has a controller: {', '.join(ids)}")
         device = next((d for d in pool if d["state"].get("rx")), pool[0])["id"]
+        for k in ("serial", "label", "need", "want", "pick"):   # (it looks at a radio that is there: nothing to choose by)
+            kwargs.pop(k, None)
     choosing = any(kwargs.get(k) is not None for k in ("serial", "label", "need", "want", "pick"))
     if device is None or (choosing and device not in ids):
         if device is not None:
