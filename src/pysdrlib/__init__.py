@@ -34,7 +34,7 @@ pysdrlib (`get_include`, `require`).
 | `pysdrlib.testing`, `pysdrlib.contributing`, `pysdrlib.scaffold` | Adding a driver for a new radio: the checks, the guide, the skeleton |
 """
 
-__version__ = "0.10.0"
+__version__ = "0.11.0"
 # What the library's calls are, as one number a program can ask (`has`, `require_api`) in place of a version: raised by one
 # whenever `Device`'s public calls change (a call or a keyword added; one removed is a breaking change: see the changelog's
 # Upgrading). A policy test fails until it is, and `python tools/api_level.py` records the new shape
