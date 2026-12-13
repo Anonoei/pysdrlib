@@ -162,6 +162,10 @@ Asking the library
 
 ### Fixed
 
+- A timed `stimulate` on a busy computer starts again, further ahead, when the burst could not be written before it was due, so
+  its delay is the same every time (it was late, and the delay moved).
+- `RadioBrowser` and a server's scan hear Windows device changes at once.
+
 - `fft.set_simd(None)` puts back the `PYSDRLIB_SIMD` the environment had before it was first called, in place of removing the
   user's own.
 - Closing a remote radio this client opened and then released closes it on the server (it took control back first).
