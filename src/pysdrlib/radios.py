@@ -6,7 +6,7 @@
 
 `on_change(radios, changes)` is called when a radio comes, goes or changes (`changes`: [(what, Radio)], what "attached", "detached"
 or "changed": its state, who controls it, whether it receives...), on the browser's own thread. It looks with `discover`, every
-`settings.radios.INTERVAL` seconds, and at once when the system says a USB device came or went (Linux, where it can be told:
+`settings.radios.INTERVAL` seconds, and at once when the system says a USB device came or went (Linux, and Windows, where it can be told:
 a container is not told, so there it is the interval). A server that does not answer keeps its radios for `settings.radios.MISSES`
 looks. A radio is the same one by its `target`."""
 import os
@@ -22,28 +22,111 @@ __all__ = ["RadioBrowser", "UsbEvents"]
 _NETLINK_KOBJECT_UEVENT = 15
 
 
+_WM_DEVICECHANGE, _WM_DESTROY = 0x0219, 0x0002
+_DEVICE_EVENTS = (0x0007, 0x8000, 0x8004)   # DBT_DEVNODES_CHANGED, DBT_DEVICEARRIVAL, DBT_DEVICEREMOVECOMPLETE
+_watchers = {}   # {reader socket: (thread id, thread)} of the Windows watchers
+
+
+def _windows_watch(writer, ready):
+    """Windows: a hidden window whose WM_DEVICECHANGE messages (a device came or went) are written to `writer`; runs until closed"""
+    import ctypes
+    from ctypes import wintypes
+    user32, kernel32 = ctypes.windll.user32, ctypes.windll.kernel32
+    lresult = ctypes.c_ssize_t
+    proc_t = ctypes.WINFUNCTYPE(lresult, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+    user32.DefWindowProcW.restype, user32.DefWindowProcW.argtypes = lresult, [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+
+    def proc(hwnd, msg, wparam, lparam):
+        if msg == _WM_DEVICECHANGE and wparam in _DEVICE_EVENTS:
+            try:
+                writer.send(b"SUBSYSTEM=usb")
+            except OSError:
+                pass
+        elif msg == _WM_DESTROY:
+            user32.PostQuitMessage(0)
+        return user32.DefWindowProcW(hwnd, msg, wparam, lparam)
+
+    class WNDCLASS(ctypes.Structure):
+        _fields_ = [("style", wintypes.UINT), ("proc", proc_t), ("cls", ctypes.c_int), ("wnd", ctypes.c_int),
+                    ("inst", wintypes.HINSTANCE), ("icon", wintypes.HANDLE), ("cursor", wintypes.HANDLE),
+                    ("brush", wintypes.HANDLE), ("menu", wintypes.LPCWSTR), ("name", wintypes.LPCWSTR)]
+    keep = proc_t(proc)   # (the window calls it: it must stay alive)
+    name = f"pysdrlib_devices_{os.getpid()}_{id(writer)}"
+    cls = WNDCLASS(0, keep, 0, 0, kernel32.GetModuleHandleW(None), None, None, None, None, name)
+    user32.RegisterClassW.argtypes = [ctypes.POINTER(WNDCLASS)]
+    user32.CreateWindowExW.restype = wintypes.HWND
+    user32.CreateWindowExW.argtypes = [wintypes.DWORD, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD, ctypes.c_int, ctypes.c_int,
+                                       ctypes.c_int, ctypes.c_int, wintypes.HWND, wintypes.HANDLE, wintypes.HINSTANCE, wintypes.LPVOID]
+    user32.RegisterClassW(ctypes.byref(cls))
+    hwnd = user32.CreateWindowExW(0, name, name, 0, 0, 0, 0, 0, None, None, cls.inst, None)   # (top-level: it is sent the broadcasts)
+    ready.append(kernel32.GetCurrentThreadId() if hwnd else 0)
+    ready.append(hwnd)
+    if not hwnd:
+        return
+    msg = wintypes.MSG()
+    while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+        user32.TranslateMessage(ctypes.byref(msg))
+        user32.DispatchMessageW(ctypes.byref(msg))
+    user32.DestroyWindow(hwnd)
+    user32.UnregisterClassW(name, cls.inst)
+
+
 def _usb_socket(log=None):
-    """A socket that is readable when the kernel says a device came or went (Linux; None where it can't be told)"""
-    if not hasattr(socket, "AF_NETLINK"):
-        return None
-    try:
-        sock = socket.socket(socket.AF_NETLINK, socket.SOCK_DGRAM, _NETLINK_KOBJECT_UEVENT)
-        sock.bind((0, 1))   # (the kernel's own group: no udev, no root)
-        sock.setblocking(False)
-        return sock
-    except (OSError, AttributeError):
-        if log is not None:
-            log.debug("the system's USB messages cannot be listened to here")
-        return None
+    """A socket that is readable when the system says a device came or went (Linux: the kernel's own messages; Windows: its device
+    change messages; None where it can't be told). Close it with `_usb_close`"""
+    if hasattr(socket, "AF_NETLINK"):
+        try:
+            sock = socket.socket(socket.AF_NETLINK, socket.SOCK_DGRAM, _NETLINK_KOBJECT_UEVENT)
+            sock.bind((0, 1))   # (the kernel's own group: no udev, no root)
+            sock.setblocking(False)
+            return sock
+        except (OSError, AttributeError):
+            pass
+    elif os.name == "nt":
+        try:
+            reader, writer = socket.socketpair()
+            reader.setblocking(False)
+            ready = []
+            thread = threading.Thread(target=_windows_watch, args=(writer, ready), name="pysdrlib-devices", daemon=True)
+            thread.start()
+            end = time.monotonic() + 2.0
+            while len(ready) < 2 and time.monotonic() < end:
+                time.sleep(0.01)
+            if len(ready) == 2 and ready[0]:
+                _watchers[reader] = (ready[0], thread, writer)
+                return reader
+            reader.close()
+            writer.close()
+        except Exception:
+            pass
+    if log is not None:
+        log.debug("the system's USB messages cannot be listened to here")
+    return None
+
+
+def _usb_close(sock):
+    """Stop listening on a socket from `_usb_socket`"""
+    if sock is None:
+        return
+    watcher = _watchers.pop(sock, None)
+    if watcher is not None:
+        import ctypes
+        ctypes.windll.user32.PostThreadMessageW(watcher[0], 0x0012, 0, 0)   # WM_QUIT: ends the message loop
+        watcher[1].join(2.0)
+        watcher[2].close()
+    sock.close()
 
 
 def _usb_said(sock) -> bool:
-    """Read what the kernel said on `sock`: whether any of it was about a USB device"""
+    """Read what the system said on `sock`: whether any of it was about a USB device"""
     said = False
+    flag = getattr(socket, "MSG_DONTWAIT", 0)
     while sock is not None:
         try:
-            msg = sock.recv(8192, socket.MSG_DONTWAIT)
+            msg = sock.recv(8192, flag)
         except (BlockingIOError, OSError):
+            break
+        if not msg:
             break
         said = said or b"SUBSYSTEM=usb" in msg
     return said
@@ -77,8 +160,7 @@ class UsbEvents:
 
     def close(self):
         sock, self._sock = self._sock, None
-        if sock is not None:
-            sock.close()
+        _usb_close(sock)
 
 
 class RadioBrowser:
@@ -127,9 +209,9 @@ class RadioBrowser:
         self._wake()
         if self._thread.is_alive() and threading.current_thread() is not self._thread:
             self._thread.join()
-        for sock in (self._wake_r, self._wake_w, self._uevents):
-            if sock is not None:
-                sock.close()
+        _usb_close(self._uevents)
+        for sock in (self._wake_r, self._wake_w):
+            sock.close()
 
     # ------------------------------------------------------------------ looking
     def _wake(self):
