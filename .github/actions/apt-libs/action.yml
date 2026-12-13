@@ -1,0 +1,21 @@
+name: Install system libraries
+description: apt-get install the packages, adding Ubuntu's mirror source first where the runner has a mirror list and no source that uses it
+inputs:
+  packages:
+    description: Packages to install (space separated)
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        PACKAGES: ${{ inputs.packages }}
+      run: |
+        sudo apt-get update
+        # (some runners come with Ubuntu's mirror list, and no source that uses it)
+        if ! apt-cache show libusb-1.0-0-dev > /dev/null 2>&1; then
+          . /etc/os-release
+          printf 'Types: deb\nURIs: mirror+file:/etc/apt/apt-mirrors.txt\nSuites: %s %s-updates\nComponents: main universe\nSigned-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n' "$VERSION_CODENAME" "$VERSION_CODENAME" | sudo tee /etc/apt/sources.list.d/ci-ubuntu.sources
+          sudo apt-get update
+        fi
+        sudo apt-get install -y $PACKAGES

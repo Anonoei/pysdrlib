@@ -26,14 +26,19 @@ def pytest_xdist_auto_num_workers(config):
     return int(n) if n else cores if os.environ.get("CI") else max(1, cores // 2)
 
 
-def pytest_collection_modifyitems(items):
-    """A test marked `transmit` puts a real radio on the air, which PYSDRLIB_HW=1 alone doesn't allow"""
-    if os.environ.get("PYSDRLIB_TX") == "1":
-        return
-    skip = pytest.mark.skip(reason="transmits: set PYSDRLIB_TX=1")
-    for item in items:
-        if item.get_closest_marker("transmit"):
-            item.add_marker(skip)
+@pytest.hookimpl(trylast=True)   # (after -m and -k have chosen)
+def pytest_collection_modifyitems(config, items):
+    """A test marked `transmit` puts a real radio on the air, which PYSDRLIB_HW=1 alone doesn't allow. And PYSDRLIB_TEST_SHARD=1/2:
+    every second test from the first, so CI's jobs share a run without timings to keep"""
+    if os.environ.get("PYSDRLIB_TX") != "1":
+        skip = pytest.mark.skip(reason="transmits: set PYSDRLIB_TX=1")
+        for item in items:
+            if item.get_closest_marker("transmit"):
+                item.add_marker(skip)
+    if shard := os.environ.get("PYSDRLIB_TEST_SHARD"):
+        k, n = map(int, shard.split("/"))
+        config.hook.pytest_deselected(items=[x for i, x in enumerate(items) if i % n != k - 1])
+        items[:] = items[k - 1::n]
 
 
 @pytest.fixture(params=SPECS, ids=lambda spec: spec.name)
