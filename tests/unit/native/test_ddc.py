@@ -637,6 +637,11 @@ class TestLoOffset:
         x, m = sdr.read(20000, timeout=5, meta=True)
         assert m.freq == 100e6 and m.rate == 2e6 and len(x) == 20000
 
+    def test_auto_puts_the_lo_just_outside_the_band(self, sdr):
+        assert sdr.set_rx_lo_offset("auto") == pytest.approx(0.6 * 2e6) == sdr.get_rx_lo_offset()
+        with pytest.raises(err.InvalidValue):
+            sdr.set_rx_lo_offset("sideways")
+
     def test_below_too(self, sdr):
         sdr.set_rx_lo_offset(-1.5e6)
         assert self.state(sdr) == (100e6, 2e6, 101.5e6, 8e6)

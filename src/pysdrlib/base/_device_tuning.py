@@ -4,6 +4,7 @@ import datetime as _dt
 import math
 from .. import err, warn
 from . import caps as _caps, station
+from . import settings as base_settings
 from .stream import RxContext, StreamChanges
 
 
@@ -278,14 +279,19 @@ class _Tuning:
         the rate you receive (60 MS/s for 20 MS/s and 11 MHz): a link or host that can't keep up with it loses samples,
         which `RxMeta.gaps` shows. `err.InvalidValue`, with nothing changed, where no rate the radio sustains has room; a
         later rate change that leaves none brings the LO as near as it can, with a warning. 0 puts the LO back on the
-        centre. `set_rx_offset` replaces it. The same for every
+        centre. "auto": 0.6 of the sample rate (`settings.lo.AUTO_FRACTION`), outside the band, for the rate now.
+        `set_rx_offset` replaces it. The same for every
         channel. `err.NotSupported`: no software DDC (`ddc`, the RX-888's own). Returns the offset in effect"""
         self._ensure_open("set_rx_lo_offset")
         self._check_channel("rx", channel)
+        rate = self.get_rx_sample_rate(channel) or self.caps.default_rate
+        if isinstance(hz, str):
+            if hz != "auto":
+                raise err.InvalidValue(f"the LO offset is a frequency in Hz, or \"auto\", not {hz!r}")
+            hz = base_settings.lo.AUTO_FRACTION * rate   # (just outside the band: its leakage and DC are not in what is received)
         hz = float(hz)
         if not math.isfinite(hz):
             raise err.InvalidValue(f"the LO offset is a frequency in Hz, not {hz:g}")
-        rate = self.get_rx_sample_rate(channel) or self.caps.default_rate
         source = self._rx_lo_source(rate, abs(hz))
         if hz:
             if source is None:

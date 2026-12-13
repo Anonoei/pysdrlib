@@ -5,6 +5,10 @@ class device:
     SKIP_BLOCK = 1 << 16     # the most a read takes at once while skipping to the discard point (after a flush)
     ALIGNED_BLOCK = 1 << 16  # the most samples a read of several channels takes of one before turning to the next
 
+class lo:
+    AUTO_FRACTION = 0.6      # `set_rx_lo_offset("auto")`: the LO this much of the sample rate off the centre, outside the band it receives
+
+
 class native:
     OVERLOAD_WARN = 0.001    # the share of a DDC's input at full scale from which a stream warns of an overloaded converter
     DDC_BANDWIDTH = 0.8      # the share of a DDC's rate out that is passband (flat): its default
