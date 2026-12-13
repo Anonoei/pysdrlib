@@ -454,7 +454,8 @@
    "on_drop",
    "latest",
    "port",
-   "at_gain"
+   "at_gain",
+   "progress"
   ],
   "read_available": [
    "channel",
@@ -862,6 +863,6 @@
    "timeout"
   ]
  },
- "digest": "e89d3c0d1bb207774e335579842e596daeba577c",
+ "digest": "338402ae2139ff78225c02c66a5d16a4c5d51449",
  "level": 2
 }

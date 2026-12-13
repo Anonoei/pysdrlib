@@ -166,3 +166,15 @@ def test_an_exact_rate_refuses_what_the_radio_can_only_come_near():
             sdr.set_rx_sample_rate(2e6, exact=True)
         assert sdr.get_rx_sample_rate() == 1e6
         assert sdr.set_rx_sample_rate(2e6, exact=1000) is not None
+
+
+def test_a_long_read_tells_its_progress_and_can_end_early():
+    import pysdrlib
+    with pysdrlib.open("sim") as sdr:
+        sdr.initialize(freq=100e6, rate=1e6)
+        sdr.start_rx()
+        seen = []
+        x, m = sdr.read(300_000, timeout=5, meta=True, progress=lambda done, total, part: seen.append((done, total, len(part))))
+        assert len(x) == 300_000 and m.count == 300_000 and len(seen) >= 3 and seen[-1][0] == 300_000
+        y = sdr.read(300_000, timeout=5, progress=lambda done, total, part: done >= 100_000)
+        assert 100_000 <= len(y) < 300_000

@@ -44,8 +44,9 @@ class _Stream:
              port: Sequence[str] | None = None) -> tuple[NDArray[np.complex64], list[RxMeta]]: ...
     @overload
     def read(self, count: int, timeout: float | None = None, meta: bool = False, channel: Any = None, on_drop: Any = None,
-             latest: bool = False, port: Any = None, at_gain: float | None = None) -> Any: ...
-    def read(self, count, timeout=None, meta=False, channel=None, on_drop=None, latest=False, port=None, at_gain=None):
+             latest: bool = False, port: Any = None, at_gain: float | None = None, progress: Any = None) -> Any: ...
+    def read(self, count, timeout=None, meta=False, channel=None, on_drop=None, latest=False, port=None, at_gain=None,
+             progress=None):
         """Exactly `count` samples (complex64), waiting for them. Raises err.Timeout after `timeout` seconds
         (None: wait as long as the device delivers; a stalled device raises err.StreamStalled).
         meta=True returns (samples, RxMeta): the first sample's index, where samples were lost, retunes...
@@ -64,7 +65,13 @@ class _Stream:
         is skipped, and so is everything from before the last change of a setting (a retune, a new rate or gain...) and
         its settling (`caps.retune_settle`); if not enough has arrived since, wait for it. The skipped samples are
         counted in `RxMeta.discarded`, not as gaps. A remote viewer learns of its controller's changes from the stream,
-        so a read made as one is still on its way returns samples from before it, and `RxMeta.freq` says so"""
+        so a read made as one is still on its way returns samples from before it, and `RxMeta.freq` says so
+        progress: for a long read, `progress(done, count, samples)` is called after each piece (about 0.1 s of samples, at most
+        `settings.device.PROGRESS_BLOCK`) with what has been read so far and the piece just read; it returns True to end the read
+        there (what was read is returned, fewer than `count`). The result is the whole, its `RxMeta` joined (`RxMeta.join`).
+        One channel, not with `latest`"""
+        if progress is not None:
+            return self._read_progress(count, timeout, meta, channel, on_drop, latest, port, at_gain, progress)
         check_on_drop(on_drop)
         try:
             if not meta and at_gain is None:
@@ -77,6 +84,25 @@ class _Stream:
         except err.StreamStalled as exc:
             self._announce_stall(exc, None if channel is None or port is not None else channel if np.isscalar(channel) else channel[0])
             raise
+
+    def _read_progress(self, count, timeout, meta, channel, on_drop, latest, port, at_gain, progress):
+        """`read(progress=)`: the read in pieces, each told to `progress`, as one block"""
+        if latest or (channel is not None and not np.isscalar(channel)) or (port is not None and not isinstance(port, str)):
+            raise err.InvalidValue("read: progress is for one channel, not with latest")
+        count = int(count)
+        ch = 0 if channel is None else channel
+        rate = self.get_rx_sample_rate(ch) or self.caps.default_rate or 1e6
+        piece = max(1, min(int(rate * 0.1), settings.device.PROGRESS_BLOCK))
+        parts, metas, done = [], [], 0
+        while done < count:
+            x, m = self.read(min(piece, count - done), timeout, True, channel, on_drop, False, port, at_gain)
+            parts.append(x)
+            metas.append(m)
+            done += len(x)
+            if progress(done, count, x) is True:
+                break
+        samples = np.concatenate(parts) if parts else np.empty(0, np.complex64)
+        return (samples, RxMeta.join(metas)) if meta else samples
 
     def _gain_start(self, ch, m, latest=False):
         """The total gain [dB] at the first sample of the block `m` of channel `ch` as this device's reads followed it (None: the
