@@ -158,7 +158,7 @@ Each call of `Device` below, as the generic code behaves (a driver's page says w
 | `read` | `timeout` | `InvalidValue`, `Lost`, `NotOpen`, `NotStreaming`, `NotSupported`, `StreamStalled`, `Timeout` |  |
 | `read_available` | yes | `InvalidValue`, `Lost`, `NotOpen`, `StreamStalled` |  |
 | `read_into` | `timeout` | `InvalidValue`, `Lost`, `NotOpen`, `NotStreaming`, `NotSupported`, `StreamStalled`, `Timeout` |  |
-| `stimulate` | `timeout` | `Busy`, `InvalidValue`, `Lost`, `NotOpen`, `NotStreaming`, `NotSupported`, `StreamStalled`, `Timeout` |  |
+| `stimulate` | `timeout` | `Busy`, `InvalidValue`, `Late`, `Lost`, `NotOpen`, `NotStreaming`, `NotSupported`, `StreamStalled`, `Timeout` |  |
 | `stream` | `timeout` / `flush` |  |  |
 | `sweep` | `timeout` | `Busy`, `InvalidValue`, `Lost`, `NotOpen`, `NotStreaming`, `NotSupported`, `StreamStalled`, `Timeout` | yes |
 | `tx_pipeline` |  | `InvalidValue` |  |
