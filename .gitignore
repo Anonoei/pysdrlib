@@ -42,6 +42,7 @@ logs/
 # Built by tools/builder.py -d (CI/CD publishes site/); generated from the code by tools/gen_docs.py
 site/
 docs/api/
+docs/reference/
 docs/llms.txt
 docs/llms-full.txt
 

@@ -13,6 +13,7 @@ and a one-line signature and summary of what they define (each driver's declared
 whole library in one file. Both are copied into the site by the build.
 """
 import argparse
+import os
 import shutil
 import sys
 import tomllib
@@ -279,13 +280,76 @@ def nav_api():
             yield path
 
 
+REFERENCE = ["reference/cli.md", "reference/environment.md"]
+
+
 def check_nav():
     want = ["api/index.md"] + [f"api/{p}.md" for p in API_PAGES]
     have = list(nav_api())
+    ok = True
     if have != want:
         print("zensical.toml nav API should list, in this order:\n" + "\n".join(f'    "{p}",' for p in want))
-        return False
-    return True
+        ok = False
+    listed = [path for section, path in nav_pages() if section == "Reference"]
+    if listed != REFERENCE:
+        print("zensical.toml nav Reference should list, in this order:\n" + "\n".join(f'    "{p}",' for p in REFERENCE))
+        ok = False
+    return ok
+
+
+# ---- reference pages (from the command line parser and pysdrlib._env)
+
+def escape(text):
+    return str(text or "").replace("|", "\\|").replace("\n", " ")
+
+
+def _shipped():
+    """`import pysdrlib` from this checkout's src/, without building anything"""
+    src = str(ROOT / "src")
+    if src not in sys.path:
+        sys.path.insert(0, src)
+
+
+def cli_reference():
+    """Every command's help, as `pysdrlib <command> --help` prints it"""
+    saved = {k: os.environ.get(k) for k in ("COLUMNS", "NO_COLOR", "PYTHON_COLORS")}
+    os.environ.update(COLUMNS="100", NO_COLOR="1", PYTHON_COLORS="0")   # the same page from any terminal
+    try:
+        _shipped()
+        from pysdrlib.cli import build_parser
+        top = build_parser()
+        sub = next(a for a in top._actions if isinstance(a, argparse._SubParsersAction))
+        summary = {a.dest: a.help for a in sub._choices_actions}
+        out = ["# Command line", "", "`pysdrlib <command>` (or `python -m pysdrlib <command>`). Each command's `--help`, from the "
+               "parser itself.", "", "| Command | What it does |", "|---|---|"]
+        out += [f"| [`pysdrlib {n}`](#pysdrlib-{n}) | {escape(summary.get(n, ''))} |" for n in sub.choices]
+        for n, command in sub.choices.items():
+            out += ["", f"## pysdrlib {n}", "", "```text", command.format_help().rstrip(), "```"]
+    finally:
+        for k, v in saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+    return "\n".join(out) + "\n"
+
+
+def environment_reference():
+    _shipped()
+    from pysdrlib._env import VARIABLES
+    rows = [f"| `{name}` | {escape(what)} |" for name, what in sorted(VARIABLES.items())]
+    return "\n".join(["# Environment variables", "", "Every variable pysdrlib reads, its tests and its builds. A variable that "
+                      "switches something on is on for `1`, `true`, `yes`, `on` or `auto`.", "",
+                      "| Variable | Effect |", "|---|---|", *rows]) + "\n"
+
+
+def reference_pages(docs=DOCS):
+    out = docs / "reference"
+    out.mkdir(parents=True, exist_ok=True)
+    for old in out.glob("*.md"):
+        old.unlink()
+    (out / "cli.md").write_text(cli_reference(), encoding="utf-8")
+    (out / "environment.md").write_text(environment_reference(), encoding="utf-8")
 
 
 def main(argv=None):
@@ -297,6 +361,7 @@ def main(argv=None):
         sys.exit(0 if check_nav() else 1)
     pkg = load_package()
     api_pages(pkg)
+    reference_pages()
     a.out.mkdir(parents=True, exist_ok=True)
     (a.out / "llms.txt").write_text(llms_txt(nav_pages()))
     full = llms_full()

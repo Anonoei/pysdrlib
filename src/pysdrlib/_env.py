@@ -7,6 +7,31 @@ A variable that switches something on is on for "1", "true", "yes", "on" or "aut
 """
 import os
 
+# Every variable pysdrlib (and its tests and builds) reads, and what it does: the environment reference page is written from
+# this (tools/gen_docs.py), and a test fails for a PYSDRLIB_ name in the code that is not here
+VARIABLES = {
+    "PYSDRLIB_BUILD": "`auto` builds a missing vendor library on first use (importing a driver builds nothing otherwise)",
+    "PYSDRLIB_CACHE": "Where vendor libraries are built (`DIR`)",
+    "PYSDRLIB_STRICT": "`1`: every radio opened refuses a value out of range (`err.InvalidValue`) instead of clamping it with a warning (`sdr.strict`; `open(strict=False)` turns it off for one)",
+    "PYSDRLIB_SERVERS": "Servers `discover()` asks, separated by commas or spaces",
+    "PYSDRLIB_RADIO": "The radio `pysdrlib.open()`, and a command given none, opens: a driver or a target (`radiohost/`)",
+    "PYSDRLIB_NO_PLUGINS": "`1`: ignore drivers from other packages",
+    "PYSDRLIB_SHM_DIR": "Where shared-memory streams are listed (default: `pysdrlib-shm` in the temporary directory)",
+    "PYSDRLIB_IMAGES": "`auto` fetches a radio's missing firmware and FPGA images when it is opened",
+    "PYSDRLIB_UHD_TX_CAL": "`auto`: a B2xx runs the AD9361's TX quadrature calibration whenever UHD would (it puts a short carrier pulse on the air)",
+    "PYSDRLIB_SYSTEM_LIBS": "`1`: load the system's vendor libraries before the wheel's (or a comma-separated list of driver names)",
+    "PYSDRLIB_SIMD": "Caps the vector level the sample conversions, the DDC and the FFT run at (`generic`, `avx2`...): the CPU's widest is used otherwise",
+    "PYSDRLIB_BUNDLE_REUSE": "`1`: `tools/bundle.py` keeps a vendor library it built before while nothing that goes into it has changed (a build's, not a user's)",
+    "PYSDRLIB_HW": "`1`: the tests also run on the radios attached (each skips when its radio is absent)",
+    "PYSDRLIB_TX": "`1`: with `PYSDRLIB_HW`, the tests that transmit run too",
+    "PYSDRLIB_TEST_WORKERS": "The number of workers `pytest -n auto` starts (default: half the cores, all on CI)",
+    "PYSDRLIB_TEST_SHARD": "`1/2`: the tests run are every second one from the first (how CI splits a pass)",
+    "CMAKE_BUILD_PARALLEL_LEVEL": "Build jobs of a vendor library",
+    "UHD_IMAGES_DIR": "USRP firmware and FPGA images of your own",
+    "BLADERF_SEARCH_DIR": "bladeRF FPGA images of your own",
+    "UHD_LOG_CONSOLE_LEVEL": "UHD's console log level",
+}
+
 TRUE = ("1", "true", "yes", "on", "auto")
 MARK = "PYSDRLIB_SET_"   # + name: the value pysdrlib put in `name`
 

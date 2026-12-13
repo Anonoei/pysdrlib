@@ -30,6 +30,10 @@ nav = [
     "guide/contracts.md",
   ] },
   { "Examples" = "examples.md" },
+  { "Reference" = [
+    "reference/cli.md",
+    "reference/environment.md",
+  ] },
   { "API" = [
     "api/index.md",
     "api/pysdrlib.md",
