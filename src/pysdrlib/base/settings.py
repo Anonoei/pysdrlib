@@ -27,6 +27,7 @@ class tx:
 
 class track:
     LOOK = 65536             # samples at the end of each read the floor is taken from, and the stretches clipping is judged in
+    COUNT = 65536            # find_gain's default `count`: given with `seconds`, it is a mistake
     BACKOFF_DB = 6.0         # how far below a gain that clipped the gain stays, until a retune or a floor move
     LEAST = 4096             # fewer than this in a read: no floor from it (clipping is still looked for)
     MOST = 1 << 20           # the longest look a search takes for `set_rx_gain_mode(seconds=)` (its last is 4 times it)

@@ -96,6 +96,16 @@ class _Controls:
         """The transmit antenna port (see `get_rx_antenna`)"""
         return self._antenna_now("tx", channel)
 
+    def is_rx_antenna_auto(self, channel=0):
+        """Whether the frequency picks the receive antenna port (the default: `set_rx_antenna("auto")` or none chosen), as
+        against a port named with `set_rx_antenna`. `get_rx_antenna` says the port in use either way"""
+        self._direction("rx", channel)
+        return ("rx", channel) not in self._antenna_chosen
+    def is_tx_antenna_auto(self, channel=0):
+        """`is_rx_antenna_auto`, for the transmit antenna"""
+        self._direction("tx", channel)
+        return ("tx", channel) not in self._antenna_chosen
+
     def _antenna_now(self, d, channel):
         self._direction(d, channel)
         found = self._antenna.get((d, channel))

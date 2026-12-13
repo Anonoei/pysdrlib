@@ -288,6 +288,9 @@ class Setting:
 
     method: the device method that applies it (called with the value). getter: one that reads it back, if any.
     per_channel: those methods also take `channel=` (the setting is per channel).
+    group, advanced, when: where a program shows it (`pysdrlib.controls`): the group it goes in, whether it is for the
+    experienced (folded away), and what it depends on, `(control key, *values)`: only used when that control has one of
+    them (`("set:ddc", True)`), else a view greys it out.
     """
     kind: type
     doc: str
@@ -296,6 +299,9 @@ class Setting:
     getter: Optional[str] = None
     default: Any = None
     per_channel: bool = False
+    group: str = "Radio"
+    advanced: bool = True
+    when: Optional[tuple] = None
 
     def coerce(self, value):
         """`value` as this setting's kind: a bool also from text, "on"/"off" (true/false, yes/no, 1/0). ValueError for
@@ -337,6 +343,7 @@ class Capabilities:
     # the antenna ports looped back (`Device.measure_tx_rx_latency`; None: not measured)
     tx_rx_latency: Optional[float] = None
     tx_rx_latency_measured: bool = False   # that figure was measured on this unit (False: a nominal figure the driver gives)
+    fixed: bool = False            # the source's frequency and rate are what it publishes: neither can be set (a shared-memory stream)
     tx_calibration: bool = False   # `calibrate_tx()`: the transmitter is calibrated only when asked (a calibration puts a short carrier pulse on the air)
     loss_detection: str = "none"   # how much of the samples a receive stream loses it can show: see LOSS_DETECTION
     # the standard sensors `Device.sensors` gives on this radio, of ref_locked, lo_locked, temperature and clock_source
@@ -396,7 +403,7 @@ class Capabilities:
             "timed_tx": self.timed_tx,
             "tx_rx_latency": self.tx_rx_latency,
             "tx_rx_latency_measured": self.tx_rx_latency_measured,
-            "tx_calibration": self.tx_calibration,
+            "tx_calibration": self.tx_calibration, "fixed": self.fixed,
             "loss_detection": self.loss_detection,
             "sensors": list(self.sensors),
             "freq": ranges(self.freq),
@@ -410,7 +417,8 @@ class Capabilities:
             "antennas": {d: list(v) for d, v in self.antennas.items()},
             "clock_sources": list(self.clock_sources),
             "settings": {n: {"kind": s.kind.__name__, "doc": s.doc, "choices": s.choices, "default": s.default,
-                         "per_channel": s.per_channel}
+                         "per_channel": s.per_channel, "group": s.group, "advanced": s.advanced,
+                         "when": None if s.when is None else list(s.when)}
                          for n, s in self.settings.items()},
             "chains": [c.json() for c in self.chains],
             "ports": {n: p.json() for n, p in self.ports.items()},
@@ -453,7 +461,7 @@ def from_json(obj) -> Capabilities:
         timed_tx=obj.get("timed_tx", False),
         tx_rx_latency=obj.get("tx_rx_latency"),
         tx_rx_latency_measured=obj.get("tx_rx_latency_measured", False),
-        tx_calibration=obj.get("tx_calibration", False),
+        tx_calibration=obj.get("tx_calibration", False), fixed=obj.get("fixed", False),
         loss_detection=obj.get("loss_detection", "none"),
         sensors=tuple(obj.get("sensors", ())),
         freq=ranges(obj["freq"]),
@@ -469,7 +477,8 @@ def from_json(obj) -> Capabilities:
         clock_sources=list(obj["clock_sources"]),
         settings={n: Setting(_KINDS.get(s["kind"], str), s["doc"], "set_setting",
                              tuple(s["choices"]) if s.get("choices") else None, default=s.get("default"),
-                             per_channel=s.get("per_channel", False))
+                             per_channel=s.get("per_channel", False), group=s.get("group", "Radio"),
+                             advanced=s.get("advanced", True), when=tuple(s["when"]) if s.get("when") else None)
                   for n, s in obj["settings"].items()},
         chains=[chain_from_json(c) for c in obj.get("chains", [])],
         ports={n: Port(**p) for n, p in obj.get("ports", {}).items()},

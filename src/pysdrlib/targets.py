@@ -25,7 +25,9 @@ A server is `host`, `host:port` (port 5555 when left out) or a ZeroMQ endpoint (
 """
 import concurrent.futures
 import re
+import socket
 import urllib.parse
+from urllib.parse import urlsplit
 from dataclasses import dataclass, field
 from typing import Optional
 
@@ -97,6 +99,15 @@ def is_target(text) -> bool:
     return isinstance(text, str) and ("/" in text or "@" in text)
 
 
+_SERVER_LIKE = re.compile(r"^(tcp|ipc|inproc)://|^\[?[\w.\-:]+\]?:\d{1,5}$|^\d{1,3}(\.\d{1,3}){3}$")
+
+def is_server_address(text) -> bool:
+    """Whether `text` is written as a server's address rather than a driver's name or a target: "192.168.1.10:5555",
+    "radiohost:5556", "10.0.0.5", "tcp://host", "ipc:///run/pysdrlib" (a bare host name is not told from a driver's: the
+    server is "radiohost/")"""
+    return isinstance(text, str) and bool(_SERVER_LIKE.search(text.strip()))
+
+
 STREAMS = ("tcpiq", "udpiq")   # the URL schemes that name a stream of raw I/Q (the driver of the same name)
 
 
@@ -152,6 +163,44 @@ def format_target(server: Optional[str], device: Optional[str], serial: Optional
     return name if server is None else f"{short(server)}/{name}"
 
 
+def _own_hosts() -> set:
+    """What this machine is called: its name, loopback and the address of each of its interfaces (a server here is announced
+    on one of them, and may be named by another)"""
+    host = socket.gethostname().lower()
+    names = {"localhost", "127.0.0.1", "::1", host, host.split(".")[0]}
+    try:
+        import ifaddr
+        names |= {str(ip.ip).lower() for adapter in ifaddr.get_adapters() for ip in adapter.ips if isinstance(ip.ip, str)}
+    except Exception:   # no ifaddr: the addresses its name resolves to
+        try:
+            names |= {str(info[4][0]).lower() for info in socket.getaddrinfo(host, None)}
+        except OSError:
+            pass
+    return names
+
+def same_server(server: str, own=None) -> str:
+    """The endpoint a server is known by, one for each: a server on this machine is `tcp://127.0.0.1:<port>` whichever of its
+    addresses names it (it is listed by the address it was given, and again when it announces itself on another)"""
+    server = endpoint(server)
+    if not server.startswith("tcp://"):
+        return server
+    parts = urlsplit(server)
+    if (parts.hostname or "").lower() in (_own_hosts() if own is None else own):
+        return f"tcp://127.0.0.1:{parts.port}" if parts.port else "tcp://127.0.0.1"
+    return server
+
+def distinct_servers(servers) -> list:
+    """`servers` (endpoints or addresses) once each, in order, the first name of a server kept: one on this machine named by
+    two of its addresses (127.0.0.1, and the one it announces itself on) is one server"""
+    own, seen, out = _own_hosts(), set(), []
+    for s in servers:
+        s = endpoint(s)
+        key = same_server(s, own)
+        if key not in seen:
+            seen.add(key)
+            out.append(s)
+    return out
+
 def servers(value=None) -> list:
     """The server endpoints in `value` (a string of addresses separated by commas or whitespace, or a list of them), or
     in $PYSDRLIB_SERVERS when it is None: each once, in order. Raises ValueError for an entry that names a radio
@@ -165,7 +214,7 @@ def servers(value=None) -> list:
         if "@" in rest or ("/" in rest.rstrip("/") and not part.startswith(("ipc://", "inproc://"))):
             raise ValueError(f"a server is an address without a radio (radiohost, host:port, tcp://host:port), not {part!r}")
         out.append(endpoint(part))
-    return list(dict.fromkeys(out))
+    return distinct_servers(out)
 
 
 _servers = servers   # (discover's argument has the name)
@@ -178,7 +227,8 @@ class Radio:
     or "openable" (a kind of device the server can open that isn't a radio it lists: simulated, network, files...).
     controlled: whether a client controls a hosted one (None otherwise), and `program` which. receiving: whether a
     hosted one is streaming (None otherwise). antennas: what is known of
-    the receive chains ([{"port", "name", "antenna"}]: the antenna's description, or None)"""
+    the receive chains ([{"port", "name", "antenna"}]: the antenna's description, or None). fixed: its frequency and
+    rate are the source's and can't be set (`caps.fixed`: a shared-memory stream)"""
     label: str
     target: str
     state: str
@@ -190,6 +240,7 @@ class Radio:
     program: Optional[str] = None
     antennas: tuple = ()
     receiving: Optional[bool] = None
+    fixed: bool = False
     extra: dict = field(default_factory=dict, compare=False)
 
     def describe(self) -> str:
@@ -223,12 +274,20 @@ def _local_antennas(driver):
     return logger.attempt(_log, chains, (), f"the antennas of {driver}")
 
 
+def _fixed(driver):
+    """Whether the driver's frequency and rate are its source's to say (`caps.fixed`), as far as this installation knows it"""
+    def read():
+        from . import devices
+        return bool(devices.get(driver).Device().caps.fixed)
+    return logger.attempt(_log, read, False, f"whether {driver} can be tuned")
+
+
 def _local(virtual):
     from . import devices
     out = []
     for info in devices.find(virtual=virtual):
         out.append(Radio(label=info.label, target=format_target(None, info.driver, info.serial), state="attached",
-                         driver=info.driver, serial=info.serial, antennas=_local_antennas(info.driver),
+                         driver=info.driver, serial=info.serial, antennas=_local_antennas(info.driver), fixed=_fixed(info.driver),
                          extra=dict(info.extra)))
     return out
 
@@ -242,7 +301,7 @@ def _remote(server, timeout):
     for d in listing.get("devices", []):
         serial = d.get("serial")
         label = f"{d.get('name') or d['type']}{f' {serial}' if serial else ''} ({d['id']}) on {where}"
-        out.append(Radio(label=label, target=format_target(server, d["id"]), state="hosted", driver=d["type"],
+        out.append(Radio(label=label, target=format_target(server, d["id"]), state="hosted", driver=d["type"], fixed=_fixed(d["type"]),
                          serial=serial, server=server, id=d["id"], controlled=bool(d.get("controlled")),
                          program=d.get("program"), antennas=_chains(d.get("chains", [])),
                          receiving=bool((d.get("state") or {}).get("rx")),
@@ -250,12 +309,27 @@ def _remote(server, timeout):
     from .remote import protocol
     for a in protocol.free_units(listing):
         out.append(Radio(label=f"{a['label']} on {where}", target=format_target(server, a["driver"], a.get("serial")),
-                         state="attached", driver=a["driver"], serial=a.get("serial"), server=server))
+                         state="attached", driver=a["driver"], serial=a.get("serial"), server=server,
+                         fixed=_fixed(a["driver"])))
     attached = {a["driver"] for a in listing.get("available", [])}
     for t in protocol.openable(listing):
         if t not in attached:
             out.append(Radio(label=f"{t} on {where}", target=format_target(server, t), state="openable", driver=t,
-                             server=server))
+                             server=server, fixed=_fixed(t)))
+    return out
+
+
+def _unseen(radios, seen) -> list:
+    """The `radios` of a server not listed already by another: a unit with a serial is one physical radio (its driver and
+    serial) whichever server, or address of it, reached it. `seen` keeps the units listed"""
+    out = []
+    for r in radios:
+        key = (r.driver, r.serial) if r.serial and r.state != "openable" else None
+        if key is not None:
+            if key in seen:
+                continue
+            seen.add(key)
+        out.append(r)
     return out
 
 
@@ -267,7 +341,8 @@ def discover(servers=None, local=True, zeroconf=False, timeout=2.0, virtual=Fals
 
     servers: addresses (see `endpoint`), or a string of them; None: $PYSDRLIB_SERVERS. Asked at once, each given
     `timeout` seconds; one that doesn't answer is left out (and, when `errors` is a list, (server, exception) is
-    added to it). local: list the radios attached here (`pysdrlib.find`; `virtual` adds simulated ones).
+    added to it; with no pyzmq, one for each, and the radios attached here are listed). A server named twice by its different addresses is asked once, and a radio a second server reaches (a
+    relay's, say) is listed once, by the first. local: list the radios attached here (`pysdrlib.find`; `virtual` adds simulated ones).
     zeroconf: also the servers announcing themselves on the local network (needs zeroconf); one speaking another
     protocol version is left out, and in `errors` as an err.ProtocolError. quiet: what the vendor
     libraries print while looking is logged at debug level, not written to stderr (`devices.stderr_to_log`)"""
@@ -287,19 +362,25 @@ def discover(servers=None, local=True, zeroconf=False, timeout=2.0, virtual=Fals
                 _log.info("discover: %s: %s", server, why)
                 if errors is not None:
                     errors.append((server, why))
-    addresses = list(dict.fromkeys(addresses))   # once each, in order
+    addresses = distinct_servers(addresses)   # once each, in order
     found = _local(virtual) if local else []
     if not addresses:
         return found
     try:
         import zmq  # noqa: F401
     except ImportError as exc:
-        raise ImportError("asking servers needs pyzmq: pip install pysdrlib[remote]") from exc
+        missing = ImportError("asking servers needs pyzmq: pip install pysdrlib[remote]")
+        missing.__cause__ = exc
+        if errors is None:
+            raise missing from exc
+        errors.extend((server, missing) for server in addresses)   # (the radios of this machine are still listed)
+        return found
+    seen = set()
     with concurrent.futures.ThreadPoolExecutor(max_workers=min(16, len(addresses))) as pool:
         jobs = [(s, pool.submit(_remote, s, timeout)) for s in addresses]
         for server, job in jobs:
             try:
-                found.extend(job.result())
+                found.extend(_unseen(job.result(), seen))
             except Exception as exc:
                 _log.info("discover: %s: %s: %s", server, type(exc).__name__, exc)
                 if errors is not None:

@@ -199,15 +199,20 @@ class dB:
         """How it crosses to a server (`remote.protocol.unpack` gives the `dB` back)"""
         return {"__dB__": self.value}
 
+GAIN_SEARCHES = ("auto", "auto-clip")           # gains found once: `find_gain`'s goals "snr" and "clip"
+GAIN_MODES = ("agc", "track", "track-clip")     # gains kept: `set_rx_gain_mode` (the radio's own, and those searched again)
+
 def parse_gain(text):
-    """A gain as people write it: a fraction of the device's range ("0.5" -> 0.5), "auto" or "auto-clip" (itself), or
-    decibels written with their unit ("30dB" -> `dB(30)`). A number is a fraction; a `dB` is itself. Raises `UnitError`"""
-    error = UnitError(f"expected a fraction of the gain range (0 to 1), decibels such as 30dB, auto or auto-clip, not {text!r}")
+    """A gain as people write it: a fraction of the device's range ("0.5" -> 0.5), one of `GAIN_SEARCHES` ("auto",
+    "auto-clip") or `GAIN_MODES` ("agc", "track", "track-clip": `set_rx_gain` takes them all; itself), or decibels
+    written with their unit ("30dB" -> `dB(30)`). A number is a fraction; a `dB` is itself. Raises `UnitError`"""
+    error = UnitError(f"expected a fraction of the gain range (0 to 1), decibels such as 30dB, or one of "
+                      f"{', '.join(GAIN_SEARCHES + GAIN_MODES)}, not {text!r}")
     if isinstance(text, dB):
         return text
     if isinstance(text, str):
         text = text.strip()
-        if text.lower() in ("auto", "auto-clip"):
+        if text.lower() in GAIN_SEARCHES + GAIN_MODES:
             return text.lower()
         if text.lower().endswith("db"):
             try:

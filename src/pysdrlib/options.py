@@ -163,7 +163,8 @@ class Request:
 def request(args, name: Optional[str]) -> Request:
     """What the options of `add_device_args` ask for (`args`: their Namespace, or a dict of their values; `name`: the
     driver or target given, the namespace's `dest`), without opening anything. Raises ValueError saying which option is
-    wrong"""
+    wrong. A `*/` target is any server's: `request(args, "*/").open(servers=["radiohost", "lab:5556"])` picks among those
+    (`pysdrlib.open`'s `servers=`), and without `servers=` among those announcing themselves on the local network"""
     try:
         init = dict(parse_setting(i) for i in _get(args, "init", ()))
         open_args = dict(parse_setting(a) for a in _get(args, "arg", ()))
@@ -185,7 +186,7 @@ def request(args, name: Optional[str]) -> Request:
             raise ValueError(f"--label chooses a radio: not with {name}")
         if serial is not None:
             raise ValueError(f"--serial chooses a unit: not with {name}")
-    elif targets.is_target(name):
+    elif targets.is_target(name) and not (name == "*" or name.startswith("*/")):   # ("*/": a server of the local network, or of `open(servers=)`)
         targets.parse_target(name)
     return Request(name, serial, label, init, open_args)
 

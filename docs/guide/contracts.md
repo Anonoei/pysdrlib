@@ -54,6 +54,7 @@ Each call of `Device` below, as the generic code behaves (a driver's page says w
 | --- | --- | --- | --- |
 | `get_rx_gain` |  | `InvalidValue`, `NotSupported` |  |
 | `get_rx_gain_db` |  | `InvalidValue` |  |
+| `get_rx_gain_headroom` |  | `InvalidValue` |  |
 | `get_rx_gain_mode` |  | `InvalidValue` |  |
 | `get_rx_gains_db` |  | `InvalidValue` |  |
 | `get_tx_gain` |  | `InvalidValue`, `NotSupported` |  |
@@ -64,10 +65,13 @@ Each call of `Device` below, as the generic code behaves (a driver's page says w
 | `rx_gain_stages` |  | `InvalidValue` |  |
 | `set_rx_gain` | `flush` | `InvalidValue`, `Lost`, `NotOpen`, `NotSupported`, `StreamStalled` | yes |
 | `set_rx_gain_db` | `flush` | `InvalidValue`, `Lost`, `NotOpen`, `NotSupported`, `StreamStalled` | yes |
+| `set_rx_gain_headroom` |  | `InvalidValue` |  |
 | `set_rx_gain_mode` |  | `InvalidValue`, `NotOpen`, `NotSupported` |  |
 | `set_tx_gain` | `after_queued` | `InvalidValue`, `Lost`, `NotOpen`, `NotSupported`, `StreamStalled` | yes |
 | `set_tx_gain_db` | `after_queued` | `InvalidValue`, `Lost`, `NotOpen`, `NotSupported`, `StreamStalled` | yes |
 | `set_tx_gain_mode` |  | `InvalidValue`, `NotOpen`, `NotSupported` |  |
+| `track_due` |  |  |  |
+| `track_gain` |  | `InvalidValue`, `Lost`, `NotOpen`, `NotSupported`, `StreamStalled` |  |
 | `tx_gain_modes` |  | `InvalidValue` |  |
 | `tx_gain_stages` |  | `InvalidValue` |  |
 
@@ -87,6 +91,8 @@ Each call of `Device` below, as the generic code behaves (a driver's page says w
 | `get_tx_bandwidth` |  | `InvalidValue` |  |
 | `get_tx_quality` |  |  |  |
 | `host_clock_starts` |  |  |  |
+| `is_rx_antenna_auto` |  | `InvalidValue` |  |
+| `is_tx_antenna_auto` |  | `InvalidValue` |  |
 | `measure_rx_start_latency` | `timeout` | `NotSupported` |  |
 | `measure_tx_rx_latency` | `timeout` | `Busy`, `InvalidValue`, `NotOpen`, `NotSupported` |  |
 | `measure_tx_start_latency` | `timeout` | `Busy`, `InvalidValue`, `NotOpen`, `NotSupported` |  |

@@ -10,6 +10,7 @@ from . import caps as _caps
 from . import capture as _capture
 from . import gain as _gain
 from . import settings
+from . import track as _track
 from .rxstate import joined, offset_of, realigned
 from .stream import RxMeta, RxStream, ShortRead, check_on_drop, gap_check
 
@@ -238,7 +239,7 @@ class _Stream:
         return _capture.sweep(self, start, stop, step, count, timeout, meta, channel, repeat, offset, skip, on_drop,
                               retries, gain)
     def find_gain(self, channel=0, count=65536, max_clip=_gain.MAX_CLIP, clip_level=_gain.CLIP_LEVEL, headroom_db=None, confirm=None,
-                  timeout=None, skip=0, capture=None, goal="clip", report=False, knee_margin_db=6.0, near=None):
+                  timeout=None, skip=0, capture=None, goal="clip", report=False, knee_margin_db=6.0, near=None, seconds=None):
         """The highest receive gain at which the signal doesn't clip (or with goal="snr", the least below it with the
         best SNR), found by bisecting the gains the device can set (clipping only grows with gain), and set. Returns it
         as a fraction of the gain range:
@@ -297,8 +298,11 @@ class _Stream:
         removes them (at over 10 dB, it says so in the log). It takes about a dozen reads of `count` more than
         goal="clip" (the clip search's reads serve as the floor's where they fall near the gains it wants).
         report: return a `gain.GainReport` (for several channels, one for each) instead of the fraction: the gain, the
-        ceiling, and with goal="snr" the knee, the floors measured, the SNR given up, distortion and DC"""
+        ceiling, and with goal="snr" the knee, the floors measured, the SNR given up, distortion and DC
+        seconds: how long each look is, instead of `count` (at the sample rate, as `set_rx_gain_mode(seconds=)` has it: no fewer
+        samples than a floor can be taken from, no more than `settings.track.MOST`)"""
         channels = (channel,) if np.isscalar(channel) else tuple(channel)
+        count = _track.look_count(self, channels, count, seconds)
         before = {ch: self.get_rx_gains_db(channel=ch) for ch in channels} if self._state["rx"] else {}
         found = _capture.find_gain(self, channel, count, max_clip, clip_level, headroom_db, confirm, timeout, skip, capture,
                                    goal, report, knee_margin_db, near)

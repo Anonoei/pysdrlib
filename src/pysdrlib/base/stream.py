@@ -9,7 +9,7 @@ samples were received (`Device.get_rx_context`: what a recording keeps of the re
 import dataclasses
 import math
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Optional
 
 import numpy as np
@@ -190,6 +190,32 @@ class RxMeta:
             raise IndexError(f"sample {k} of a block of {self.count}")
         k %= self.count
         return self.index + k + sum(n for at, n in self.gaps if 0 < at <= k)
+
+    @classmethod
+    def join(cls, parts) -> "RxMeta":
+        """The meta of blocks read one after another as one block (`parts`: their `RxMeta`s, in order, of one channel): what a
+        program that reads a long block in pieces, showing each as it comes, has to give for the whole. Counts add up; a
+        gap, or an event, keeps its place (shifted by the pieces before it); samples missing between two pieces (one
+        that doesn't start where the last ended) are a gap at the start of the second; overload is the highest, and a lock
+        lost in any piece is lost. The rest is the first piece's: where the block begins"""
+        parts = list(parts)
+        if not parts:
+            raise err.InvalidValue("RxMeta.join: no blocks")
+        if len({m.channel for m in parts}) != 1:
+            raise err.InvalidValue("RxMeta.join: blocks of one channel")
+        gaps, events, at = [], [], 0
+        for i, m in enumerate(parts):
+            if i:
+                lost = m.index - parts[i - 1].next_index - sum(n for g, n in m.gaps if g == 0)   # (a gap at 0 is in `index`)
+                if lost > 0:
+                    gaps.append((at, lost))
+            gaps += [(at + g, n) for g, n in m.gaps]
+            events += [replace(e, offset=e.offset + at) for e in m.events]
+            at += m.count
+        over = [m.overload for m in parts if m.overload is not None]
+        locks = [m.ref_locked for m in parts if m.ref_locked is not None]
+        return replace(parts[0], count=at, gaps=tuple(gaps), events=tuple(events), overload=max(over) if over else None,
+                       ref_locked=None if not locks else all(locks))
 
     def follows(self, prev: "RxMeta") -> bool:
         """Whether this block starts right where `prev` ended (same channel, nothing lost or discarded between). Gaps

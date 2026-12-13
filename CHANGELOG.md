@@ -7,7 +7,40 @@ PyPI.
 
 ### Added
 
+- `set_rx_gain_mode("track", inline=False)` leaves the gain search to the program: `read` only notes that one is due
+  (`track_due()`), and `track_gain()` runs it where the program can wait. A search is a few dozen reads of its own, which
+  stalled whatever held a lock around `read` (a display and its controls) for its first block.
+- A control (`pysdrlib.controls`) says where a program shows it: `group`, `advanced` and `when` (it is used only while
+  another control has one of some values, as a manual gain is with the "manual" gain mode). A radio's own settings
+  (`Setting`) declare theirs, which reach a client of a server too. `controls.apply_noted` is `apply` with a note on what
+  the radio made of a number ("asked 1.5 MHz, got 1.75 MHz"), and DDC, FPGA, PLL and the like keep their capitals in a
+  setting's label.
+- `initialize(lo_offset=, gain_seconds=, headroom_db=)` sets the LO offset before a gain is searched for, and says how long
+  each look of the search is.
+- `units.parse_gain` and `set_rx_gain` take `agc`, `track` and `track-clip` as well as `auto` and `auto-clip`
+  (`units.GAIN_SEARCHES`, `GAIN_MODES`).
+- `is_rx_antenna_auto()` says whether the frequency picks the antenna port (`get_rx_antenna` names the port in use either
+  way), and `get_rx_gain_headroom` / `set_rx_gain_headroom` keep a tracking mode's headroom, whatever the gain mode is. The
+  `headroom_db` control sets it, the antenna control reads "auto", and setting a gain mode through a control no longer
+  drops the headroom.
+- `Device.eof` and `Device.port` are on every device (False and None where they mean nothing), `Radio.fixed` (and
+  `caps.fixed`) says a radio's frequency and rate are its source's to say (a shared-memory stream), and
+  `targets.is_server_address` tells `192.168.1.10:5555` from a driver: `open` and `options.request` answer one with "is a
+  server, not a driver", naming what to write instead.
+- `Browser.servers(wait=)` waits for a browser just made to hear its first answers, and `discover(errors=[])` without pyzmq
+  lists the radios attached here and reports the servers it could not ask (it raised).
+- `RxMeta.join(pieces)` is the meta of blocks read one after another as one (gaps and events keep their place, samples
+  missing between two pieces are a gap), and `RxGroup.read(latest=True)` reads the newest samples of every radio: what
+  queued up is left out of each by the same time, so they stay aligned (`Aligned.skipped`).
+- `discover` and `servers` list a server once however it is named (`localhost`, `127.0.0.1`, or the address it announces
+  itself on: `targets.same_server`, `distinct_servers`), and a radio with a serial that two servers reach once.
+- `find_gain(seconds=)` takes the length of each look in seconds, as `set_rx_gain_mode(seconds=)` does.
+- `initialize(rx_gain=)` takes `"agc"`, `"track"` and `"track-clip"` as well as a gain.
 - The server image is also on Docker Hub (`anonoei/pysdrlib`), with the same tags as on ghcr.io.
+
+### Fixed
+
+- `options.request(args, "*/")` refused a target for any server, which `Request` and `open(servers=)` take.
 
 ## 0.10.0 (2026-12-11)
 

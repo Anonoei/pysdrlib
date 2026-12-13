@@ -103,6 +103,14 @@ class TestBrowser:
             _until(lambda: not [s for s in browser.servers() if s["name"] == name])
         assert any(name in names for names in heard) and name not in heard[-1]
 
+    def test_a_browser_just_made_can_be_waited_on(self, advertised):
+        with Browser() as browser:
+            assert _mine(browser.servers(wait=10), advertised)
+        with Browser(check=0) as quiet:   # (nobody need be there: it gives up when the time is up)
+            started = time.monotonic()
+            quiet.servers(wait=0.2)
+            assert time.monotonic() - started < 5
+
     def test_a_callback_that_raises_or_closes_does_not_stick(self, advertised):
         calls = []
         def on_change(servers):

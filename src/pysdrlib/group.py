@@ -50,6 +50,7 @@ class Aligned:
     meta: list
     offsets: list
     ok: bool
+    skipped: tuple = ()   # `read(latest=True)`: the samples left unread before the block, each radio's
 
     def __iter__(self):
         return iter(zip(self.samples, self.meta))
@@ -192,10 +193,13 @@ class RxGroup:
         self._started = False
 
     # ------------------------------------------------------------------ read
-    def read(self, n=None, timeout=None, *, seconds=None) -> Aligned:
+    def read(self, n=None, timeout=None, *, seconds=None, latest=False) -> Aligned:
         """`n` samples of every radio (channel 0 of each, or `channels` of `start`: then each block is `(len, n)`), after the
         start. `seconds=` instead of `n`: each radio's samples for that time at its own rate (blocks of different lengths
         for radios at different rates). `timeout` (default: the wait for the start, plus the read's time, plus a second).
+        latest: the newest samples, as `Device.read(latest=True)`: what queued up while the program was busy is read and left
+        out, the same time of it from every radio, so they stay aligned (`Aligned.skipped` says how much; a loss in it is
+        not counted: it is not in the block). Radios that lost their common start show it in the block's `ok`.
         A loss or misalignment is added to `events`, counted in `lost` and given to the `on_event` callbacks"""
         if not self._started:
             raise err.Busy("RxGroup.read: start() first")
@@ -206,14 +210,26 @@ class RxGroup:
         if timeout is None:
             wait = max(0.0, self.start_time - max(d.get_time() for d in self.devices))
             timeout = wait + max(c / r for c, r in zip(counts, rates)) + 1.0
+        skipped = self._skip_queued(counts, rates, timeout) if latest else ()
         samples, metas = [], []
         for d, count in zip(self.devices, counts):
             x, m = d.read(count, timeout=timeout, meta=True)
             samples.append(x)
             metas.append(m)
         got = self._aligned(samples, metas)
+        got.skipped = skipped
         self._report(got)
         return got
+
+    def _skip_queued(self, counts, rates, timeout):
+        """Read and leave out what is queued beyond the block, as much time of it from each radio (the least any has): -> the
+        samples each skipped"""
+        ahead = min((d.wait_available(0) - c) / r for d, c, r in zip(self.devices, counts, rates))
+        skips = [max(0, int(ahead * r)) for r in rates]
+        for d, k in zip(self.devices, skips):
+            if k:
+                d.read(k, timeout=timeout, meta=True)
+        return tuple(skips)
 
     def _report(self, got):
         found = []

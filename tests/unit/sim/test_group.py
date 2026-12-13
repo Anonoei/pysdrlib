@@ -249,3 +249,22 @@ def test_constructing_a_tx_group_transmits_nothing(tx_pair):
     from pysdrlib.group import TxGroup
     TxGroup(tx_pair)
     assert not any(d.state["tx"] for d in tx_pair)
+
+
+def test_latest_skips_what_queued_up_from_every_radio_alike(pair):
+    with RxGroup(pair) as g:
+        g.start(lead=0.3)
+        first = g.read(10_000)
+        import time
+        time.sleep(0.3)
+        got = g.read(10_000, latest=True)
+        ahead = got.meta[0].index - first.meta[0].next_index
+    assert got.skipped[0] == got.skipped[1] and got.skipped[0] > 0 and ahead == got.skipped[0]
+    assert got.meta[0].index == got.meta[1].index and got.ok
+
+
+def test_latest_with_nothing_queued_skips_nothing(pair):
+    with RxGroup(pair) as g:
+        g.start(lead=0.3)
+        got = g.read(10_000, latest=True)
+        assert got.skipped == (0, 0) and got.ok and len(got.samples[0]) == 10_000

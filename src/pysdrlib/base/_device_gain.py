@@ -7,6 +7,9 @@ from . import gain as _gain
 from . import track as _track
 
 
+_CLIPPED = ("clipping", "the converter overloaded")   # the reasons that hold the gain below the one that clipped
+
+
 class _Gain:
     # ------------------------------------------------------------------ gain
     # set_rx_gain takes a fraction of the device's range (for code that should run on any radio), decibels (units.dB) or
@@ -21,6 +24,7 @@ class _Gain:
         - "auto": the least gain that gives about the best SNR for what is there now, without clipping it
           (`find_gain(goal="snr")`; not for one stage)
         - "auto-clip": the highest gain that doesn't clip it (`find_gain`): quicker, and often not the best reception
+        - "agc", "track", "track-clip": a gain kept, `set_rx_gain_mode` (not for one stage)
         - None: the defaults
         flush: while receiving, discard what was received before the change and its settling time (see `set_rx_freq`).
         Returns the gain in effect, as it was asked for: a `units.dB` for a `units.dB`, else the fraction"""
@@ -28,6 +32,10 @@ class _Gain:
             if stage is not None:
                 raise err.InvalidValue(f'set_rx_gain: "{gain}" sets the total gain, not one stage\'s')
             return self.find_gain(channel=channel, goal=_capture.AUTO[gain])
+        if isinstance(gain, str) and gain in units.GAIN_MODES:
+            if stage is not None:
+                raise err.InvalidValue(f'set_rx_gain: "{gain}" is the gain mode, not one stage\'s')
+            return self.set_rx_gain_mode(gain, channel=channel)
         return self._set_gain(gain, "rx", stage, channel, flush)
     def set_tx_gain(self, gain=None, stage=None, channel=0, after_queued=False):
         """The transmit gain: a fraction of the device's range, `units.dB(30)` or None (see `set_rx_gain`; there is no
@@ -151,7 +159,7 @@ class _Gain:
     def tx_gain_modes(self, channel=0):
         """The transmitter's gain modes (["manual"])"""
         return list(self.caps.gain_modes[self._direction("tx", channel)])
-    def set_rx_gain_mode(self, mode, channel=0, seconds=None, headroom_db=None):
+    def set_rx_gain_mode(self, mode, channel=0, seconds=None, headroom_db=None, inline=True):
         """"agc": the radio sets its own gain as it receives, "manual": the gain last set (`set_rx_gain("auto")` is another
         thing: pysdrlib measures and sets a gain once, on any radio). "track" and "track-clip" (every
         receiver with gain stages): `find_gain` (goal "snr" or "clip", as `set_rx_gain`'s "auto" and "auto-clip") searched again between reads when receiving
@@ -159,12 +167,37 @@ class _Gain:
         For those two, as `find_gain`'s: seconds, how long each of a search's looks is (default: 65536 samples; give it a
         burst's period for a bursty signal), and headroom_db, how far below the gain found to stay (None: 6 dB
         where the signal comes and goes).
+        inline: False, and `read` only notes that a search is due (`track_due()`) and leaves it to `track_gain()`: a search is
+        a few dozen reads of its own (0.4 s at the first block, on a fast radio), which a program that holds a lock around
+        its reads, or keeps a display moving, wants to run where it can wait. The gain stays as it was until it runs
         Raises `err.NotSupported` for a mode the device lacks, `err.InvalidValue` for these with another mode"""
-        search = _track.check_search(mode, seconds, headroom_db)
+        search = _track.check_search(mode, seconds, headroom_db, inline)
         self._set_gain_mode_of("rx", mode, channel)
+        if mode in _track.MODES and search[1] is not None:
+            self._headroom[channel] = search[1]
         if mode in _track.MODES:
-            self._trackers[channel] = _track.Tracker(_track.MODES[mode], *search)
+            self._trackers[channel] = _track.Tracker(_track.MODES[mode], *search, inline=inline)
         return mode
+    def set_rx_gain_headroom(self, headroom_db, channel=0):
+        """How far below the gain found a tracking mode stays (`set_rx_gain_mode(headroom_db=)`), now and the next time a
+        tracking mode is set with `get_rx_gain_headroom`; None: the default (6 dB where the signal comes and goes). Returns it"""
+        self._direction("rx", channel)
+        if headroom_db is not None:
+            _track.check_search("track", None, headroom_db)
+            headroom_db = float(headroom_db)
+        if headroom_db is None:
+            self._headroom.pop(channel, None)
+        else:
+            self._headroom[channel] = headroom_db
+        tracker = self._trackers.get(channel)
+        if tracker is not None:
+            tracker.headroom_db = headroom_db
+        return headroom_db
+    def get_rx_gain_headroom(self, channel=0):
+        """The headroom last given a tracking mode or `set_rx_gain_headroom` (None: the default), whatever the gain mode is
+        now: a program that sets the mode again gives it back"""
+        self._direction("rx", channel)
+        return self._headroom.get(channel)
     def set_tx_gain_mode(self, mode, channel=0):
         """The transmitter's gain mode (see `set_rx_gain_mode`)"""
         return self._set_gain_mode_of("tx", mode, channel)
@@ -197,12 +230,25 @@ class _Gain:
         steps = _gain.settings_of(self.rx_gain_stages(channel))
         self.set_rx_gain(units.dB(max([g for g in steps if g <= ceiling] or steps[:1])), channel=channel, flush=True)
 
+    def track_due(self):
+        """{channel: why} of the tracked channels a search is due on (`set_rx_gain_mode(inline=False)`: `track_gain` runs it)"""
+        return {ch: t.due for ch, t in self._trackers.items() if t.due}
+
+    def track_gain(self, channel=None):
+        """Run the searches that `track_due` says are due (those of `channel` only, if given), between reads: from the thread that
+        reads, as a search reads the stream itself, and where a wait is harmless. -> {channel: why} of those it ran
+        (empty: none was due)"""
+        due = {ch: why for ch, why in self.track_due().items() if channel is None or ch == channel}
+        if due and not self._tracking:
+            self._track_search(due)
+        return due
+
     def _track_read(self, channels, samples, metas):
         """After a read: the tracked channels' gains searched again where it showed a reason to (`base.track`)"""
         if self._tracking:
             return
         now = time.monotonic()
-        due = {}
+        inline = {}
         for i, ch in enumerate(channels):
             tracker = self._trackers.get(ch)
             if tracker is not None:
@@ -211,10 +257,16 @@ class _Gain:
                 tracker.tuned = tuned
                 retuned = any(e.kind in ("freq", "rate") for e in metas[i].events) or was not in (None, tuned)
                 why = tracker.observe(now, samples[i], retuned, metas[i].overload)
-                if why:
-                    due[ch] = why
-        if not due:
-            return
+                if why:   # (a reason to hold the gain down is not lost to one that is only "started")
+                    if tracker.due is None or why in _CLIPPED or tracker.due == "started":
+                        tracker.due = why
+                if tracker.due and tracker.inline:
+                    inline[ch] = tracker.due
+        if inline:
+            self._track_search(inline)
+
+    def _track_search(self, due):
+        """Search again the tracked channels in `due` ({channel: why})"""
         self._tracking = True
         try:
             asked = {ch: (t.goal, t.seconds, t.headroom_db) for ch, t in ((ch, self._trackers[ch]) for ch in due)}
@@ -222,7 +274,7 @@ class _Gain:
                 chs = [ch for ch in due if asked[ch] == (goal, seconds, headroom_db)]
                 before = {ch: self.get_rx_gain_db(channel=ch) for ch in chs}
                 for ch in chs:
-                    if due[ch] in ("clipping", "the converter overloaded"):
+                    if due[ch] in _CLIPPED:
                         self._trackers[ch].clipped(before[ch])
                 try:
                     search = {} if headroom_db is None else {"headroom_db": headroom_db}

@@ -1,4 +1,5 @@
 """Target strings, PYSDRLIB_SERVERS and pysdrlib.discover"""
+import sys
 import time
 
 import pytest
@@ -137,3 +138,72 @@ def test_remote_lists_only_openable_types_as_openable(monkeypatch):
     monkeypatch.setattr(remote, "Client", FakeClient)
     got = {(r.driver, r.state) for r in targets._remote("host:5556", 1)}
     assert got == {("sim", "openable"), ("b210", "attached")}
+
+
+def test_a_server_named_by_two_of_its_addresses_is_one_server():
+    assert targets.servers("127.0.0.1:5555, localhost:5555, lab:5556, localhost:5556") == \
+        ["tcp://127.0.0.1:5555", "tcp://lab:5556", "tcp://localhost:5556"]
+    assert targets.distinct_servers(["ipc:///tmp/a", "ipc:///tmp/a", "lab"]) == ["ipc:///tmp/a", "tcp://lab:5555"]
+    assert targets.same_server("localhost:5556") == targets.same_server("tcp://127.0.0.1:5556") == "tcp://127.0.0.1:5556"
+
+
+def test_discover_asks_a_server_once_however_it_is_named(server):
+    port = server.endpoint.rsplit(":", 1)[1]
+    found = pysdrlib.discover(servers=[server.endpoint, f"localhost:{port}"], local=False, timeout=1.0)
+    assert [r.driver for r in found].count("sim") == 1
+
+
+def test_a_unit_two_servers_reach_is_listed_once():
+    from pysdrlib.targets import Radio, _unseen
+    seen = set()
+    first = [Radio("a", "x/hackrf-0", "hosted", "hackrf", serial="S1", server="x"), Radio("t", "x/sim", "openable", "sim", server="x")]
+    second = [Radio("b", "y/hackrf-3", "hosted", "hackrf", serial="S1", server="y"), Radio("t", "y/sim", "openable", "sim", server="y"),
+              Radio("c", "y/rtl", "attached", "rtl_sdr", serial=None, server="y")]
+    both = _unseen(first, seen) + _unseen(second, seen)
+    assert [r.label for r in both] == ["a", "t", "t", "c"]   # (a type a server can open is on each; no serial: no telling)
+
+
+def test_a_request_for_any_server_takes_the_servers_to_ask():
+    req = pysdrlib.options.request({}, "*/")
+    assert req.server == "*"
+    with pytest.raises(pysdrlib.err.NoDevice, match="no servers given"):
+        req.open(servers=[])
+
+
+@pytest.mark.parametrize("text", ["tcp://lab", "ipc:///run/pysdrlib"])
+def test_a_server_with_its_scheme_is_a_server_address(text):
+    assert targets.is_server_address(text)   # (and a target of its own: `open` picks a radio on it)
+
+
+@pytest.mark.parametrize("text", ["192.168.1.10:5555", "radiohost:5556", "10.0.0.5", "[::1]:5555"])
+def test_a_server_address_is_not_a_driver(text):
+    assert targets.is_server_address(text)
+    with pytest.raises(pysdrlib.err.NoDevice, match="is a server, not a driver.*/<driver>"):
+        pysdrlib.open(text)
+    with pytest.raises(pysdrlib.err.NoDevice, match="is a server, not a driver"):
+        pysdrlib.options.request({}, text).open()
+
+
+@pytest.mark.parametrize("text", ["hackrf", "hackrf@abc", "radiohost/hackrf", "sim", "tcpiq://host:1234", None, ""])
+def test_a_driver_or_target_is_not_a_server_address(text):
+    assert not targets.is_server_address(text)
+
+
+def test_a_radio_that_cannot_be_tuned_says_so():
+    assert pysdrlib.devices.get("shm").Device().caps.fixed and not pysdrlib.devices.get("sim").Device().caps.fixed
+    assert [r.fixed for r in pysdrlib.discover(virtual=True) if r.driver == "sim"] == [False]
+
+
+def test_eof_and_port_are_on_every_device():
+    with pysdrlib.open("sim", realtime=False) as sdr:
+        assert sdr.eof is False and sdr.port is None
+
+
+def test_without_pyzmq_discover_still_lists_what_is_here(monkeypatch):
+    monkeypatch.setitem(sys.modules, "zmq", None)   # (an import of it fails)
+    errors = []
+    found = pysdrlib.discover(servers=["radiohost", "lab:5556"], virtual=True, errors=errors)
+    assert any(r.driver == "sim" for r in found)
+    assert [s for s, _ in errors] == ["tcp://radiohost:5555", "tcp://lab:5556"] and all(isinstance(e, ImportError) and "pyzmq" in str(e) for _, e in errors)
+    with pytest.raises(ImportError, match="pyzmq"):
+        pysdrlib.discover(servers=["radiohost"], virtual=True)   # (nobody listening for errors: it is said)
