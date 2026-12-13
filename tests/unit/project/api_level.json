@@ -265,7 +265,9 @@
    "report",
    "knee_margin_db",
    "near",
-   "seconds"
+   "seconds",
+   "signal",
+   "empty"
   ],
   "flush": [
    "channel"
@@ -856,6 +858,6 @@
    "timeout"
   ]
  },
- "digest": "dcaf4e6f7e075df080e6bcde77840e8ab90e59a3",
+ "digest": "2edb5f3cf679cb9c1b56569f5c60a51cee1a1c4f",
  "level": 2
 }

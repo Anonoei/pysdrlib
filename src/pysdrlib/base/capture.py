@@ -8,6 +8,7 @@ import numpy as np
 from .. import err
 from .. import units
 from . import gain as gains
+from .bandsnr import band_snr_gains
 from . import settings
 from . import track
 
@@ -401,8 +402,12 @@ class _ClipSearch:
             self.chosen[ch] = gain
 
 def find_gain(dev, channel, count, max_clip, clip_level, headroom_db, confirm, timeout, skip, capture, goal="clip",
-              report=False, knee_margin_db=6.0, near=None):
+              report=False, knee_margin_db=6.0, near=None, signal=None, empty=None):
     """`Device.find_gain`"""
+    if (signal is None) != (empty is None):
+        raise err.InvalidValue("find_gain: signal and empty come together (the band to raise and the band that has none)")
+    if signal is not None:
+        goal = "snr"
     if goal not in GOALS:
         raise err.InvalidValue(f"find_gain: goal is one of {', '.join(GOALS)}, not {goal!r}")
     multi = not np.isscalar(channel)
@@ -425,7 +430,11 @@ def find_gain(dev, channel, count, max_clip, clip_level, headroom_db, confirm, t
             search.choose()
             reports = {ch: gains.GainReport(0.0, 0.0, search.clip_db[ch]) for ch in channels}
             chosen, splits = search.chosen, {}
-            if goal == "snr":
+            if signal is not None:
+                chosen = band_snr_gains(dev, channels, search.steps, chosen, search.set_gains, search.look, count, signal, empty,
+                                        reports)
+                splits = {}
+            elif goal == "snr":
                 chosen, splits = snr_gains(dev, channels, search.steps, chosen, reports, search.set_gains, search.look,
                                            count, search.joint, knee_margin_db, max_clip, search.over_of, search.spectra,
                                            search.floors)

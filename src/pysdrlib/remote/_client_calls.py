@@ -127,13 +127,16 @@ class _Calls:
     set_rx_gain_mode.__doc__, get_rx_gain_mode.__doc__ = Device.set_rx_gain_mode.__doc__, Device.get_rx_gain_mode.__doc__
 
     def find_gain(self, channel=0, count=65536, max_clip=_gain.MAX_CLIP, clip_level=_gain.CLIP_LEVEL, headroom_db=None, confirm=None,
-                  timeout=None, skip=0, capture=None, goal="clip", report=False, knee_margin_db=6.0, near=None, seconds=None):
+                  timeout=None, skip=0, capture=None, goal="clip", report=False, knee_margin_db=6.0, near=None, seconds=None,
+                  signal=None, empty=None):
         """The gain is found on the server; a `capture` is read here, over the stream"""
         count = _track.look_count(self, (channel,) if np.isscalar(channel) else tuple(channel), count, seconds)
         args = dict(channel=channel, count=count, max_clip=max_clip, clip_level=clip_level, headroom_db=headroom_db,
                     confirm=confirm, timeout=timeout, skip=skip)
         if goal != "clip" or report:   # (a server older than goal= takes the call as it always did)
             args.update(goal=goal, report=bool(report), knee_margin_db=knee_margin_db)
+        if signal is not None or empty is not None:
+            args.update(signal=None if signal is None else list(signal), empty=None if empty is None else list(empty))
         if near is not None and not self._old_find_gain:
             args["near"] = dict(near) if isinstance(near, dict) else near
         try:

@@ -67,6 +67,7 @@ class gain:
     BURST_MOST = 1 << 22     # ... of at most this many samples
     BURST_HEADROOM_DB = 6.0  # ... and the gain stays this far under the highest that didn't clip, for a stronger one
     LADDER = 7               # gains `find_gain(goal="snr")` measures the noise floor at, from the least to the ceiling
+    LINE_DB = 10.0           # how far a bin stands over its band's median to be a line (`find_gain(signal=, empty=)`'s spur test)
     STEP_DB = 6.0            # the least gain step its distortion test compares across (linear: 6 dB; third-order: 18)
     MAX_BACKOFF_DB = 12.0    # how far below the knee (or the ceiling) distortion may push the gain (two steps)
     PLATEAU_DB = 1.0         # the strongest signals within this of their best SNR (fitted over the gains measured): at their plateau

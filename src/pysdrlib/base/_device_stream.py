@@ -377,7 +377,8 @@ class _Stream:
         return _capture.sweep(self, start, stop, step, count, timeout, meta, channel, repeat, offset, skip, on_drop,
                               retries, gain, like, find)
     def find_gain(self, channel=0, count=65536, max_clip=_gain.MAX_CLIP, clip_level=_gain.CLIP_LEVEL, headroom_db=None, confirm=None,
-                  timeout=None, skip=0, capture=None, goal="clip", report=False, knee_margin_db=6.0, near=None, seconds=None):
+                  timeout=None, skip=0, capture=None, goal="clip", report=False, knee_margin_db=6.0, near=None, seconds=None,
+                  signal=None, empty=None):
         """The highest receive gain at which the signal doesn't clip (or with goal="snr", the least below it with the
         best SNR), found by bisecting the gains the device can set (clipping only grows with gain), and set. Returns it
         as a fraction of the gain range:
@@ -404,6 +405,13 @@ class _Stream:
         found on a nearby frequency (`sweep(gain="auto")` passes it): from there it widens (1, 2, 4... settings) until
         the gain that clips is bracketed, then bisects. Two or three reads where the result hasn't moved, instead of
         the ~log2(settings) of starting from the most gain.
+
+        signal, empty: two bands, (low, high) in Hz over the air, where the signal is and where there is none (a channel and the guard
+        band beside it): the gain below the ceiling (as goal="snr" has it) at which `signal` stands highest over `empty`, less
+        the strongest line in `empty` that shows at that gain and not at all the ones tried (distortion and spurs that come
+        with gain). Gains up to the ceiling that doesn't clip are tried (`settings.gain.LADDER` of them) and the least of those
+        scoring within 0.5 dB of the best is set; `report` has the floor of `empty` at each. They come together and
+        imply goal="snr" (the model of the noise is not used).
 
         goal="snr": the gain that doesn't clip (less `headroom_db`) is a ceiling, not the aim. Past a point more gain buys no SNR: the noise
         that sets it comes from before the gain (the antenna, the front end) and grows with the signal, while what more
@@ -443,7 +451,7 @@ class _Stream:
         count = _track.look_count(self, channels, count, seconds)
         before = {ch: self.get_rx_gains_db(channel=ch) for ch in channels} if self._state["rx"] else {}
         found = _capture.find_gain(self, channel, count, max_clip, clip_level, headroom_db, confirm, timeout, skip, capture,
-                                   goal, report, knee_margin_db, near)
+                                   goal, report, knee_margin_db, near, signal, empty)
         self._mark_found_gains(before)
         return found
 
