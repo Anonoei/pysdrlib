@@ -207,6 +207,9 @@ class Publisher:
             return None
         taken = self.device.take_stream_changes()
         events, stamps, discard = taken.events, taken.stamps, taken.discard
+        for _, kind, value, channel in events:   # (the controls set while a stream runs, for a client that doesn't read it)
+            if kind in SETTING_KINDS or kind.startswith("set:"):
+                self._news.append((kind, value, channel))
         settle, overload = taken.settle, self._overload_news(taken.overload)
         lock = self._lock_news(start is not None or bool(events))
         if (start is None and not events and not stamps and discard == self._sent_discard and overload is None

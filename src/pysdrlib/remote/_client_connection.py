@@ -217,6 +217,10 @@ class _Connection:
             self._news_start()
         return callback
 
+    def _announce(self, metas):
+        self._read_at = time.monotonic()
+        super()._announce(metas)
+
     def _news_start(self):
         """Listen to the server's news topic on a socket of this thread's own (one is not shared between threads)"""
         if self._endpoints is None:
@@ -234,6 +238,8 @@ class _Connection:
                     if not sock.poll(int(settings.client.NEWS_POLL * 1000)):
                         continue
                     _, payload = sock.recv_multipart()
+                    if time.monotonic() - self._read_at < settings.client.NEWS_QUIET:
+                        continue   # (a program that reads hears what changed in its blocks: not twice)
                     for kind, value, channel in protocol.unpack_news(payload):
                         self._emit(RxEvent(kind, channel, 0, value=value, time=time.monotonic()))
             except Exception:

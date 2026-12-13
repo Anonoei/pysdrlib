@@ -14,6 +14,7 @@ class client:
     MEASURE_SECONDS = 4.0      # how much longer than `timeout` a server may take over each run of `measure_tx_rx_latency`
     FIND_GAIN_SECONDS = 30.0   # how much longer than `timeout` a server may take over `find_gain`
     GAIN_CACHE = 0.25          # [s] a gain the radio was asked for stays as it was said, for the start gain of blocks read as the newest (`Device._gain_now`)
+    NEWS_QUIET = 1.0           # [s] after a read, the server's news of controls is not said: the blocks read carried them
     NEWS_POLL = 0.25           # [s] between a news listener's looks at whether the device was closed
     STALL_TIMEOUT = 2.0        # seconds without samples before `read` asks the server why (RemoteDevice.stall_timeout)
     CLOCK_ROUNDS = 8           # exchanges `sync_clock` makes (the quickest, least delayed, sets the offset)

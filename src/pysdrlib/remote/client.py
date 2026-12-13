@@ -124,6 +124,7 @@ class RemoteDevice(_Connection, _Calls, _Samples, Device):
         self._tx_from = 0     # (`_tx_seq` as the transmit stream started)
         self._beat = None
         self._beat_stop = threading.Event()
+        self._read_at = -1e9        # when a read last announced what its blocks carried (the news says nothing then: they do)
         self._news = None           # the thread that says the server's controls set while no stream carries them (`_news_start`)
         self._news_stop = threading.Event()
         self._init_generic()   # (frequency and rate: unknown until the server says)

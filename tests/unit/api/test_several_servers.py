@@ -46,3 +46,34 @@ def test_watch_skips_a_server_with_nothing_to_look_at():
     finally:
         empty.stop()
         sim.stop()
+
+
+def test_a_viewer_that_does_not_read_hears_the_controls_set_while_a_stream_runs():
+    import time
+    server = Server("tcp://127.0.0.1:0", devices=["sim"], lease=0).start()
+    try:
+        host = server.endpoint.removeprefix("tcp://")
+        ctl = pysdrlib.open(f"{host}/sim")
+        ctl.initialize(freq=100e6, rate=1e6)
+        ctl.start_rx()
+        view = pysdrlib.open(f"{host}/", watch=True)
+        heard = []
+        view.on_event(lambda e: heard.append((e.kind, e.value)), kinds={"gain", "freq"})
+        mine = []
+        ctl.on_event(lambda e: mine.append(e.kind), kinds={"freq"})
+        time.sleep(0.4)
+        before = view.get_controls_revision()
+        ctl.read(10000, timeout=3)
+        ctl.set_rx_freq(101e6)
+        end = time.monotonic() + 5
+        while time.monotonic() < end and ("freq", 101e6) not in heard:
+            ctl.read(5000, timeout=3)
+            time.sleep(0.05)
+        assert ("freq", 101e6) in heard and view.get_controls_revision() > before
+        for _ in range(5):
+            ctl.read(5000, timeout=3)
+        assert mine.count("freq") <= 1       # a reader hears it in its blocks, not twice (the news is quiet while it reads)
+        view.close()
+        ctl.close()
+    finally:
+        server.stop()

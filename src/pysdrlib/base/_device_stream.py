@@ -656,6 +656,7 @@ class _Stream:
         `_rx_mark` took before the hardware call; default now), and skip the settling with flush, counted from now"""
         if not self._state["rx"]:
             return
+        self._control_rev += 1   # (a setting changed under a stream is a control changed: `get_controls_revision` counts it)
         total, _ = self._rx_position()
         mark = total if at is None else min(at, total)
         for ch in (channels if channels is not None else (channel,)):
@@ -678,7 +679,7 @@ class _Stream:
 
     def get_controls_revision(self) -> int:
         """How many times a control was set on this radio (by any program: a radio on a server counts those of its
-        controller): a program that shows the controls rebuilds them when it changes, instead of asking again on a timer"""
+        controller; a frequency, rate, gain, antenna or bandwidth counts while a stream runs): a program that shows the controls rebuilds them when it changes, instead of asking again on a timer"""
         return self._control_rev
 
     def _tuned(self, kind, value, dirs, channel, flush, at=None):
