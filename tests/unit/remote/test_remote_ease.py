@@ -381,3 +381,29 @@ def _server_args(options):
     parser = argparse.ArgumentParser()
     cli.add_parsers(parser.add_subparsers())
     return parser.parse_args(["server", *options])
+
+
+def test_a_server_that_is_gone_does_not_turn_lost_into_a_timeout_or_keep_a_device_from_closing():
+    from pysdrlib import err
+    bind = f"tcp://127.0.0.1:{free_port()}"
+    server = Server(bind, devices=["sim"], lease=0).start()
+    d = RemoteDevice(bind, "sim", transport="zmq", timeout=0.5)
+    d.open()
+    d.initialize(freq=2e6, rate=1e6)
+    d.start_rx()
+    real = d._c2.request
+
+    def gone(op, **kw):   # (the server stopped answering)
+        raise TimeoutError(f"no reply from {bind} to `{op}` within 0.5s")
+    d._c2.request = gone
+    stop = d.stop_rx
+    d.stop_rx = lambda *a, **k: (_ for _ in ()).throw(TimeoutError("no reply to `call` within 0.5s"))
+    try:
+        with pytest.raises(err.Lost):
+            with d.stream(1000) as blocks:
+                raise err.Lost("sim-0: the server doesn't answer")   # (what the loop got)
+        d.stop_rx = stop
+        d.close()   # (does not raise: the device is gone)
+        assert not d.state["open"]
+    finally:
+        server.stop()

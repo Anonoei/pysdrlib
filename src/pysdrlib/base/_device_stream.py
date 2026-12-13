@@ -1,6 +1,5 @@
 """`Device`'s receive and transmit calls, and the receive hooks behind them"""
 import contextlib
-import dataclasses
 import time
 from collections.abc import Sequence
 from typing import Any, Literal, overload
@@ -115,10 +114,10 @@ class _Stream:
             changes = _levels.gain_changes(m)
             if ref is None:
                 self._gain_seen[ch] = changes[-1][1] if changes else start
-                metas[i] = dataclasses.replace(m, gain_start_db=start, gain_end_db=self._gain_seen[ch])
+                metas[i] = _with(m, gain_start_db=start, gain_end_db=self._gain_seen[ch])
             else:
                 rows[i], self._gain_seen[ch] = _levels.to_gain(rows[i], m, start, ref)
-                metas[i] = dataclasses.replace(m, gain_db=ref, gain_start_db=start, gain_end_db=self._gain_seen[ch])
+                metas[i] = _with(m, gain_db=ref, gain_start_db=start, gain_end_db=self._gain_seen[ch])
         return (rows if many else rows[0]), (metas if many else metas[0])
 
     def put_on_gain(self, samples, meta, ref_db, actual=False):
@@ -732,7 +731,7 @@ class _Stream:
             queued = self._txstate.write(x, slots, timeout, put=self._tx_write, check=self._tx_check,
                                          transmitting=lambda: self._state["tx"], gone=self._tx_gone, stall=self.stall_timeout,
                                          rate=lambda: self.get_tx_sample_rate(self._tx_channels[slots[0]]) or self._now_rate,
-                                         name=type(self).NAME)
+                                         name=type(self).NAME, held=self._tx_held_left)
         except err.StreamStalled as exc:
             self._announce_tx_stall(exc)
             raise

@@ -295,7 +295,7 @@ def fail(req_id, exc: BaseException) -> bytes:
     error = {"type": type(exc).__name__, "msg": str(exc)}
     for name in _ERROR_ATTRS:
         value = getattr(exc, name, None)
-        if isinstance(value, (str, int)):
+        if isinstance(value, (str, int, float)):
             error[name] = value
     try:
         return pack({"id": req_id, "ok": False, "error": error})

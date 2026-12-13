@@ -12,6 +12,8 @@ from . import receive
 from . import settings
 from .control import Channel, hello
 
+_UNREACHABLE = (TimeoutError, err.Lost, zmq.ZMQError, ConnectionError)   # a server that does not answer, or is gone
+
 
 def _host_of(address: str):
     scheme, _, rest = address.partition("://")
@@ -171,6 +173,9 @@ class _Connection:
             except (err.Busy, err.NotController) as e:   # (somebody else has it now: it is theirs)
                 self.log.warning("%s was not closed on the server: %s", self.id, e)
                 return self.detach()
+            except _UNREACHABLE as e:   # (the server is gone: nothing there to close)
+                self.log.warning("%s was not closed on the server: %s", self.id, e)
+                return self.detach()
         try:
             # (given up first, as in `release`: a heartbeat answered while the server closes must not read as control lost)
             token, self.token = self.token, None
@@ -180,6 +185,8 @@ class _Connection:
                 except err.NoDevice as e:   # gone already (a tap goes with its radio)
                     self.log.debug("%s was not closed on the server: %s", self.id, e)
                 except err.NotController as e:   # it isn't ours to close any more
+                    self.log.warning("%s was not closed on the server: %s", self.id, e)
+                except _UNREACHABLE as e:   # the server is gone, and the device with it: a device that is gone still closes
                     self.log.warning("%s was not closed on the server: %s", self.id, e)
         finally:
             self._teardown()
@@ -192,7 +199,10 @@ class _Connection:
         self._ensure_open("detach")
         try:
             if self.token:
-                self.release()
+                try:
+                    self.release()
+                except _UNREACHABLE as e:   # (the server is gone: control of nothing to give up)
+                    self.log.warning("%s: control was not given up on the server: %s", self.id, e)
         finally:
             self._teardown()
             self._state.update(open=False, rx=False, tx=False)

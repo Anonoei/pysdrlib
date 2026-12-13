@@ -99,6 +99,17 @@ class Publisher:
 
     # --- the pump thread --- #
     def run(self):
+        """The pump thread's body (`_pump`): it ends quietly when the ZeroMQ context is torn down under it, as a server does when it
+        gives up on a radio that won't answer"""
+        try:
+            self._pump()
+        except zmq.ContextTerminated:
+            return
+        except zmq.ZMQError:
+            if not self._stop.is_set():
+                raise
+
+    def _pump(self):
         """Publish every channel the device streams, each block tagged with its channel and the index of its first
         sample, so clients keep the channels apart and aligned and see where samples were lost"""
         stalled = False   # log a stall once, not on every poll

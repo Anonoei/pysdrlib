@@ -96,6 +96,7 @@ Streams and tuning
 - `tune_rx` (with its flush) just before `start_rx` has its settling (`caps.retune_settle`) skipped from the start of the stream, as
   one made while receiving has.
 - Over a server, a block's `gain_start_db` after a `latest` read comes from the gain as it was a quarter second ago (`settings.client.GAIN_CACHE`), not a request each read.
+- Fixed: a host-timed `start_tx(at=)` far ahead no longer makes `stop_tx(drain=True)` or `write` report a stall while the queue is held back (and one too near says it will be late); the end of a `stream` over a lost server leaves the program's `err.Lost` in place, and `close` of a remote device whose server is gone no longer raises.
 - `Device.can(what)` and `abilities()` say whether this radio can do something (`"rx"`, `"tx"`, `"stimulate"`, `"retune"`,
   `"lo_offset"`, `"timed_tx"`, `"hardware_time"`...), where `has()` says the library has the call.
 - `Device.sample_time(meta, offset=0)` gives when a received sample arrived in the clock `start_tx(at=)` takes (the radio's where it

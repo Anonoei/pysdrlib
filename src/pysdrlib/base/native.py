@@ -448,8 +448,12 @@ class NativeDevice(Device):
         else:
             lead = self.tx_pipeline(self._tx_channels[0])["in_flight"] + self._start_lead["tx"]
             self._tx_hold = max(0.0, at - time.time() - lead)
+            if at - time.time() < lead:   # (the first sample can't be held back less than what the library and USB hold)
+                self.log.warning("start_tx(at=): %.0f ms ahead is less than the %.0f ms the pipeline holds: the first sample leaves late by "
+                                 "up to %.0f ms", (at - time.time()) * 1e3, lead * 1e3, (lead - (at - time.time())) * 1e3)
             try:
                 self._start_tx()
+                self._tx_held_until = time.time() + self._tx_hold if self._tx_hold else None   # (the queue takes nothing out until then)
             finally:
                 self._tx_hold = None
     def _calibrate_rx_start(self):

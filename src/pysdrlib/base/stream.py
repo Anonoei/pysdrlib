@@ -323,9 +323,16 @@ class RxStream:
                 self.device.off_event(self._hear)
             except ValueError:
                 pass
-        if self._started and self.device.state["rx"]:
-            self.device.stop_rx()
-        self._started = False
+        try:
+            if self._started and self.device.state["rx"]:
+                self.device.stop_rx()
+        except Exception:
+            if exc[0] is None:
+                raise
+            # (the loop ended with an exception: a radio or server that is gone answers `stop_rx` with another, which is not the
+            # one to tell, so the program's `except err.Lost` still runs)
+        finally:
+            self._started = False
 
     def read(self):
         return self.device.read(self.count, timeout=self.timeout, meta=self.meta, channel=self.channel, on_drop=self.on_drop,

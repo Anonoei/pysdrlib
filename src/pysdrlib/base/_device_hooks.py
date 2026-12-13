@@ -286,6 +286,11 @@ class _Hooks:
         raise err.NotSupported(f"{type(self).NAME} has no transmit path")
     def _tx_check(self):
         """Raise if transmitting has failed"""
+    def _tx_held_left(self):
+        """Seconds a host-timed start still holds the transmit queue back (nothing goes out, so a queue that takes nothing is
+        not stalled): 0 when it is let go, or there was none"""
+        until = self._tx_held_until
+        return 0.0 if until is None else max(0.0, until - time.time())
     def _tx_drain(self):
         """Wait until what was written has been transmitted: the queues first (as `_tx_stats` counts them), then what is
         beyond them (`_tx_unsent`)"""
@@ -303,7 +308,10 @@ class _Hooks:
             if not pending:
                 break
             now = time.monotonic()
-            if pending != left:
+            held = self._tx_held_left()
+            if held:   # (the start is holding the queue: the wait for a stall begins when it is let go)
+                left, moved = pending, now + held
+            elif pending != left:
                 left, moved = pending, now
             elif now - moved > stall + min(pending, settings.tx.BLOCK) / rate:
                 raise err.StreamStalled(f"{type(self).NAME} stopped transmitting with {pending} samples still to send")

@@ -108,3 +108,35 @@ def test_a_retune_just_before_start_rx_has_its_settling_skipped(sdr):
     sdr.start_rx()                      # (nothing was tuned since: nothing left to settle)
     _, meta = sdr.read(1000, meta=True)
     assert meta.discarded == 0
+
+
+def test_over_a_server_a_late_start_carries_its_times():
+    from pysdrlib.remote import RemoteDevice, Server
+    with Server("tcp://127.0.0.1:0", devices=["sim"], lease=0, allow_tx=True) as srv:
+        d = RemoteDevice(srv.endpoint, "sim", init_kwargs={"transmit": True, "realtime": False})
+        d.open()
+        try:
+            d.initialize(freq=100e6, rate=1e6)
+            assert d.write_burst(np.full(2000, 0.1 + 0j, np.complex64)) == 2000 and not d.state["tx"]
+            with pytest.raises(err.Late) as late:
+                d.write_burst(np.zeros(100, np.complex64), at=1.0)
+            assert abs(late.value.at - 1.0) < 0.1 and late.value.now > 1.0   # (at is in the server's clock)
+        finally:
+            d.close()
+
+
+def test_a_queue_held_back_by_a_timed_start_is_not_a_stall(sdr):
+    """A host-timed start holds the transmit queue until its time: a drain that sees nothing move waits for that"""
+    import time
+    sdr.stall_timeout = 0.1
+    sdr._tx_stats = lambda slot=0: {"pending": 100, "written": 100}   # (nothing ever goes out)
+    began = time.monotonic()
+    with pytest.raises(err.StreamStalled):
+        sdr._tx_drain()
+    free = time.monotonic() - began
+    sdr._tx_held_until = time.time() + 0.5
+    began = time.monotonic()
+    with pytest.raises(err.StreamStalled):
+        sdr._tx_drain()
+    held = time.monotonic() - began
+    assert free < 0.4 and held >= 0.5 + 0.1 - 0.05

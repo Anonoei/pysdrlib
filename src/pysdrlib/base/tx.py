@@ -17,13 +17,14 @@ class TxState:
         self._epoch += 1
         self._ahead = {}
 
-    def write(self, x, slots, timeout, *, put, check, transmitting, gone, stall, rate, name):
+    def write(self, x, slots, timeout, *, put, check, transmitting, gone, stall, rate, name, held=None):
         """The loop of `Device.write`: queue row k of `x` on slot `slots[k]`, in short waits, until all of it is queued
         on every slot, the time is up or the stream ends. Returns how many samples are queued on all of them. What some
         took beyond that is kept, and the next write doesn't send it to them again, so they stay aligned.
         put: (samples, timeout, slot=) -> how many were queued; check: raises if transmitting failed; transmitting: ()
         -> whether still; gone: called with an err.StreamStalled before it is raised (it may raise something else);
-        stall: seconds a queue may take nothing (None: for ever); rate: () -> the transmit rate; name: the device's"""
+        stall: seconds a queue may take nothing (None: for ever); rate: () -> the transmit rate; name: the device's; held: ()
+        -> seconds the queue is held back by a timed start (None: never), which are not a stall"""
         epoch = self._epoch
 
         def ended():   # stopped or closed under us (by another thread)
@@ -67,6 +68,8 @@ class TxState:
                 moved = now
             if deadline is not None and now >= deadline and reach < want:   # timed out
                 break
+            if held is not None and (hold := held()):
+                moved = max(moved, now + hold)   # (the wait for a stall begins when the queue is let go)
             if not (took or reach) and not ended():
                 if stall is not None and now - moved > stall:
                     # (a queue taking whole blocks is quiet for as long as one takes to send)

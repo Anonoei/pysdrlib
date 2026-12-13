@@ -209,6 +209,7 @@ class Device(_Tuning, _Gain, _Controls, _Info, _Stream, _Events, _Hooks):
         self._caps_open = False
         self._usb_speed = None      # the USB link's Mbit/s, once known (`base.usb`)
         self._trackers = {}         # channel -> `track.Tracker` (gain mode "track" or "track-clip")
+        self._tx_held_until = None  # time.time() until which a host-timed `start_tx(at=)` holds the transmit queue back
         self._tuned_at = None       # time.monotonic() of the last retune made while not receiving (its settling may run into the next start)
         self._gain_seen = {}        # channel -> the total gain at the end of the last block `read(at_gain=)` gave
         self._control_rev = 0       # controls set so far (`controls_revision`)
@@ -545,6 +546,7 @@ class Device(_Tuning, _Gain, _Controls, _Info, _Stream, _Events, _Hooks):
         self._txstate.restart()
         self._tx_underruns = 0
         self._tx_at = None if soft else at
+        self._tx_held_until = None
         try:
             if soft:
                 self._start_by_host("tx", at)
