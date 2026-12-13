@@ -72,6 +72,7 @@ def sweep(dev, start, stop, step, count, timeout, meta, channel, repeat, offset,
                 if skip:
                     dev.read(int(skip), timeout=timeout, channel=channel)
                 x, m = _read_step(dev, count, timeout, channel, on_drop, retries, tuned)
+                clip = gains.clip_fraction(x) if meta else None   # (before the shift: it moves no sample past full scale, but the count is the radio's)
                 if off:
                     # the signal at `tuned` sat at -off (+off where the chain mirrors the spectrum)
                     up = -off if dev.get_rx_inverted(channel) else off
@@ -82,8 +83,7 @@ def sweep(dev, start, stop, step, count, timeout, meta, channel, repeat, offset,
                     m = dataclasses.replace(m, freq=m.freq - off)
                 if meta:
                     m = dataclasses.replace(m, gain_db=dev.get_rx_gain_db(channel=channel))
-                    if like is not None:   # (each step's share of samples at full scale)
-                        m = dataclasses.replace(m, clip=gains.clip_fraction(x))
+                    m = dataclasses.replace(m, clip=clip)
                 yield (tuned, x, m) if meta else (tuned, x)
             if not repeat:
                 break

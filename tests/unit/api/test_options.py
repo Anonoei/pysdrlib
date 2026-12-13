@@ -249,3 +249,27 @@ def test_a_setting_the_radio_refuses_is_a_value_error():
     with pysdrlib.open("sim") as sdr:
         with pytest.raises(ValueError, match="set_rx_freq"):
             options.apply_settings(sdr, [("rx_freq", 1e12)])
+
+
+def test_a_wish_is_ignored_for_a_stream_and_a_need_is_not():
+    import pysdrlib
+    from pysdrlib import options
+    req = options.Request(target="tcpiq://127.0.0.1:1")
+    assert req.resolved == "tcpiq://127.0.0.1:1"
+    with pytest.raises(ValueError, match="need"):
+        req.open(need={"rate": 1e6})
+    with pytest.raises(ValueError, match="need"):
+        pysdrlib.open("tcpiq://127.0.0.1:1", need={"rate": 1e6})
+    with pysdrlib.open("udpiq://127.0.0.1:0", want={"rate": 1e6}) as sdr:   # (a wish: nothing to choose among)
+        assert type(sdr).__name__ == "UdpIq"
+    with options.Request(target="udpiq://127.0.0.1:0").open(want={"rate": 1e6}) as sdr:
+        assert type(sdr).__name__ == "UdpIq"
+
+
+def test_resolved_is_the_target_or_the_environments(monkeypatch):
+    from pysdrlib import options
+    monkeypatch.setenv("PYSDRLIB_RADIO", " sim ")
+    assert options.Request().resolved == "sim" and options.Request(target="hackrf").resolved == "hackrf"
+    assert options.Request(serial="S").resolved is None   # (a serial alone: the environment is not asked)
+    monkeypatch.delenv("PYSDRLIB_RADIO")
+    assert options.Request().resolved is None

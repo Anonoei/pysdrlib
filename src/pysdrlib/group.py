@@ -182,6 +182,40 @@ class RxGroup:
         self.stop()
         return self.start(at=at, lead=lead, channels=channels)
 
+    def tune(self, freq=None, rate=None, *, at=None, lead=None):
+        """Change the frequency and/or the sample rate of every radio (every channel the group receives), and start them
+        again together: a change to one radio's stream while the others run would leave them off each other's time, so a
+        started group is stopped, set, and started again at one time (`start`: the same channels; `at`, `lead`). Not
+        started: only set. freq, rate: one number for every radio, or a sequence with one for each (None: left as it is).
+        The rate first, then the frequency (a DDC pan where the radio has one: `tune_rx`). Returns the radios' `get_rx_freq`
+        and `get_rx_sample_rate`, as `([freq...], [rate...])` of the first channel of each"""
+        def each(value, what):
+            if value is None:
+                return [None] * len(self.devices)
+            values = list(value) if isinstance(value, (list, tuple)) else [value] * len(self.devices)
+            if len(values) != len(self.devices):
+                raise err.InvalidValue(f"RxGroup.tune: {what} for {len(values)} radios, and the group has {len(self.devices)}")
+            return values
+        freqs, rates = each(freq, "frequencies"), each(rate, "rates")
+        was, channels = self._started, self.channels
+        if was:
+            self.stop()
+        try:
+            for d, f, r in zip(self.devices, freqs, rates):
+                for ch in (channels if channels is not None else d.rx_channels):
+                    if r is not None:
+                        d.set_rx_sample_rate(r, ch)
+                    if f is not None:
+                        d.tune_rx(f, ch, flush=False)
+        finally:
+            if was:
+                self.start(at=at, lead=lead, channels=channels)
+        return ([d.get_rx_freq(self._first(d)) for d in self.devices],
+                [d.get_rx_sample_rate(self._first(d)) for d in self.devices])
+
+    def _first(self, d):
+        return (self.channels or d.rx_channels)[0]
+
     def stop(self):
         """Stop every radio's receive stream"""
         for d, forward in self._forwards:

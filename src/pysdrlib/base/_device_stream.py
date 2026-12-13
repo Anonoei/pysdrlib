@@ -320,9 +320,10 @@ class _Stream:
         gain: what `set_rx_gain` takes, set once, after the first retune (a fraction is of the range there, where it
         follows the frequency: `caps.gain_follows_freq`); "auto" (or "auto-clip"): `find_gain` at each step. With `meta`, each step's
         `RxMeta.gain_db` is the total gain it was received at
+        With `meta`, each step's `RxMeta.clip` is the share of its samples at full scale (`gain.clip_fraction`), counted as read,
+        before the `offset` shift.
         like: another channel to sweep as: `channel` takes its antenna choice (auto stays auto, a named port is the same
-        port) and its gain (a tracking mode is a search at each step), unless `gain` says one. With `meta`, each step's
-        `RxMeta.clip` is then the share of its samples at full scale (`gain.clip_fraction`)"""
+        port) and its gain (a tracking mode is a search at each step), unless `gain` says one"""
         return _capture.sweep(self, start, stop, step, count, timeout, meta, channel, repeat, offset, skip, on_drop,
                               retries, gain, like)
     def find_gain(self, channel=0, count=65536, max_clip=_gain.MAX_CLIP, clip_level=_gain.CLIP_LEVEL, headroom_db=None, confirm=None,

@@ -392,7 +392,8 @@ class TestOffset:
         sdr.set_rx_offset(100e3)
         with pytest.warns(UserWarning):
             sdr.set_rx_sample_rate(2e6)
-        assert sdr.get_rx_offset() == 0 and sdr.get_rx_freq() == 100e6
+        assert sdr.get_rx_offset() == 0 and sdr.get_rx_freq() == 100.1e6   # (the frequency received stays: the radio retunes)
+        assert sdr._sim_cf == 100.1e6
 
     def test_not_without_a_ddc(self):
         sdr = NarrowSim(realtime=False, block_samples=65536)
@@ -612,6 +613,14 @@ class TestLoOffset:
     def state(self, sdr):
         """(frequency received, rate received, the hardware's tuning, the hardware's rate)"""
         return sdr.get_rx_freq(), sdr.get_rx_sample_rate(), sdr._sim_cf, sdr._rx_rate
+
+    def test_it_is_a_control(self, sdr):
+        from pysdrlib import controls
+        found = {c.key: c for c in controls.controls(sdr)}
+        assert "lo_offset" in found and found["lo_offset"].when == ("set:ddc", True) and found["lo_offset"].value == 0.0
+        assert controls.apply(sdr, "lo_offset", "1.5M") == 1.5e6 and controls.apply(sdr, "lo_offset", "off") == 0.0
+        assert {c.key: c for c in controls.controls(sdr)}["lo_offset"].value == 0.0
+        assert controls.apply_noted(sdr, "lo_offset", 1.0e6)[1] is None
 
     def test_the_radio_moves_and_runs_faster_and_the_stream_stays(self, sdr):
         assert sdr.set_rx_lo_offset(1.5e6) == 1.5e6 == sdr.get_rx_lo_offset()

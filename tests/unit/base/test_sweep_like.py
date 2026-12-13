@@ -23,3 +23,11 @@ def test_a_named_port_is_the_same_port():
         sdr.set_rx_antenna("B", 0)
         list(sdr.sweep([100e6], count=1024, channel=1, like=0))
         assert not sdr.is_rx_antenna_auto(1) and sdr.get_rx_antenna(1) == "B"
+
+
+def test_every_step_with_meta_says_its_clip_share_before_the_offset_shift():
+    with pysdrlib.open("sim", realtime=False, tones=[(100e3, 6)], noise=-100) as sdr:   # (a tone over full scale: it clips)
+        sdr.initialize(freq=100e6, rate=1e6)
+        ((_, _, m),) = list(sdr.sweep([100e6], count=4096, meta=True, offset=100e3))
+        assert m.clip is not None and m.clip > 0.1
+        assert list(sdr.sweep([100e6], count=1024))[0][1].shape == (1024,)

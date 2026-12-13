@@ -344,9 +344,16 @@ def _connect(address: Optional[str] = None, device: Optional[str] = None, *, cla
         raise ImportError("connecting to a server needs pyzmq: pip install pysdrlib[remote]") from exc
     if address is None:
         return _connect_anywhere(device, claim, reuse, **kwargs)
+    from . import targets
+    watch = kwargs.pop("watch", False)
     with Client(address, kwargs.get("timeout", 5.0)) as client:
         hosted, types, openable = client.list(), client.types(), client.openable()
     ids = {d["id"]: d for d in hosted}
+    if watch and device is None and hosted:   # (a radio to look at: the one that is receiving, else any it hosts)
+        pool = [d for d in hosted if not d["controlled"]] if claim else hosted
+        if not pool:
+            raise err.Busy(f"every radio on {targets.short(address)} has a controller: {', '.join(ids)}")
+        device = next((d for d in pool if d["state"].get("rx")), pool[0])["id"]
     choosing = any(kwargs.get(k) is not None for k in ("serial", "label", "need", "want", "pick"))
     if device is None or (choosing and device not in ids):
         if device is not None:
@@ -357,7 +364,7 @@ def _connect(address: Optional[str] = None, device: Optional[str] = None, *, cla
             dev.open()
         except err.NoDevice as e:
             # Nothing attached for it to pick: a server that opens one type with no hardware (`--devices sim`) opens that
-            if not (device is None and not choosing and e.reason == "none_attached" and len(openable) == 1):
+            if not (device is None and e.reason == "none_attached" and len(openable) == 1):   # (need and want too: it is the type that is left)
                 raise
             return _connect(address, openable[0], claim=claim, reuse=reuse, **kwargs)
         return dev
@@ -444,7 +451,9 @@ def open(what=None, serial=None, *, label=None, need=None, want=None, program=No
     program: your program's name, which a server shows to others. claim: control a device a server already hosts (a
     radio here, or one you open on a server, is yours anyway).
     kwargs: here, the rest go to `Device.open`. For a server's, to `RemoteDevice` (`transport`, `timeout`, `wire`,
-    `init_kwargs`...); reuse=True takes over a hosted device of a type nobody controls before opening another.
+    `init_kwargs`...); reuse=True takes over a hosted device of a type nobody controls before opening another. watch=True,
+    for `"radiohost/"` alone: look at a radio the server already hosts, the one that is receiving, else any (with `claim`,
+    one nobody controls: `err.Busy` if all have a controller); a server that hosts none opens a new one, as without it.
 
     `"*/"` finds the servers announcing themselves on the local network (`pysdrlib.remote.discover`, which needs zeroconf;
     `discover_timeout`, default 2, is how many seconds to listen), or, given `servers=` (addresses, or a string of them),
@@ -467,8 +476,9 @@ def open(what=None, serial=None, *, label=None, need=None, want=None, program=No
             kwargs["serial"] = serial
         return what.open(**kwargs)
     if targets.is_stream(what):
-        if chosen:
-            raise ValueError(f"{what} is one source: not with {', '.join(chosen)}")
+        refused = [k for k in chosen if k != "want"]   # (`want` is a wish: a source that is one has nothing to choose among)
+        if refused:
+            raise ValueError(f"{what} is one source: not with {', '.join(refused)}")
         what, given = targets.parse_stream(what)
         kwargs = {**given, **kwargs}
     elif isinstance(what, str) and (what == "*" or what.startswith("*/")):

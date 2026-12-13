@@ -268,3 +268,22 @@ def test_latest_with_nothing_queued_skips_nothing(pair):
         g.start(lead=0.3)
         got = g.read(10_000, latest=True)
         assert got.skipped == (0, 0) and got.ok and len(got.samples[0]) == 10_000
+
+
+def test_a_started_group_is_tuned_and_started_again_together(pair):
+    with RxGroup(pair) as g:
+        g.start(lead=0.3)
+        g.read(20_000)
+        freqs, rates = g.tune(freq=[916e6, 917e6], rate=2e6, lead=0.3)
+        assert freqs == [916e6, 917e6] and rates == [2e6, 2e6]
+        got = g.read(50_000)
+    assert got.ok and got.offsets == [0.0, 0.0] and [m.freq for m in got.meta] == [916e6, 917e6]
+    assert [m.rate for m in got.meta] == [2e6, 2e6]
+
+
+def test_a_group_that_is_not_started_is_only_set(pair):
+    g = RxGroup(pair)
+    assert g.tune(freq=920e6) == ([920e6, 920e6], [1e6, 1e6])
+    assert not pair[0].state["rx"]
+    with pytest.raises(err.InvalidValue):
+        g.tune(freq=[1e6, 2e6, 3e6])

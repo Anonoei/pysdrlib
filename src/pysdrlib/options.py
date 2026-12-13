@@ -130,16 +130,24 @@ class Request:
             return "*"
         return targets.parse_target(self.target).server
 
+    @property
+    def resolved(self) -> Optional[str]:
+        """The target `open` would use: `target`, else what $PYSDRLIB_RADIO names (None: neither, so the first radio attached, or
+        a `serial` or `label` alone). What a program shows or checks before it opens"""
+        if self.target is not None:
+            return self.target
+        if self.serial is None and self.label is None:
+            return _env.get(RADIO_ENV).strip() or None
+        return None
+
     def open(self, *, need=None, want=None, program=None, claim=False, **kwargs):
         """The radio, opened: as `pysdrlib.open` opens it, with `need`, `want`, `program` and `claim` (and `kwargs`, for a
         server's: `transport`, `timeout`, `wire`...). `--init` and `--arg` go to the device's constructor and `open`, here
         or on a server (one opened there for this, not one it hosts already)"""
-        target = self.target
-        if target is None and self.serial is None and self.label is None:
-            target = _env.get(RADIO_ENV).strip() or None
+        target = self.resolved
         if targets.is_stream(target):
-            if self.label is not None or self.serial is not None or need or want:
-                raise ValueError(f"{target} is one source: not with --serial, --label, need or want")
+            if self.label is not None or self.serial is not None or need:   # (`want` is a wish: a source that is one has nothing to choose among)
+                raise ValueError(f"{target} is one source: not with --serial, --label or need")
             driver, given = targets.parse_stream(target)
             return devices.open_here(driver, init=self.init, open_args={**given, **self.open_args})
         if target is not None and (target == "*" or target.startswith("*/")):

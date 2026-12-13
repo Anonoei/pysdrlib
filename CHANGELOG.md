@@ -32,8 +32,13 @@ PyPI.
   now the total gain also when one stage changed, and a flushed gain change is an event too.
 - `pysdrlib.API_LEVEL` (2 here; 0.10.0 is 1) goes up whenever `Device`'s calls change, and `pysdrlib.has("read.at_gain")` and `pysdrlib.require_api(2)` ask a program's own
   question of it, so a program need not pin a release for a call: `pysdrlib>=0.10,<1` is the pin, as calls are added with defaults and removed only after a release that warned.
-- `sweep(..., like=channel)` sweeps a channel as another is received: it takes the other's antenna choice (auto stays auto) and gain, and with `meta`
-  each step's `RxMeta.clip` is the share of its samples at full scale (`clip` is new: `overload` stays the converter's, ahead of a DDC).
+- `sweep(..., like=channel)` sweeps a channel as another is received: it takes the other's antenna choice (auto stays auto) and gain, 
+  (and `sweep(meta=True)` says each step's `RxMeta.clip`, the share of its samples at full scale as read, before an `offset` shift: `clip` is new, `overload` stays the converter's, ahead of a DDC).
+- A `lo_offset` control (`set_rx_lo_offset`, where there is a software DDC) in `pysdrlib.controls`, in the Tuning group, used while `set:ddc` is on.
+- `Request.resolved` is the target `open` would use (its own, else `$PYSDRLIB_RADIO`'s), without opening anything. `want` is ignored for a stream URL (`need` is still refused: a source that is one has nothing to choose among), and a server with no hardware that opens one type opens it for `need` and `want` too.
+- Asking a server's one type with `need` or `want` ("host/") no longer fails as "none attached": it opens that type, as it does for no request.
+- `RxGroup.tune(freq=, rate=)` sets the frequency and rate of every radio (one number, or one for each) and starts the group again together: a change to one radio's stream while the others run would leave them off each other's time.
+- `open("radiohost/", watch=True)` looks at a radio the server already hosts: the one that is receiving, else any (with `claim`, one nobody controls); a server that hosts none opens a new one.
 - `stream(..., context=True)` puts `get_rx_context()` on `RxMeta.context` of each channel's first block and of any block a setting changed in.
 - `pysdrlib.fft`'s `fft`, `ifft`, `rfft`, `irfft` and `framed_psd` take `simd=` ("generic", "avx2", "avx512"): a cap on the vector level for that call
   alone, where `set_simd` and `PYSDRLIB_SIMD` set it for the whole process. The compiled extension has to be rebuilt for it.
@@ -75,6 +80,9 @@ PyPI.
 - The server image is also on Docker Hub (`anonoei/pysdrlib`), with the same tags as on ghcr.io.
 
 ### Fixed
+
+- A rate change that the software DDC can't keep an offset for (`set_rx_offset`) keeps the frequency received: the radio retunes, where it used to
+  take the offset off and move the centre.
 
 - Closing a remote radio this client opened and then released closes it on the server (it took control back first).
 

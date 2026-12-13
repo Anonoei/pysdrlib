@@ -14,6 +14,7 @@ is named here, and the same for a radio on a server (its caps are the hosted rad
 | `gain_mode` | `set_rx_gain_mode` | one of `rx_gain_modes()` ("agc": the radio's own) |
 | `headroom_db` | `set_rx_gain_headroom` | dB under the highest gain that doesn't clip the tracking modes stay; empty: the default |
 | `bandwidth` | `set_rx_bandwidth` | Hz (`1.5M`); empty or `auto`: the radio's choice for the rate |
+| `lo_offset` | `set_rx_lo_offset` | Hz (`1.5M`) the radio's LO is kept below the frequency, the software DDC bringing it back; 0 or `off`: on the centre (where there is a DDC: `set:ddc`) |
 | `ppm` | `set_freq_correction` | the reference's error, ppm |
 | `antenna` | `set_rx_antenna` | one of `rx_antennas()`, or `auto`: the port best at the frequency (the default) |
 | `clock` | `set_clock_source` | one of `caps.clock_sources` |
@@ -154,6 +155,11 @@ def controls(dev, channel: int = 0) -> list:
         add("antenna", "Antenna", "choice", "auto" if auto else _read(lambda: dev.get_rx_antenna(ch)), choices=("auto", *ports),
             doc="the antenna port: auto picks, at each frequency, the port whose antenna is best there (as the radio's "
                 "chains say); a port named stays selected", group=Group.TUNING)
+    if "ddc" in caps.settings:   # (a software DDC is what keeps the LO off the centre)
+        add("lo_offset", "LO offset", "number", _read(lambda: dev.get_rx_lo_offset(ch), 0.0), unit="Hz",
+            doc="keep the radio's LO this far below the frequency, and bring the stream back with the DDC: what leaks from the "
+                "LO and the converter's DC offset land off the centre (0: the LO on the centre)", group=Group.TUNING,
+            advanced=True, when=("set:ddc", True))
     add("ppm", "Reference error", "number", _read(lambda: dev.get_freq_correction(ch), 0.0), unit="ppm",
         doc="the error of the radio's reference clock: frequencies and rates are corrected by it",
         group=Group.CLOCK, advanced=True)
@@ -175,7 +181,7 @@ def controls(dev, channel: int = 0) -> list:
     return found
 
 
-_UNITS = {"bandwidth": "Hz", "ppm": "ppm"}   # what a numeric control's text is in (`gain:` is dB)
+_UNITS = {"bandwidth": "Hz", "ppm": "ppm", "lo_offset": "Hz"}   # what a numeric control's text is in (`gain:` is dB)
 
 def _number(value, key):
     """A control's value, asked or given, as a number [its unit]; None: not one"""
@@ -186,7 +192,7 @@ def _number(value, key):
     try:
         if isinstance(value, str):
             text = value.strip()
-            return float(units.parse_hz(text) if key == "bandwidth" else units.parse_db(text) if key.startswith("gain:") else text)
+            return float(units.parse_hz(text) if key in ("bandwidth", "lo_offset") else units.parse_db(text) if key.startswith("gain:") else text)
         return float(value)
     except (ValueError, units.UnitError):
         return None
@@ -241,6 +247,10 @@ def _set_antenna(dev, value, text, ch):
 def _set_ppm(dev, value, text, ch):
     return dev.set_freq_correction(float(text), channel=ch)
 
+def _set_lo_offset(dev, value, text, ch):
+    off = _is_empty(text, "off", "none")
+    return dev.set_rx_lo_offset(0.0 if off else units.parse_hz(text) if isinstance(text, str) else float(text), channel=ch, flush=True)
+
 def _set_clock(dev, value, text, ch):
     return dev.set_clock_source(str(text))
 
@@ -254,7 +264,7 @@ def _set_setting(dev, value, text, ch, name):
 
 _SETTERS = {"dc": _set_dc, "spectrum_inversion": _set_inversion, "gain": _set_gain, "gain_mode": _set_gain_mode,
             "headroom_db": _set_headroom, "bandwidth": _set_bandwidth, "antenna": _set_antenna, "ppm": _set_ppm,
-            "clock": _set_clock}   # key -> what sets it: (dev, value as given, value as text, channel)
+            "lo_offset": _set_lo_offset, "clock": _set_clock}   # key -> what sets it: (dev, value as given, value as text, channel)
 _PREFIXED = {"gain:": _set_stage, "set:": _set_setting}   # key prefix -> the same, given what follows the prefix
 
 def apply(dev, key: str, value, channel: int = 0):
