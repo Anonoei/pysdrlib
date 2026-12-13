@@ -3,7 +3,7 @@ import contextlib
 import time
 import numpy as np
 import zmq
-from .. import err
+from .. import err, units
 from ..base import caps as _caps
 from ..base import convert
 from ..base import capture as _capture

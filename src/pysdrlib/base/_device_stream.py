@@ -12,7 +12,7 @@ from . import gain as _gain
 from . import settings
 from . import track as _track
 from .rxstate import joined, offset_of, realigned
-from .stream import RxMeta, RxStream, ShortRead, check_on_drop, gap_check
+from .stream import RxEvent, RxMeta, RxStream, ShortRead, check_on_drop, gap_check
 
 
 def _with(meta, **fields):
@@ -220,6 +220,57 @@ class _Stream:
         except err.StreamStalled as exc:
             self._announce_stall(exc, channel if np.isscalar(channel) else channel[0])
             raise
+    def stimulate(self, burst, tail=0.01, timeout=None, clean=False, channel=0, restore=True):
+        """Transmit `burst` once, at the receive sample rate, and receive what comes back: `(samples, meta)` of a read that
+        began before the burst left and ends `tail` seconds after it, so the radio's own latency and a device under test's
+        delay are inside it. The burst goes out at a time of the radio's clock where it keeps one (`caps.timed_tx` and
+        `timed_start`: a USRP), so the delay is the same every time; any other radio starts it by the host's clock, within
+        what that allows (`tx_pipeline`). The transmit gain is the radio's own setting, and the transmitter must be cabled
+        to what it should reach.
+
+        clean: the transmitter is calibrated first where it can be (`set_tx_quality("clean")`), at the price of a carrier pulse
+        before the burst; else "quiet". restore: receiving again after, as it was before (the stream is restarted by a
+        stimulus). `err.Busy` while transmitting already, `err.NotSupported` on a receiver"""
+        self._ensure_open("stimulate")
+        caps, cfg = self.caps, settings.stimulus
+        if not caps.channels.get("tx"):
+            raise err.NotSupported(f"{type(self).NAME} can't transmit")
+        if self._state["tx"]:
+            raise err.Busy("stimulate: the radio is transmitting already")
+        burst = np.ascontiguousarray(burst, dtype=np.complex64)
+        fs = float(self.get_rx_sample_rate(channel))
+        timeout = timeout or max(2.0, 4 * (len(burst) / fs + tail))
+        timed = bool(caps.timed_tx and caps.timed_start)
+        lead = {True: cfg.LEAD_TIMED, False: cfg.LEAD_UNTIMED}[timed]
+        if abs(float(self.get_tx_sample_rate(0)) - fs) > 1e-6 * fs:
+            self.set_tx_sample_rate(fs, 0)
+        quality = {True: "clean", False: "quiet"}[bool(clean)]
+        if self.get_tx_quality() != quality:
+            self.set_tx_quality(quality)
+        was, channels = self._state["rx"], self._rx_channels
+        if was:
+            self.stop_rx()
+        try:
+            if timed:
+                at = self.get_time() + cfg.START_IN
+                self.start_rx(channels=channels, at=at)
+                self.start_tx(at=at + lead)
+            else:
+                self.start_rx(channels=channels)
+                self.start_tx()
+            self.write(burst, timeout=timeout)
+            self.stop_tx(drain=True)
+            count = int((lead + tail) * fs) + len(burst) + int(cfg.PAD * fs)
+            out = self.read(count, timeout=timeout, meta=True, channel=channel)
+        finally:
+            if self._state["tx"]:
+                self.stop_tx()
+            if self._state["rx"]:
+                self.stop_rx()
+            if was and restore:
+                self.start_rx(channels=channels)
+        return out
+
     def sweep(self, start, stop=None, step=None, count=65536, timeout=None, meta=False, channel=0, repeat=False,
               offset=0.0, skip=0, on_drop=None, retries=3, gain=None):
         """Step the receiver across frequencies, yielding (frequency, samples): `count` samples at each, all received
@@ -516,6 +567,20 @@ class _Stream:
                 self._rx_flush(slot=slot)
             self._rxstate.discard_before(total + self._settle_samples())
             self._overload_stale = set(self._rx_channels)
+
+    def _control_changed(self, kind, value, channel=0):
+        """A control of the radio was set (`kind`: the key `pysdrlib.controls` knows it by): counted in `get_controls_revision`, and
+        said in the stream where it is receiving, else to `on_event` listeners at once"""
+        self._control_rev += 1
+        if self._state["rx"]:
+            self._note(kind, value, channel, False)
+        else:
+            self._emit(RxEvent(kind, channel, 0, value=value, time=time.monotonic()))
+
+    def get_controls_revision(self) -> int:
+        """How many times a control was set on this radio (by any program: a radio on a server counts those of its
+        controller): a program that shows the controls rebuilds them when it changes, instead of asking again on a timer"""
+        return self._control_rev
 
     def _tuned(self, kind, value, dirs, channel, flush, at=None):
         """Record a frequency or rate for every (direction, channel) it changed, per caps.shared[kind]: "channel" (just

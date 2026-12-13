@@ -38,6 +38,12 @@ class track:
     HOLD = 2.0               # seconds it must stay moved before the gain is searched again
     MIN_INTERVAL = 5.0       # seconds at least between searches for a moved floor
 
+class stimulus:
+    LEAD_TIMED = 0.02        # seconds the receiver runs before the burst leaves, on a radio that times both starts
+    LEAD_UNTIMED = 0.05      # ... on one that doesn't (the start of the burst has to land inside what is received)
+    START_IN = 0.05          # seconds ahead of the radio's clock that a timed receive starts
+    PAD = 0.01               # seconds of receive after the burst and the tail asked for
+
 class usb:
     # bytes a second each USB speed (Mbit/s) carries in bulk transfers, in practice: well under its signalling rate
     # (USB 2.0 high speed: 20 MS/s of 8-bit I/Q, 40 MB/s, is about its most)

@@ -5,6 +5,11 @@ PyPI.
 
 ## Unreleased
 
+### Upgrading
+
+- The remote protocol is 9 (calls were added: `tune_rx`, `is_rx_antenna_auto`, `get_controls_revision`): upgrade servers
+  and clients together.
+
 ### Added
 
 - `set_rx_gain_mode("track", inline=False)` leaves the gain search to the program: `read` only notes that one is due
@@ -19,6 +24,14 @@ PyPI.
   string enums (a plain string still equals one).
 - `Device.label` names a radio to a person (its description, or driver and serial; over a server, also its id and where),
   and `pysdrlib.CLIP_LEVEL` and `pysdrlib.format_antenna` are at the top level.
+- `stimulate(burst)` transmits a burst once, at the receive rate, and receives what comes back, started at a time of the
+  radio's clock where it keeps one, so the delay is the same each time.
+- A control set on a radio is counted (`get_controls_revision`) and said to `on_event` by its control key (`ppm`, `clock`,
+  `gain_mode`, `headroom_db`, `lo_offset`, `set:<name>`), in the stream where it is receiving, so a program that shows the
+  controls need not ask for them on a timer.
+- A `tcpiq` device says to `on_event` that a sender connected, dropped or took over, that the server closed the stream, and
+  that samples arrive at another rate than the one set (`peer_connected`, `peer_dropped`, `peer_takeover`, `peer_closed`,
+  `peer_rate`), from the thread that watches the connection.
 - `initialize(lo_offset=, gain_seconds=, headroom_db=)` sets the LO offset before a gain is searched for, and says how long
   each look of the search is.
 - `units.parse_gain` and `set_rx_gain` take `agc`, `track` and `track-clip` as well as `auto` and `auto-clip`

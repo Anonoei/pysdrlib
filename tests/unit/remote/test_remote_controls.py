@@ -499,6 +499,17 @@ def test_gain_values_cross_to_a_server():
             dev.initialize(rx_gain="auto")
 
 
+def test_gain_modes_and_the_setup_call_cross_to_a_server():
+    with Server("tcp://127.0.0.1:0", devices=["sim"]) as s:
+        with RemoteDevice(s.endpoint, "sim") as dev:
+            assert dev.set_rx_gain("track") == "track" and dev.get_rx_gain_mode() == "track"
+            dev.initialize(freq=100e6, rate=1e6, rx_gain="track-clip", gain_seconds=0.1, headroom_db=3, lo_offset=100e3)
+            assert dev.get_rx_gain_mode() == "track-clip" and dev.get_rx_gain_headroom() == 3.0 and dev.get_rx_lo_offset() == 100e3
+            dev.initialize(freq=100e6, rate=1e6, rx_gain="auto", gain_seconds=0.1)
+            assert dev.get_controls_revision() > 0 and dev.is_rx_antenna_auto()
+            assert dev.tune_rx(100.1e6) == 100.1e6
+
+
 def test_close_removes_only_what_this_client_put_there():
     with Server("tcp://127.0.0.1:0", devices=["sim"], lease=30) as s:
         s.open_device("sim")                                   # the operator's

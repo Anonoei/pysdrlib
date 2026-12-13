@@ -149,6 +149,7 @@ class _Controls:
             raise err.NotSupported(f"{type(self).NAME} has no clock source {name!r} (it has {self.caps.clock_sources})")
         self._set_clock_source(name)
         self._clock_source = name
+        self._control_changed("clock", name)
         return name
     def get_clock_source(self):
         """The reference clock in use, as the hardware says it where it can (`caps.sensors` has "clock_source"), else the one
@@ -345,6 +346,7 @@ class _Controls:
         method = getattr(self, spec.method)
         method(value, channel=channel) if spec.per_channel else method(value)
         self._settings[(name, channel)] = value
+        self._control_changed(f"set:{name}", value, channel)
         return value
     def get_setting(self, name, channel=0):
         """Value of a device specific setting listed in `caps.settings`. Raises `err.NotSupported` for an unknown name"""

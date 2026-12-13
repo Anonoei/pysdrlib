@@ -147,6 +147,17 @@ class TestServer:
             y = listening.read(len(x), timeout=2.0)
         assert np.array_equal(y, x)
 
+    def test_a_sender_connecting_dropping_and_a_rate_that_is_not_the_one_set_are_events(self, listening):
+        heard = []
+        listening.on_event(heard.append, kinds=set(listening.PEER_EVENTS.values()))
+        listening.start_rx()
+        with client(listening) as c:
+            c.sendall(tone(200_000).tobytes())
+            listening.read(1000, timeout=2.0)
+            assert wait_for(lambda: any(e.kind == "peer_connected" for e in heard))
+        assert wait_for(lambda: any(e.kind == "peer_dropped" for e in heard))
+        assert all(e.detail for e in heard)
+
     def test_accepts_the_next_client_after_one_leaves(self, listening):
         listening.start_rx()
         a, b = tone(5000), (0.5 * tone(5000)).astype(np.complex64)

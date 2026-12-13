@@ -36,7 +36,7 @@ Each call of `Device` below, as the generic code behaves (a driver's page says w
 | `get_tx_freq_range` |  | `NotSupported` |  |
 | `get_tx_sample_rate` |  | `InvalidValue` |  |
 | `remove_rx_notch` |  | `InvalidValue`, `NotOpen`, `NotSupported` |  |
-| `set_freq_correction` |  | `InvalidValue`, `NotOpen` |  |
+| `set_freq_correction` |  | `InvalidValue`, `Lost`, `NotOpen`, `StreamStalled` |  |
 | `set_level_calibration` |  | `InvalidValue`, `NotOpen` |  |
 | `set_rx_digital_gain` |  | `InvalidValue`, `NotOpen`, `NotSupported` |  |
 | `set_rx_freq` | `flush` | `InvalidValue`, `Lost`, `NotOpen`, `NotSupported`, `StreamStalled` | yes |
@@ -66,11 +66,11 @@ Each call of `Device` below, as the generic code behaves (a driver's page says w
 | `rx_gain_stages` |  | `InvalidValue` |  |
 | `set_rx_gain` | `flush` | `InvalidValue`, `Lost`, `NotOpen`, `NotSupported`, `StreamStalled` | yes |
 | `set_rx_gain_db` | `flush` | `InvalidValue`, `Lost`, `NotOpen`, `NotSupported`, `StreamStalled` | yes |
-| `set_rx_gain_headroom` |  | `InvalidValue` |  |
-| `set_rx_gain_mode` |  | `InvalidValue`, `NotOpen`, `NotSupported` |  |
+| `set_rx_gain_headroom` |  | `InvalidValue`, `Lost`, `StreamStalled` |  |
+| `set_rx_gain_mode` |  | `InvalidValue`, `Lost`, `NotOpen`, `NotSupported`, `StreamStalled` |  |
 | `set_tx_gain` | `after_queued` | `InvalidValue`, `Lost`, `NotOpen`, `NotSupported`, `StreamStalled` | yes |
 | `set_tx_gain_db` | `after_queued` | `InvalidValue`, `Lost`, `NotOpen`, `NotSupported`, `StreamStalled` | yes |
-| `set_tx_gain_mode` |  | `InvalidValue`, `NotOpen`, `NotSupported` |  |
+| `set_tx_gain_mode` |  | `InvalidValue`, `Lost`, `NotOpen`, `NotSupported`, `StreamStalled` |  |
 | `track_due` |  |  |  |
 | `track_gain` |  | `InvalidValue`, `Lost`, `NotOpen`, `NotSupported`, `StreamStalled` |  |
 | `tx_gain_modes` |  | `InvalidValue` |  |
@@ -101,10 +101,10 @@ Each call of `Device` below, as the generic code behaves (a driver's page says w
 | `rx_antennas` |  | `InvalidValue` |  |
 | `sensors` |  | `InvalidValue`, `NotOpen` |  |
 | `set_bias_t` |  | `NotOpen` |  |
-| `set_clock_source` |  | `NotOpen`, `NotSupported` |  |
+| `set_clock_source` |  | `Lost`, `NotOpen`, `NotSupported`, `StreamStalled` |  |
 | `set_rx_antenna` |  | `InvalidValue`, `Lost`, `NotOpen`, `NotSupported`, `StreamStalled` | yes |
 | `set_rx_bandwidth` |  | `InvalidValue`, `Lost`, `NotOpen`, `NotSupported`, `StreamStalled` | yes |
-| `set_setting` |  | `InvalidValue`, `NotOpen`, `NotSupported` |  |
+| `set_setting` |  | `InvalidValue`, `Lost`, `NotOpen`, `NotSupported`, `StreamStalled` |  |
 | `set_start_latency` |  | `NotSupported` |  |
 | `set_time` |  | `InvalidValue`, `NotOpen`, `NotSupported` |  |
 | `set_tx_antenna` |  | `InvalidValue`, `Lost`, `NotOpen`, `NotSupported`, `StreamStalled` | yes |
@@ -142,10 +142,12 @@ Each call of `Device` below, as the generic code behaves (a driver's page says w
 | --- | --- | --- | --- |
 | `find_gain` | `timeout` | `Busy`, `InvalidValue`, `Lost`, `NotOpen`, `NotStreaming`, `NotSupported`, `StreamStalled`, `Timeout` | yes |
 | `flush` |  | `Lost`, `NotOpen`, `StreamStalled` |  |
+| `get_controls_revision` |  |  |  |
 | `get_tx_stats` |  |  |  |
 | `read` | `timeout` | `InvalidValue`, `Lost`, `NotOpen`, `NotStreaming`, `NotSupported`, `StreamStalled`, `Timeout` |  |
 | `read_available` | yes | `InvalidValue`, `Lost`, `NotOpen`, `StreamStalled` |  |
 | `read_into` | `timeout` | `InvalidValue`, `Lost`, `NotOpen`, `NotStreaming`, `NotSupported`, `StreamStalled`, `Timeout` |  |
+| `stimulate` | `timeout` | `Busy`, `InvalidValue`, `Lost`, `NotOpen`, `NotStreaming`, `NotSupported`, `StreamStalled`, `Timeout` |  |
 | `stream` | `timeout` / `flush` |  |  |
 | `sweep` | `timeout` | `Busy`, `InvalidValue`, `Lost`, `NotOpen`, `NotStreaming`, `NotSupported`, `StreamStalled`, `Timeout` | yes |
 | `tx_pipeline` |  | `InvalidValue` |  |

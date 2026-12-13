@@ -28,7 +28,8 @@ class Event:
 
 # What `RxMeta.events` carries (a setting that changed inside a block, a remote device's link made again): `Device.on_event` hears
 # these too, as `RxEvent`s of the same kinds; a program that reads them from the blocks lists the other kinds in `kinds=`
-SETTING_KINDS = frozenset({"freq", "rate", "gain", "bandwidth", "antenna", "reconnect"})
+SETTING_KINDS = frozenset({"freq", "rate", "gain", "bandwidth", "antenna", "reconnect",
+                           "ppm", "clock", "gain_mode", "headroom_db", "lo_offset"})   # (and "set:<name>" of each of a radio's settings)
 
 @dataclass(frozen=True)
 class RxEvent:

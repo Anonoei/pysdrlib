@@ -282,6 +282,7 @@ class _Tuning:
         if not hz:
             self._place_lo(flush)   # (the radio back first, while the DDC still has its band)
         self._tune_rate(rate, "rx", channel, flush)
+        self._control_changed("lo_offset", self.get_rx_lo_offset(channel), channel)
         return self.get_rx_lo_offset(channel)
     def get_rx_lo_offset(self, channel=0):
         """How far below the frequency you receive the LO is kept [Hz]: `set_rx_lo_offset`'s (0: not offset)"""
@@ -650,6 +651,7 @@ class _Tuning:
                 applied = True
             if not applied:
                 setter(self._now_freq if kind == "freq" else self._now_rate, None, channel, False)
+        self._control_changed("ppm", self._ppm, channel)
         return self._ppm
     def get_freq_correction(self, channel=0):
         """Frequency reference error [ppm] last set with `set_freq_correction`"""

@@ -192,6 +192,7 @@ class _Gain:
         tracker = self._trackers.get(channel)
         if tracker is not None:
             tracker.headroom_db = headroom_db
+        self._control_changed("headroom_db", headroom_db, channel)
         return headroom_db
     def get_rx_gain_headroom(self, channel=0):
         """The headroom last given a tracking mode or `set_rx_gain_headroom` (None: the default), whatever the gain mode is
@@ -221,6 +222,8 @@ class _Gain:
         if d == "rx" and mode not in _track.MODES:
             self._trackers.pop(channel, None)
         self._gain_mode[(d, channel)] = mode
+        if d == "rx":
+            self._control_changed("gain_mode", mode, channel)
         return mode
 
     def _hold_below(self, channel, ceiling):
