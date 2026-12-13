@@ -131,7 +131,13 @@ with pysdrlib.RadioBrowser(on_change=changed, servers=["radiohost"]) as radios:
     radios.list()                                     # the radios now; radios.refresh() looks at once
 ```
 
-On Linux a USB plug or unplug is noticed at once; elsewhere, and in a container (which is not told), radios are looked
+A program that shows the list builds it with `RadioBrowser(on_change=..., on_error=..., block=False, announced=True)`: the first
+listing arrives in `on_change` from the browser's thread (an unreachable server doesn't hold the caller up), servers announcing
+themselves are included, and `on_error(errors)` says when a server stops or starts answering. `set_servers`, `add_server` and
+`remove_server` change what is asked while it runs; `pause()` and `resume()` stop and restart the looking; `revision` moves
+when `list()` or `errors` would differ.
+
+On Linux and Windows a USB plug or unplug is noticed at once; elsewhere, and in a container (which is not told), radios are looked
 at every `settings.radios.INTERVAL` seconds. A server does the same on its side, so what a client sees is as fresh as the
 server's scan (`--scan-interval`) or its USB events. Ask `pysdrlib.has("RadioBrowser")` before using it.
 

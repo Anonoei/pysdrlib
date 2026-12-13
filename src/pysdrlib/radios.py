@@ -165,11 +165,23 @@ class UsbEvents:
 
 class RadioBrowser:
     """The radios here (`local`) and on `servers` (addresses: see `pysdrlib.discover`; None: `$PYSDRLIB_SERVERS`), listed again as they
-    come and go. interval: seconds between looks (None: `settings.radios.INTERVAL`). listen: look at once when the system says a USB
-    device came or went, where it can say so. virtual: also simulated radios. Close it, or use it in a `with`, to stop looking"""
-    def __init__(self, on_change=None, servers=None, local=True, interval=None, listen=True, virtual=False):
+    come and go. Close it, or use it in a `with`, to stop looking.
+
+    on_change(radios, changes): a radio came, went or changed; the first call (the radios found at the first look, all "attached")
+    comes (if any radio is found) before the constructor returns, or from the thread with `block=False`: a program that acts on every call misses none.
+    on_error(errors): the servers that don't answer changed (`errors`: [(server, exception)], empty when all answer again).
+    interval: seconds between looks (None: `settings.radios.INTERVAL`). listen: look at once when the system says a USB device came
+    or went, where it can say so. virtual: also simulated radios. announced: also the servers announcing themselves on the
+    network (needs zeroconf). block: False looks the first time on the browser's own thread, so an unreachable server doesn't
+    hold up the caller (`list()` is empty until `wait()` or the first `on_change`). paused: start not looking until `resume()`.
+
+    `servers` can change while it runs (`set_servers`, `add_server`, `remove_server`), it can be `pause`d and `resume`d, and
+    `revision` moves each time `list()` or `errors` would differ."""
+    def __init__(self, on_change=None, servers=None, local=True, interval=None, listen=True, virtual=False, announced=False,
+                 on_error=None, block=True, paused=False):
         self.log = logger.new("radios")
-        self._on_change, self._servers, self._local, self._virtual = on_change, servers, local, virtual
+        self._on_change, self._on_error, self._local, self._virtual = on_change, on_error, local, virtual
+        self._servers = None if servers is None else list(targets._servers(servers))
         self._interval = settings.radios.INTERVAL if interval is None else float(interval)
         self._radios = {}        # {target: Radio}
         self._misses = {}        # {server: looks in a row it gave no answer}
@@ -177,11 +189,24 @@ class RadioBrowser:
         self._telling = threading.RLock()   # one `on_change` at a time
         self._closed = threading.Event()
         self._looked = threading.Event()    # set after each look
+        self._paused = bool(paused)
+        self._failing = frozenset()
+        self.revision = 0        # moves when `list()` or `errors` is other than it was
         self._wake_r, self._wake_w = socket.socketpair()
+        self._wake_r.setblocking(False)
         self._uevents = self._listen_usb() if listen else None
         self.errors = []         # (server, exception) of the last look
+        self._announcing = None
+        if announced:
+            try:
+                from .remote.discovery import Browser
+                self._announcing = Browser(on_change=lambda servers: self._wake())
+            except Exception as exc:   # (no zeroconf: the listed servers are still looked at)
+                self.log.warning("servers announcing themselves can't be listened for: %s", exc)
         self._thread = threading.Thread(target=self._run, name="pysdrlib-radios", daemon=True)
-        self._look()             # (the first listing is ready when this returns)
+        if block and not self._paused:
+            self._look()         # (the first listing is ready when this returns)
+        self._first = not (block and not self._paused)
         self._thread.start()
 
     def __enter__(self):
@@ -195,11 +220,52 @@ class RadioBrowser:
         with self._lock:
             return list(self._radios.values())
 
-    def refresh(self):
-        """Look now, in place of waiting for the interval (returns when the look is done)"""
+    def servers(self) -> list:
+        """The servers asked now (those set, and those heard announcing): None set means `$PYSDRLIB_SERVERS`"""
+        return list(self._asked())
+
+    def set_servers(self, servers):
+        """Ask these servers from the next look on (None: `$PYSDRLIB_SERVERS`); a radio of one left out is gone at that look"""
+        with self._lock:
+            self._servers = None if servers is None else list(targets._servers(servers))
+        self.refresh(wait=False)
+
+    def add_server(self, server):
+        """Ask this server too (from the next look)"""
+        with self._lock:
+            current = list(targets._servers(self._servers))
+            if targets.endpoint(server) not in [targets.endpoint(c) for c in current]:
+                current.append(server)
+            self._servers = current
+        self.refresh(wait=False)
+
+    def remove_server(self, server):
+        """Stop asking this server (its radios are gone at the next look)"""
+        with self._lock:
+            want = targets.endpoint(server)
+            self._servers = [c for c in targets._servers(self._servers) if targets.endpoint(c) != want]
+        self.refresh(wait=False)
+
+    def pause(self):
+        """Stop looking (nothing is polled or listened for) until `resume`; `refresh` still looks"""
+        self._paused = True
+        self._wake(b"p")
+
+    def resume(self):
+        """Look again, now, and keep looking"""
+        self._paused = False
+        self._wake()
+
+    def wait(self, timeout=None) -> bool:
+        """Wait for the first look to be done (True), for a browser made with `block=False`"""
+        return self._looked.wait(timeout)
+
+    def refresh(self, wait=True):
+        """Look now, in place of waiting for the interval (returns when the look is done, unless `wait` is False)"""
         self._looked.clear()
         self._wake()
-        self._looked.wait(self._interval + settings.radios.TIMEOUT + 5.0)
+        if wait:
+            self._looked.wait(self._interval + settings.radios.TIMEOUT + 5.0)
 
     def close(self):
         """Stop looking (`list` keeps what was there)"""
@@ -209,16 +275,25 @@ class RadioBrowser:
         self._wake()
         if self._thread.is_alive() and threading.current_thread() is not self._thread:
             self._thread.join()
+        if self._announcing is not None:
+            self._announcing.close()
         _usb_close(self._uevents)
         for sock in (self._wake_r, self._wake_w):
             sock.close()
 
     # ------------------------------------------------------------------ looking
-    def _wake(self):
+    def _wake(self, what=b"x"):
         try:
-            self._wake_w.send(b"x")
+            self._wake_w.send(what)
         except OSError:
             pass
+
+    def _asked(self) -> list:
+        with self._lock:
+            asked = list(targets._servers(self._servers))
+        if self._announcing is not None:
+            asked += [targets.endpoint(s["address"]) for s in self._announcing.servers()]
+        return targets.distinct_servers(asked)
 
     def _listen_usb(self):
         sock = _usb_socket(self.log)
@@ -231,27 +306,33 @@ class RadioBrowser:
         return _usb_said(self._uevents)
 
     def _run(self):
+        if self._first and not self._paused:
+            self._look()
         while not self._closed.is_set():
             socks = [self._wake_r] + ([self._uevents] if self._uevents is not None else [])
-            ready, _, _ = select.select(socks, [], [], self._interval)
+            ready, _, _ = select.select(socks, [], [], None if self._paused else self._interval)
             if self._closed.is_set():
                 return
+            look = not ready and not self._paused   # (the interval ran out)
             if self._wake_r in ready:
                 try:
-                    self._wake_r.recv(4096)
+                    data = self._wake_r.recv(4096)
                 except OSError:
-                    pass
+                    data = b""
+                look = b"x" in data
             elif self._uevents is not None and self._uevents in ready:
-                if not self._usb_changed():
-                    continue   # (not about USB: no look for it)
+                if not self._usb_changed() or self._paused:
+                    continue   # (not about USB, or nobody is looking: no look for it)
                 time.sleep(settings.radios.DEBOUNCE)   # (a radio is several messages; its endpoints settle after them)
                 self._usb_changed()
-            self._look()
+                look = True
+            if look:
+                self._look()
 
     def _look(self):
         errors = []
         try:
-            found = targets.discover(servers=self._servers, local=self._local, virtual=self._virtual, errors=errors,
+            found = targets.discover(servers=self._asked(), local=self._local, virtual=self._virtual, errors=errors,
                                      timeout=settings.radios.TIMEOUT, quiet=True)
         except Exception as exc:   # (a look that fails is tried again at the next one)
             self.log.warning("looking for radios failed: %s", exc)
@@ -272,9 +353,20 @@ class RadioBrowser:
         changes = [("attached", r) for t, r in now.items() if t not in before]
         changes += [("detached", r) for t, r in before.items() if t not in now]
         changes += [("changed", r) for t, r in now.items() if t in before and r != before[t]]
+        failing = frozenset(silent)
+        failed = failing != self._failing
+        self._failing = failing
         with self._lock:
             self._radios = now
+        if changes or failed:
+            self.revision += 1
         self._looked.set()
+        if failed and self._on_error is not None:
+            with self._telling:
+                try:
+                    self._on_error(list(errors))
+                except Exception:
+                    self.log.exception("on_error failed")
         if changes and self._on_change is not None:
             with self._telling:
                 try:

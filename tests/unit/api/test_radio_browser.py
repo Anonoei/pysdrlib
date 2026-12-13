@@ -96,3 +96,36 @@ def test_usb_events_wait_is_a_plain_wait_without_messages():
     assert time.monotonic() - t < 2
     usb.close()
     assert usb.wait(0.05) is False
+
+
+def test_a_browser_can_start_on_its_own_thread_pause_and_change_servers():
+    import time
+    import pysdrlib
+    from pysdrlib import RadioBrowser
+    seen, errors = [], []
+    b = RadioBrowser(on_change=lambda r, c: seen.append(c), on_error=errors.append, servers=[], local=False, virtual=True,
+                     interval=0.2, block=False)
+    try:
+        assert b.wait(10)
+        assert b.servers() == []
+        rev = b.revision
+        b.pause()
+        time.sleep(0.5)
+        r0 = b.revision
+        b.add_server("127.0.0.1:1")          # nothing there: it is told once as failing
+        assert b.servers() == [pysdrlib.targets.endpoint("127.0.0.1:1")]
+        deadline = time.monotonic() + 10
+        while not errors and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert errors and errors[0][0][0] == pysdrlib.targets.endpoint("127.0.0.1:1")
+        assert b.revision > r0 >= rev
+        n = len(errors)
+        b.remove_server("127.0.0.1:1")
+        deadline = time.monotonic() + 10
+        while len(errors) == n and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert errors[-1] == []                # no server fails now
+        assert b.servers() == []
+        b.resume()
+    finally:
+        b.close()

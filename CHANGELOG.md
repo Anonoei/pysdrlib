@@ -29,7 +29,10 @@ Radios
 - `pysdrlib.RadioBrowser(on_change=...)` tells a program when a radio is plugged in or taken out, here or on a server, so a
   list of radios stays right: `on_change(radios, changes)` gets `("attached" | "detached" | "changed", radio)` pairs. It looks
   at once when Linux says a USB device came or went and otherwise every couple of seconds (`settings.radios`); a server that
-  is slow to answer keeps its radios for a look or two before they are called gone.
+  is slow to answer keeps its radios for a look or two before they are called gone. It follows Windows device changes too.
+  It can start on its own thread (`block=False`), watch servers announcing themselves (`announced=True`), change its servers
+  while it runs (`set_servers`, `add_server`, `remove_server`), be paused (`pause`, `resume`), report servers that fail or
+  recover (`on_error`) and has a `revision` that moves when what it lists does.
 - A server looks at its radios the moment Linux tells it a USB device came or went, not only every `--scan-interval`
   (a container is not told, and keeps to the interval). Its `list` reply carries a `revision` that changes when the radios do.
 
