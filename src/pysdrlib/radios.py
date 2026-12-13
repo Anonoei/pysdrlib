@@ -188,10 +188,11 @@ class RadioBrowser:
         self._lock = threading.Lock()
         self._telling = threading.RLock()   # one `on_change` at a time
         self._closed = threading.Event()
-        self._looked = threading.Event()    # set after each look
+        self._looked = threading.Event()    # set after a look that began after the last `refresh`
+        self._asks = 0                      # the looks asked for (`refresh`, `resume`...)
         self._paused = bool(paused)
         self._failing = frozenset()
-        self.revision = 0        # moves when `list()` or `errors` is other than it was
+        self._revision = 0
         self._wake_r, self._wake_w = socket.socketpair()
         self._wake_r.setblocking(False)
         self._uevents = self._listen_usb() if listen else None
@@ -221,6 +222,11 @@ class RadioBrowser:
         """The radios there are now (`Radio`s, as `discover` gives them), in the order they were found"""
         with self._lock:
             return list(self._radios.values())
+
+    @property
+    def revision(self) -> int:
+        """Moves when `list()` or `errors` is other than it was (a program that polls needs no `on_change` to know)"""
+        return self._revision
 
     def servers(self) -> list:
         """The servers asked now (those set, and those heard announcing): None set means `$PYSDRLIB_SERVERS`"""
@@ -285,6 +291,8 @@ class RadioBrowser:
 
     # ------------------------------------------------------------------ looking
     def _wake(self, what=b"x"):
+        if what == b"x":
+            self._asks += 1
         try:
             self._wake_w.send(what)
         except OSError:
@@ -331,17 +339,22 @@ class RadioBrowser:
             if look:
                 self._look()
 
+    def _done(self, asked):
+        if asked == self._asks:
+            self._looked.set()
+
     def _look(self):
+        asked = self._asks   # (a `refresh` after this look began is answered by the next one)
         errors = []
         try:
-            asked = self._asked(errors)   # (a server announcing another protocol version is in `errors`)
+            ask = self._asked(errors)   # (a server announcing another protocol version is in `errors`)
             if self._announce_error is not None:
                 errors.append(("announced", self._announce_error))
-            found = targets.discover(servers=asked, local=self._local, virtual=self._virtual, errors=errors,
+            found = targets.discover(servers=ask, local=self._local, virtual=self._virtual, errors=errors,
                                      timeout=settings.radios.TIMEOUT, quiet=True)
         except Exception as exc:   # (a look that fails is tried again at the next one)
             self.log.warning("looking for radios failed: %s", exc)
-            self._looked.set()
+            self._done(asked)
             return
         self.errors = errors
         now = {r.target: r for r in found}
@@ -364,8 +377,8 @@ class RadioBrowser:
         with self._lock:
             self._radios = now
         if changes or failed:
-            self.revision += 1
-        self._looked.set()
+            self._revision += 1
+        self._done(asked)
         if failed and self._on_error is not None:
             with self._telling:
                 try:

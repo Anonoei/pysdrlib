@@ -80,7 +80,7 @@ def test_the_systems_usb_message_makes_a_look_at_once():
 
 
 def test_the_browser_is_in_the_api():
-    assert pysdrlib.has("RadioBrowser") and pysdrlib.has("RadioBrowser.refresh") and not pysdrlib.has("RadioBrowser.nope")
+    assert pysdrlib.has("RadioBrowser") and pysdrlib.has("RadioBrowser.refresh") and pysdrlib.has("RadioBrowser.revision") and not pysdrlib.has("RadioBrowser.nope")
 
 
 def test_usb_events_wait_is_a_plain_wait_without_messages():

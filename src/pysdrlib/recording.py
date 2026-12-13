@@ -116,10 +116,12 @@ def _signals_held():
         signum, frame = pending[0]
         before[signum](signum, frame)
 
-def _check_stop_and_gain(samples, seconds, size, progress, gain, headroom_db):
+def _check_stop_and_gain(samples, seconds, size, progress, gain, headroom_db, stop=None):
     """The stop and gain arguments' errors; whether `gain` is "auto" or "auto-clip" """
-    if samples is None and seconds is None and size is None and progress is None:
-        raise ValueError("give a stop: samples, seconds, size, or a progress that returns True")
+    if samples is None and seconds is None and size is None and progress is None and stop is None:
+        raise ValueError("give a stop: samples, seconds, size, a stop event, or a progress that returns True")
+    if stop is not None and not callable(getattr(stop, "is_set", None)):
+        raise ValueError(f"stop is an Event (anything with is_set()), not {stop!r}")
     auto = gain in _capture.AUTO if isinstance(gain, str) else False
     if headroom_db and not auto:
         raise ValueError("headroom_db goes with gain='auto' or 'auto-clip'")
@@ -206,9 +208,9 @@ def _record_loop(sdr, sinks, parts, out, chans, channel, multi, limit, seconds, 
 
 def record(sdr, path, fmt=None, *, samples=None, seconds=None, size=None, gain=None, headroom_db=None,
            channel=0, timeout=5.0, sigmf=None, extra=None, description=None,
-           progress=None, names=None) -> Recording:
+           progress=None, names=None, stop=None) -> Recording:
     """Record `channel` of an opened, configured device to `path`, until the first of `samples`, `seconds` or `size` (the
-    sample file's, in bytes), or `progress` returns True. At least one of those four must be given.
+    sample file's, in bytes), or `progress` returns True, or `stop` (a `threading.Event`) is set, which ends it at the next block. At least one of those must be given.
 
     fmt: a `Formats` name (None: what the extension names, else cf32). Samples are scaled to it and saturate.
     sigmf: write the metadata beside the samples (None: unless the format can't have it; False: the samples alone), with
@@ -227,7 +229,10 @@ def record(sdr, path, fmt=None, *, samples=None, seconds=None, size=None, gain=N
     Starts receiving if the device wasn't, and stops it again. An exception (Ctrl-C too) ends the recording, with the
     file closed, and is raised. A KeyboardInterrupt has the `Recording` so far as its `recording`: Ctrl-C waits for the
     block being written, so that it counts what the files hold"""
-    auto = _check_stop_and_gain(samples, seconds, size, progress, gain, headroom_db)
+    auto = _check_stop_and_gain(samples, seconds, size, progress, gain, headroom_db, stop)
+    if stop is not None:   # (looked at as `progress` is, after each block)
+        inner = progress
+        progress = lambda r: stop.is_set() or (inner is not None and inner(r) is True)
     multi = not np.isscalar(channel)
     chans = tuple(channel) if multi else (channel,)
     if not chans or len(set(chans)) != len(chans):
