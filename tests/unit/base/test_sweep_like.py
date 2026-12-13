@@ -12,7 +12,7 @@ def test_the_swept_channel_takes_the_antenna_choice_and_gain_of_the_other():
         sdr.set_rx_antenna("auto", 0)
         ((f, x, m),) = list(sdr.sweep([100e6], count=4096, channel=1, like=0, meta=True))
         assert sdr.is_rx_antenna_auto(1) and m.gain_db == sdr.get_rx_gain_db(channel=0)
-        assert m.overload is not None and 0.0 <= m.overload <= 1.0
+        assert m.clip is not None and 0.0 <= m.clip <= 1.0 and m.overload is None
 
 
 def test_a_named_port_is_the_same_port():

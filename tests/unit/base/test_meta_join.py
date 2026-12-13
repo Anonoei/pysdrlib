@@ -41,3 +41,11 @@ def test_nothing_or_two_channels_are_refused():
         RxMeta.join([])
     with pytest.raises(err.InvalidValue):
         RxMeta.join([piece(0), piece(100, channel=1)])
+
+
+def test_the_clip_share_of_joined_blocks_is_weighted_by_their_samples():
+    from pysdrlib.base.stream import RxMeta
+    a = RxMeta(index=0, count=100, freq=1e6, rate=1e6, clip=0.5)
+    b = RxMeta(index=100, count=300, freq=1e6, rate=1e6, clip=0.0)
+    c = RxMeta(index=400, count=100, freq=1e6, rate=1e6)
+    assert RxMeta.join([a, b, c]).clip == 0.125 and RxMeta.join([c]).clip is None

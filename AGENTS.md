@@ -10,7 +10,7 @@ public signatures in one file).
 
 | Where | What |
 | --- | --- |
-| `pysdrlib/__init__.py` | Re-exports: `find`, `open`, `capabilities`, `device`, `register`, `discover`, `record`, `require`, `Device`, `DeviceInfo`, `Radio`, `Recording`, `Capabilities`, `Range`, `Setting`, `Chain`, `SampleFormat`, `sample_format`, `clip_fraction`, `RxMeta`, `RxContext`, `Event`, `File`, `FileSink`, `PreRoll`, `Formats`, `get_include`, `err`, `warn` |
+| `pysdrlib/__init__.py` | Re-exports: `find`, `open`, `capabilities`, `device`, `register`, `discover`, `record`, `require`, `require_api`, `has`, `API_LEVEL`, `Device`, `DeviceInfo`, `Radio`, `Recording`, `Capabilities`, `Range`, `Setting`, `Chain`, `SampleFormat`, `sample_format`, `clip_fraction`, `RxMeta`, `RxContext`, `Event`, `File`, `FileSink`, `PreRoll`, `Formats`, `get_include`, `err`, `warn` |
 | `devices.py` | The driver registry (`ls`, `get`, family names such as `uhd` (`families`, `resolve`); entry points `pysdrlib.drivers`), `find`, `open`, `device`, `register`, `DeviceInfo`; the registry's code is `_registry.py` |
 | `images.py` | `pysdrlib images`: pinned FPGA/firmware downloads (update with a vendored UHD or libbladeRF bump) |
 | `fft.py` | `pysdrlib.fft`: the FFT of `include/pysdrlib/fft` for Python (batches, plans kept, threads, `framed_psd`); its loops are `csrc/pysdrlib_native/include/dsp/fft_batch.hpp`, bound in `samples_pybind.cpp` |
@@ -86,6 +86,27 @@ public signatures in one file).
 - A vendor library update: `tools/vendor.py snapshot DRIVER` after bumping `ref` in `tools/vendor/DRIVER/vendor.toml`.
   Snapshots replace git submodules.
 
+## Adding to the API
+
+A feature is not done until a program can use it without a workaround. pyspecan and RPPS each had to work around a half
+of a feature that was here; most of what was asked of this library was the other half. For every public call:
+
+- **The setter has its reader**: `set_x` has `get_x` (or `is_x`), and so does the remote client (`remote/protocol.py`). `test_api_shape.py` fails
+  on a setter with none; one that is read elsewhere goes in its `SETTERS_READ_ELSEWHERE` with where.
+- **A change says so**: a setting that changes while receiving is an `Event` (`SETTING_KINDS`), and a control set is counted
+  (`_control_changed`). Nothing slow or stateful happens inside a call that doesn't say it (a gain search is `find_gain`, or
+  asked for with `inline=`), and nothing a caller must notice goes unsaid, with no warning, in a log line.
+- **A control says where it goes**: a `Setting` has its `group`, `advanced` and `when`; a `Control` of `controls.py` too.
+- **A name is an enum or a table, not a string compared in a chain** (`units.GainMode`, `controls._SETTERS`).
+- **The level is raised**: `pysdrlib.API_LEVEL` goes up by one when `Device`'s calls change (a call or a keyword added),
+  then `python tools/api_level.py` records the shape; the test says so. A program asks `pysdrlib.has("read.at_gain")`
+  or `pysdrlib.require_api(2)` instead of pinning a release, so the changelog says the level a feature came in.
+- **Compatible**: a call is added or given a keyword with a default. One is removed or changed in meaning only after a
+  release where it warned (`err.warn`), and the changelog's Upgrading says so: a downstream's pin is `pysdrlib>=X,<1`
+  and no tighter, which only holds while this does.
+- **A downstream workaround is a bug here**: when pyspecan or RPPS works around something missing, the call that would remove it
+  is a request to this library, whatever the workaround costs them. When asked what else is missing, ask what they work around.
+
 ## Commands
 
 ```
@@ -94,6 +115,7 @@ python tools/builder.py -c         # compile the extensions in place
 python tools/builder.py -t         # pytest (no hardware needed)
 python tools/builder.py -d         # docs site into site/ (+ llms.txt, llms-full.txt)
 python tools/gen_contracts.py     # docs/guide/contracts.md: which calls wait, raise and clamp, read from the code
+python tools/api_level.py         # record Device's calls after raising pysdrlib.API_LEVEL (tests/unit/project/api_level.json)
 pytest -n auto                    # in parallel (what CI runs): skips are fine, failures are not
 PYSDRLIB_HW=1 pytest              # plus hardware tests, each skipping if its radio is absent
 PYSDRLIB_HW=1 PYSDRLIB_TX=1 pytest  # plus the ones that transmit (marked `transmit`)

@@ -9,6 +9,9 @@ PyPI.
 
 - The remote protocol is 9 (calls were added: `tune_rx`, `is_rx_antenna_auto`, `get_controls_revision`): upgrade servers
   and clients together.
+- The value of a "gain" event (`RxMeta.events`, `on_event`) is the radio's total gain also when one stage changed (it was the
+  stage's), and a gain change made with `flush=True` is an event, just past the flush. A program that read a stage's value from it
+  reads `get_rx_gains_db()` for that.
 
 ### Added
 
@@ -27,8 +30,10 @@ PyPI.
 - `read(count, at_gain=dB)` puts every block on one gain: what was received while the gain changed (tracking, a search, another
   program) is scaled by each stretch's gain, so a signal that stays does not move as the gain follows it. The "gain" event's value is
   now the total gain also when one stage changed, and a flushed gain change is an event too.
+- `pysdrlib.API_LEVEL` (2 here; 0.10.0 is 1) goes up whenever `Device`'s calls change, and `pysdrlib.has("read.at_gain")` and `pysdrlib.require_api(2)` ask a program's own
+  question of it, so a program need not pin a release for a call: `pysdrlib>=0.10,<1` is the pin, as calls are added with defaults and removed only after a release that warned.
 - `sweep(..., like=channel)` sweeps a channel as another is received: it takes the other's antenna choice (auto stays auto) and gain, and with `meta`
-  each step's `RxMeta.overload` is the share of its samples at full scale.
+  each step's `RxMeta.clip` is the share of its samples at full scale (`clip` is new: `overload` stays the converter's, ahead of a DDC).
 - `stream(..., context=True)` puts `get_rx_context()` on `RxMeta.context` of each channel's first block and of any block a setting changed in.
 - `pysdrlib.fft`'s `fft`, `ifft`, `rfft`, `irfft` and `framed_psd` take `simd=` ("generic", "avx2", "avx512"): a cap on the vector level for that call
   alone, where `set_simd` and `PYSDRLIB_SIMD` set it for the whole process. The compiled extension has to be rebuilt for it.

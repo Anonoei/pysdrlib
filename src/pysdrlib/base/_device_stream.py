@@ -254,7 +254,8 @@ class _Stream:
         began before the burst left and ends `tail` seconds after it, so the radio's own latency and a device under test's
         delay are inside it. The burst goes out at a time of the radio's clock where it keeps one (`caps.timed_tx` and
         `timed_start`: a USRP), so the delay is the same every time; any other radio starts it by the host's clock, within
-        what that allows (`tx_pipeline`). The transmit gain is the radio's own setting, and the transmitter must be cabled
+        what that allows (`tx_pipeline`); over a server the latter also carries the network's delay, so the delay measured is no
+        better than it (a radio with a clock is as exact as it is locally). The transmit gain is the radio's own setting, and the transmitter must be cabled
         to what it should reach.
 
         clean: the transmitter is calibrated first where it can be (`set_tx_quality("clean")`), at the price of a carrier pulse
@@ -321,7 +322,7 @@ class _Stream:
         `RxMeta.gain_db` is the total gain it was received at
         like: another channel to sweep as: `channel` takes its antenna choice (auto stays auto, a named port is the same
         port) and its gain (a tracking mode is a search at each step), unless `gain` says one. With `meta`, each step's
-        `RxMeta.overload` is then the share of its samples at full scale (`gain.clip_fraction`), where the device gave none"""
+        `RxMeta.clip` is then the share of its samples at full scale (`gain.clip_fraction`)"""
         return _capture.sweep(self, start, stop, step, count, timeout, meta, channel, repeat, offset, skip, on_drop,
                               retries, gain, like)
     def find_gain(self, channel=0, count=65536, max_clip=_gain.MAX_CLIP, clip_level=_gain.CLIP_LEVEL, headroom_db=None, confirm=None,

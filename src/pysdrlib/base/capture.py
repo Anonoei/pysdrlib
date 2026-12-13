@@ -82,8 +82,8 @@ def sweep(dev, start, stop, step, count, timeout, meta, channel, repeat, offset,
                     m = dataclasses.replace(m, freq=m.freq - off)
                 if meta:
                     m = dataclasses.replace(m, gain_db=dev.get_rx_gain_db(channel=channel))
-                    if like is not None and m.overload is None:   # (each step's share at full scale, as `overload` says it)
-                        m = dataclasses.replace(m, overload=gains.clip_fraction(x))
+                    if like is not None:   # (each step's share of samples at full scale)
+                        m = dataclasses.replace(m, clip=gains.clip_fraction(x))
                 yield (tuned, x, m) if meta else (tuned, x)
             if not repeat:
                 break

@@ -174,6 +174,7 @@ class RxMeta:
     gain_db: Optional[float] = None   # the total gain the block was received at, where the reader says (`sweep`)
     ref_locked: Optional[bool] = None  # the reference clock was locked when the block was read, as the radio last said (checked every `settings.events.LOCK_CHECK` s; False: part of the block may be off frequency; None: not known, or not asked: a remote device asks only while someone listens, `on_event`)
     overload: Optional[float] = None  # the share of the converter's samples at full scale since the last read, where a DDC took them (see below)
+    clip: Optional[float] = None  # the share of this block's samples at full scale (`gain.clip_fraction`), where the reader counted it (`sweep(like=)`); not `overload`, which is the converter's, ahead of a DDC
     context: Optional[RxContext] = None  # `Device.stream(context=True)`: how samples are received, as of when the block was read, on the first block and one with a setting that changed (see `RxStream`)
     heard: tuple = ()  # what `Device.stream(heard=kinds)` heard of those kinds since the last block: `RxEvent`s, `index` the stream's (see `RxStream`)
 
@@ -218,7 +219,9 @@ class RxMeta:
             at += m.count
         over = [m.overload for m in parts if m.overload is not None]
         locks = [m.ref_locked for m in parts if m.ref_locked is not None]
-        return replace(parts[0], count=at, gaps=tuple(gaps), events=tuple(events), overload=max(over) if over else None,
+        counted = [m for m in parts if m.clip is not None]
+        clip = sum(m.clip * m.count for m in counted) / sum(m.count for m in counted) if counted and sum(m.count for m in counted) else None
+        return replace(parts[0], count=at, gaps=tuple(gaps), events=tuple(events), overload=max(over) if over else None, clip=clip,
                        ref_locked=None if not locks else all(locks))
 
     def follows(self, prev: "RxMeta") -> bool:

@@ -19,7 +19,7 @@ and `ifft`, along the last axis).
   automatic choice with `set_threads(n)` (1: no thread beside the caller's); `threads=` in a call overrides it.
 - **The kernel's vector level** is the CPU's widest, or what `PYSDRLIB_SIMD` or `set_simd(level)` caps it to ("generic" runs
   the build for any CPU: the same bits, to compare). It is read at each call, and a call's own `simd=` caps it for that call alone (the process's cap, and another thread's calls, are
-  not touched).
+  not touched). It caps these transforms only: the sample conversion and the DDC take their level once, from `PYSDRLIB_SIMD`.
 - **Any length works**: the kernel does n of 8 M points, M having no prime factors but 2, 3 and 5 (`fits(n)`; `rfft` wants
   twice such a length, `fits(n, real=True)`). Another length runs `numpy.fft` instead, a few times slower per point.
   `next_size(n)` is the nearest length up that the kernel does.

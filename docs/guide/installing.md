@@ -12,6 +12,23 @@ libraries, to rebuild any that are stale; restart whatever was running pysdrlib,
 Samples come out as `complex64` from every radio. A radio also needs its vendor's library (libhackrf, libuhd,
 libbladeRF...): pysdrlib uses the one your system has, or builds the copy that ships with it.
 
+## Depending on pysdrlib
+
+A program that uses pysdrlib asks what it needs rather than pinning a release. Calls are added with defaults and
+removed only after a release that warned, so `pysdrlib>=0.10,<1` is the whole pin, and the rest is asked at run time:
+
+```python
+import pysdrlib
+pysdrlib.require_api(2)                  # ImportError unless the library has what level 2 added
+if pysdrlib.has("read.at_gain"):         # a call, or a keyword of one: say "tune_rx", "stream.context"
+    x = sdr.read(65536, at_gain=gain)
+else:
+    x = sdr.read(65536)                  # what an older release does
+```
+
+`pysdrlib.API_LEVEL` goes up by one whenever `Device`'s calls change, and the changelog says which level each feature came
+in. `pysdrlib.require("0.10")` is the same check against a release number.
+
 ## Vendor libraries
 
 ```

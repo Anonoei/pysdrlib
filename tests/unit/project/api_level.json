@@ -1,0 +1,818 @@
+{
+ "calls": {
+  "@Capabilities": [
+   "driver",
+   "channels",
+   "shared",
+   "freq",
+   "rates",
+   "rx_rates",
+   "full_duplex",
+   "channel_rates",
+   "reliable_rate",
+   "hardware_time",
+   "timed_start",
+   "timed_tx",
+   "tx_rx_latency",
+   "tx_rx_latency_measured",
+   "fixed",
+   "tx_calibration",
+   "loss_detection",
+   "sensors",
+   "default_freq",
+   "default_rate",
+   "bandwidths",
+   "gains",
+   "gain_modes",
+   "antennas",
+   "clock_sources",
+   "settings",
+   "chains",
+   "ports",
+   "gain_follows_freq",
+   "retune_settle",
+   "retune_samples",
+   "info",
+   "description",
+   "station"
+  ],
+  "@Chain": [
+   "direction",
+   "port",
+   "antenna",
+   "lo",
+   "invert",
+   "lo_accuracy",
+   "usable",
+   "optimal",
+   "name",
+   "channel",
+   "polarization",
+   "gain_db",
+   "azimuth",
+   "elevation",
+   "height",
+   "notes",
+   "info"
+  ],
+  "@Control": [
+   "key",
+   "label",
+   "kind",
+   "value",
+   "choices",
+   "min",
+   "max",
+   "step",
+   "unit",
+   "doc",
+   "group",
+   "advanced",
+   "when"
+  ],
+  "@Event": [
+   "offset",
+   "kind",
+   "value",
+   "channel"
+  ],
+  "@RxContext": [
+   "freq",
+   "rate",
+   "chain",
+   "ppm",
+   "ppm_accuracy",
+   "clock_source",
+   "gains",
+   "level_offset",
+   "level_accuracy",
+   "port",
+   "hw",
+   "undone"
+  ],
+  "@RxEvent": [
+   "kind",
+   "channel",
+   "index",
+   "missing",
+   "value",
+   "detail",
+   "hw_time",
+   "time",
+   "radio"
+  ],
+  "@RxMeta": [
+   "index",
+   "count",
+   "freq",
+   "rate",
+   "channel",
+   "gaps",
+   "discarded",
+   "time",
+   "events",
+   "hw_time",
+   "gain_db",
+   "ref_locked",
+   "overload",
+   "clip",
+   "context",
+   "heard"
+  ],
+  "@Setting": [
+   "kind",
+   "doc",
+   "method",
+   "choices",
+   "getter",
+   "default",
+   "per_channel",
+   "group",
+   "advanced",
+   "when"
+  ],
+  "add_rx_notch": [
+   "freq",
+   "width"
+  ],
+  "calibrate_tx": [
+   "channel"
+  ],
+  "caps": null,
+  "clock_sources": [],
+  "close": [],
+  "controls.apply": [
+   "dev",
+   "key",
+   "value",
+   "channel"
+  ],
+  "controls.apply_noted": [
+   "dev",
+   "key",
+   "value",
+   "channel",
+   "tol"
+  ],
+  "controls.controls": [
+   "dev",
+   "channel"
+  ],
+  "controls.label": [
+   "name"
+  ],
+  "controls.parse_bool": [
+   "value"
+  ],
+  "controls.show": [
+   "value"
+  ],
+  "disable_tx": [
+   "disabled"
+  ],
+  "eof": null,
+  "fft.available": [],
+  "fft.fft": [
+   "a",
+   "n",
+   "axis",
+   "norm",
+   "out",
+   "threads",
+   "simd"
+  ],
+  "fft.fits": [
+   "n",
+   "real"
+  ],
+  "fft.framed_psd": [
+   "x",
+   "nfft",
+   "hop",
+   "window",
+   "shift",
+   "output",
+   "scale",
+   "floor",
+   "out",
+   "threads",
+   "simd"
+  ],
+  "fft.get_threads": [],
+  "fft.ifft": [
+   "a",
+   "n",
+   "axis",
+   "norm",
+   "out",
+   "threads",
+   "simd"
+  ],
+  "fft.irfft": [
+   "a",
+   "n",
+   "axis",
+   "norm",
+   "out",
+   "threads",
+   "simd"
+  ],
+  "fft.next_size": [
+   "n",
+   "real"
+  ],
+  "fft.rfft": [
+   "a",
+   "n",
+   "axis",
+   "norm",
+   "out",
+   "threads",
+   "simd"
+  ],
+  "fft.set_simd": [
+   "level"
+  ],
+  "fft.set_threads": [
+   "n"
+  ],
+  "find": [
+   "kwargs"
+  ],
+  "find_gain": [
+   "channel",
+   "count",
+   "max_clip",
+   "clip_level",
+   "headroom_db",
+   "confirm",
+   "timeout",
+   "skip",
+   "capture",
+   "goal",
+   "report",
+   "knee_margin_db",
+   "near",
+   "seconds"
+  ],
+  "flush": [
+   "channel"
+  ],
+  "get_caps": [],
+  "get_chains": [],
+  "get_clock_source": [],
+  "get_controls_revision": [],
+  "get_freq_correction": [
+   "channel"
+  ],
+  "get_freq_correction_accuracy": [
+   "channel"
+  ],
+  "get_level_calibration": [
+   "channel"
+  ],
+  "get_ports": [],
+  "get_rx_antenna": [
+   "channel"
+  ],
+  "get_rx_bandwidth": [
+   "channel"
+  ],
+  "get_rx_context": [
+   "channel"
+  ],
+  "get_rx_digital_gain": [
+   "channel"
+  ],
+  "get_rx_freq": [
+   "channel"
+  ],
+  "get_rx_freq_range": [
+   "channel"
+  ],
+  "get_rx_gain": [
+   "stage",
+   "channel"
+  ],
+  "get_rx_gain_db": [
+   "stage",
+   "channel"
+  ],
+  "get_rx_gain_headroom": [
+   "channel"
+  ],
+  "get_rx_gain_mode": [
+   "channel"
+  ],
+  "get_rx_gains_db": [
+   "channel"
+  ],
+  "get_rx_inverted": [
+   "channel"
+  ],
+  "get_rx_lo_offset": [
+   "channel"
+  ],
+  "get_rx_notches": [],
+  "get_rx_offset": [
+   "channel"
+  ],
+  "get_rx_offset_range": [
+   "channel"
+  ],
+  "get_rx_order": [],
+  "get_rx_ports": [],
+  "get_rx_sample_rate": [
+   "channel"
+  ],
+  "get_samples": [
+   "timeout"
+  ],
+  "get_setting": [
+   "name",
+   "channel"
+  ],
+  "get_start_latency": [],
+  "get_time": [],
+  "get_tx_antenna": [
+   "channel"
+  ],
+  "get_tx_bandwidth": [
+   "channel"
+  ],
+  "get_tx_freq": [
+   "channel"
+  ],
+  "get_tx_freq_range": [
+   "channel"
+  ],
+  "get_tx_gain": [
+   "stage",
+   "channel"
+  ],
+  "get_tx_gain_db": [
+   "stage",
+   "channel"
+  ],
+  "get_tx_gain_mode": [
+   "channel"
+  ],
+  "get_tx_gains_db": [
+   "channel"
+  ],
+  "get_tx_ports": [],
+  "get_tx_quality": [],
+  "get_tx_sample_rate": [
+   "channel"
+  ],
+  "get_tx_stats": [
+   "channel"
+  ],
+  "host_clock_starts": [],
+  "initialize": [
+   "freq",
+   "rate",
+   "rx_gain",
+   "tx_gain",
+   "lo_offset",
+   "gain_seconds",
+   "headroom_db"
+  ],
+  "is_controller": null,
+  "is_rx_antenna_auto": [
+   "channel"
+  ],
+  "is_tx_antenna_auto": [
+   "channel"
+  ],
+  "label": null,
+  "measure_rx_start_latency": [
+   "repeat",
+   "timeout"
+  ],
+  "measure_tx_rx_latency": [
+   "burst_seconds",
+   "repeat",
+   "timeout"
+  ],
+  "measure_tx_start_latency": [
+   "burst_seconds",
+   "repeat",
+   "timeout"
+  ],
+  "off_event": [
+   "callback"
+  ],
+  "on_event": [
+   "callback",
+   "kinds"
+  ],
+  "open": [
+   "args",
+   "kwargs"
+  ],
+  "port": null,
+  "rate_warning": [
+   "rate",
+   "channels"
+  ],
+  "read": [
+   "count",
+   "timeout",
+   "meta",
+   "channel",
+   "on_drop",
+   "latest",
+   "port",
+   "at_gain"
+  ],
+  "read_available": [
+   "channel",
+   "count"
+  ],
+  "read_into": [
+   "out",
+   "timeout",
+   "meta",
+   "channel",
+   "on_drop"
+  ],
+  "remove_rx_notch": [
+   "freq"
+  ],
+  "rx_antenna_info": [
+   "channel"
+  ],
+  "rx_antennas": [
+   "channel"
+  ],
+  "rx_channels": null,
+  "rx_gain_modes": [
+   "channel"
+  ],
+  "rx_gain_stages": [
+   "channel"
+  ],
+  "rx_ports": null,
+  "rx_start_latency": null,
+  "sensors": [
+   "channel"
+  ],
+  "set_bias_t": [
+   "bias"
+  ],
+  "set_chains": [
+   "chains"
+  ],
+  "set_clock_source": [
+   "name"
+  ],
+  "set_description": [
+   "text"
+  ],
+  "set_freq_correction": [
+   "ppm",
+   "channel",
+   "accuracy"
+  ],
+  "set_level_calibration": [
+   "offset_db",
+   "accuracy",
+   "span",
+   "channel",
+   "date",
+   "temperature"
+  ],
+  "set_level_table": [
+   "points"
+  ],
+  "set_ports": [
+   "ports"
+  ],
+  "set_rx_antenna": [
+   "name",
+   "channel"
+  ],
+  "set_rx_bandwidth": [
+   "bandwidth",
+   "channel"
+  ],
+  "set_rx_chain": [
+   "channel",
+   "fields"
+  ],
+  "set_rx_channels": [
+   "channels"
+  ],
+  "set_rx_digital_gain": [
+   "db",
+   "channel"
+  ],
+  "set_rx_freq": [
+   "freq",
+   "channel",
+   "flush"
+  ],
+  "set_rx_gain": [
+   "gain",
+   "stage",
+   "channel",
+   "flush"
+  ],
+  "set_rx_gain_db": [
+   "gain",
+   "stage",
+   "channel",
+   "flush"
+  ],
+  "set_rx_gain_headroom": [
+   "headroom_db",
+   "channel"
+  ],
+  "set_rx_gain_mode": [
+   "mode",
+   "channel",
+   "seconds",
+   "headroom_db",
+   "inline"
+  ],
+  "set_rx_lo_offset": [
+   "hz",
+   "channel",
+   "flush"
+  ],
+  "set_rx_offset": [
+   "hz",
+   "channel",
+   "flush"
+  ],
+  "set_rx_order": [
+   "order"
+  ],
+  "set_rx_overload_level": [
+   "level"
+  ],
+  "set_rx_sample_rate": [
+   "rate",
+   "channel",
+   "flush"
+  ],
+  "set_setting": [
+   "name",
+   "value",
+   "channel"
+  ],
+  "set_start_latency": [
+   "rx",
+   "tx"
+  ],
+  "set_station": [
+   "info"
+  ],
+  "set_time": [
+   "seconds",
+   "at_pps"
+  ],
+  "set_tx_antenna": [
+   "name",
+   "channel"
+  ],
+  "set_tx_bandwidth": [
+   "bandwidth",
+   "channel"
+  ],
+  "set_tx_chain": [
+   "channel",
+   "fields"
+  ],
+  "set_tx_freq": [
+   "freq",
+   "channel",
+   "after_queued"
+  ],
+  "set_tx_gain": [
+   "gain",
+   "stage",
+   "channel",
+   "after_queued"
+  ],
+  "set_tx_gain_db": [
+   "gain",
+   "stage",
+   "channel",
+   "after_queued"
+  ],
+  "set_tx_gain_mode": [
+   "mode",
+   "channel"
+  ],
+  "set_tx_quality": [
+   "quality"
+  ],
+  "set_tx_sample_rate": [
+   "rate",
+   "channel"
+  ],
+  "settings": [],
+  "split_rx_gain_db": [
+   "total"
+  ],
+  "split_tx_gain_db": [
+   "total"
+  ],
+  "stall_timeout": null,
+  "start_rx": [
+   "channels",
+   "ports",
+   "at"
+  ],
+  "start_rx_at": [
+   "at",
+   "channels",
+   "ports"
+  ],
+  "start_tx": [
+   "channels",
+   "ports",
+   "at"
+  ],
+  "start_tx_at": [
+   "at",
+   "channels",
+   "ports"
+  ],
+  "state": null,
+  "stats": null,
+  "status": [],
+  "stimulate": [
+   "burst",
+   "tail",
+   "timeout",
+   "clean",
+   "channel",
+   "restore"
+  ],
+  "stop_rx": [],
+  "stop_tx": [
+   "drain"
+  ],
+  "stream": [
+   "count",
+   "timeout",
+   "meta",
+   "channel",
+   "flush",
+   "on_drop",
+   "latest",
+   "stop",
+   "cut",
+   "heard",
+   "context"
+  ],
+  "stream_number": null,
+  "stream_start": [],
+  "sweep": [
+   "start",
+   "stop",
+   "step",
+   "count",
+   "timeout",
+   "meta",
+   "channel",
+   "repeat",
+   "offset",
+   "skip",
+   "on_drop",
+   "retries",
+   "gain",
+   "like"
+  ],
+  "take_rx_overload": [
+   "channels",
+   "who"
+  ],
+  "take_stream_changes": [],
+  "targets.dataclass": [
+   "cls",
+   "init",
+   "repr",
+   "eq",
+   "order",
+   "unsafe_hash",
+   "frozen",
+   "match_args",
+   "kw_only",
+   "slots",
+   "weakref_slot"
+  ],
+  "targets.discover": [
+   "servers",
+   "local",
+   "zeroconf",
+   "timeout",
+   "virtual",
+   "errors",
+   "quiet"
+  ],
+  "targets.distinct_servers": [
+   "servers"
+  ],
+  "targets.endpoint": [
+   "server"
+  ],
+  "targets.field": [
+   "default",
+   "default_factory",
+   "init",
+   "repr",
+   "hash",
+   "compare",
+   "metadata",
+   "kw_only"
+  ],
+  "targets.format_target": [
+   "server",
+   "device",
+   "serial"
+  ],
+  "targets.is_server_address": [
+   "text"
+  ],
+  "targets.is_stream": [
+   "text"
+  ],
+  "targets.is_target": [
+   "text"
+  ],
+  "targets.parse_stream": [
+   "text"
+  ],
+  "targets.parse_target": [
+   "text"
+  ],
+  "targets.same_server": [
+   "server",
+   "own"
+  ],
+  "targets.servers": [
+   "value"
+  ],
+  "targets.short": [
+   "server"
+  ],
+  "track_due": [],
+  "track_gain": [
+   "channel"
+  ],
+  "tune_rx": [
+   "freq",
+   "channel",
+   "flush"
+  ],
+  "tx_antenna_info": [
+   "channel"
+  ],
+  "tx_antennas": [
+   "channel"
+  ],
+  "tx_channels": null,
+  "tx_gain_modes": [
+   "channel"
+  ],
+  "tx_gain_stages": [
+   "channel"
+  ],
+  "tx_pipeline": [
+   "channel"
+  ],
+  "tx_ports": null,
+  "tx_start_latency": null,
+  "units.format": [
+   "value",
+   "unit",
+   "precision",
+   "prefix",
+   "sign",
+   "compact"
+  ],
+  "units.parse_gain": [
+   "text"
+  ],
+  "units.parse_range": [
+   "text",
+   "parse"
+  ],
+  "wait_available": [
+   "timeout",
+   "channel",
+   "count"
+  ],
+  "write": [
+   "samples",
+   "timeout",
+   "channel"
+  ]
+ },
+ "digest": "3a6b2ca4a5f233838bb3b9afac96d6cbf3a90d38",
+ "level": 2
+}

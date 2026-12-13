@@ -35,6 +35,10 @@ pysdrlib (`get_include`, `require`).
 """
 
 __version__ = "0.10.0"
+# What the library's calls are, as one number a program can ask (`has`, `require_api`) in place of a version: raised by one
+# whenever `Device`'s public calls change (a call or a keyword added; one removed is a breaking change: see the changelog's
+# Upgrading). A policy test fails until it is, and `python tools/api_level.py` records the new shape
+API_LEVEL = 2   # 1: 0.10.0; 2: gain modes everywhere, tune_rx, set_rx_channels, stimulate, read(at_gain=), sweep(like=)...
 __author__ = "Anonoei <to+dev@an0.us>"
 
 import importlib
@@ -100,6 +104,63 @@ def require(version: str):
     if numbers(__version__) < numbers(version):
         raise ImportError(f"pysdrlib {version} or newer is needed, and this is {__version__}: pip install -U pysdrlib")
 
+def _surface() -> dict:
+    """What `has` can name besides `Device`'s calls: the data classes a program reads (their fields) and the modules it imports"""
+    from . import controls, fft, targets, units
+    from .base.caps import Capabilities, Chain, Setting
+    from .base.stream import Event, RxContext, RxEvent, RxMeta
+    return {"RxMeta": RxMeta, "RxEvent": RxEvent, "Event": Event, "RxContext": RxContext, "Capabilities": Capabilities,
+            "Setting": Setting, "Chain": Chain, "Control": controls.Control, "fft": fft, "controls": controls,
+            "targets": targets, "units": units}
+
+def has(feature: str) -> bool:
+    """Whether this pysdrlib has a call, or a keyword of one, by name, for a program that runs on more than one release and keeps
+    its workaround for an older one in place of a version it would have to pin:
+
+        pysdrlib.has("tune_rx")               # a call of `Device`
+        pysdrlib.has("read.at_gain")          # a keyword of one
+        pysdrlib.has("RxMeta.clip")           # a field of a data class (RxMeta, Event, RxContext, Setting, Capabilities, Control...)
+        pysdrlib.has("fft.rfft.simd")         # a keyword of a call of a module (fft, controls, targets, units)
+
+    The answer is read from the code itself, so it never needs updating. It says the library has it, not that this radio can
+    (`Capabilities` says that)"""
+    import dataclasses
+    import inspect
+    from .base.device import Device
+    parts = str(feature).split(".")
+    if not all(parts) or any(p.startswith("_") for p in parts):
+        return False
+    target = _surface().get(parts[0])
+    if target is not None:
+        rest = parts[1:]
+        if dataclasses.is_dataclass(target):
+            return len(rest) == 1 and rest[0] in {f.name for f in dataclasses.fields(target)}
+        if not rest:
+            return True
+        target, rest = getattr(target, rest[0], None), rest[1:]
+        if target is None:
+            return False
+        parts = [None] + rest
+    else:
+        target = inspect.getattr_static(Device, parts[0], None)
+        if target is None:
+            return False
+        if isinstance(target, (staticmethod, classmethod)):
+            target = target.__func__
+        if isinstance(target, property):
+            return len(parts) == 1
+    if len(parts) == 1:
+        return True
+    try:
+        return len(parts) == 2 and parts[1] in inspect.signature(target).parameters
+    except (TypeError, ValueError):
+        return False
+
+def require_api(level: int):
+    """Raise ImportError unless this pysdrlib's `API_LEVEL` is `level` or more (`require` for a release number)"""
+    if API_LEVEL < int(level):
+        raise ImportError(f"pysdrlib API level {int(level)} or newer is needed, and this is {API_LEVEL}: pip install -U pysdrlib")
+
 def __dir__():
     return sorted(set(globals()) | set(__all__))
 
@@ -107,6 +168,6 @@ __all__ = [
     "err", "warn", "devices", "options",
     "Device", "Formats", "File", "FileSink", "PreRoll", "units", "status", "images", "record", "Recording", "RxGroup", "TxGroup", "RxEvent", "clip_fraction", "CLIP_LEVEL", "format_antenna",
     "device", "find", "open", "capabilities", "register", "DeviceInfo", "discover", "Radio",
-    "Capabilities", "Range", "Setting", "Chain", "SampleFormat", "sample_format", "require", "RxMeta", "RxContext", "Event",
+    "Capabilities", "Range", "Setting", "Chain", "SampleFormat", "sample_format", "require", "require_api", "has", "API_LEVEL", "RxMeta", "RxContext", "Event",
     "get_include",
 ]
