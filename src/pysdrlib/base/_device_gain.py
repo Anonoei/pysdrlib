@@ -110,6 +110,7 @@ class _Gain:
         self._direction(d, channel)
         self._need_tx(d)
         at = self._rx_mark() if d == "rx" else None
+        was = self._get_gain_db(d, None, channel) if d == "rx" and flush else None
         busy, self._gain_busy = self._gain_busy, True
         try:
             if stage is None:
@@ -125,7 +126,10 @@ class _Gain:
             self._gain_busy = busy
         value = self._get_gain_db(d, stage, channel)
         if d == "rx" and not busy:   # (called by a hook of another gain call: that one marks the stream)
-            self._note("gain", value, channel, flush, at=at)
+            total = self._get_gain_db(d, None, channel)
+            self._note("gain", total, channel, flush, at=at)   # (a stage's change is the total's)
+            if flush and self._state["rx"] and channel in self._rx_channels and total != was:   # (the flush skipped past that event: say where the stream is at the new gain, as a search does)
+                self._rxstate.record(self._rxstate.discard + 1, "gain", total, channel)
         return value
 
     def _get_gain_db(self, d, stage, channel):

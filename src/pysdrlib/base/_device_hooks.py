@@ -123,7 +123,7 @@ class _Hooks:
             gain = float(actual)
         self._gain_values.setdefault((direction, channel), {})[stage] = gain
         if direction == "rx" and not busy:
-            self._note("gain", gain, channel, False, at=at)
+            self._note("gain", self._get_gain_db("rx", None, channel), channel, False, at=at)
         return gain
 
     def _ensure_open(self, name):

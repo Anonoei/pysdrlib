@@ -207,6 +207,7 @@ class Device(_Tuning, _Gain, _Controls, _Info, _Stream, _Events, _Hooks):
         self._caps_open = False
         self._usb_speed = None      # the USB link's Mbit/s, once known (`base.usb`)
         self._trackers = {}         # channel -> `track.Tracker` (gain mode "track" or "track-clip")
+        self._gain_seen = {}        # channel -> the total gain at the end of the last block `read(at_gain=)` gave
         self._control_rev = 0       # controls set so far (`controls_revision`)
         self._headroom = {}         # channel -> the headroom a tracking mode is given (`set_rx_gain_headroom`)
         self._tracking = False      # a tracker's search is under way (its reads aren't looked at)
@@ -411,6 +412,7 @@ class Device(_Tuning, _Gain, _Controls, _Info, _Stream, _Events, _Hooks):
             self._rx_channels = chs
         self._select_antennas("rx", found)   # after the channels: a driver that refuses those has had nothing switched
         self._rxstate.reset()
+        self._gain_seen.clear()
         self._lock_fresh = True
         for ch in self._rx_channels:   # what the stream starts at: a block from before a later change keeps saying so
             d = self._direction("rx", ch)

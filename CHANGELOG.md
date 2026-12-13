@@ -24,6 +24,14 @@ PyPI.
   string enums (a plain string still equals one).
 - `Device.label` names a radio to a person (its description, or driver and serial; over a server, also its id and where),
   and `pysdrlib.CLIP_LEVEL` and `pysdrlib.format_antenna` are at the top level.
+- `read(count, at_gain=dB)` puts every block on one gain: what was received while the gain changed (tracking, a search, another
+  program) is scaled by each stretch's gain, so a signal that stays does not move as the gain follows it. The "gain" event's value is
+  now the total gain also when one stage changed, and a flushed gain change is an event too.
+- `sweep(..., like=channel)` sweeps a channel as another is received: it takes the other's antenna choice (auto stays auto) and gain, and with `meta`
+  each step's `RxMeta.overload` is the share of its samples at full scale.
+- `stream(..., context=True)` puts `get_rx_context()` on `RxMeta.context` of each channel's first block and of any block a setting changed in.
+- `pysdrlib.fft`'s `fft`, `ifft`, `rfft`, `irfft` and `framed_psd` take `simd=` ("generic", "avx2", "avx512"): a cap on the vector level for that call
+  alone, where `set_simd` and `PYSDRLIB_SIMD` set it for the whole process. The compiled extension has to be rebuilt for it.
 - `stimulate(burst)` transmits a burst once, at the receive rate, and receives what comes back, started at a time of the
   radio's clock where it keeps one, so the delay is the same each time.
 - A control set on a radio is counted (`get_controls_revision`) and said to `on_event` by its control key (`ppm`, `clock`,

@@ -50,10 +50,25 @@ enum class Simd { generic = 0, avx2 = 1, avx512 = 2 };
 
 inline const char* simd_name(Simd s) { return s == Simd::avx512 ? "avx512" : s == Simd::avx2 ? "avx2" : "generic"; }
 
+// A cap for the calls the calling thread makes while a SimdCap lives (a call's own `simd=`: no process-wide setting),
+// on top of PYSDRLIB_SIMD's. Read where a call picks its kernel, on the calling thread
+inline Simd& simd_call_cap() {
+    thread_local Simd cap = Simd::avx512;
+    return cap;
+}
+struct SimdCap {
+    Simd before;
+    explicit SimdCap(Simd cap) : before(simd_call_cap()) { if (cap < before) simd_call_cap() = cap; }
+    ~SimdCap() { simd_call_cap() = before; }
+    SimdCap(const SimdCap&) = delete;
+    SimdCap& operator=(const SimdCap&) = delete;
+};
+
 // The widest level the CPU has, capped by PYSDRLIB_SIMD. Another value caps nothing (pysdrlib.base.convert warns of
 // it): the first conversion may be on a driver's streaming thread, where an exception would end the process
 inline Simd simd_level() {
-    const Simd has = cpu().avx512 ? Simd::avx512 : cpu().avx2 ? Simd::avx2 : Simd::generic;
+    Simd has = cpu().avx512 ? Simd::avx512 : cpu().avx2 ? Simd::avx2 : Simd::generic;
+    if (simd_call_cap() < has) has = simd_call_cap();
     const char* env = std::getenv("PYSDRLIB_SIMD");
     if (!env || !*env) return has;
     for (const Simd s : {Simd::generic, Simd::avx2, Simd::avx512})

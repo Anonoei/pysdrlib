@@ -18,7 +18,8 @@ and `ifft`, along the last axis).
   count, except `framed_psd(output="sum")`, which adds in another order). A program with threads of its own bounds the
   automatic choice with `set_threads(n)` (1: no thread beside the caller's); `threads=` in a call overrides it.
 - **The kernel's vector level** is the CPU's widest, or what `PYSDRLIB_SIMD` or `set_simd(level)` caps it to ("generic" runs
-  the build for any CPU: the same bits, to compare). It is read at each call.
+  the build for any CPU: the same bits, to compare). It is read at each call, and a call's own `simd=` caps it for that call alone (the process's cap, and another thread's calls, are
+  not touched).
 - **Any length works**: the kernel does n of 8 M points, M having no prime factors but 2, 3 and 5 (`fits(n)`; `rfft` wants
   twice such a length, `fits(n, real=True)`). Another length runs `numpy.fft` instead, a few times slower per point.
   `next_size(n)` is the nearest length up that the kernel does.
@@ -101,13 +102,21 @@ def get_threads() -> int:
 
 def set_simd(level=None) -> None:
     """Cap the kernel's vector level at "generic" (any CPU), "avx2" or "avx512" (never past the CPU's): the same as the
-    environment's PYSDRLIB_SIMD, which this sets for the process. None: the CPU's own"""
+    environment's PYSDRLIB_SIMD, which this sets for the process (a program that shares the process with others caps one
+    call with `simd=` instead). None: the CPU's own"""
     if level is None:
         os.environ.pop("PYSDRLIB_SIMD", None)
     elif level in _SIMD:
         os.environ["PYSDRLIB_SIMD"] = level
     else:
         raise ValueError(f"level is one of {', '.join(_SIMD)}, or None, not {level!r}")
+
+
+def _level(simd):
+    """`simd` (a call's own cap on the vector level): one of "generic", "avx2", "avx512", or None"""
+    if simd is not None and simd not in _SIMD:
+        raise ValueError(f"simd is one of {', '.join(_SIMD)}, or None, not {simd!r}")
+    return simd
 
 
 def _threads(rows, points, threads) -> int:
@@ -215,7 +224,8 @@ def _length(a, axis, n, what="a"):
     return n
 
 
-def _complex_transform(a, n, axis, norm, out, threads, inverse):
+def _complex_transform(a, n, axis, norm, out, threads, inverse, simd=None):
+    _level(simd)
     a = _complex(a)
     axis = _axis(a, axis)
     n = _length(a, axis, n)
@@ -225,23 +235,24 @@ def _complex_transform(a, n, axis, norm, out, threads, inverse):
         result[...] = (np.fft.ifft if inverse else np.fft.fft)(moved, norm=norm)
         return out
     scale, rows = _scale(norm, n, inverse), moved.size // n
-    _write(lambda x, y: _samples.fft_rows(x, y, inverse, scale, _threads(rows, moved.size, threads)), moved, result, rows, n, n)
+    _write(lambda x, y: _samples.fft_rows(x, y, inverse, scale, _threads(rows, moved.size, threads), _level(simd)), moved, result, rows, n, n)
     return out
 
 
-def fft(a, n=None, axis=-1, norm=None, out=None, threads=None):
+def fft(a, n=None, axis=-1, norm=None, out=None, threads=None, simd=None):
     """The discrete Fourier transform of every row of `a` along `axis` (numpy's `fft`), cut or zero-padded to `n` points"""
-    return _complex_transform(a, n, axis, norm, out, threads, False)
+    return _complex_transform(a, n, axis, norm, out, threads, False, simd)
 
 
-def ifft(a, n=None, axis=-1, norm=None, out=None, threads=None):
+def ifft(a, n=None, axis=-1, norm=None, out=None, threads=None, simd=None):
     """The inverse of `fft` (numpy's `ifft`): scaled by 1/n unless `norm` says otherwise"""
-    return _complex_transform(a, n, axis, norm, out, threads, True)
+    return _complex_transform(a, n, axis, norm, out, threads, True, simd)
 
 
-def rfft(a, n=None, axis=-1, norm=None, out=None, threads=None):
+def rfft(a, n=None, axis=-1, norm=None, out=None, threads=None, simd=None):
     """The transform of every row of real `a` along `axis`, as the `n // 2 + 1` bins from 0 Hz up to half the sample rate
     (numpy's `rfft`), the rows cut or zero-padded to `n` points"""
+    _level(simd)
     a = _real(a)
     axis = _axis(a, axis)
     n = _length(a, axis, n)
@@ -252,14 +263,15 @@ def rfft(a, n=None, axis=-1, norm=None, out=None, threads=None):
         result[...] = np.fft.rfft(moved, norm=norm)
         return out
     scale, rows = _scale(norm, n, False), moved.size // n
-    _write(lambda x, y: _samples.rfft_rows(x, y, scale, _threads(rows, moved.size, threads)), moved, result, rows, n, n // 2 + 1)
+    _write(lambda x, y: _samples.rfft_rows(x, y, scale, _threads(rows, moved.size, threads), _level(simd)), moved, result, rows, n, n // 2 + 1)
     return out
 
 
-def irfft(a, n=None, axis=-1, norm=None, out=None, threads=None):
+def irfft(a, n=None, axis=-1, norm=None, out=None, threads=None, simd=None):
     """The inverse of `rfft`: real rows of `n` points (default `2 * (bins - 1)`) from `n // 2 + 1` bins along `axis`, taking
     numpy's `irfft` as it is: bins past those are dropped, missing ones count as zero, the imaginary parts of 0 Hz and
     (even n) half the sample rate count for nothing"""
+    _level(simd)
     a = _complex(a)
     axis = _axis(a, axis)
     n = _length(a, axis, 2 * (a.shape[axis] - 1) if n is None else n)
@@ -271,11 +283,11 @@ def irfft(a, n=None, axis=-1, norm=None, out=None, threads=None):
         result[...] = np.fft.irfft(moved, n, norm=norm)
         return out
     scale, rows = _scale(norm, n, True), moved.size // bins
-    _write(lambda x, y: _samples.irfft_rows(x, y, scale, _threads(rows, rows * n, threads)), moved, result, rows, bins, n)
+    _write(lambda x, y: _samples.irfft_rows(x, y, scale, _threads(rows, rows * n, threads), _level(simd)), moved, result, rows, bins, n)
     return out
 
 
-def framed_psd(x, nfft, hop=None, window=None, *, shift=True, output="power", scale=1.0, floor=1e-30, out=None, threads=None):
+def framed_psd(x, nfft, hop=None, window=None, *, shift=True, output="power", scale=1.0, floor=1e-30, out=None, threads=None, simd=None):
     """Spectra of the overlapping frames of one block of samples, as a spectrum analyzer takes them.
 
     x: a 1-D block (complex64 or complex128). The frames are `nfft` points long, `hop` apart (default `nfft`: none
@@ -291,6 +303,7 @@ def framed_psd(x, nfft, hop=None, window=None, *, shift=True, output="power", sc
     scale multiplies the spectra, so the power by its square: it is the `norm` of the transforms above, as a number (fold
     in the window's gain, 1/sqrt(sum(window**2) * rate) for a PSD). out: where the result goes. Like the transforms, it
     takes `nfft` the kernel does (`fits`), and numpy's otherwise, a frame at a time."""
+    _level(simd)
     if output not in _OUTPUTS:
         raise ValueError(f"output is one of {', '.join(_OUTPUTS)}, not {output!r}")
     if not floor > 0:
@@ -314,7 +327,7 @@ def framed_psd(x, nfft, hop=None, window=None, *, shift=True, output="power", sc
         out[...] = 0
         return out
     if output == "db":
-        framed_psd(x, nfft, hop, window, shift=shift, output="power", scale=scale, out=out, threads=threads)
+        framed_psd(x, nfft, hop, window, shift=shift, output="power", scale=scale, out=out, threads=threads, simd=simd)
         np.maximum(out, floor, out=out)
         np.log10(out, out=out)
         out *= 10
@@ -323,9 +336,9 @@ def framed_psd(x, nfft, hop=None, window=None, *, shift=True, output="power", sc
         source = np.ascontiguousarray(x)
         n_threads = _threads(frames, frames * nfft, threads)
         if output == "complex":
-            _samples.frames_complex(source, nfft, hop, frames, window, shift, scale, out, n_threads)
+            _samples.frames_complex(source, nfft, hop, frames, window, shift, scale, out, n_threads, _level(simd))
         else:
-            _samples.frames_power(source, nfft, hop, frames, window, shift, output == "sum", scale, out, n_threads)
+            _samples.frames_power(source, nfft, hop, frames, window, shift, output == "sum", scale, out, n_threads, _level(simd))
         return out
     return _framed_numpy(x, nfft, hop, frames, window, shift, output, scale, out)
 

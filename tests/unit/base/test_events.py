@@ -83,7 +83,7 @@ def test_kinds_picks_what_a_listener_hears(sdr, spec):
     sdr.on_event(rest.append, kinds={"loss"})
     sdr._announce(_meta(sdr, gaps=((0, 2),), events=(Event(0, "freq", 1e6),)))
     assert [e.kind for e in every] == ["loss", "freq"] and [e.kind for e in rest] == ["loss"]
-    assert {"freq", "rate", "gain", "bandwidth", "antenna", "reconnect"} == set(SETTING_KINDS)
+    assert {"freq", "rate", "gain", "bandwidth", "antenna", "reconnect", "ppm", "clock", "gain_mode", "headroom_db", "lo_offset"} == set(SETTING_KINDS)
     sdr.off_event(rest.append)
     sdr._announce(_meta(sdr, gaps=((0, 2),)))
     assert len(rest) == 1 and len(every) == 3

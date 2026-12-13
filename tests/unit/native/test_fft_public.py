@@ -383,6 +383,31 @@ def test_the_vector_level_can_be_set_from_python(monkeypatch):
         fft.set_simd("avx9")
 
 
+def test_a_call_caps_the_vector_level_for_itself_alone(monkeypatch):
+    monkeypatch.delenv("PYSDRLIB_SIMD", raising=False)
+    widest = _samples.fft_level()
+    assert _samples.fft_level("generic") == "generic"        # (the cap holds in the call)
+    assert _samples.fft_level("avx512") == widest            # (and never raises it past the CPU's)
+    assert _samples.fft_level() == widest                    # (and ends with it)
+    x = signal((9, 960), np.complex64)
+    for call in (lambda **k: fft.fft(x, **k), lambda **k: fft.ifft(x, **k), lambda **k: fft.rfft(x.real, **k),
+                 lambda **k: fft.irfft(x, **k), lambda **k: fft.framed_psd(x.ravel(), 960, 480, **k),
+                 lambda **k: fft.framed_psd(x.ravel(), 960, 480, output="db", **k)):
+        assert call(simd="generic").tobytes() == call().tobytes()
+    assert "PYSDRLIB_SIMD" not in __import__("os").environ   # (no process-wide setting)
+    with pytest.raises(ValueError):
+        fft.fft(x, simd="avx9")
+    with pytest.raises(ValueError):
+        fft.framed_psd(x.ravel(), 960, simd="avx9")
+    seen = []
+    def other():
+        seen.append(_samples.fft_level())
+    t = threading.Thread(target=other)
+    _samples.fft_level("generic")
+    t.start(); t.join()
+    assert seen == [widest]                                  # (another thread's calls are not capped)
+
+
 def test_without_the_extension_numpy_does_it_all(monkeypatch):
     monkeypatch.setattr(fft, "_samples", None)
     assert not fft.available()

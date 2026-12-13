@@ -147,7 +147,7 @@ class RxMeta:
     time: time.monotonic() at which the first sample was received (estimated from the deliveries, smoothed so it never goes backwards), or None
     freq / rate: what the device was set to for the first sample; events: changes inside the block, each reported once
     (offset 0: at the first sample, or in a gap just before it; a change a flush skipped past is not an event, the
-    whole block being at the new setting, while one made after a flush is)
+    whole block being at the new setting, while one made after a flush is; a gain's change with a flush is one, just past it)
     overload: with a software DDC (or the RX-888's own), the share of its input at full scale since the previous read of the
     channel, which its output can't show: a strong signal outside the band it keeps still overloads the converter, and the
     distortion lands inside. None: no DDC, the samples are the input (`gain.clip_fraction`), or the first block after a
@@ -174,6 +174,7 @@ class RxMeta:
     gain_db: Optional[float] = None   # the total gain the block was received at, where the reader says (`sweep`)
     ref_locked: Optional[bool] = None  # the reference clock was locked when the block was read, as the radio last said (checked every `settings.events.LOCK_CHECK` s; False: part of the block may be off frequency; None: not known, or not asked: a remote device asks only while someone listens, `on_event`)
     overload: Optional[float] = None  # the share of the converter's samples at full scale since the last read, where a DDC took them (see below)
+    context: Optional[RxContext] = None  # `Device.stream(context=True)`: how samples are received, as of when the block was read, on the first block and one with a setting that changed (see `RxStream`)
     heard: tuple = ()  # what `Device.stream(heard=kinds)` heard of those kinds since the last block: `RxEvent`s, `index` the stream's (see `RxStream`)
 
     @property
@@ -279,13 +280,15 @@ class RxStream:
     stop, cut and the end of a file: see `Device.stream`.
     """
     def __init__(self, device, count, timeout=None, meta=False, channel=0, flush=True, on_drop=None, latest=False,
-                 stop=None, cut=False, heard=None, *, block):
+                 stop=None, cut=False, heard=None, context=False, *, block):
         self._block = block     # the device's: the next (samples, meta), or None where the loop ends
         self.device, self.count, self.timeout, self.meta, self.channel = device, int(count), timeout, meta, channel
         self.on_drop, self.latest, self.stop, self.cut = on_drop, latest, stop, cut
         self._flush = flush
         self._started = False
         self._kinds = None if heard is None else frozenset(heard)
+        self._context = context
+        self._said = set()   # the channels whose first block has said its context
         self._heard = collections.deque()   # events of those kinds, until a block says them (`heard`)
 
     @property
@@ -330,7 +333,7 @@ class RxStream:
                 return
             x, m = block
             for x, m in (_cut(x, m) if self.cut else ((x, m),)):
-                yield (x, self._with_heard(m)) if self.meta else x
+                yield (x, self._with_context(self._with_heard(m))) if self.meta else x
 
     def _with_heard(self, m):
         """`m` with the events heard since the last block (`RxMeta.heard`; the first channel's, of several)"""
@@ -341,6 +344,20 @@ class RxStream:
         if isinstance(m, list):
             return [dataclasses.replace(m[0], heard=heard), *m[1:]]
         return dataclasses.replace(m, heard=heard)
+
+    def _with_context(self, m):
+        """`m` with how it was received (`RxMeta.context`) where `stream(context=True)` asked, on a channel's first block and
+        on one a setting changed in (as of when this was called: a change made since then may be in it)"""
+        if not self._context:
+            return m
+        metas = m if isinstance(m, list) else [m]
+        out = []
+        for one in metas:
+            if one.channel not in self._said or any(e.kind in SETTING_KINDS for e in one.events):
+                self._said.add(one.channel)
+                one = dataclasses.replace(one, context=self.device.get_rx_context(one.channel))
+            out.append(one)
+        return out if isinstance(m, list) else out[0]
 
     def _next(self):
         """The next (samples, meta) for the loop, or None where it ends"""

@@ -45,11 +45,13 @@ def _read_step(dev, count, timeout, channel, on_drop, retries, tuned):
                 raise
             dev.log.debug("sweep at %g Hz lost %d samples: capturing it again", tuned, e.lost)
 
-def sweep(dev, start, stop, step, count, timeout, meta, channel, repeat, offset, skip, on_drop, retries, gain):
+def sweep(dev, start, stop, step, count, timeout, meta, channel, repeat, offset, skip, on_drop, retries, gain, like=None):
     """`Device.sweep`"""
     if on_drop not in (None, "raise", "retry"):
         raise ValueError(f"on_drop is None, 'raise' or 'retry', not {on_drop!r}")
     freqs = _sweep_freqs(dev, start, stop, step, channel)
+    if like is not None:
+        gain = _like(dev, like, channel, gain)
     started = not dev.state["rx"]
     if started:
         dev.start_rx(channels=None if channel in dev.rx_channels else (channel,))
@@ -80,12 +82,28 @@ def sweep(dev, start, stop, step, count, timeout, meta, channel, repeat, offset,
                     m = dataclasses.replace(m, freq=m.freq - off)
                 if meta:
                     m = dataclasses.replace(m, gain_db=dev.get_rx_gain_db(channel=channel))
+                    if like is not None and m.overload is None:   # (each step's share at full scale, as `overload` says it)
+                        m = dataclasses.replace(m, overload=gains.clip_fraction(x))
                 yield (tuned, x, m) if meta else (tuned, x)
             if not repeat:
                 break
     finally:
         if started and dev.state["rx"]:
             dev.stop_rx()
+
+def _like(dev, like, channel, gain):
+    """`sweep(like=)`: `channel` takes `like`'s antenna choice (auto stays auto) and, unless `gain` says one, its gain"""
+    if like == channel:
+        return gain
+    if dev.is_rx_antenna_auto(like):
+        dev.set_rx_antenna("auto", channel)
+    elif dev.get_rx_antenna(like) is not None:
+        dev.set_rx_antenna(dev.get_rx_antenna(like), channel)
+    if gain is not None:
+        return gain
+    mode = dev.get_rx_gain_mode(like)
+    return units.GainSearch.AUTO if mode == units.GainMode.TRACK else \
+        units.GainSearch.AUTO_CLIP if mode == units.GainMode.TRACK_CLIP else units.dB(dev.get_rx_gain_db(channel=like))
 
 # What `set_rx_gain` (and `sweep(gain=)`, `initialize(rx_gain=)`, `record --gain`) take for `find_gain`: its goal
 AUTO = {units.GainSearch.AUTO: "snr", units.GainSearch.AUTO_CLIP: "clip"}   # gain search -> find_gain's goal

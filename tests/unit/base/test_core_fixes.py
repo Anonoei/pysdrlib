@@ -267,7 +267,7 @@ class TestStageGains:
         call(s)
         deliver(s, 5)
         _, m = s.read(8000, timeout=1, meta=True)
-        assert [(e.offset, e.kind, e.value) for e in m.events] == [(5000, "gain", 3)]
+        assert [(e.offset, e.kind, e.value) for e in m.events] == [(5000, "gain", 19)]   # (the total: the IF's 3 and the BB's 16)
 
     def test_a_total_gain_is_still_one_event(self):
         s = sim()
@@ -301,7 +301,7 @@ class TestStageGains:
         assert s.set_rx_gain_db(12, stage="IF") == 11.5
         deliver(s, 1)
         _, m = s.read(6000, timeout=1, meta=True)
-        assert [e.value for e in m.events] == [9.5, 11.5]
+        assert [e.value for e in m.events] == [25.5, 27.5]   # (the totals: with the BB stage's 16)
         s.set_rx_gain(units.dB(40))
         total = s.get_rx_gain_db()
         assert total == sum(s.get_rx_gains_db().values()) == applied[-1] - 0.5 + s.get_rx_gain_db("BB")

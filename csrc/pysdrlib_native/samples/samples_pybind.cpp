@@ -129,32 +129,44 @@ void need_shape(bool ok, const char* what) {
     if (!ok) throw py::value_error(what);
 }
 
+// A call's own cap on the vector level: "generic", "avx2", "avx512", or None (the process's)
+hw::Simd simd_of(const py::object& level) {
+    if (level.is_none()) return hw::Simd::avx512;
+    const std::string name = level.cast<std::string>();
+    for (const hw::Simd l : {hw::Simd::generic, hw::Simd::avx2, hw::Simd::avx512})
+        if (name == hw::simd_name(l)) return l;
+    throw py::value_error("simd is generic, avx2 or avx512, not " + name);
+}
+
 template <class T>
-void fft_rows(Complex2<T> x, Complex2<T> out, bool inverse, double scale, int threads) {
+void fft_rows(Complex2<T> x, Complex2<T> out, bool inverse, double scale, int threads, py::object simd) {
     need_shape(x.ndim() == 2 && out.ndim() == 2 && x.shape(0) == out.shape(0) && x.shape(1) == out.shape(1), "x and out are rows x n, alike");
     const long long rows = x.shape(0), n = x.shape(1);
     const T* in = reinterpret_cast<const T*>(x.data());
     T* o = reinterpret_cast<T*>(out.mutable_data());
+    const hw::SimdCap cap(simd_of(simd));
     py::gil_scoped_release release;
     hw::dsp::fftbatch::complex_rows<T>(in, o, rows, n, inverse, static_cast<T>(scale), threads);
 }
 
 template <class T>
-void rfft_rows(Real2<T> x, Complex2<T> out, double scale, int threads) {
+void rfft_rows(Real2<T> x, Complex2<T> out, double scale, int threads, py::object simd) {
     need_shape(x.ndim() == 2 && out.ndim() == 2 && x.shape(0) == out.shape(0) && out.shape(1) == x.shape(1) / 2 + 1, "x is rows x n, out rows x n/2 + 1");
     const long long rows = x.shape(0), n = x.shape(1);
     const T* in = x.data();
     T* o = reinterpret_cast<T*>(out.mutable_data());
+    const hw::SimdCap cap(simd_of(simd));
     py::gil_scoped_release release;
     hw::dsp::fftbatch::real_rows<T>(in, o, rows, n, static_cast<T>(scale), threads);
 }
 
 template <class T>
-void irfft_rows(Complex2<T> x, Real2<T> out, double scale, int threads) {
+void irfft_rows(Complex2<T> x, Real2<T> out, double scale, int threads, py::object simd) {
     need_shape(x.ndim() == 2 && out.ndim() == 2 && x.shape(0) == out.shape(0) && x.shape(1) == out.shape(1) / 2 + 1, "x is rows x n/2 + 1, out rows x n");
     const long long rows = x.shape(0), n = out.shape(1);
     const T* in = reinterpret_cast<const T*>(x.data());
     T* o = out.mutable_data();
+    const hw::SimdCap cap(simd_of(simd));
     py::gil_scoped_release release;
     hw::dsp::fftbatch::inverse_real_rows<T>(in, o, rows, n, static_cast<T>(scale), threads);
 }
@@ -175,13 +187,14 @@ void check_frames(long long length, long long frames, long long n, long long hop
 
 template <class T>
 void frames_complex(py::array_t<std::complex<T>, py::array::c_style> x, long long n, long long hop, long long frames,
-                    py::object window, bool shift, double scale, Complex2<T> out, int threads) {
+                    py::object window, bool shift, double scale, Complex2<T> out, int threads, py::object simd) {
     check_frames(x.size(), frames, n, hop);
     need_shape(out.size() == frames * n, "out is frames x n");
     std::vector<T> keep;
     const T* taper = frame_window<T>(window, n, keep);
     const T* in = reinterpret_cast<const T*>(x.data());
     T* o = reinterpret_cast<T*>(out.mutable_data());
+    const hw::SimdCap cap(simd_of(simd));
     py::gil_scoped_release release;
     hw::dsp::fftbatch::framed<T>(in, frames, n, hop, taper, shift, hw::dsp::fftbatch::Frames::complex, static_cast<T>(scale), o, threads);
 }
@@ -189,13 +202,14 @@ void frames_complex(py::array_t<std::complex<T>, py::array::c_style> x, long lon
 // total: the powers added over the frames (n numbers), else one row each
 template <class T>
 void frames_power(py::array_t<std::complex<T>, py::array::c_style> x, long long n, long long hop, long long frames,
-                  py::object window, bool shift, bool total, double scale, py::array_t<T, py::array::c_style> out, int threads) {
+                  py::object window, bool shift, bool total, double scale, py::array_t<T, py::array::c_style> out, int threads, py::object simd) {
     check_frames(x.size(), frames, n, hop);
     need_shape(out.size() == (total ? n : frames * n), "out is frames x n (n for the total)");
     std::vector<T> keep;
     const T* taper = frame_window<T>(window, n, keep);
     const T* in = reinterpret_cast<const T*>(x.data());
     T* o = out.mutable_data();
+    const hw::SimdCap cap(simd_of(simd));
     py::gil_scoped_release release;
     hw::dsp::fftbatch::framed<T>(in, frames, n, hop, taper, shift,
                                  total ? hw::dsp::fftbatch::Frames::sum : hw::dsp::fftbatch::Frames::power,
@@ -210,16 +224,18 @@ PYBIND11_MODULE(_samples, m) {
     m.def("fft_fits", &pysdrlib::fft::fits, py::arg("n"));
     m.def("_rfft", &fft_of_real<float>, py::arg("x").noconvert(), py::arg("scale") = 1.0);
     m.def("_rfft", &fft_of_real<double>, py::arg("x").noconvert(), py::arg("scale") = 1.0);
-    m.def("fft_rows", &fft_rows<float>, py::arg("x").noconvert(), py::arg("out").noconvert(), py::arg("inverse"), py::arg("scale"), py::arg("threads"));
-    m.def("fft_rows", &fft_rows<double>, py::arg("x").noconvert(), py::arg("out").noconvert(), py::arg("inverse"), py::arg("scale"), py::arg("threads"));
-    m.def("rfft_rows", &rfft_rows<float>, py::arg("x").noconvert(), py::arg("out").noconvert(), py::arg("scale"), py::arg("threads"));
-    m.def("rfft_rows", &rfft_rows<double>, py::arg("x").noconvert(), py::arg("out").noconvert(), py::arg("scale"), py::arg("threads"));
-    m.def("irfft_rows", &irfft_rows<float>, py::arg("x").noconvert(), py::arg("out").noconvert(), py::arg("scale"), py::arg("threads"));
-    m.def("irfft_rows", &irfft_rows<double>, py::arg("x").noconvert(), py::arg("out").noconvert(), py::arg("scale"), py::arg("threads"));
-    m.def("frames_complex", &frames_complex<float>, py::arg("x").noconvert(), py::arg("n"), py::arg("hop"), py::arg("frames"), py::arg("window"), py::arg("shift"), py::arg("scale"), py::arg("out").noconvert(), py::arg("threads"));
-    m.def("frames_complex", &frames_complex<double>, py::arg("x").noconvert(), py::arg("n"), py::arg("hop"), py::arg("frames"), py::arg("window"), py::arg("shift"), py::arg("scale"), py::arg("out").noconvert(), py::arg("threads"));
-    m.def("frames_power", &frames_power<float>, py::arg("x").noconvert(), py::arg("n"), py::arg("hop"), py::arg("frames"), py::arg("window"), py::arg("shift"), py::arg("total"), py::arg("scale"), py::arg("out").noconvert(), py::arg("threads"));
-    m.def("frames_power", &frames_power<double>, py::arg("x").noconvert(), py::arg("n"), py::arg("hop"), py::arg("frames"), py::arg("window"), py::arg("shift"), py::arg("total"), py::arg("scale"), py::arg("out").noconvert(), py::arg("threads"));
+    m.def("fft_level", [](const py::object& simd) { const hw::SimdCap cap(simd_of(simd)); return std::string(hw::simd_name(hw::simd_level())); },
+          py::arg("simd") = py::none(), "The vector level a call with this `simd=` runs the transforms at (for tests)");
+    m.def("fft_rows", &fft_rows<float>, py::arg("x").noconvert(), py::arg("out").noconvert(), py::arg("inverse"), py::arg("scale"), py::arg("threads"), py::arg("simd") = py::none());
+    m.def("fft_rows", &fft_rows<double>, py::arg("x").noconvert(), py::arg("out").noconvert(), py::arg("inverse"), py::arg("scale"), py::arg("threads"), py::arg("simd") = py::none());
+    m.def("rfft_rows", &rfft_rows<float>, py::arg("x").noconvert(), py::arg("out").noconvert(), py::arg("scale"), py::arg("threads"), py::arg("simd") = py::none());
+    m.def("rfft_rows", &rfft_rows<double>, py::arg("x").noconvert(), py::arg("out").noconvert(), py::arg("scale"), py::arg("threads"), py::arg("simd") = py::none());
+    m.def("irfft_rows", &irfft_rows<float>, py::arg("x").noconvert(), py::arg("out").noconvert(), py::arg("scale"), py::arg("threads"), py::arg("simd") = py::none());
+    m.def("irfft_rows", &irfft_rows<double>, py::arg("x").noconvert(), py::arg("out").noconvert(), py::arg("scale"), py::arg("threads"), py::arg("simd") = py::none());
+    m.def("frames_complex", &frames_complex<float>, py::arg("x").noconvert(), py::arg("n"), py::arg("hop"), py::arg("frames"), py::arg("window"), py::arg("shift"), py::arg("scale"), py::arg("out").noconvert(), py::arg("threads"), py::arg("simd") = py::none());
+    m.def("frames_complex", &frames_complex<double>, py::arg("x").noconvert(), py::arg("n"), py::arg("hop"), py::arg("frames"), py::arg("window"), py::arg("shift"), py::arg("scale"), py::arg("out").noconvert(), py::arg("threads"), py::arg("simd") = py::none());
+    m.def("frames_power", &frames_power<float>, py::arg("x").noconvert(), py::arg("n"), py::arg("hop"), py::arg("frames"), py::arg("window"), py::arg("shift"), py::arg("total"), py::arg("scale"), py::arg("out").noconvert(), py::arg("threads"), py::arg("simd") = py::none());
+    m.def("frames_power", &frames_power<double>, py::arg("x").noconvert(), py::arg("n"), py::arg("hop"), py::arg("frames"), py::arg("window"), py::arg("shift"), py::arg("total"), py::arg("scale"), py::arg("out").noconvert(), py::arg("threads"), py::arg("simd") = py::none());
 
     // The queues (channels of one stream) a device has in each direction (HardwareDevice)
     m.attr("MAX_RX_SLOTS") = NullDevice::MAX_RX_SLOTS;
