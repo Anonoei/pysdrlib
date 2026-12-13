@@ -53,6 +53,8 @@ class stimulus:
     LEAD_TIMED = 0.02        # seconds the receiver runs before the burst leaves, on a radio that times both starts
     LEAD_UNTIMED = 0.05      # ... on one that doesn't (the start of the burst has to land inside what is received)
     START_IN = 0.05          # seconds ahead of the radio's clock that a timed receive starts
+    ATTEMPTS = 3             # tries at a timed stimulus, each starting twice as far ahead, where the host was too busy to write the burst in time
+    WRITE_BY = 0.005         # seconds before its start that the burst must be on its way to the radio
     PAD = 0.01               # seconds of receive after the burst and the tail asked for
 
 class usb:

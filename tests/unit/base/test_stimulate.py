@@ -178,3 +178,22 @@ def test_a_long_read_tells_its_progress_and_can_end_early():
         assert len(x) == 300_000 and m.count == 300_000 and len(seen) >= 3 and seen[-1][0] == 300_000
         y = sdr.read(300_000, timeout=5, progress=lambda done, total, part: done >= 100_000)
         assert 100_000 <= len(y) < 300_000
+
+
+def test_a_host_too_busy_to_write_in_time_starts_the_stimulus_again_further_ahead():
+    import time
+    with pysdrlib.open("sim", transmit=True, air="busy", realtime=True) as dev:
+        dev.initialize(freq=100e6, rate=1e6)
+        if not (dev.caps.timed_tx and dev.caps.timed_start):
+            pytest.skip("needs a timed transmit")
+        real, calls = dev.start_tx, []
+        def slow(*a, **k):
+            calls.append(k.get("at"))
+            if len(calls) == 1:
+                time.sleep(0.15)    # (a computer under load: the first start is past its time before the burst can go)
+            return real(*a, **k)
+        dev.start_tx = slow
+        burst = np.ones(2048, np.complex64) * np.float32(0.1)
+        x, m = dev.stimulate(burst, 0.1)
+        assert len(calls) == 2 and calls[1] - calls[0] > 0.0
+        assert len(x) > len(burst)

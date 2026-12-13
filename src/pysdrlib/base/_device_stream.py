@@ -352,9 +352,25 @@ class _Stream:
             self.stop_rx()
         try:
             if timed:
-                at = self.get_time() + cfg.START_IN + net
-                self.start_rx(channels=channels, at=at)
-                self.start_tx(at=at + lead)
+                # (a host so busy that the burst could not be written before it was due starts again, further ahead: the
+                # burst would otherwise leave late, its delay not the same every time)
+                for attempt in range(cfg.ATTEMPTS):
+                    at = self.get_time() + cfg.START_IN * 2 ** attempt + net
+                    try:
+                        self.start_rx(channels=channels, at=at)
+                        self.start_tx(at=at + lead)
+                        if self.get_time() < at + lead - cfg.WRITE_BY:
+                            break
+                        why = "was too late to write the burst"
+                    except err.Late as exc:
+                        why = str(exc)
+                    if attempt + 1 == cfg.ATTEMPTS:
+                        raise err.Late(f"stimulate: the start {why}; this computer is too busy for a timed stimulus")
+                    self.log.debug("stimulate: the start %s: again, further ahead", why)
+                    if self._state["tx"]:
+                        self.stop_tx()
+                    if self._state["rx"]:
+                        self.stop_rx()
             else:
                 self.start_rx(channels=channels)
                 self.start_tx()
