@@ -130,6 +130,12 @@ view = pysdrlib.open(f"ipc:///tmp/pysdrlib/{sdr.id}")                  # another
 x = view.read(65536)                                                    # the same stream, at its own pace
 ```
 
+`pysdrlib.open("host/", watch=True)` takes the hosted radio that is receiving (any it hosts, when none is) without controlling it. A
+remote device's `on_event` hears the controls the controller sets while nothing receives, from the server; while the controller
+streams they come with the blocks, so a viewer that is not reading hears them at its next read.
+
+The remote protocol is 9 in 0.11: a server and its clients move to it together (a mismatch is refused, naming the one to update).
+
 ## Relaying a radio on another machine
 
 Several programs on a machine that is not the radio's would each pull their own copy of the stream across the

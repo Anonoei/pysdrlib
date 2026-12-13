@@ -49,6 +49,9 @@ sdr.set_start_latency(rx=0.0012, tx=-0.0004)
 sdr.start_rx_at(time.time() + 1.0)
 ```
 
+From Python, `pysdrlib.frontends.save(path, sdr, ppm=-1.3, level=[point], gain_table=[point], lo=9.75e9)` puts what a program measured
+in the same entry (a point with the same frequency and gain replaces the old one; JSON files only). A server reads the file when it starts.
+
 `sdr.rx_start_latency` and `sdr.tx_start_latency` say what is in effect. The value `tx` finds can be negative: a radio that sends
 before the queue is released. See [Antennas and converters](frontends.md) for the file, and
 [Controls](controls.md#sensors-and-the-radios-clock) for the clock.

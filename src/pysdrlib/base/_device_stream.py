@@ -87,8 +87,12 @@ class _Stream:
         if start is None or ((latest or m.discarded) and not changes):
             # (the first block, or samples were skipped: a gain change among them is not in this block's events, so it began
             # at the radio's gain now, nothing having changed since)
-            start = changes[0][1] if changes and start is None else self.get_rx_gain_db(channel=ch)
+            start = changes[0][1] if changes and start is None else self._gain_now(ch)
         return start
+
+    def _gain_now(self, ch):
+        """The total receive gain now, for a block's start gain (a remote device: as it was said a moment ago, not asked each read)"""
+        return self.get_rx_gain_db(channel=ch)
 
     def _on_gain(self, out, channel, port, ref, latest=False):
         """A read's (samples, meta) with each block's `gain_start_db` and `gain_end_db`, and put on gain `ref` (`read(at_gain=)`)

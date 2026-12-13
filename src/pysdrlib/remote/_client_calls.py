@@ -221,6 +221,15 @@ class _Calls:
             self._remote_caps = None   # (the server's `caps.tx_rx_latency` is the measured one now)
         return reply.get("result")
 
+    def _gain_now(self, ch):
+        seen = self.__dict__.setdefault("_gain_cache", {})
+        at, value = seen.get(ch, (None, None))
+        now = time.monotonic()
+        if at is None or now - at > settings.client.GAIN_CACHE:
+            value = self.get_rx_gain_db(channel=ch)
+            seen[ch] = (now, value)
+        return value
+
     def _stimulus_network(self):
         """The round trip to the server (`sync_clock`, a few exchanges): what a stimulus waits for more than a local radio's"""
         try:

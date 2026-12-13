@@ -154,6 +154,26 @@ events with `radio` set.
 The same listener hears a transmit stream's `underrun` and `tx_stall`. Events are found while reading or writing, so a program that does neither hears nothing. `RxMeta.events` carries the setting kinds with the samples too (`SETTING_KINDS`): a
 program that reads them passes `kinds=` to skip them here.
 
+## Reading on one gain
+
+While the gain follows the signal (`track`, a search, another program's change) a block is received at more than one gain.
+`read(n, meta=True, at_gain=g)` puts it on `g`: each stretch is scaled by what its gain was against `g`, and `RxMeta.gain_db`
+says `g`. Every block read with `meta=True` has `gain_start_db` and `gain_end_db`, the total gain at its first and last
+sample as the reads followed it, also across samples a `latest` read skipped. To keep the samples as received too (clip and
+peak detection, a recording), read normally and scale a copy: `sdr.put_on_gain(x, meta, g)`. `actual=True` scales by the gains
+the radio really has, from [`set_gain_table`](frontends.md#the-radio-itself), where `get_rx_gain_db` says what was set. An
+`RxGroup` takes `read(at_gain=g)` too (one number, or one per radio) and `tune(freq=, rate=)`, which stops, sets and starts
+all its radios together and puts the others back if one refuses.
+
+A tune made with `tune_rx` (flush) just before `start_rx` has the rest of its settling (`caps.retune_settle`) skipped from the
+start of the stream, as one made while receiving does, so there is no sleep to add after `start_rx`.
+
+## What this radio can do
+
+`pysdrlib.has("tune_rx")` says the library has a call, `has("read.at_gain")` a keyword of one and `has("RxMeta.clip")` a field:
+a program that runs on more than one release checks it where it would otherwise pin a version. It says nothing of the radio:
+`sdr.can("pan")` and `sdr.abilities()` do ("rx", "tx", "retune", "pan", "lo_offset", "tracking", "timed_tx", "hardware_time"...).
+
 ## Two radios, one start
 
 `RxGroup` starts radios on a shared clock at one instant and reads them aligned. Each block keeps its own gaps, and
