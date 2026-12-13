@@ -388,6 +388,22 @@ def _connect(address: Optional[str] = None, device: Optional[str] = None, *, cla
     dev.open()
     return dev
 
+def _hosted_on(servers, claim, timeout) -> list:
+    """The addresses of `servers` (dicts with "address") that host a radio to look at (with `claim`, one nobody controls), those with
+    one receiving first; a server that doesn't answer has none"""
+    from .remote import Client
+    receiving, other = [], []
+    for server in servers:
+        try:
+            with Client(server["address"], timeout) as client:
+                hosted = client.list()
+        except (err.Error, TimeoutError, OSError):
+            continue
+        pool = [d for d in hosted if not d["controlled"]] if claim else hosted
+        if pool:
+            (receiving if any(d["state"].get("rx") for d in pool) else other).append(server["address"])
+    return receiving + other
+
 def _connect_anywhere(device, claim, reuse, discover_timeout=2.0, servers=None, **kwargs) -> Device:
     """`_connect` with no address: the best server for the request, of `servers` (addresses) or, None, of those on the
     local network"""
@@ -406,6 +422,10 @@ def _connect_anywhere(device, claim, reuse, discover_timeout=2.0, servers=None, 
                    for a in dict.fromkeys(targets.servers(servers) if isinstance(servers, str) else map(targets.endpoint, servers))]
         if not servers:
             raise err.NoDevice("no servers given")
+    if kwargs.get("watch") and device is None:   # (a radio to look at: one a server hosts already, the one receiving first)
+        seen = _hosted_on(servers, claim, kwargs.get("timeout", 5.0))
+        if seen:
+            return _connect(seen[0], None, claim=claim, reuse=reuse, **kwargs)
     choices, hosting, reasons = discovery.rank(servers, device, kwargs.get("serial"), kwargs.get("label"), kwargs.get("need"),
                                                kwargs.get("want"), kwargs.get("timeout", 5.0))
     if hosting:
@@ -454,7 +474,7 @@ def open(what=None, serial=None, *, label=None, need=None, want=None, program=No
     radio here, or one you open on a server, is yours anyway).
     kwargs: here, the rest go to `Device.open`. For a server's, to `RemoteDevice` (`transport`, `timeout`, `wire`,
     `init_kwargs`...); reuse=True takes over a hosted device of a type nobody controls before opening another. watch=True,
-    for `"radiohost/"` alone: look at a radio the server already hosts, the one that is receiving, else any (with `claim`,
+    for `"radiohost/"` alone (and `"*/"`, `"a,b/"`: the first server that hosts one, the one receiving first): look at a radio the server already hosts, the one that is receiving, else any (with `claim`,
     one nobody controls: `err.Busy` if all have a controller); a server that hosts none opens a new one, as without it.
 
     `"*/"` finds the servers announcing themselves on the local network (`pysdrlib.remote.discover`, which needs zeroconf;

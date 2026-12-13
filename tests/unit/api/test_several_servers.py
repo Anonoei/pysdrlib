@@ -29,3 +29,20 @@ def test_open_picks_among_the_servers_named():
     finally:
         one.stop()
         two.stop()
+
+
+def test_watch_skips_a_server_with_nothing_to_look_at():
+    empty = Server("tcp://127.0.0.1:0", devices=[], lease=0).start()
+    sim = Server("tcp://127.0.0.1:0", devices=["sim"], lease=0).start()
+    try:
+        host = sim.endpoint.removeprefix("tcp://")
+        mine = pysdrlib.open(f"{host}/sim")          # a radio the server hosts
+        try:
+            names = [empty.endpoint.removeprefix("tcp://"), host]
+            with pysdrlib.open("*/", servers=names, watch=True) as sdr:
+                assert sdr.state["open"] and not sdr.is_controller
+        finally:
+            mine.close()
+    finally:
+        empty.stop()
+        sim.stop()
