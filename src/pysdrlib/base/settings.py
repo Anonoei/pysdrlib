@@ -9,6 +9,12 @@ class lo:
     AUTO_FRACTION = 0.6      # `set_rx_lo_offset("auto")`: the LO this much of the sample rate off the centre, outside the band it receives
 
 
+class sweep:
+    STEP_DB = 3.0            # `sweep(keep=)`: the gain a tile that clips steps down by, and a step up tries
+    UP_EVERY = 8             # tiles between tries at a higher gain, where the signal may have gone down
+    MAX_STEPS = 8            # most steps down for one tile
+
+
 class native:
     OVERLOAD_WARN = 0.001    # the share of a DDC's input at full scale from which a stream warns of an overloaded converter
     DDC_BANDWIDTH = 0.8      # the share of a DDC's rate out that is passband (flat): its default

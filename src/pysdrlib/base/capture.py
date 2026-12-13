@@ -46,7 +46,7 @@ def _read_step(dev, count, timeout, channel, on_drop, retries, tuned):
                 raise
             dev.log.debug("sweep at %g Hz lost %d samples: capturing it again", tuned, e.lost)
 
-def sweep(dev, start, stop, step, count, timeout, meta, channel, repeat, offset, skip, on_drop, retries, gain, like=None, find=None):
+def sweep(dev, start, stop, step, count, timeout, meta, channel, repeat, offset, skip, on_drop, retries, gain, like=None, find=None, keep=None):
     """`Device.sweep`"""
     if on_drop not in (None, "raise", "retry"):
         raise ValueError(f"on_drop is None, 'raise' or 'retry', not {on_drop!r}")
@@ -61,6 +61,8 @@ def sweep(dev, start, stop, step, count, timeout, meta, channel, repeat, offset,
     if set(find) - FIND_OPTIONS:
         raise err.InvalidValue(f"sweep: find takes {', '.join(sorted(FIND_OPTIONS))}, not {', '.join(sorted(set(find) - FIND_OPTIONS))}")
     auto = isinstance(gain, str) and gain in AUTO
+    keeping = _keep_options(keep, find)
+    tiles = 0
     near = None   # (auto: the last step's gain, where the next step's search starts)
     to_set = None if auto else gain   # (set once tuned: a range may follow the frequency)
     try:
@@ -70,12 +72,15 @@ def sweep(dev, start, stop, step, count, timeout, meta, channel, repeat, offset,
                 if to_set is not None:
                     dev.set_rx_gain(to_set, channel=channel, flush=True)
                     to_set = None
-                if auto:
+                if auto and not (keeping and tiles):   # (kept: searched for at the first tile, then held)
                     dev.find_gain(channel=channel, timeout=timeout, skip=skip, goal=AUTO[gain], near=near, **find)
                     near = dev.get_rx_gain_db(channel=channel)
                 if skip:
                     dev.read(int(skip), timeout=timeout, channel=channel)
                 x, m = _read_step(dev, count, timeout, channel, on_drop, retries, tuned)
+                if auto or keeping:   # (what is returned is checked, not only what the search read)
+                    x, m = _unclipped(dev, x, m, keeping, tiles, find, (count, timeout, channel, on_drop, retries, tuned, skip))
+                tiles += 1
                 clip = gains.clip_fraction(x) if meta else None   # (before the shift: it moves no sample past full scale, but the count is the radio's)
                 if off:
                     # the signal at `tuned` sat at -off (+off where the chain mirrors the spectrum)
@@ -94,6 +99,54 @@ def sweep(dev, start, stop, step, count, timeout, meta, channel, repeat, offset,
     finally:
         if started and dev.state["rx"]:
             dev.stop_rx()
+
+def _keep_options(keep, find):
+    """`sweep(keep=)`: None (off), True, or {"step_db", "up_every"}: the step and how often a step up is tried"""
+    if keep is None or keep is False:
+        return None
+    options = {"step_db": settings.sweep.STEP_DB, "up_every": settings.sweep.UP_EVERY}
+    if keep is not True:
+        if not isinstance(keep, dict) or set(keep) - set(options):
+            raise err.InvalidValue(f"sweep: keep is True or a dict of {', '.join(options)}, not {keep!r}")
+        options.update(keep)
+    if not float(options["step_db"]) > 0 or int(options["up_every"]) < 1:
+        raise err.InvalidValue(f"sweep: keep's step_db is above 0 and up_every at least 1, not {options!r}")
+    return options
+
+def _unclipped(dev, x, m, keeping, tiles, find, read_args):
+    """A tile with its gain stepped down (`settings.sweep.STEP_DB`, or the kept step) and read again while it clips; with `keeping`, every
+    `up_every` tiles a step up is tried and kept where that tile doesn't clip. Returns (samples, meta)"""
+    count, timeout, channel, on_drop, retries, tuned, skip = read_args
+    max_clip = find.get("max_clip", gains.MAX_CLIP)
+    level = find.get("clip_level", gains.CLIP_LEVEL)
+    step = float(keeping["step_db"]) if keeping else settings.sweep.STEP_DB
+
+    def clips(y):
+        return gains.clip_fraction(y, level) > max_clip
+
+    def again(db):
+        dev.set_rx_gain(units.dB(db), channel=channel, flush=True)
+        if skip:
+            dev.read(int(skip), timeout=timeout, channel=channel)
+        return _read_step(dev, count, timeout, channel, on_drop, retries, tuned)
+
+    here = dev.get_rx_gain_db(channel=channel)
+    if clips(x):
+        for _ in range(settings.sweep.MAX_STEPS):
+            here -= step
+            x, m = again(here)
+            if not clips(x):
+                break
+    elif keeping and tiles and tiles % int(keeping["up_every"]) == 0:   # (the signal may have gone: more gain is more SNR)
+        top = dev.caps.gain_range("rx").hi if hasattr(dev, "caps") else here + step
+        if here + step > top + 1e-9:
+            return x, m   # (already at the most the radio has)
+        up_x, up_m = again(here + step)
+        if clips(up_x):
+            x, m = again(here)
+        else:
+            x, m = up_x, up_m
+    return x, m
 
 def _like(dev, like, channel, gain):
     """`sweep(like=)`: `channel` takes `like`'s antenna choice (auto stays auto) and, unless `gain` says one, its gain"""

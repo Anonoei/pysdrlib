@@ -350,7 +350,7 @@ class _Stream:
         return 0.0
 
     def sweep(self, start, stop=None, step=None, count=65536, timeout=None, meta=False, channel=0, repeat=False,
-              offset=0.0, skip=0, on_drop=None, retries=3, gain=None, like=None, find=None):
+              offset=0.0, skip=0, on_drop=None, retries=3, gain=None, like=None, find=None, keep=None):
         """Step the receiver across frequencies, yielding (frequency, samples): `count` samples at each, all received
         after its retune and settling (`set_rx_freq(..., flush=True)`):
 
@@ -373,9 +373,14 @@ class _Stream:
         like: another channel to sweep as: `channel` takes its antenna choice (auto stays auto, a named port is the same
         port) and its gain (a tracking mode is a search at each step), unless `gain` says one.
         find: for `gain="auto"` or `"auto-clip"`, the options of each step's `find_gain`: a dict of `max_clip`, `clip_level`,
-        `headroom_db`, `count`, `confirm`, `knee_margin_db` or `seconds`"""
+        `headroom_db`, `count`, `confirm`, `knee_margin_db` or `seconds`.
+        With `gain="auto"` (or "auto-clip") or `keep`, a step that clips (`find`'s `max_clip` and `clip_level`) is read again, the
+        gain stepped down 3 dB at a time (at most 8), so what is yielded does not.
+        keep: hold the gain from step to step, for a sweep that goes on (`repeat`): True, or {"step_db": 3.0, "up_every": 8}.
+        `gain` is set (or searched for, "auto") at the first step only; a step that clips has its gain stepped down by
+        `step_db` and is read again; every `up_every` steps one `step_db` more gain is tried, and kept unless that step clips"""
         return _capture.sweep(self, start, stop, step, count, timeout, meta, channel, repeat, offset, skip, on_drop,
-                              retries, gain, like, find)
+                              retries, gain, like, find, keep)
     def find_gain(self, channel=0, count=65536, max_clip=_gain.MAX_CLIP, clip_level=_gain.CLIP_LEVEL, headroom_db=None, confirm=None,
                   timeout=None, skip=0, capture=None, goal="clip", report=False, knee_margin_db=6.0, near=None, seconds=None,
                   signal=None, empty=None):
