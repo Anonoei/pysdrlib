@@ -459,7 +459,8 @@ def open(what=None, serial=None, *, label=None, need=None, want=None, program=No
 
     `"*/"` finds the servers announcing themselves on the local network (`pysdrlib.remote.discover`, which needs zeroconf;
     `discover_timeout`, default 2, is how many seconds to listen), or, given `servers=` (addresses, or a string of them),
-    asks those: `open("*/", servers=["radiohost", "lab:5556"], need={"rate": 10e6})`. Without it nothing is looked for
+    asks those: `open("*/", servers=["radiohost", "lab:5556"], need={"rate": 10e6})`, which `open("radiohost,lab:5556/", need=...)`
+    says in one string (`"a,b/<driver>"` too). Without it nothing is looked for
     over a network. A server that has no radio attached and can open only one type (`pysdrlib server --devices sim`) opens
     that for `"radiohost/"`. A server's devices need pyzmq (`pip install pysdrlib[remote]`).
 
@@ -471,6 +472,11 @@ def open(what=None, serial=None, *, label=None, need=None, want=None, program=No
     chosen = {k: v for k, v in (("label", label), ("need", need), ("want", want)) if v is not None}
     if isinstance(what, targets.Radio):
         what = what.target
+    several = targets.split_servers(what)   # ("a,b/driver": the same as "*/driver" with servers=["a", "b"])
+    if several is not None:
+        named, rest = several
+        kwargs["servers"] = targets.distinct_servers([*named, *(targets.servers(kwargs["servers"]) if kwargs.get("servers") else [])])
+        what = f"*/{rest}"
     if isinstance(what, DeviceInfo):
         if chosen:
             raise ValueError(f"a DeviceInfo is one radio: not with {', '.join(chosen)}")

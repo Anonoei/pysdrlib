@@ -15,6 +15,7 @@ A target is `[server/]device`:
 | `radiohost/<driver>` | any radio of that driver the server has (or can open) |
 | `radiohost/` | whichever of the server's radios fits (`need`, `want`) |
 | `*/`, `*/<driver>` | the same, of every server on the local network (`pysdrlib.open` only) |
+| `a,b/`, `a,b/<driver>` | the same, of the servers named: the best one is opened (`pysdrlib.open`, `--remote` given twice) |
 | `tcp://10.0.0.5/<driver>@<serial>` | the same with a scheme |
 | `ipc:///run/pysdrlib/c2/sim-0` | over a local socket (its path ends at the last `/`, so an ipc target names a device) |
 | `tcpiq://host:port`, `tcpiq://:port` | raw I/Q over TCP (the `tcpiq` driver): connect to a sender, or listen for one |
@@ -97,6 +98,20 @@ def is_target(text) -> bool:
     "udpiq://:port")
     rather than a driver's name"""
     return isinstance(text, str) and ("/" in text or "@" in text)
+
+
+def split_servers(text):
+    """`"a,b/driver"` (several servers to pick among: `pysdrlib.open("a,b/")`) -> (["a", "b"], "driver"); None for anything else
+    (one server, a stream URL, a driver). Each server is an address as `endpoint` takes it"""
+    if not isinstance(text, str) or "," not in text or "/" not in text or is_stream(text):
+        return None
+    head, _, rest = text.rpartition("/")
+    if head.endswith(":") or "//" in head.replace("://", ""):   # (a URL's own path, not several servers)
+        return None
+    found = [part.strip() for part in head.split(",") if part.strip()]
+    if len(found) < 2:
+        return None
+    return [endpoint(server) for server in found], rest
 
 
 _SERVER_LIKE = re.compile(r"^(tcp|ipc|inproc)://|^\[?[\w.\-:]+\]?:\d{1,5}$|^\d{1,3}(\.\d{1,3}){3}$|^[A-Za-z0-9]([A-Za-z0-9\-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9\-]*[A-Za-z0-9])?)+$")

@@ -88,8 +88,9 @@ def add_device_args(parser, flag=None, dest: str = "device", settings: bool = Tr
         parser.add_argument(dest, nargs="?", help=help)
     else:
         parser.add_argument(*((flag,) if isinstance(flag, str) else flag), dest=dest, help=help)
-    parser.add_argument("--remote", metavar="SERVER",
-                        help="a pysdrlib server (host, host:port or an endpoint) the radio is on")
+    parser.add_argument("--remote", metavar="SERVER", action="append",
+                        help="a pysdrlib server (host, host:port or an endpoint) the radio is on; given again, the radio is "
+                             "the best of those servers'")
     parser.add_argument("--serial", help="open the unit with this serial number")
     parser.add_argument("--label", help="open a unit whose label contains this")
     if settings:
@@ -126,7 +127,7 @@ class Request:
         """The server the radio is on (an endpoint, or "*" for any on the local network), None for this machine"""
         if self.target is None or targets.is_stream(self.target) or not targets.is_target(self.target):
             return None
-        if self.target == "*" or self.target.startswith("*/"):
+        if self.target == "*" or self.target.startswith("*/") or targets.split_servers(self.target):
             return "*"
         return targets.parse_target(self.target).server
 
@@ -150,7 +151,7 @@ class Request:
                 raise ValueError(f"{target} is one source: not with --serial, --label or need")
             driver, given = targets.parse_stream(target)
             return devices.open_here(driver, init=self.init, open_args={**given, **self.open_args})
-        if target is not None and (target == "*" or target.startswith("*/")):
+        if target is not None and (target == "*" or target.startswith("*/") or targets.split_servers(target)):
             if self.init or self.open_args:
                 raise ValueError("--init and --arg open a radio of a type: name its server, not */")
             return devices.open(target, self.serial, label=self.label, need=need, want=want, program=program,
@@ -180,12 +181,17 @@ def request(args, name: Optional[str]) -> Request:
         raise ValueError(f"--init / --arg: {e}") from None
     serial, label, remote = _get(args, "serial"), _get(args, "label"), _get(args, "remote")
     name = name or None
-    if remote is not None:
+    if isinstance(remote, str):
+        remote = [remote]
+    if remote:
         if targets.is_target(name) and "/" in name:
             raise ValueError("with --remote, name the radio on that server, not a target")
         device, _, unit = (name or "").partition("@")
         try:
-            name = targets.format_target(targets.endpoint(remote), device or None, unit or None)
+            if len(remote) > 1:   # (the best of several servers: "a,b/<device>")
+                name = ",".join(targets.endpoint(r) for r in remote) + "/" + (device or "") + (f"@{unit}" if unit else "")
+            else:
+                name = targets.format_target(targets.endpoint(remote[0]), device or None, unit or None)
         except ValueError as e:
             raise ValueError(f"--remote: {e}") from None
     elif targets.is_stream(name):
@@ -194,7 +200,7 @@ def request(args, name: Optional[str]) -> Request:
             raise ValueError(f"--label chooses a radio: not with {name}")
         if serial is not None:
             raise ValueError(f"--serial chooses a unit: not with {name}")
-    elif targets.is_target(name) and not (name == "*" or name.startswith("*/")):   # ("*/": a server of the local network, or of `open(servers=)`)
+    elif targets.is_target(name) and not (name == "*" or name.startswith("*/") or targets.split_servers(name)):   # ("*/": a server of the local network, or of `open(servers=)`)
         targets.parse_target(name)
     return Request(name, serial, label, init, open_args)
 

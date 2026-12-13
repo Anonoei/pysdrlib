@@ -800,6 +800,9 @@
   "targets.short": [
    "server"
   ],
+  "targets.split_servers": [
+   "text"
+  ],
   "track_due": [],
   "track_gain": [
    "channel"
@@ -859,6 +862,6 @@
    "timeout"
   ]
  },
- "digest": "b416e29af91fe345be1ef5eae0db0cf574794a36",
+ "digest": "e89d3c0d1bb207774e335579842e596daeba577c",
  "level": 2
 }
