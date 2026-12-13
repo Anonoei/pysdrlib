@@ -25,3 +25,9 @@ class group:
     PPS_WAIT = 1.2           # seconds to let a PPS edge set the radios' time (one edge a second)
     SAMPLE_TOLERANCE = 0.5   # samples: how far apart two blocks' first instants may be and still be "the same"
     EVENTS = 100             # the events `RxGroup.events` keeps (the newest)
+
+class radios:
+    INTERVAL = 2.0     # seconds between looks at the radios (`RadioBrowser`): the whole wait where nothing says one came or went
+    DEBOUNCE = 0.3     # seconds a burst of the system's USB messages is waited out before the look they ask for
+    MISSES = 2         # looks in a row a server may not answer before the radios it had are gone
+    TIMEOUT = 2.0      # seconds each server is given to answer a look

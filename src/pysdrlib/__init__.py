@@ -52,6 +52,7 @@ _EXPORTS = {name: module for module, names in (
     (".file", ("File", "FileSink", "PreRoll")),
     (".devices", ("device", "find", "open", "capabilities", "register", "DeviceInfo")),
     (".targets", ("discover", "Radio")),
+    (".radios", ("RadioBrowser",)),
     (".base.caps", ("Capabilities", "Range", "Setting", "Chain")),
     (".base.convert", ("SampleFormat", "sample_format")),
     (".base.stream", ("RxMeta", "RxContext", "Event", "RxEvent")),
@@ -69,6 +70,7 @@ if TYPE_CHECKING:
     from .file import File, FileSink, PreRoll
     from .devices import device, find, open, capabilities, register, DeviceInfo
     from .targets import discover, Radio
+    from .radios import RadioBrowser
     from .base.caps import Capabilities, Range, Setting, Chain
     from .base.convert import SampleFormat, sample_format
     from .base.stream import RxMeta, RxContext, Event, RxEvent
@@ -109,7 +111,8 @@ def _surface() -> dict:
     from . import controls, fft, targets, units
     from .base.caps import Capabilities, Chain, Setting
     from .base.stream import Event, RxContext, RxEvent, RxMeta
-    return {"RxMeta": RxMeta, "RxEvent": RxEvent, "Event": Event, "RxContext": RxContext, "Capabilities": Capabilities,
+    from .radios import RadioBrowser
+    return {"RadioBrowser": RadioBrowser, "RxMeta": RxMeta, "RxEvent": RxEvent, "Event": Event, "RxContext": RxContext, "Capabilities": Capabilities,
             "Setting": Setting, "Chain": Chain, "Control": controls.Control, "fft": fft, "controls": controls,
             "targets": targets, "units": units}
 
@@ -169,7 +172,7 @@ def __dir__():
 __all__ = [
     "err", "warn", "devices", "options",
     "Device", "Formats", "File", "FileSink", "PreRoll", "units", "status", "images", "record", "Recording", "RxGroup", "TxGroup", "RxEvent", "clip_fraction", "CLIP_LEVEL", "format_antenna",
-    "device", "find", "open", "capabilities", "register", "DeviceInfo", "discover", "Radio",
+    "device", "find", "open", "capabilities", "register", "DeviceInfo", "discover", "Radio", "RadioBrowser",
     "Capabilities", "Range", "Setting", "Chain", "SampleFormat", "sample_format", "require", "require_api", "has", "API_LEVEL", "RxMeta", "RxContext", "Event",
     "get_include",
 ]

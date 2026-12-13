@@ -123,7 +123,7 @@ class TcpIq(NativeDevice):
                 if now != peer or n != conns:   # a new sender: said afresh
                     rtl, rated = False, None
                 peer, conns, replaced = now, n, r
-                if not listening and d.eof:
+                if not listening and d.eof and not stop.is_set():   # (closing it ourselves is not the server's doing)
                     log.warning("the server %s closed the stream", peer or "")
                     self._said("closed", f"the server {peer or ''} closed the stream")
                     return

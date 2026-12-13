@@ -268,8 +268,8 @@ class _Choosing:
             return self.metrics(msg.get("device"))
         if op == protocol.Op.LIST:
             return {"types": self.types(), "devices": [w.status() for w in self.workers.values()],
-                    "available": self.available(), "unanswered": self.unanswered()
-                    , "openable": self.openable()}
+                    "available": self.available(), "unanswered": self.unanswered(),
+                    "revision": self.attached.revision, "openable": self.openable()}
         if op == protocol.Op.CAPS:
             return self.caps_of(msg.get("device")).json()
         if op == protocol.Op.CHOOSE:

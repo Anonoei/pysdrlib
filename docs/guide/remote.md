@@ -115,6 +115,26 @@ with Browser(on_change=lambda servers: print([s["name"] for s in servers])) as b
     browser.servers()                                                 # who is there now, without waiting
 ```
 
+## Radios as they are plugged in and out
+
+`pysdrlib.RadioBrowser` does for radios what `Browser` does for servers: it lists the radios here and on the servers, and
+calls `on_change(radios, changes)` when one comes or goes, so a radio picker stays right.
+
+```python
+import pysdrlib
+
+def changed(radios, changes):
+    for what, radio in changes:                      # "attached", "detached" or "changed"
+        print(what, radio.target)
+
+with pysdrlib.RadioBrowser(on_change=changed, servers=["radiohost"]) as radios:
+    radios.list()                                     # the radios now; radios.refresh() looks at once
+```
+
+On Linux a USB plug or unplug is noticed at once; elsewhere, and in a container (which is not told), radios are looked
+at every `settings.radios.INTERVAL` seconds. A server does the same on its side, so what a client sees is as fresh as the
+server's scan (`--scan-interval`) or its USB events. Ask `pysdrlib.has("RadioBrowser")` before using it.
+
 `PYSDRLIB_SERVERS` lists the servers `pysdrlib.discover()` and `pysdrlib ls --servers` ask by default. `PYSDRLIB_RADIO=radiohost/` points every program that opens "a radio" (`pysdrlib.open()`, or a command given none) at a server's.
 
 ## Sharing a radio between programs on one machine

@@ -13,6 +13,7 @@ SKIP = {"vendor", "_libs", "cache"}   # not ours, or built
 FIXED = {   # What stays beside its code: hardware, standards, number formats, what both ends of a protocol hold
     "base/gain.py": "CLIP_LEVEL MAX_CLIP _HOPS",   # (the rule find_gain and clip_fraction define, public for programs to use)
     "__init__.py": "API_LEVEL",   # (what the release is, as its version is: not tuned)
+    "radios.py": "_NETLINK_KOBJECT_UEVENT",   # (the kernel's number for its device messages)
     "base/stream.py": "_EPOCH_2000",
     "file/sink.py": "_EPOCH_PLAUSIBLE",
     "hackrf/hackrf.py": "BASEBAND_FILTERS",

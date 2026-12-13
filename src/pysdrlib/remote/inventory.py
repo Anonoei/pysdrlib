@@ -119,6 +119,7 @@ class Attached:
         self.log = log
         self._found = None              # {key: DeviceInfo} at the last scan
         self._unanswered = []           # `devices.unanswered` at the last scan
+        self.revision = 0               # counts the scans that found the radios other than before (a client can tell it from a look)
         self._lock = threading.Lock()   # one look at the USB bus at a time
 
     def scan(self, types, held=()) -> list:
@@ -137,6 +138,7 @@ class Attached:
         for u in silent:
             if (u["path"], u["reason"]) not in before:
                 self.log.warning("%s %s on USB %s: %s", u["what"], u["serial"] or "", u["path"], u["reason"])
+        changed = {(u["path"], u["reason"]) for u in silent} != before
         self._unanswered = silent
         now = {key(i): i for i in found}
         if self._found is None:
@@ -151,6 +153,8 @@ class Attached:
             for k, info in self._found.items():
                 if k not in now:
                     self.log.warning("radio disconnected: %s", describe(info))
+        if changed or self._found is None or set(now) != set(self._found):
+            self.revision += 1
         self._found = now
         return found
 
