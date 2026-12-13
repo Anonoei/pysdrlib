@@ -1,5 +1,21 @@
 # Contributing
 
+How pysdrlib is built and how to add to it. The design is in the package docstrings (the API pages) and `AGENTS.md`; read the rules below before adding to the API.
+
+## Where documentation goes
+
+| Kind | Home |
+|---|---|
+| What a package, module or call is and why (design, contracts) | its docstring: the API pages render it |
+| How to use pysdrlib for a task | a guide in `docs/guide/`, embedding a script from `examples/` with `--8<-- "examples/<name>.py:section"` |
+| A runnable, self-checking demonstration | `examples/<name>.py`, run by `tests/unit/project/test_examples.py` |
+| What agents need first | `AGENTS.md`; `llms.txt` / `llms-full.txt` are generated from it and the docstrings |
+| What changed per release | `CHANGELOG.md` |
+
+A driver's page is its `__init__.py` docstring. `python tools/builder.py -d` builds the site with `--strict`, so a broken snippet path or docstring cross-reference fails the build.
+
+## Setup and workflow
+
 ```
 git clone https://github.com/Anonoei/pysdrlib
 cd pysdrlib
@@ -7,7 +23,7 @@ git switch -c feature/<your feature>
 python tools/builder.py -s -c -t     # install with the dev extras, compile the extensions in place, run the tests
 ```
 
-## `tools/builder.py`
+### `tools/builder.py`
 
 | Flag | Does |
 | --- | --- |
@@ -30,12 +46,12 @@ from dev for what it is: `tools/builder.py -v f -r` makes it the release (`0.8.1
 A release also changes the version `docker/Dockerfile` installs, by hand: the tests fail until it matches. The Tests
 workflow builds `docker/Dockerfile.source`, and the release workflow `docker/Dockerfile` once PyPI has the release.
 
-## Build requirements
+### Build requirements
 
 On Linux and macOS, what `pysdrlib build` needs is under [Build dependencies](guide/installing.md#build-dependencies);
 the dev extras come with `python tools/builder.py -s`.
 
-### The Linux wheels
+#### The Linux wheels
 
 `python tools/bundle.py` builds the vendor libraries a Linux wheel carries (CI runs it under cibuildwheel). What each
 library needs is declared with its recipe (`LIB.bundle` in `pysdrlib/_ext/<driver>.py`). It needs a C
@@ -55,7 +71,7 @@ rest. aarch64 on an x86_64 host also needs QEMU's user emulation, and is far slo
 CIBW_BUILD="cp312-manylinux_x86_64" cibuildwheel --platform linux
 ```
 
-### The Windows wheels
+#### The Windows wheels
 
 `python tools\bundle.py` builds the DLLs a Windows wheel carries, and their import libraries, which `setup.py` links
 each extension against. Then `pip wheel .` (or cibuildwheel) makes the wheel; without that step the radio extensions
@@ -76,7 +92,84 @@ The RX-888's library is built from upstream's Linux (libusb) code, not the Cypre
 see `tools/vendor/extio/CMakeLists.txt`. When trying Windows builds by hand, delete `build\lib.*` and `build\temp.*`
 first: setuptools can reuse an extension linked against an older library.
 
-## Tests
+## Repository layout
+
+| Where | What |
+|---|---|
+| `src/pysdrlib/` | the package: `base/` (`Device` and what every radio shares), a folder a driver, `remote/`, `sim/`, `air/`, `file/`, `shm/`, `_cli/` |
+| `src/pysdrlib/_ext/` | how each vendor library is found, built and bundled |
+| `csrc/pysdrlib_native/`, `include/` | the C++: drivers' wrappers and the shared streaming core; headers shipped to other programs |
+| `tests/unit/<area>/`, `tests/support/` | the tests and what they share |
+| `examples/`, `docs/` | scripts the guides embed; the site's pages |
+| `tools/` | `builder.py`, generators (`gen_docs.py`, `gen_contracts.py`, `api_level.py`), `vendor.py`, `bundle.py`, benchmarks |
+| `docker/`, `.github/` | the server image; the workflows |
+
+The package map, file by file, is in `AGENTS.md`.
+
+## Adding things
+
+| Adding | Files |
+| --- | --- |
+| a radio | what `python -m pysdrlib.scaffold NAME` writes, then [Adding a driver](api/contributing.md) |
+| something every radio does | `base/device.py` or `base/native.py`; `tests/unit/base/test_device_contract.py` or `tests/unit/native/test_native_contract.py` |
+| a way of receiving (an override of the `_rx_*` hooks) | the override, and its entry in `RIGS` of `tests/unit/base/test_receive_contract.py` |
+| a change to the remote protocol | `remote/protocol.py`, then the ends that speak it: `server.py`/`worker.py`/`publisher.py` and `client.py`/`control.py`/`receive.py`; its tests take `transport` |
+| a tuning value | the package's `settings.py`, in the class of the module that reads it |
+| an environment variable pysdrlib reads | `pysdrlib._env` at the call that needs it, and the docstring that documents it |
+| an API page | `API_PAGES` in `tools/gen_docs.py`, and the nav in `zensical.toml` |
+
+### Adding a driver
+
+`python -m pysdrlib.scaffold my_radio` writes the skeleton (`--python-only` for one without a C++ extension), and
+`pysdrlib.testing.check_package("my_radio")` checks it as you fill it in. The whole job, in order, is
+[Adding a driver](api/contributing.md) (`pysdrlib.contributing`).
+
+### Vendor libraries
+
+Each driver's vendor library ships as a trimmed snapshot under `src/pysdrlib/<driver>/vendor/`, which
+`pysdrlib build` compiles. `tools/vendor.py` makes the snapshots from a pinned upstream tag; bumping a library means
+changing `ref` in `tools/vendor/<driver>/vendor.toml` and running `python tools/vendor.py snapshot <driver>`. Check the
+result with `pysdrlib build <driver> --force` and the tests.
+
+pysdrlib's own changes to a library are patches, `tools/vendor/<driver>/patches/*.patch` (unified diffs of the snapshot's
+directory, `a/` and `b/`), which `snapshot` applies after copying and names in the snapshot's `PROVENANCE`; a bump they no
+longer fit stops there to have them redone. Today: libhackrf's `hackrf_set_transfer_queue` (upstream's 4 transfers of 256 KiB
+are fixed) and the RX-888 core's `sddc_set_concurrent_transfers` (its USB transfers in flight), so a driver's transfer
+length is a setting (`tools/bench_stream.py` measures them). Never edit a snapshot by hand.
+
+## Design rules
+
+For new and changed code. `tests/unit/project/test_encapsulation.py` checks these, with lists of what broke the first two when it was
+written: the lists only shrink.
+
+1. Nothing outside a class reads or writes its `_names`, and nothing outside a package imports its `_names` (the root
+   `pysdrlib._env` and `pysdrlib._ext` are everyone's).
+2. Packages don't come to need each other.
+3. `base/` imports nothing above it: only itself, `err`, `warn`, `logger`, `units` and `_env`.
+4. Environment variables are read through `pysdrlib._env`, when they are needed and not at import. A variable that
+   switches something on is on for "1", "true", "yes", "on" or "auto". (Writing one a vendor library reads stays with
+   the code that needs it.)
+
+## Native kernels
+
+The C++ lives in `csrc/pysdrlib_native/` (a driver's wrapper and the shared streaming core) and `include/` (the FFT shipped through `pysdrlib.get_include()`). The sample conversions are built for any CPU and with AVX2 and picked at run time (`PYSDRLIB_SIMD` caps it); `tools/bench_kernels.py` keeps a hash of each output per vector level, so a change to the C++ must keep every bit. `python tools/builder.py -c` compiles them in place.
+
+## Settings
+
+A number someone might tune (a timeout, a limit, a block size) goes in its package's `settings.py` (`pysdrlib/settings.py`
+for the root modules), in a class named after the module that reads it, with its comment. `tests/unit/project/test_settings.py`
+checks:
+
+- Read it through the module, where it is used: `from . import settings`, then `settings.server.LEASE`. A name
+  imported out of a settings file, a module-level or class-level copy, or a default argument would keep the old value:
+  give the argument a default of `None` and resolve it in the function.
+- A value an object builds something from may be taken once, in its constructor.
+- A settings file imports nothing.
+- What is never tuned stays beside its code: hardware tables, a standard's numbers, number and file formats, what both
+  ends of a protocol must hold. List it in `FIXED` of the test, which fails on any other module-level number.
+- What a subclass overrides (a driver's `BUFFER_SECONDS`, `STALL_TIMEOUT`, `RETUNE_SETTLE`) stays a class attribute.
+
+## Testing
 
 `pytest` runs without hardware. Drivers are tested over fakes of their extensions (`tests/support/devices.py`: a `Spec` per
 driver puts it under every contract test), and the rest over the simulated radio. Tests for a driver whose vendor
@@ -94,66 +187,7 @@ in `tests/support/`. A test file's name is unique across the folders.
 - `pytest -m benchmark` runs the timing-sensitive checks, which are left out by default.
 - `tests/unit/project/test_examples.py` runs every script in `examples/`; `tests/unit/project/test_docs.py` checks the docs are complete.
 
-## What each addition touches
-
-| Adding | Files |
-| --- | --- |
-| a radio | what `python -m pysdrlib.scaffold NAME` writes, then [Adding a driver](api/contributing.md) |
-| something every radio does | `base/device.py` or `base/native.py`; `tests/unit/base/test_device_contract.py` or `tests/unit/native/test_native_contract.py` |
-| a way of receiving (an override of the `_rx_*` hooks) | the override, and its entry in `RIGS` of `tests/unit/base/test_receive_contract.py` |
-| a change to the remote protocol | `remote/protocol.py`, then the ends that speak it: `server.py`/`worker.py`/`publisher.py` and `client.py`/`control.py`/`receive.py`; its tests take `transport` |
-| a tuning value | the package's `settings.py`, in the class of the module that reads it |
-| an environment variable pysdrlib reads | `pysdrlib._env` at the call that needs it, and the docstring that documents it |
-| an API page | `API_PAGES` in `tools/gen_docs.py`, and the nav in `zensical.toml` |
-
-## Design rules
-
-For new and changed code. `tests/unit/project/test_encapsulation.py` checks these, with lists of what broke the first two when it was
-written: the lists only shrink.
-
-1. Nothing outside a class reads or writes its `_names`, and nothing outside a package imports its `_names` (the root
-   `pysdrlib._env` and `pysdrlib._ext` are everyone's).
-2. Packages don't come to need each other.
-3. `base/` imports nothing above it: only itself, `err`, `warn`, `logger`, `units` and `_env`.
-4. Environment variables are read through `pysdrlib._env`, when they are needed and not at import. A variable that
-   switches something on is on for "1", "true", "yes", "on" or "auto". (Writing one a vendor library reads stays with
-   the code that needs it.)
-
-## Settings
-
-A number someone might tune (a timeout, a limit, a block size) goes in its package's `settings.py` (`pysdrlib/settings.py`
-for the root modules), in a class named after the module that reads it, with its comment. `tests/unit/project/test_settings.py`
-checks:
-
-- Read it through the module, where it is used: `from . import settings`, then `settings.server.LEASE`. A name
-  imported out of a settings file, a module-level or class-level copy, or a default argument would keep the old value:
-  give the argument a default of `None` and resolve it in the function.
-- A value an object builds something from may be taken once, in its constructor.
-- A settings file imports nothing.
-- What is never tuned stays beside its code: hardware tables, a standard's numbers, number and file formats, what both
-  ends of a protocol must hold. List it in `FIXED` of the test, which fails on any other module-level number.
-- What a subclass overrides (a driver's `BUFFER_SECONDS`, `STALL_TIMEOUT`, `RETUNE_SETTLE`) stays a class attribute.
-
-## Adding a driver
-
-`python -m pysdrlib.scaffold my_radio` writes the skeleton (`--python-only` for one without a C++ extension), and
-`pysdrlib.testing.check_package("my_radio")` checks it as you fill it in. The whole job, in order, is
-[Adding a driver](api/contributing.md) (`pysdrlib.contributing`).
-
-## Vendor libraries
-
-Each driver's vendor library ships as a trimmed snapshot under `src/pysdrlib/<driver>/vendor/`, which
-`pysdrlib build` compiles. `tools/vendor.py` makes the snapshots from a pinned upstream tag; bumping a library means
-changing `ref` in `tools/vendor/<driver>/vendor.toml` and running `python tools/vendor.py snapshot <driver>`. Check the
-result with `pysdrlib build <driver> --force` and the tests.
-
-pysdrlib's own changes to a library are patches, `tools/vendor/<driver>/patches/*.patch` (unified diffs of the snapshot's
-directory, `a/` and `b/`), which `snapshot` applies after copying and names in the snapshot's `PROVENANCE`; a bump they no
-longer fit stops there to have them redone. Today: libhackrf's `hackrf_set_transfer_queue` (upstream's 4 transfers of 256 KiB
-are fixed) and the RX-888 core's `sddc_set_concurrent_transfers` (its USB transfers in flight), so a driver's transfer
-length is a setting (`tools/bench_stream.py` measures them). Never edit a snapshot by hand.
-
-## Benchmarks
+### Benchmarks
 
 The benchmarks are `tools/bench_*.py`, each one a question, as in RPPS and pyspecan. They all run on the simulated
 radio, but for `bench_overhead.py --hardware`, `bench_stream.py` and `bench_retune.py`, which run on the radios attached:
@@ -196,14 +230,29 @@ python tools/builder.py -d          # API pages, the site into site/, llms.txt a
 python -m zensical serve      # preview (after tools/builder.py -d has written docs/api/)
 ```
 
-Each kind of documentation has one home:
-
-- **Concepts and reference** are the package and module docstrings, rendered as the API pages. A driver's page is
-  its `__init__.py` docstring.
-- **How to use it** goes in the guides in `docs/guide/`. They embed the scripts in `examples/`
-  (`--8<-- "examples/x.py:section"`), and a missing file fails the build.
-- **For agents**, `AGENTS.md` is the hand-written orientation. `tools/gen_docs.py` writes `llms.txt` and
-  `llms-full.txt` from it and from the docstrings.
-
 `docs/guide/contracts.md` (which calls wait, raise and clamp) is generated from the code by `tools/gen_contracts.py`, and a test fails
 until it is written again after a change that moves one. `docs/api/` is generated (`API_PAGES` in `tools/gen_docs.py`); a new module's page goes there and in `zensical.toml`'s nav.
+
+## Changelog
+
+`CHANGELOG.md` is for people who use the library: what changed per release, in the words of what a program does, breaking changes first (under Upgrading). The open section is headed `## X.Y.Z (Unreleased)`; a feature says the `API_LEVEL` it came in. Nothing about how the project is built or released belongs in it.
+
+## CI and releases
+
+| Workflow | When | Does |
+|---|---|---|
+| `tests.yml` | push to `main` / `dev`, pull requests, weekly | the tests on Python 3.12-3.14, Ubuntu and Windows (two shards each); sdist → wheel and the quickstart in a clean environment, with every vendor library built within 4 GiB; the bundled wheel on Linux (x86_64, arm64) and Windows; the Docker image; the docs build |
+| `deploy-docs.yml` | push to `main` | `python tools/builder.py -d` (Zensical) to GitHub Pages |
+| `python-publish.yml` | a GitHub release | waits for the commit's Tests run to pass; cibuildwheel; checks the tag against the version; publishes by trusted publishing (which names this file); attaches the libraries' sources; then `docker-publish.yml` |
+| `docker-publish.yml` | called by the release; by hand with a tag | builds the release's image from PyPI, tests it, pushes it to ghcr.io and Docker Hub |
+
+No commit is tested twice: a pull request from `dev` shows its push's checks, and a push to `main` whose files already passed on another branch skips the jobs. `PYSDRLIB_TEST_SHARD=1/2` runs every second test, which is how CI splits a pass. Actions are pinned to commits, which Dependabot proposes to move.
+
+To release: check CHANGELOG.md's section against [Changelog](#changelog) and give its "(Unreleased)" heading its date; `python tools/builder.py -v p` (or `m`, `M`) previews the bump and `-r` makes it; merge to `main`; publish a GitHub release tagged exactly `v<version>`.
+
+## Conventions
+
+- **No aliases:** a rename or move drops the old name and fixes the callers. A public call is removed only after a release where it warned.
+- **Be explicit:** fix a caller rather than loosen a contract check.
+- **Both gain layers, `complex64` everywhere**, tests without hardware: see `AGENTS.md`.
+- **Examples live in `examples/`**, scratch stays uncommitted.

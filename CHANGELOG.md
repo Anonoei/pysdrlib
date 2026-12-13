@@ -3,7 +3,7 @@
 What changed in each release, newest first. Each release is tagged `vX.Y.Z` on GitHub, and the same version is on
 PyPI.
 
-## Unreleased
+## 0.11.0 (Unreleased)
 
 A program that shows a radio's controls, tracks its gain or sweeps across it stops working around what the library left to it:
 a gain search no longer holds a lock inside `read`, controls say where they go and when they are used, and a change made

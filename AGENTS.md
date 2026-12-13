@@ -6,7 +6,52 @@ narrower SoapySDR: each driver wraps its vendor's own library, vendored and buil
 bridge. Docs: https://anonoei.github.io/pysdrlib/ (`llms-full.txt` there is this file, every package docstring and the
 public signatures in one file).
 
-## Package map
+Read this first: it says where everything is.
+
+## Commands
+
+```
+python tools/builder.py -s         # pip install -e '.[dev]' (test and docs extras included)
+python tools/builder.py -c         # compile the extensions in place
+python tools/builder.py -t         # pytest (no hardware needed)
+python tools/builder.py -d         # docs site into site/ (+ llms.txt, llms-full.txt)
+python tools/gen_contracts.py     # docs/guide/contracts.md: which calls wait, raise and clamp, read from the code
+python tools/api_level.py         # record Device's calls after raising pysdrlib.API_LEVEL (tests/unit/project/api_level.json)
+pytest -n auto                    # in parallel (what CI runs): skips are fine, failures are not
+PYSDRLIB_HW=1 pytest              # plus hardware tests, each skipping if its radio is absent
+PYSDRLIB_HW=1 PYSDRLIB_TX=1 pytest  # plus the ones that transmit (marked `transmit`)
+pytest -m benchmark               # timing checks (deselected by default)
+python tools/bench_read.py --check  # benchmarks: tools/bench_*.py (overhead, kernels, read, files, remote, open, stream: a radio's transfers by rate, retune: its frequency and rate changes); --update-baseline first
+python tools/dev/api_check.py     # the generic API on a real radio, by eye (tools/dev: hardware check scripts)
+pysdrlib build [DRIVER|--all]     # compile the extensions (a checkout), then vendor libraries: status, or build
+python examples/quickstart.py     # every example runs on the simulated radio
+pysdrlib ls                       # radios attached here, and the drivers
+pysdrlib info                     # this installation: libraries, udev, radios, and what to fix
+```
+
+## The model in one screen
+
+- `pysdrlib.open("hackrf")` returns the device opened. `pysdrlib.device("sim", channels=2)` constructs one and leaves
+  `open()` to you. `find()` lists the radios attached; it only asks the drivers whose library is present.
+- `sdr.initialize(freq=..., rate=...)`, `start_rx()`, then `read(n, timeout=, meta=True)`. `read` returns exactly `n`
+  samples, plus an `RxMeta` (stream index, gaps where samples were lost, retune events). `stream()` and `sweep()` are
+  built on it. `get_samples()` is the low-level "whatever has arrived".
+- Every control that differs by direction has `set_rx_*` and `set_tx_*`. There is no `direction=` argument. Every
+  control takes `channel=0`. `start_rx(channels=(0, 1))` with `read(n, channel=(0, 1))` returns `(2, n)`.
+- `sdr.caps` says what the radio can do. A control it lacks raises `err.NotSupported`. A frequency or transmit rate out of
+  range raises `err.InvalidValue`; other values are clamped, or raise with `sdr.strict = True`.
+- **A program shouldn't need to know which radio it has.** A fact that differs between radios belongs in `caps` (duplex,
+  `max_rate`, a clock, gain ranges that follow the frequency), refined in `_capabilities` for the unit attached.
+- **Two gain layers, both kept.** The generic `set_rx_gain(gain)` takes one value: a fraction of the range (portable,
+  0-1), `units.dB(30)` or `"auto"`. *And* each driver's own per-stage setters (`set_rx_lna_gain`...), generated from
+  `CAPS` stage names, with `set_rx_gain_db(db, stage)`. Never remove one for the other.
+- **Samples are `complex64` everywhere.** Drivers convert in C++. Never introduce a `complex128` intermediate.
+- Transmit: `start_tx()`, then `write(complex64 at full scale ±1)`. `write` blocks on a bounded queue and
+  `get_tx_stats()` counts underruns.
+
+## Where things are
+
+### Package map
 
 | Where | What |
 | --- | --- |
@@ -50,27 +95,7 @@ public signatures in one file).
 | `testing.py`, `contributing.py`, `scaffold.py` | Driver checks (`check_driver`, `check_package`), the driver-writing guide (a docstring), the skeleton generator |
 | `cli.py`, `_cli/` | The `pysdrlib` command (`build`, `play`, `server`, `client`...); the code of `ls`, `play`, `record`, `reset` and `completion` |
 
-## The device model
-
-- `pysdrlib.open("hackrf")` returns the device opened. `pysdrlib.device("sim", channels=2)` constructs one and leaves
-  `open()` to you. `find()` lists the radios attached; it only asks the drivers whose library is present.
-- `sdr.initialize(freq=..., rate=...)`, `start_rx()`, then `read(n, timeout=, meta=True)`. `read` returns exactly `n`
-  samples, plus an `RxMeta` (stream index, gaps where samples were lost, retune events). `stream()` and `sweep()` are
-  built on it. `get_samples()` is the low-level "whatever has arrived".
-- Every control that differs by direction has `set_rx_*` and `set_tx_*`. There is no `direction=` argument. Every
-  control takes `channel=0`. `start_rx(channels=(0, 1))` with `read(n, channel=(0, 1))` returns `(2, n)`.
-- `sdr.caps` says what the radio can do. A control it lacks raises `err.NotSupported`. A frequency or transmit rate out of
-  range raises `err.InvalidValue`; other values are clamped, or raise with `sdr.strict = True`.
-- **A program shouldn't need to know which radio it has.** A fact that differs between radios belongs in `caps` (duplex,
-  `max_rate`, a clock, gain ranges that follow the frequency), refined in `_capabilities` for the unit attached.
-- **Two gain layers, both kept.** The generic `set_rx_gain(gain)` takes one value: a fraction of the range (portable,
-  0-1), `units.dB(30)` or `"auto"`. *And* each driver's own per-stage setters (`set_rx_lna_gain`...), generated from
-  `CAPS` stage names, with `set_rx_gain_db(db, stage)`. Never remove one for the other.
-- **Samples are `complex64` everywhere.** Drivers convert in C++. Never introduce a `complex128` intermediate.
-- Transmit: `start_tx()`, then `write(complex64 at full scale ±1)`. `write` blocks on a bounded queue and
-  `get_tx_stats()` counts underruns.
-
-## Where new code goes
+### Where new code goes
 
 - **A new radio**: `python -m pysdrlib.scaffold NAME` (or `--python-only`, `--out-of-tree`), then follow
   `pysdrlib.contributing` step by step. `pysdrlib.testing.check_package(NAME)` checks the work, and a `Spec` in
@@ -86,7 +111,7 @@ public signatures in one file).
 - A vendor library update: `tools/vendor.py snapshot DRIVER` after bumping `ref` in `tools/vendor/DRIVER/vendor.toml`.
   Snapshots replace git submodules.
 
-## Adding to the API
+### Adding to the API
 
 A feature is not done until a program can use it without a workaround. pyspecan and RPPS each had to work around a half
 of a feature that was here; most of what was asked of this library was the other half. For every public call:
@@ -107,26 +132,18 @@ of a feature that was here; most of what was asked of this library was the other
 - **A downstream workaround is a bug here**: when pyspecan or RPPS works around something missing, the call that would remove it
   is a request to this library, whatever the workaround costs them. When asked what else is missing, ask what they work around.
 
-## Commands
+## Where to read more
 
-```
-python tools/builder.py -s         # pip install -e '.[dev]' (test and docs extras included)
-python tools/builder.py -c         # compile the extensions in place
-python tools/builder.py -t         # pytest (no hardware needed)
-python tools/builder.py -d         # docs site into site/ (+ llms.txt, llms-full.txt)
-python tools/gen_contracts.py     # docs/guide/contracts.md: which calls wait, raise and clamp, read from the code
-python tools/api_level.py         # record Device's calls after raising pysdrlib.API_LEVEL (tests/unit/project/api_level.json)
-pytest -n auto                    # in parallel (what CI runs): skips are fine, failures are not
-PYSDRLIB_HW=1 pytest              # plus hardware tests, each skipping if its radio is absent
-PYSDRLIB_HW=1 PYSDRLIB_TX=1 pytest  # plus the ones that transmit (marked `transmit`)
-pytest -m benchmark               # timing checks (deselected by default)
-python tools/bench_read.py --check  # benchmarks: tools/bench_*.py (overhead, kernels, read, files, remote, open, stream: a radio's transfers by rate, retune: its frequency and rate changes); --update-baseline first
-python tools/dev/api_check.py     # the generic API on a real radio, by eye (tools/dev: hardware check scripts)
-pysdrlib build [DRIVER|--all]     # compile the extensions (a checkout), then vendor libraries: status, or build
-python examples/quickstart.py     # every example runs on the simulated radio
-pysdrlib ls                       # radios attached here, and the drivers
-pysdrlib info                     # this installation: libraries, udev, radios, and what to fix
-```
+| Question | Read |
+| --- | --- |
+| Every `Device` method | `pysdrlib.base.device` |
+| What a driver declares; ranges, gain stages | `pysdrlib.base.caps` |
+| Writing a driver, step by step | `pysdrlib.contributing` |
+| One radio's specs, setup and quirks | `pysdrlib.<driver>` package docstring |
+| Remote semantics: ownership, need/want, shm, relay, wire formats | `pysdrlib.remote` |
+| File formats, SigMF, replay | `pysdrlib.file`, `pysdrlib.base.formats` |
+| How to use it, with code | `docs/guide/` (installing, receiving, controls, transmitting, calibrating, files, remote, server, docker, frontends, simulating, custom-drivers, troubleshooting, reference) |
+| Running a server in Docker | `docker/` (the release image, one built from the checkout, compose files) and `docs/guide/docker.md` |
 
 ## Conventions
 
@@ -149,16 +166,3 @@ pysdrlib info                     # this installation: libraries, udev, radios, 
   - what changed per release lives in `CHANGELOG.md` (the site's Changelog page): add a line under the unreleased
     version for anything a user would notice, breaking changes first
 - Other sessions may edit the same working tree: don't commit or revert changes you didn't make.
-
-## Where to read more
-
-| Question | Read |
-| --- | --- |
-| Every `Device` method | `pysdrlib.base.device` |
-| What a driver declares; ranges, gain stages | `pysdrlib.base.caps` |
-| Writing a driver, step by step | `pysdrlib.contributing` |
-| One radio's specs, setup and quirks | `pysdrlib.<driver>` package docstring |
-| Remote semantics: ownership, need/want, shm, relay, wire formats | `pysdrlib.remote` |
-| File formats, SigMF, replay | `pysdrlib.file`, `pysdrlib.base.formats` |
-| How to use it, with code | `docs/guide/` (installing, receiving, controls, transmitting, calibrating, files, remote, server, docker, frontends, simulating, custom-drivers, troubleshooting, reference) |
-| Running a server in Docker | `docker/` (the release image, one built from the checkout, compose files) and `docs/guide/docker.md` |
