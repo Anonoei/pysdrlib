@@ -37,7 +37,7 @@ import os
 
 import numpy as np
 
-from . import settings
+from . import _env, settings
 
 try:
     from .base.lib import samples as _samples
@@ -100,16 +100,27 @@ def get_threads() -> int:
     return settings.fft.THREADS
 
 
+_UNSET = object()
+_env_before = _UNSET   # what the environment's PYSDRLIB_SIMD said before the first `set_simd` (None: nothing)
+
+
 def set_simd(level=None) -> None:
     """Cap the kernel's vector level at "generic" (any CPU), "avx2" or "avx512" (never past the CPU's): the same as the
     environment's PYSDRLIB_SIMD, which this sets for the process (a program that shares the process with others caps one
-    call with `simd=` instead). None: the CPU's own"""
-    if level is None:
-        os.environ.pop("PYSDRLIB_SIMD", None)
-    elif level in _SIMD:
-        os.environ["PYSDRLIB_SIMD"] = level
-    else:
+    call with `simd=` instead). None: back to what the environment said when this was first called (the user's own
+    PYSDRLIB_SIMD, else the CPU's own)"""
+    global _env_before
+    if level is not None and level not in _SIMD:
         raise ValueError(f"level is one of {', '.join(_SIMD)}, or None, not {level!r}")
+    if _env_before is _UNSET:
+        _env_before = _env.get("PYSDRLIB_SIMD") or None
+    if level is None:
+        if _env_before is None:
+            os.environ.pop("PYSDRLIB_SIMD", None)
+        else:
+            os.environ["PYSDRLIB_SIMD"] = _env_before
+    else:
+        os.environ["PYSDRLIB_SIMD"] = level
 
 
 def _level(simd):

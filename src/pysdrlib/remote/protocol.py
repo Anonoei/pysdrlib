@@ -32,6 +32,11 @@ block published: 3 frames like a block, with FLAG_SHM in the header (channel, in
 the name of the segment as the payload (empty: the server could not make one, so use the other topic). The server
 encodes and sends full blocks only while someone subscribes to the device id.
 
+Controls set while no stream carries them (a client's `set_*` on a radio that isn't receiving) go as one message
+[topic `news:<device id>`, JSON `{"events": [[kind, value, channel], ...]}`] to the clients subscribed to it, which say them to their
+`on_event` listeners (`RemoteDevice` subscribes, in a thread of its own, once a listener wants a setting kind): no client asks the
+server again to learn of them.
+
 Changes to the stream (a retune, a new gain, a flush) go to both topics as *events*: FLAG_EVENT in the header and a
 JSON payload `{"seq": n, "events": [[index, kind, value, channel], ...], "stamps": [[index, seconds, channel], ...],
 "discard": index, "gen": g}` (events: settings that changed; stamps: how the radio's clock read), published before any
@@ -101,6 +106,7 @@ FLAG_BIG_ENDIAN = 2
 FLAG_SHM = 4
 FLAG_EVENT = 8
 SHM_PREFIX = b"shm:"
+NEWS_PREFIX = b"news:"      # + device id: what a control set while no stream carries it says (see `news`)
 PROFILE_PREFIX = b"wire:"   # + format name + ":" + device id: a device's blocks in a format of the subscriber's choosing
 
 def profile_topic(device_id: str, name: str) -> bytes:
@@ -151,7 +157,7 @@ REMOTE_METHODS = frozenset("""
 # Never run for a client: lifecycle is C2's job, samples are streamed, `find` looks at the server's machine and network,
 # `sweep` is a generator (run client side), and what is between the radio and the air is the operator's (its frontends file)
 LOCAL_METHODS = frozenset("""
-    find open close track_due track_gain stimulate set_rx_channels rate_warning set_rx_gain_headroom get_rx_gain_headroom start_rx_at start_tx_at host_clock_starts get_samples read read_into read_available wait_available stream flush write sweep
+    find open close track_due track_gain describe_rx_antennas describe_status stimulate set_rx_channels rate_warning set_rx_gain_headroom get_rx_gain_headroom start_rx_at start_tx_at host_clock_starts get_samples read read_into read_available wait_available stream flush write sweep
     on_event off_event set_description set_station disable_tx set_level_table set_chains set_rx_chain set_tx_chain set_ports set_rx_order stream_start take_stream_changes set_rx_overload_level take_rx_overload open_rx_tap
 """.split())
 
@@ -382,6 +388,15 @@ def pack_event(timestamp: float, change: dict):
 def is_event(header: bytes) -> bool:
     """Whether a message on the RX stream is an event (`pack_event`) rather than samples or a notice"""
     return len(header) == HEADER.size and bool(header[4] & FLAG_EVENT)
+
+def news(events) -> bytes:
+    """The payload of a message on the news topic (`NEWS_PREFIX` + the device id): controls set where no receive stream
+    carries them, `[[kind, value, channel], ...]`, as `Device.on_event` told the server's listeners. The client says them to its own"""
+    return pack({"events": [list(e) for e in events]})
+
+def unpack_news(payload) -> list:
+    """The `(kind, value, channel)` of each event of a news message"""
+    return [(str(k), v, int(ch)) for k, v, ch in unpack(bytes(payload)).get("events", ())]
 
 def unpack_event(payload) -> dict:
     """The `change` an event message carries"""

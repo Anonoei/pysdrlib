@@ -243,6 +243,11 @@ class Radio:
     fixed: bool = False
     extra: dict = field(default_factory=dict, compare=False)
 
+    def describe_antennas(self) -> list:
+        """What is known of its receive antennas as lines of text, one a port (`RX2: ANT500 (Whip / monopole, ...)`)"""
+        from .base.antennas import describe_port
+        return [line for line in (describe_port(a.get("port"), a.get("antenna"), a.get("name")) for a in self.antennas) if line]
+
     def describe(self) -> str:
         """One line for a list or a picker: what it is, where, and in what state ("sim-0 sim on radiohost
         (receiving 433.92 MHz at 2 MS/s, controlled by pyspecan)"); `target` opens it"""

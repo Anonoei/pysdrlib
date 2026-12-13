@@ -138,6 +138,7 @@ class DeviceWorker:
             for sock in socks:
                 sock.close(0)
             raise
+        self.publisher.hear_controls()
         self._threads = [
             threading.Thread(target=self._control_loop, name=f"pysdrlib-{dev_id}-ctrl", daemon=True),
             threading.Thread(target=self.publisher.run, name=f"pysdrlib-{dev_id}-rx", daemon=True),

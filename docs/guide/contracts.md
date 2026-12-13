@@ -82,6 +82,8 @@ Each call of `Device` below, as the generic code behaves (a driver's page says w
 | --- | --- | --- | --- |
 | `calibrate_tx` |  | `Busy`, `InvalidValue`, `NotOpen`, `NotSupported` |  |
 | `clock_sources` |  |  |  |
+| `describe_rx_antennas` |  | `InvalidValue` |  |
+| `describe_status` | yes | `InvalidValue`, `NotOpen`, `NotSupported` |  |
 | `get_clock_source` |  |  |  |
 | `get_rx_antenna` |  | `InvalidValue` |  |
 | `get_rx_bandwidth` |  | `InvalidValue` |  |

@@ -115,7 +115,8 @@ class TestSharing:
             reads = [self._read(dev) for dev in (ctl, *viewers)]
             got = [dict(zip(index, samples)) for index, samples, _ in reads]
             seen = [(min(i, default=None), max(i, default=None), len(i), blocks) for i, _, blocks in reads]
-            assert far.radio.publisher._subs == {far.radio.id.encode(): 1}              # four programs here, one connection there
+            streams = {t: n for t, n in far.radio.publisher._subs.items() if not t.startswith(b"news:")}   # (its controls' news is a topic of its own)
+            assert streams == {far.radio.id.encode(): 1}                       # four programs here, one connection there
             for other in got[1:]:                                              # and the same samples
                 common = sorted(set(got[0]) & set(other))
                 assert len(common) > 1000, f"(first, last, kept, [(index, gaps)]) per reader: {seen}"

@@ -211,7 +211,8 @@ class _Stream:
         the events of those kinds heard since the last one, `RxEvent`s with the stream's `index`, so a program places them
         in what it reads without a listener of its own (`s.heard`: those no block has carried, after the loop ends)
         context: `RxMeta.context` is `get_rx_context(channel)` on each channel's first block and on any block a setting changed
-        in (`RxMeta.events`), so a recording keeps how its samples were received without asking at each block"""
+        in (`RxMeta.events`), so a recording keeps how its samples were received without asking at each block. It is the
+        context as of when the block was read: with `cut=True`, the piece before a retune carries the one after it"""
         check_on_drop(on_drop)
         return RxStream(self, count, timeout, meta, channel, flush, on_drop, latest, stop, cut, heard, context, block=self._stream_block)
     def _stream_block(self, count, timeout, channel, latest, stop):

@@ -6,6 +6,7 @@ import weakref
 import zmq
 from .. import err
 from ..base import lifetime
+from ..base.stream import RxEvent, SETTING_KINDS
 from . import protocol
 from . import receive
 from . import settings
@@ -196,7 +197,50 @@ class _Connection:
             self._teardown()
             self._state.update(open=False, rx=False, tx=False)
 
+    def on_event(self, callback, kinds=None):
+        """`Device.on_event`, and for the setting kinds also what the server says of controls set while nothing receives (by any
+        client: the controller's `set_*`), which no stream carries: heard in a thread of its own, started with the first listener
+        (a callback is called in it)"""
+        super().on_event(callback, kinds)
+        if self._news is None and self._state["open"] and (kinds is None or set(kinds) & SETTING_KINDS):
+            self._news_start()
+        return callback
+
+    def _news_start(self):
+        """Listen to the server's news topic on a socket of this thread's own (one is not shared between threads)"""
+        if self._endpoints is None:
+            return
+        self._news_stop = stop = threading.Event()
+        topic = protocol.NEWS_PREFIX + self.id.encode()
+        sock = zmq.Context.instance().socket(zmq.SUB)
+        sock.setsockopt(zmq.LINGER, 0)
+        sock.connect(self._endpoint(self._endpoints["rx"]))
+        sock.setsockopt(zmq.SUBSCRIBE, topic)
+
+        def run():
+            try:
+                while not stop.is_set():
+                    if not sock.poll(int(settings.client.NEWS_POLL * 1000)):
+                        continue
+                    _, payload = sock.recv_multipart()
+                    for kind, value, channel in protocol.unpack_news(payload):
+                        self._emit(RxEvent(kind, channel, 0, value=value, time=time.monotonic()))
+            except Exception:
+                if not stop.is_set():
+                    self.log.exception("%s: the server's news ended", self.id)
+            finally:
+                sock.close(0)
+        self._news = threading.Thread(target=run, name=f"pysdrlib-{self.id}-news", daemon=True)
+        self._news.start()
+
+    def _news_end(self):
+        self._news_stop.set()
+        if self._news is not None and self._news is not threading.current_thread():
+            self._news.join(2 * settings.client.NEWS_POLL + 1)
+        self._news = None
+
     def _teardown(self):
+        self._news_end()
         lifetime.closed(self)
         self._closing = True   # a read under way on another thread stops, and lets go of the receive state
         self._beat_stop.set()

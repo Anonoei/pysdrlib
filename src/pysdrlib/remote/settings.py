@@ -13,6 +13,7 @@ class client:
     TX_DRAIN_SECONDS = 10.0    # and how much longer than a call it gives the server's radio to send what it holds
     MEASURE_SECONDS = 4.0      # how much longer than `timeout` a server may take over each run of `measure_tx_rx_latency`
     FIND_GAIN_SECONDS = 30.0   # how much longer than `timeout` a server may take over `find_gain`
+    NEWS_POLL = 0.25           # [s] between a news listener's looks at whether the device was closed
     STALL_TIMEOUT = 2.0        # seconds without samples before `read` asks the server why (RemoteDevice.stall_timeout)
     CLOCK_ROUNDS = 8           # exchanges `sync_clock` makes (the quickest, least delayed, sets the offset)
     CLOCK_MAX_AGE = 60.0       # seconds an offset of the server's clock is used before a timed start finds it again

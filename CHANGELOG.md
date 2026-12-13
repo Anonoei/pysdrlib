@@ -39,6 +39,8 @@ PyPI.
 - Asking a server's one type with `need` or `want` ("host/") no longer fails as "none attached": it opens that type, as it does for no request.
 - `RxGroup.tune(freq=, rate=)` sets the frequency and rate of every radio (one number, or one for each) and starts the group again together: a change to one radio's stream while the others run would leave them off each other's time.
 - `open("radiohost/", watch=True)` looks at a radio the server already hosts: the one that is receiving, else any (with `claim`, one nobody controls); a server that hosts none opens a new one.
+- Text for what a program shows: `Device.describe_status()` (the clock, locks, temperature and transmitter calibration, as one line), `Device.describe_rx_antennas()` and `Radio.describe_antennas()` (a line a port, `RX2: ANT500 (Whip / monopole, 50 ohm) (in use)`), and `base.antennas.describe_port`.
+- A remote device's `on_event` hears the controls set while nothing is receiving (by the controller, to a viewer): the server says them on a topic of its own, and the client listens in a thread started with the first listener for a setting kind. A program that asked the server for the controls on a timer can listen instead.
 - `stream(..., context=True)` puts `get_rx_context()` on `RxMeta.context` of each channel's first block and of any block a setting changed in.
 - `pysdrlib.fft`'s `fft`, `ifft`, `rfft`, `irfft` and `framed_psd` take `simd=` ("generic", "avx2", "avx512"): a cap on the vector level for that call
   alone, where `set_simd` and `PYSDRLIB_SIMD` set it for the whole process. The compiled extension has to be rebuilt for it.
@@ -81,6 +83,7 @@ PyPI.
 
 ### Fixed
 
+- `fft.set_simd(None)` puts back the `PYSDRLIB_SIMD` the environment had before it was first called, in place of removing the user's own.
 - A rate change that the software DDC can't keep an offset for (`set_rx_offset`) keeps the frequency received: the radio retunes, where it used to
   take the offset off and move the centre.
 

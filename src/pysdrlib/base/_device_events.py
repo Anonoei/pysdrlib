@@ -44,6 +44,11 @@ class _Events:
           (a stream starting, a setting changed, samples lost), and on a timer every `settings.events.LOCK_CHECK` seconds only
           while a listener wants these kinds (`kinds=` without them asks nothing on a timer)
 
+        A control set while nothing is receiving is said at once, as the same kind (`SETTING_KINDS`: "gain_mode", "ppm", "lo_offset"...);
+        while a stream runs it is in `RxMeta.events`, which `on_event` repeats as the stream is read. A remote device hears
+        the first from the server, in a thread of its own, so its callback runs there: a program that shows controls
+        rebuilds them from these, in place of asking the radio again on a timer (`get_controls_revision` says whether any changed)
+
         Every event is also kept in `events` (the newest 100), whether or not anyone listens.
 
         kinds: only these kinds (a set of names; None: all). A program that reads `RxMeta.events` already has the setting kinds

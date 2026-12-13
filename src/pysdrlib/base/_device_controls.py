@@ -62,6 +62,12 @@ class _Controls:
         (see `get_rx_inverted`); selected: whether it is the port in use (None for each of several when none was ever
         selected: the radio's default)"""
         return self._antenna_info("rx", channel)
+    def describe_rx_antennas(self, channel=0):
+        """`rx_antenna_info` as lines of text, one a port that has something to say: `RX2: ANT500 (Whip / monopole, ...) (in use)`"""
+        from .antennas import describe_port
+        lines = (describe_port(a["port"], a["antenna"], selected=bool(a["port"]) and bool(a["selected"]), inverted=a["inverted"])
+                 for a in self.rx_antenna_info(channel))
+        return [line for line in lines if line]
     def tx_antenna_info(self, channel=0):
         """Each transmit antenna port and what is on it: as `rx_antenna_info`"""
         return self._antenna_info("tx", channel)
@@ -242,6 +248,24 @@ class _Controls:
         for name in self.settings():
             out["settings"][name] = self.get_setting(name)
         return out
+    def describe_status(self, status=None):
+        """`status` (default: `self.status()`) as one line of text: the clock, whether the reference and the LO are locked
+        (an internal clock has no reference to lock to), the temperature and where the transmitter was calibrated; what it has no
+        meaning for is left out. "" for a radio that is not open"""
+        from .. import units
+        hw = self.status() if status is None else status
+        parts = []
+        if hw.get("clock_source"):
+            parts.append(f"clock {hw['clock_source']}")
+        for key, label in (("ref_locked", "reference"), ("lo_locked", "LO")):
+            if hw.get(key) is None or (key == "ref_locked" and hw.get("clock_source") == "internal"):
+                continue
+            parts.append(f"{label} {'locked' if hw[key] else 'NOT LOCKED'}")
+        if hw.get("temperature") is not None:
+            parts.append(f"{hw['temperature']:.0f} °C")
+        if hw.get("tx_calibrated") is not None:
+            parts.append(f"transmitter calibrated at {units.format(hw['tx_calibrated'], 'Hz')}")
+        return " · ".join(parts)
     def set_tx_quality(self, quality):
         """How the transmitter is kept: "quiet" (the default) puts nothing on the air but what you write: `start_tx` never
         calibrates, so a radio that has a calibration (`caps.tx_calibration`) transmits with its reset I/Q balance (an image

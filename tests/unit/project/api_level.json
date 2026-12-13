@@ -167,6 +167,12 @@
   "controls.show": [
    "value"
   ],
+  "describe_rx_antennas": [
+   "channel"
+  ],
+  "describe_status": [
+   "status"
+  ],
   "disable_tx": [
    "disabled"
   ],
@@ -813,6 +819,6 @@
    "channel"
   ]
  },
- "digest": "3a6b2ca4a5f233838bb3b9afac96d6cbf3a90d38",
+ "digest": "67c7804cabeb2978284760e8f63b8d2c004835ee",
  "level": 2
 }
