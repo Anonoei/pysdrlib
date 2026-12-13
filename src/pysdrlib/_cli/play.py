@@ -25,6 +25,7 @@ def add_arguments(sub):
     p.add_argument("--info", action="store_true", help="say what the recording is, and don't play it")
     p.add_argument("--interval", type=units.parse_time, default=1.0, metavar="S", help="seconds between lines while playing (default %(default)s)")
     p.add_argument("--fast", action="store_true", help="as fast as it can be read, not at the sample rate")
+    p.add_argument("--speed", type=float, default=1.0, metavar="X", help="play this many times faster (or slower) than recorded, the rate unchanged (default %(default)s)")
     p.add_argument("--serve", metavar="ENDPOINT", help="host it like a radio at this C2 endpoint (e.g. tcp://0.0.0.0:5555) until Ctrl+C")
     return p
 
@@ -109,7 +110,7 @@ def run(args, server=None) -> int:
     if not rate > 0:
         raise SystemExit(f"error: the recording says its sample rate is {rate:g}: give --rate")
     open_args = {"path": str(args.path), "fmt": args.fmt, "rate": args.rate, "freq": args.freq, "loop": args.loop,
-                 "realtime": not args.fast}
+                 "realtime": not args.fast, "speed": args.speed}
     if args.serve:
         return _serve(args, open_args, server)
     sdr = pysdrlib.open("file", **open_args)
