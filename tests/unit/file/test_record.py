@@ -85,7 +85,8 @@ def test_records_until_interrupted(tmp_path, signum):
     out = tmp_path / "a.sigmf"
     data = tmp_path / "a.sigmf-data"
     proc = subprocess.Popen([sys.executable, "-c", "from pysdrlib.cli import main; main()", "record", "sim",
-                             "--rate", "1M", "-o", str(out)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                             "--rate", "1M", "-o", str(out)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                            preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))   # (a background shell leaves SIGINT ignored)
     try:
         deadline = time.monotonic() + 30
         while not (data.exists() and data.stat().st_size) and time.monotonic() < deadline:

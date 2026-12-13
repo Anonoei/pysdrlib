@@ -59,7 +59,8 @@ def test_serve(rec):
         port = s.getsockname()[1]
     endpoint = f"tcp://127.0.0.1:{port}"
     proc = subprocess.Popen([sys.executable, "-m", "pysdrlib", "play", str(rec), "--serve", endpoint, "--loop"],
-                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                            preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))   # (a background shell leaves SIGINT ignored)
     try:
         for line in proc.stdout:
             if "serving it as" in line:
