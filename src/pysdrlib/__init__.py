@@ -53,7 +53,8 @@ _EXPORTS = {name: module for module, names in (
     (".base.stream", ("RxMeta", "RxContext", "Event", "RxEvent")),
     (".recording", ("record", "Recording")),
     (".group", ("RxGroup", "TxGroup")),
-    (".base.gain", ("clip_fraction",)),
+    (".base.gain", ("clip_fraction", "CLIP_LEVEL")),
+    (".base.antennas", ("format_antenna",)),
     ("._include", ("get_include",)),
 ) for name in names}
 
@@ -69,7 +70,8 @@ if TYPE_CHECKING:
     from .base.stream import RxMeta, RxContext, Event, RxEvent
     from .recording import record, Recording
     from .group import RxGroup, TxGroup
-    from .base.gain import clip_fraction
+    from .base.gain import clip_fraction, CLIP_LEVEL
+    from .base.antennas import format_antenna
     from ._include import get_include
 
 def __getattr__(name):
@@ -103,7 +105,7 @@ def __dir__():
 
 __all__ = [
     "err", "warn", "devices", "options",
-    "Device", "Formats", "File", "FileSink", "PreRoll", "units", "status", "images", "record", "Recording", "RxGroup", "TxGroup", "RxEvent", "clip_fraction",
+    "Device", "Formats", "File", "FileSink", "PreRoll", "units", "status", "images", "record", "Recording", "RxGroup", "TxGroup", "RxEvent", "clip_fraction", "CLIP_LEVEL", "format_antenna",
     "device", "find", "open", "capabilities", "register", "DeviceInfo", "discover", "Radio",
     "Capabilities", "Range", "Setting", "Chain", "SampleFormat", "sample_format", "require", "RxMeta", "RxContext", "Event",
     "get_include",

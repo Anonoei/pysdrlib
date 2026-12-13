@@ -15,6 +15,10 @@ PyPI.
   (`Setting`) declare theirs, which reach a client of a server too. `controls.apply_noted` is `apply` with a note on what
   the radio made of a number ("asked 1.5 MHz, got 1.75 MHz"), and DDC, FPGA, PLL and the like keep their capitals in a
   setting's label.
+- `units.GainMode`, `units.GainSearch` and `controls.Group` are the words of gain modes, searches and control groups, as
+  string enums (a plain string still equals one).
+- `Device.label` names a radio to a person (its description, or driver and serial; over a server, also its id and where),
+  and `pysdrlib.CLIP_LEVEL` and `pysdrlib.format_antenna` are at the top level.
 - `initialize(lo_offset=, gain_seconds=, headroom_db=)` sets the LO offset before a gain is searched for, and says how long
   each look of the search is.
 - `units.parse_gain` and `set_rx_gain` take `agc`, `track` and `track-clip` as well as `auto` and `auto-clip`
@@ -45,6 +49,8 @@ PyPI.
 - The server image is also on Docker Hub (`anonoei/pysdrlib`), with the same tags as on ghcr.io.
 
 ### Fixed
+
+- Closing a remote radio this client opened and then released closes it on the server (it took control back first).
 
 - `options.request(args, "*/")` refused a target for any server, which `Request` and `open(servers=)` take.
 

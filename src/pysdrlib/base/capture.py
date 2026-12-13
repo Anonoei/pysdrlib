@@ -88,7 +88,7 @@ def sweep(dev, start, stop, step, count, timeout, meta, channel, repeat, offset,
             dev.stop_rx()
 
 # What `set_rx_gain` (and `sweep(gain=)`, `initialize(rx_gain=)`, `record --gain`) take for `find_gain`: its goal
-AUTO = {"auto": "snr", "auto-clip": "clip"}
+AUTO = {units.GainSearch.AUTO: "snr", units.GainSearch.AUTO_CLIP: "clip"}   # gain search -> find_gain's goal
 GOALS = ("clip", "snr")
 
 class _Loopback:

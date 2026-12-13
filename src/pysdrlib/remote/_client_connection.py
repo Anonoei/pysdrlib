@@ -164,6 +164,12 @@ class _Connection:
         self._ensure_open("close")
         if not self._added:
             return self.detach()
+        if not self.token:   # (released since: control is taken back, to close what this client put there)
+            try:
+                self.claim()
+            except (err.Busy, err.NotController) as e:   # (somebody else has it now: it is theirs)
+                self.log.warning("%s was not closed on the server: %s", self.id, e)
+                return self.detach()
         try:
             # (given up first, as in `release`: a heartbeat answered while the server closes must not read as control lost)
             token, self.token = self.token, None

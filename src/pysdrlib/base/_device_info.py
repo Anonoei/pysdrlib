@@ -87,6 +87,13 @@ class _Info:
                       f"{rate / 1e6:.4g} MS/s is set: expect dropped samples. A faster port, not shared through a hub, "
                       f"carries more (caps.info['usb_max_rate'])")
 
+    @property
+    def label(self) -> str:
+        """What to call this radio to a person: its owner's description (`set_description`) or the driver's name with the
+        unit's serial ("Name 2548102"). A radio on a server adds its id there and where ("name-0 (id) on radiohost")"""
+        caps = self.caps
+        return caps.description or " ".join(filter(None, (type(self).NAME, str(caps.info.get("serial") or ""))))
+
     def rate_warning(self, rate=None, channels=None):
         """What the radio can't do at `rate` [S/s] (default: the receive rate now) with `channels` streaming (default: those
         the stream carries): "" when nothing, else a sentence for a log or a status line. Past `caps.max_rate` it is expected

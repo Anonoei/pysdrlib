@@ -42,6 +42,7 @@ line) as it was, and a project declares its own the same way:
     parse_baud = units.Quantity("a symbol rate such as 50k", unit="Bd", minimum=0)
     parse_wide = units.parse_hz.extend(prefixes={"T": 10**12})
 """
+import enum
 import argparse
 import functools
 import math
@@ -199,8 +200,22 @@ class dB:
         """How it crosses to a server (`remote.protocol.unpack` gives the `dB` back)"""
         return {"__dB__": self.value}
 
-GAIN_SEARCHES = ("auto", "auto-clip")           # gains found once: `find_gain`'s goals "snr" and "clip"
-GAIN_MODES = ("agc", "track", "track-clip")     # gains kept: `set_rx_gain_mode` (the radio's own, and those searched again)
+class GainSearch(enum.StrEnum):
+    """A gain found once (`set_rx_gain`): `find_gain`'s goals "snr" and "clip". A string like any: `"auto"` is `GainSearch.AUTO`"""
+    AUTO = "auto"
+    AUTO_CLIP = "auto-clip"
+
+class GainMode(enum.StrEnum):
+    """A receive gain mode (`set_rx_gain_mode`): "manual" (the gain set), "agc" (the radio's own), "track" and "track-clip"
+    (a search kept up to date). A string like any: `"agc"` is `GainMode.AGC`"""
+    MANUAL = "manual"
+    AGC = "agc"
+    TRACK = "track"
+    TRACK_CLIP = "track-clip"
+
+GainMode.TRACKING = (GainMode.TRACK, GainMode.TRACK_CLIP)   # the modes that search again as the signal changes
+GAIN_SEARCHES = tuple(GainSearch)                           # gains found once
+GAIN_MODES = (GainMode.AGC, *GainMode.TRACKING)             # gains kept, which `set_rx_gain` takes: the radio's own, and those searched again
 
 def parse_gain(text):
     """A gain as people write it: a fraction of the device's range ("0.5" -> 0.5), one of `GAIN_SEARCHES` ("auto",

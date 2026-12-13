@@ -29,11 +29,11 @@ import math
 
 import numpy as np
 
-from .. import err
+from .. import err, units
 from . import gain as _gain
 from . import settings
 
-MODES = {"track": "snr", "track-clip": "clip"}   # gain mode -> find_gain's goal
+MODES = {units.GainMode.TRACK: "snr", units.GainMode.TRACK_CLIP: "clip"}   # gain mode -> find_gain's goal
 
 def add_modes(caps):
     """The tracking modes in `caps.gain_modes["rx"]`, for a receiver with gain stages"""

@@ -31,6 +31,7 @@ setter, so a radio on a server needs control (`claim()`) for all but `dc`. A pro
 is shown, say) beside these, and the values `dc` and `spectrum_inversion` set are this program's, not the radio's (a server's
 radio isn't changed by them).
 """
+import enum
 import math
 from dataclasses import asdict, dataclass
 from typing import Optional
@@ -39,12 +40,21 @@ from . import logger, units
 
 _log = logger.new("controls")
 
-__all__ = ["Control", "GROUPS", "controls", "apply", "apply_noted", "label", "show", "parse_bool"]
+__all__ = ["Control", "Group", "GROUPS", "controls", "apply", "apply_noted", "label", "show", "parse_bool"]
 
 _ACRONYMS = {"dc": "DC", "iq": "IQ", "rf": "RF", "if": "IF", "bb": "BB", "agc": "AGC", "lna": "LNA", "vga": "VGA", "pps": "PPS",
              "gpio": "GPIO", "adc": "ADC", "lo": "LO", "ddc": "DDC", "dac": "DAC", "fpga": "FPGA", "lvds": "LVDS", "snr": "SNR",
              "pll": "PLL", "tcxo": "TCXO", "ocxo": "OCXO"}
-GROUPS = ("Tuning", "Gain", "Clock", "DDC", "Corrections", "Radio")   # the order a view shows `Control.group`s in
+class Group(enum.StrEnum):
+    """Where a control is shown (`Control.group`), in the order a view lists them: a string like any, so `"Gain"` is `Group.GAIN`"""
+    TUNING = "Tuning"
+    GAIN = "Gain"
+    CLOCK = "Clock"
+    DDC = "DDC"
+    CORRECTIONS = "Corrections"
+    RADIO = "Radio"
+
+GROUPS = tuple(Group)
 _ON, _OFF = ("1", "on", "true", "yes"), ("0", "off", "false", "no")
 
 
@@ -62,7 +72,7 @@ class Control:
     step: Optional[float] = None
     unit: str = ""
     doc: str = ""
-    group: str = "Radio"
+    group: str = Group.RADIO
     advanced: bool = False
     when: Optional[tuple] = None
 
@@ -114,42 +124,42 @@ def controls(dev, channel: int = 0) -> list:
     caps, ch, found = dev.caps, channel, []
     add = lambda *a, **k: found.append(Control(*a, **k))
     modes = dev.rx_gain_modes(ch)
-    manual = ("gain_mode", "manual") if len(modes) > 1 else None   # (a gain is the one set only in manual)
+    manual = ("gain_mode", units.GainMode.MANUAL) if len(modes) > 1 else None   # (a gain is the one set only in manual)
     gain = _read(lambda: dev.get_rx_gain(channel=ch))
     add("gain", "Gain", "text", None if gain is None else f"{gain:.2f}",
         doc="auto (the least gain with about the best SNR), auto-clip (the highest gain that doesn't clip), a fraction "
-            "of the range (0-1) or decibels (30dB)", group="Gain", when=manual)
+            "of the range (0-1) or decibels (30dB)", group=Group.GAIN, when=manual)
     stages = dev.rx_gain_stages(ch)
     for name, stage in stages.items():
         if len(stages) > 1 or stage.max > stage.min:
             add(f"gain:{name}", f"{name} gain", "number", _read(lambda n=name: dev.get_rx_gain_db(n, channel=ch)),
-                min=stage.min, max=stage.max, step=stage.step or None, unit="dB", group="Gain", advanced=True, when=manual)
+                min=stage.min, max=stage.max, step=stage.step or None, unit="dB", group=Group.GAIN, advanced=True, when=manual)
     if len(modes) > 1:
         add("gain_mode", "Gain mode", "choice", _read(lambda: dev.get_rx_gain_mode(ch), modes[0]), choices=tuple(modes),
             doc="manual (the gain set), agc (the radio's own), track and track-clip (auto and auto-clip kept up to date as the "
-                "signal changes)", group="Gain")
+                "signal changes)", group=Group.GAIN)
     ranges = caps.bandwidths["rx"]
     if ranges:
         add("bandwidth", "Filter", "number", _read(lambda: dev.get_rx_bandwidth(ch)), min=min(r.lo for r in ranges),
             max=max(r.hi for r in ranges), unit="Hz",
             doc="the analog filter: the narrowest that is at least this wide (empty: the radio's choice for the rate)",
-            group="Tuning", advanced=True)
-    if any(m in units.GAIN_MODES[1:] for m in modes):
+            group=Group.TUNING, advanced=True)
+    if any(m in units.GainMode.TRACKING for m in modes):
         add("headroom_db", "Tracking headroom", "number", _read(lambda: dev.get_rx_gain_headroom(ch)), unit="dB", min=0.0,
             doc="how far under the highest gain that doesn't clip the tracking gain modes stay (empty: 6 dB where the signal "
-                "comes and goes; 0 is the highest)", group="Gain", advanced=True, when=("gain_mode", *units.GAIN_MODES[1:]))
+                "comes and goes; 0 is the highest)", group=Group.GAIN, advanced=True, when=("gain_mode", *units.GainMode.TRACKING))
     ports = dev.rx_antennas(ch)
     if len(ports) > 1:
         auto = _read(lambda: dev.is_rx_antenna_auto(ch), False)
         add("antenna", "Antenna", "choice", "auto" if auto else _read(lambda: dev.get_rx_antenna(ch)), choices=("auto", *ports),
             doc="the antenna port: auto picks, at each frequency, the port whose antenna is best there (as the radio's "
-                "chains say); a port named stays selected", group="Tuning")
+                "chains say); a port named stays selected", group=Group.TUNING)
     add("ppm", "Reference error", "number", _read(lambda: dev.get_freq_correction(ch), 0.0), unit="ppm",
         doc="the error of the radio's reference clock: frequencies and rates are corrected by it",
-        group="Clock", advanced=True)
+        group=Group.CLOCK, advanced=True)
     if caps.clock_sources:
         add("clock", "Clock", "choice", _read(dev.get_clock_source), choices=tuple(caps.clock_sources),
-            doc="the reference clock source", group="Clock", advanced=True)
+            doc="the reference clock source", group=Group.CLOCK, advanced=True)
     for name, setting in caps.settings.items():
         add(f"set:{name}", label(name), _kind(setting), _read(lambda n=name: dev.get_setting(n, channel=ch), setting.default),
             choices=tuple(setting.choices) if setting.choices is not None else None, doc=setting.doc,
@@ -157,11 +167,11 @@ def controls(dev, channel: int = 0) -> list:
     if _read(lambda: dev.get_rx_inverted(ch), False):
         add("spectrum_inversion", "Spectrum inversion", "bool", bool(dev.spectrum_inversion),
             doc="the spectrum arrives mirrored (a converter's LO above the signal): conjugate the samples read() returns, "
-                "so it reads the right way round (recordings say they were put right)", group="Tuning", advanced=True)
+                "so it reads the right way round (recordings say they were put right)", group=Group.TUNING, advanced=True)
     add("dc", "DC correction", "bool", bool(dev.dc_correction),
         doc="remove the receiver's DC offset (the spike at the centre: a slow running mean) from what read() returns, on "
             "this machine. A radio that corrects it in its hardware has its own setting for that",
-        group="Corrections", advanced=True)
+        group=Group.CORRECTIONS, advanced=True)
     return found
 
 
@@ -193,46 +203,68 @@ def apply_noted(dev, key: str, value, channel: int = 0, tol: float = 0.02):
         return got, None
     return got, f"asked {units.format(asked, unit)}, got {units.format(now, unit)}"
 
+def _is_empty(text, *words) -> bool:
+    """A value that says "none": not given, or one of `words` ("" always)"""
+    return text is None or (isinstance(text, str) and text.lower() in ("", *words))
+
+def _set_dc(dev, value, text, ch):
+    dev.dc_correction = parse_bool(value)
+    return dev.dc_correction
+
+def _set_inversion(dev, value, text, ch):
+    dev.spectrum_inversion = parse_bool(value)
+    return dev.spectrum_inversion
+
+def _set_gain(dev, value, text, ch):
+    parsed = units.parse_gain(text) if isinstance(text, str) else text
+    if parsed in units.GainMode:   # (a mode, with the headroom it keeps)
+        return _set_gain_mode(dev, value, parsed, ch)
+    return dev.set_rx_gain(parsed, channel=ch, flush=True)
+
+def _set_gain_mode(dev, value, text, ch):
+    mode = str(text)
+    if mode in units.GainMode.TRACKING:   # (a tracking mode keeps the headroom it had)
+        return dev.set_rx_gain_mode(mode, channel=ch, headroom_db=dev.get_rx_gain_headroom(ch))
+    return dev.set_rx_gain_mode(mode, channel=ch)
+
+def _set_headroom(dev, value, text, ch):
+    none = _is_empty(text, "default", "auto")
+    return dev.set_rx_gain_headroom(None if none else float(units.parse_db(text) if isinstance(text, str) else text), channel=ch)
+
+def _set_bandwidth(dev, value, text, ch):
+    none = _is_empty(text, "auto")
+    return dev.set_rx_bandwidth(None if none else units.parse_hz(text) if isinstance(text, str) else float(text), channel=ch)
+
+def _set_antenna(dev, value, text, ch):
+    return dev.set_rx_antenna(str(text), channel=ch)
+
+def _set_ppm(dev, value, text, ch):
+    return dev.set_freq_correction(float(text), channel=ch)
+
+def _set_clock(dev, value, text, ch):
+    return dev.set_clock_source(str(text))
+
+def _set_stage(dev, value, text, ch, stage):
+    return dev.set_rx_gain_db(float(units.parse_db(text) if isinstance(text, str) else text), stage=stage, channel=ch, flush=True)
+
+def _set_setting(dev, value, text, ch, name):
+    if name not in dev.caps.settings:
+        raise ValueError(f"{dev.NAME} has no setting {name!r} (it has {', '.join(dev.caps.settings) or 'none'})")
+    return dev.set_setting(name, text, channel=ch)
+
+_SETTERS = {"dc": _set_dc, "spectrum_inversion": _set_inversion, "gain": _set_gain, "gain_mode": _set_gain_mode,
+            "headroom_db": _set_headroom, "bandwidth": _set_bandwidth, "antenna": _set_antenna, "ppm": _set_ppm,
+            "clock": _set_clock}   # key -> what sets it: (dev, value as given, value as text, channel)
+_PREFIXED = {"gain:": _set_stage, "set:": _set_setting}   # key prefix -> the same, given what follows the prefix
+
 def apply(dev, key: str, value, channel: int = 0):
     """Set one control of `controls` on `channel`: -> what the radio set (its choice, where it rounds or picks).
     ValueError for a key or value it doesn't take; what the radio raises for one it refuses"""
     text = value.strip() if isinstance(value, str) else value
-    ch = channel
-    if key == "dc":
-        dev.dc_correction = parse_bool(value)
-        return dev.dc_correction
-    if key == "spectrum_inversion":
-        dev.spectrum_inversion = parse_bool(value)
-        return dev.spectrum_inversion
-    if key == "gain" and isinstance(text, str) and units.parse_gain(text) in units.GAIN_MODES:
-        return apply(dev, "gain_mode", units.parse_gain(text), ch)   # (a mode, with the headroom it keeps)
-    if key == "gain":
-        return dev.set_rx_gain(units.parse_gain(text) if isinstance(text, str) else text, channel=ch, flush=True)
-    if key == "headroom_db":
-        empty = text is None or (isinstance(text, str) and text.lower() in ("", "default", "auto"))
-        got = dev.set_rx_gain_headroom(None if empty else float(units.parse_db(text) if isinstance(text, str) else text), channel=ch)
-        return got
-    if key.startswith("gain:"):
-        return dev.set_rx_gain_db(float(units.parse_db(text) if isinstance(text, str) else text), stage=key[5:],
-                                  channel=ch, flush=True)
-    if key == "gain_mode":
-        mode = str(text)
-        if mode in units.GAIN_MODES[1:]:   # (a tracking mode keeps the headroom it had)
-            return dev.set_rx_gain_mode(mode, channel=ch, headroom_db=dev.get_rx_gain_headroom(ch))
-        return dev.set_rx_gain_mode(mode, channel=ch)
-    if key == "bandwidth":
-        empty = text is None or (isinstance(text, str) and text.lower() in ("", "auto"))
-        return dev.set_rx_bandwidth(None if empty else units.parse_hz(text) if isinstance(text, str) else float(text),
-                                    channel=ch)
-    if key == "antenna":
-        return dev.set_rx_antenna(str(text), channel=ch)
-    if key == "ppm":
-        return dev.set_freq_correction(float(text), channel=ch)
-    if key == "clock":
-        return dev.set_clock_source(str(text))
-    if key.startswith("set:"):
-        name = key[4:]
-        if name not in dev.caps.settings:
-            raise ValueError(f"{dev.NAME} has no setting {name!r} (it has {', '.join(dev.caps.settings) or 'none'})")
-        return dev.set_setting(name, text, channel=ch)
-    raise ValueError(f"no control {key!r}: one of gain, gain:STAGE, gain_mode, headroom_db, bandwidth, antenna, ppm, clock, set:NAME, spectrum_inversion, dc")
+    setter = _SETTERS.get(key)
+    if setter is not None:
+        return setter(dev, value, text, channel)
+    for prefix, setter in _PREFIXED.items():
+        if key.startswith(prefix):
+            return setter(dev, value, text, channel, key[len(prefix):])
+    raise ValueError(f"no control {key!r}: one of {', '.join(_SETTERS)}, gain:STAGE, set:NAME")

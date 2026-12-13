@@ -135,6 +135,11 @@ class RemoteDevice(_Connection, _Calls, _Samples, Device):
         return f"{type(self).__name__}({self.id}@{self.address}): {self.state}"
 
     @property
+    def label(self) -> str:
+        """What to call this radio to a person: its description, or the driver and serial, and the server it is on and its id there"""
+        return f"{Device.label.fget(self)} ({self.id}) on {targets.short(self.address)}"
+
+    @property
     def dropped_blocks(self):
         """RX blocks lost between server and here (detected by sequence number)"""
         return self._arrival.dropped_blocks

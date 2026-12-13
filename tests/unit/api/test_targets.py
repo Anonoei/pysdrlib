@@ -207,3 +207,20 @@ def test_without_pyzmq_discover_still_lists_what_is_here(monkeypatch):
     assert [s for s, _ in errors] == ["tcp://radiohost:5555", "tcp://lab:5556"] and all(isinstance(e, ImportError) and "pyzmq" in str(e) for _, e in errors)
     with pytest.raises(ImportError, match="pyzmq"):
         pysdrlib.discover(servers=["radiohost"], virtual=True)   # (nobody listening for errors: it is said)
+
+
+def test_a_radio_has_a_label_and_the_top_level_has_what_programs_import():
+    with pysdrlib.open("sim", realtime=False) as sdr:
+        assert sdr.label.startswith(type(sdr).NAME)
+        sdr.set_description("the roof one")
+        assert sdr.label == "the roof one"
+    assert pysdrlib.CLIP_LEVEL == 0.98 and callable(pysdrlib.format_antenna)
+
+
+def test_a_radio_over_a_server_names_it_and_closing_takes_back_what_it_released(server):
+    with pysdrlib.device("remote", server.endpoint, "sim") as sdr:   # (opened by this client: its own to close)
+        sdr.open()
+        assert sdr.label.endswith(f"({sdr.id}) on {targets.short(server.endpoint)}")
+        sdr.release()
+        assert not sdr.token
+    assert all(r.state != "hosted" for r in pysdrlib.discover(servers=[server.endpoint], local=False))   # (closed there, not left hosted)
