@@ -126,7 +126,7 @@ class ShmDevice(StreamSource):
 
     # --- the queue, which grows under a reader when the publisher's rate does --- #
     def _wanted_queue(self):
-        return min(int(self.BUFFER_SECONDS * self._rx_rate), self.MAX_BUFFER_SAMPLES)
+        return self._queue_samples(self._rx_rate)
 
     def _rate_changed(self, rate=None):
         super()._rate_changed(rate)
@@ -149,16 +149,12 @@ class ShmDevice(StreamSource):
                     return
             self._stop.wait(self.POLL_SECONDS)
 
-    def _rx_read_into(self, out, timeout, slot=0):
+    def _wait_before_read(self, out, timeout, slot):
         self.device.wait_rx(len(out), float(timeout), slot)   # outside the lock: the thread isn't held up meanwhile
-        with self._queue_lock:
-            n, first, stamps, *counters = self.device.read_rx_into(out, 0.0, slot)
-            self._read_at[slot] = self._position_of(counters)
-            first += self._rx_base
-            if n and stamps:
-                self._take_stamp(slot)
-        self._check_counters(*counters, have_samples=n > 0)   # outside it: `on_drop` may call anything (stop_rx)
-        return n, first
+        return 0.0
+
+    def _queue_guard(self):
+        return self._queue_lock
 
     def _rx_position(self, slot=0):
         with self._queue_lock:

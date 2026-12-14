@@ -247,7 +247,7 @@ class Replay(StreamSource):
                 return None
             f.seek(0)
             self._retuned(total, self._freq_at(0))
-        n = min(self.block_samples, f.max_samp - f.cur_samp, max(1, self._queue_samples() // 2))
+        n = min(self.block_samples, f.max_samp - f.cur_samp, max(1, self._queue_samples(self._rx_rate) // 2))
         meta = f.meta
         if meta is not None and self._label is None:
             k = bisect_right(meta.captures, f.cur_samp, key=lambda c: c[0])   # (in order, as read)
@@ -282,7 +282,7 @@ class Replay(StreamSource):
                 self._stop.wait(0.05)
                 continue
             if not self.realtime:   # as fast as it is read: wait for room, rather than lose any
-                room = self._queue_samples() - len(x)
+                room = self._queue_samples(self._rx_rate) - len(x)
                 while not self._stop.is_set():   # samples a read is still copying out hold their slots too
                     s = self.device.rx_stats()
                     if s["pending"] + s["reading"] <= room:
@@ -297,10 +297,6 @@ class Replay(StreamSource):
                     self._stop.wait(delay)
                 elif delay < -1.0:
                     next_t = time.perf_counter()   # far behind (a slow disk): don't burst to catch up
-
-    def _queue_samples(self):
-        size = int(type(self).BUFFER_SECONDS * self._rx_rate)
-        return min(size, type(self).MAX_BUFFER_SAMPLES)
 
     def _start_rx(self):
         self._need_recording("start_rx")

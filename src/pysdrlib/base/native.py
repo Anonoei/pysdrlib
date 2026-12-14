@@ -121,10 +121,7 @@ class NativeDevice(Device):
             self._set_rx_digital_gain(10 ** (self._digital_db / 20))   # (a radio opened again)
         for tap in self._taps:
             tap.retarget()
-        size = max(int(type(self).BUFFER_SECONDS * rate),
-                   self._queue_floor(rate, self._ddc_source if self._ddc_rate else rate))
-        if type(self).MAX_BUFFER_SAMPLES is not None:
-            size = min(size, type(self).MAX_BUFFER_SAMPLES)
+        size = self._queue_samples(rate)
         reached = self.device.set_rx_buffer(size, len(self._rx_channels))   # a queue per channel
         if self._state["rx"]:   # resizing the queue discards it and restarts its count: keep the stream's indices going
             self._rx_base += reached
@@ -134,6 +131,14 @@ class NativeDevice(Device):
             self._rxstate.forget_stamps()
         self._dropped_reported = 0
         self._watchdog.set_rate(rate)
+
+    def _queue_samples(self, rate):
+        """The samples a receive queue at `rate` holds: BUFFER_SECONDS of them, at least what _queue_floor asks, at most
+        MAX_BUFFER_SAMPLES"""
+        size = max(int(type(self).BUFFER_SECONDS * rate),
+                   self._queue_floor(rate, self._ddc_source if self._ddc_rate else rate))
+        limit = type(self).MAX_BUFFER_SAMPLES
+        return size if limit is None else min(size, limit)
 
     def _queue_floor(self, rate, source):
         """The samples a queue at `rate` needs to hold two of the deliveries that arrive at the hardware's rate `source`"""
@@ -552,16 +557,27 @@ class NativeDevice(Device):
         return out[:n], first
     def _rx_read_into(self, out, timeout, slot=0):
         # one native call: wait, read straight into `out`, and the counters the watchdog needs
-        n, first, stamps, *counters = self.device.read_rx_into(out, float(timeout), slot)
-        self._read_at[slot] = self._position_of(counters)
+        timeout = self._wait_before_read(out, timeout, slot)
+        with self._queue_guard():
+            n, first, stamps, *counters = self.device.read_rx_into(out, float(timeout), slot)
+            self._read_at[slot] = self._position_of(counters)
+            if n and stamps:
+                self._take_stamp(slot)
+            first += self._rx_base
         if slot:   # the stream is judged by its first queue (all are fed together)
             counters = self.device.rx_counters()
-        self._check_counters(*counters, have_samples=n > 0)
+        self._check_counters(*counters, have_samples=n > 0)   # outside the guard: `on_drop` may call anything
         if n and self._learn_rx:
             self._learn_start(slot)
-        if n and stamps:
-            self._take_stamp(slot)
-        return n, self._rx_base + first
+        return n, first
+
+    def _wait_before_read(self, out, timeout, slot):
+        """Before a read: the time the read itself may wait (a device that waits first, outside `_queue_guard`, returns 0)"""
+        return timeout
+
+    def _queue_guard(self):
+        """What a read of the queue and the work that resizes it hold (a context manager; nothing by default)"""
+        return contextlib.nullcontext()
 
     def _position_of(self, counters):
         """`_rx_position` from a slot's counters (`rx_counters`, or `read_rx_into`'s)"""
