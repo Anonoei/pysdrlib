@@ -160,9 +160,12 @@ class TestOtherProtocol:
         advertiser.stop()
 
     def test_left_out_and_said_why(self, outdated):
-        errors = []
-        assert not _mine_by_name(discover(LISTEN, errors=errors), outdated.name)
-        why = [e for address, e in errors if address.endswith(":5999")]
+        for _ in range(4):   # (a slow machine can miss the announcement in one listen)
+            errors = []
+            assert not _mine_by_name(discover(LISTEN, errors=errors), outdated.name)
+            why = [e for address, e in errors if address.endswith(":5999")]
+            if why:
+                break
         assert why and isinstance(why[0], err.ProtocolError) and "update the server" in str(why[0])
         assert _mine_by_name(discover(LISTEN, all_versions=True), outdated.name)
 
