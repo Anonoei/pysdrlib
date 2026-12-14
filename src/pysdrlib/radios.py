@@ -120,11 +120,12 @@ def _usb_close(sock):
 def _usb_said(sock) -> bool:
     """Read what the system said on `sock`: whether any of it was about a USB device"""
     said = False
-    flag = getattr(socket, "MSG_DONTWAIT", 0)
     while sock is not None:
         try:
-            msg = sock.recv(8192, flag)
-        except (BlockingIOError, OSError):
+            if not select.select([sock], [], [], 0)[0]:   # (nothing more: a blocking socket, and Windows has no MSG_DONTWAIT, would wait here)
+                break
+            msg = sock.recv(8192)
+        except (BlockingIOError, OSError, ValueError):
             break
         if not msg:
             break
