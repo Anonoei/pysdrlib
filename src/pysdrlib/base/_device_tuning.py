@@ -2,7 +2,7 @@
 import dataclasses
 import datetime as _dt
 import math
-from .. import err, warn
+from .. import err
 from . import caps as _caps, station
 from . import settings as base_settings
 from .stream import RxContext, StreamChanges

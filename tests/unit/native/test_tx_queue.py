@@ -1,7 +1,6 @@
 """The C++ transmit queue every native driver counts underruns with (hardware_tx.hpp), compiled on its own"""
 import shutil
 import subprocess
-from pathlib import Path
 
 import pytest
 from support.paths import ROOT as REPO

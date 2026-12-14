@@ -241,7 +241,7 @@ until it is written again after a change that moves one. `docs/api/` is generate
 
 | Workflow | When | Does |
 |---|---|---|
-| `tests.yml` | push to `main` / `dev`, pull requests, weekly | the tests on Python 3.12-3.14, Ubuntu and Windows (two shards each); sdist → wheel and the quickstart in a clean environment, with every vendor library built within 4 GiB; the bundled wheel on Linux (x86_64, arm64) and Windows; the Docker image; the docs build |
+| `tests.yml` | push to `main` / `dev`, pull requests, weekly | the tests on Python 3.12-3.14, Ubuntu and Windows (two shards each); sdist → wheel and the quickstart in a clean environment, with every vendor library built within 4 GiB; the bundled wheel on Linux (x86_64, arm64) and Windows; the Docker image; the docs build; `ruff check` (syntax errors and pyflakes, ruff pinned in the workflow and bumped by hand) |
 | `deploy-docs.yml` | push to `main` | `python tools/builder.py -d` (Zensical) to GitHub Pages |
 | `python-publish.yml` | a GitHub release | waits for the commit's Tests run to pass; cibuildwheel; checks the tag against the version; publishes by trusted publishing (which names this file); attaches the libraries' sources; then `docker-publish.yml` |
 | `docker-publish.yml` | called by the release; by hand with a tag | builds the release's image from PyPI, tests it, pushes it to ghcr.io and Docker Hub |

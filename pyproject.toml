@@ -94,3 +94,14 @@ markers = [
     "benchmark: performance checks, slow and timing sensitive (run with `pytest -m benchmark`)",
 ]
 addopts = "--strict-markers --strict-config --dist=worksteal -m 'not benchmark'"
+
+[tool.ruff]
+src = ["src", "tests", "tools", "examples"]
+
+[tool.ruff.lint]
+select = ["E9", "F"]   # syntax errors and pyflakes: what is wrong, not style
+
+[tool.ruff.lint.per-file-ignores]
+"__init__.py" = ["F401"]   # re-exports
+"tests/**" = ["F811"]      # a fixture imported, then taken by name as an argument
+"*.pyi" = ["F811"]         # stubs the extensions' tool writes

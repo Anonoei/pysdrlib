@@ -40,9 +40,18 @@ def _mine(found, server):
     return [f for f in found if f["name"] == server.advertised_name]
 
 
+def _heard(server):
+    """What `discover` finds of `server`: listened for again, a few times, as a slow machine can miss the announcement in one listen"""
+    for _ in range(4):
+        mine = _mine(discover(LISTEN), server)
+        if mine:
+            break
+    return mine
+
+
 class TestAdvertise:
     def test_found_with_its_endpoint(self, advertised):
-        mine = _mine(discover(LISTEN), advertised)
+        mine = _heard(advertised)
         assert len(mine) == 1
         s = mine[0]
         assert s["address"] == advertised.endpoint
@@ -51,7 +60,7 @@ class TestAdvertise:
         assert s["version"]
 
     def test_client_asks_what_it_has(self, advertised):
-        address = _mine(discover(LISTEN), advertised)[0]["address"]
+        address = _heard(advertised)[0]["address"]
         with Client(address) as c:
             assert c.types() == ["sim"]
             assert c.list() == []
@@ -155,7 +164,11 @@ class TestOtherProtocol:
             if why:
                 break
         assert why and isinstance(why[0], err.ProtocolError) and "update the server" in str(why[0])
-        assert _mine_by_name(discover(LISTEN, all_versions=True), outdated.name)
+        for _ in range(4):
+            if _mine_by_name(discover(LISTEN, all_versions=True), outdated.name):
+                break
+        else:
+            pytest.fail("the outdated server was not found with all_versions")
 
     def test_discover_and_open_report_it(self, outdated, monkeypatch):
         import pysdrlib

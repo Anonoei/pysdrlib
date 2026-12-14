@@ -7,7 +7,6 @@ program sends them. A program that only wants pysdrlib's own log on a stream (th
 """
 import logging
 import logging.handlers
-import os
 from pathlib import Path
 
 LOG_LEVEL_TRACE = 5

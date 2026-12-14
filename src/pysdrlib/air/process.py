@@ -19,7 +19,6 @@ import time
 from multiprocessing.connection import Client, Listener
 from pathlib import Path
 
-import numpy as np
 
 from .. import err, logger, warn
 from . import settings

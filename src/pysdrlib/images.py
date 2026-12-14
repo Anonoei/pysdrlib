@@ -21,7 +21,6 @@ To use images of your own (a third-party board's, a custom FPGA build), set that
 """
 import hashlib
 import io
-import os
 import sys
 from dataclasses import dataclass
 from pathlib import Path

@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from pysdrlib import err, units
+from pysdrlib import err
 from pysdrlib.base import sweep as capture
 
 

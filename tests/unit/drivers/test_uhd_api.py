@@ -459,7 +459,6 @@ class TestRefusedRate:
             raise RuntimeError("no")
 
         native = sdr.device
-        original = native._returns.get(f"set_{direction}_rate")
         native._returns[f"set_{direction}_rate"] = refuse
         with pytest.raises(RuntimeError):
             getattr(sdr, f"set_{direction}_sample_rate")(5e6)

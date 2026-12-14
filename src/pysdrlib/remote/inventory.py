@@ -3,7 +3,6 @@
 The decisions are functions of what they are given; `Attached` keeps what the last look at the machine found.
 """
 import collections
-import re
 import threading
 
 from .. import choose

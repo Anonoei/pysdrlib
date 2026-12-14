@@ -7,7 +7,7 @@ import pytest
 pytest.importorskip("zmq")
 
 import pysdrlib
-from pysdrlib import controls, units
+from pysdrlib import controls
 from pysdrlib.remote import Server
 
 

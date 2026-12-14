@@ -160,7 +160,7 @@ def _library_line(driver, lib, width):
     if kind is None:
         where = f"missing: `pysdrlib build {driver}`" + (f" ({lib['note']})" if lib["note"] else "")
     elif kind == "stale":
-        where = f"stale (built from older sources): `pysdrlib build --all`"
+        where = "stale (built from older sources): `pysdrlib build --all`"
     else:
         where = f"{kind}: {lib['path']}"
     return f"  {driver:<{width}}  {lib['library']:<10} {where}"

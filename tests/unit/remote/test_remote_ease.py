@@ -391,8 +391,6 @@ def test_a_server_that_is_gone_does_not_turn_lost_into_a_timeout_or_keep_a_devic
     d.open()
     d.initialize(freq=2e6, rate=1e6)
     d.start_rx()
-    real = d._c2.request
-
     def gone(op, **kw):   # (the server stopped answering)
         raise TimeoutError(f"no reply from {bind} to `{op}` within 0.5s")
     d._c2.request = gone
@@ -400,7 +398,7 @@ def test_a_server_that_is_gone_does_not_turn_lost_into_a_timeout_or_keep_a_devic
     d.stop_rx = lambda *a, **k: (_ for _ in ()).throw(TimeoutError("no reply to `call` within 0.5s"))
     try:
         with pytest.raises(err.Lost):
-            with d.stream(1000) as blocks:
+            with d.stream(1000):
                 raise err.Lost("sim-0: the server doesn't answer")   # (what the loop got)
         d.stop_rx = stop
         d.close()   # (does not raise: the device is gone)

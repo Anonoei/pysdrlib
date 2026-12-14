@@ -4,7 +4,7 @@ import time
 
 from .. import logger
 from . import settings
-from .stream import RxEvent, SETTING_KINDS
+from .stream import RxEvent
 
 _log = logger.new("events")
 

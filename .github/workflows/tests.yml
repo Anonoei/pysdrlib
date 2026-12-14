@@ -219,6 +219,20 @@ jobs:
       - run: docker compose -f docker/compose.yaml -f docker/compose.source.yaml build
       - run: docker run --rm pysdrlib:source info
 
+  lint:
+    needs: tested
+    if: needs.tested.outputs.skip != 'true'
+    name: Lint (ruff)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.12"
+      - run: python -m pip install ruff==0.17.6 # pinned as in RPPS and pyspecan; bumped by hand
+      - run: ruff check src tests tools examples # the rules are in pyproject.toml
+
   docs:
     needs: tested
     if: needs.tested.outputs.skip != 'true'

@@ -3,7 +3,6 @@
 Device-specific names (gain stages, tuning stages, sample layouts) belong in that device's package.
 """
 import re
-from pathlib import Path
 
 import numpy as np
 import pytest

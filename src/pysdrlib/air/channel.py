@@ -266,7 +266,7 @@ class RxChannel:
         """The air's doppler and phase on what was heard, then its noise. The shift is integrated as time goes by: its
         frequency runs on from where it was (a new `doppler` is a step in frequency, never a jump of phase; a new
         `doppler_rate` only changes how it goes on)"""
-        air, n = self.air, len(out)
+        air = self.air
         if air.doppler != self._seen_doppler:
             self._seen_doppler, self._freq = air.doppler, air.doppler
         if self._freq or air.doppler_rate or air.phase or self._cyc:

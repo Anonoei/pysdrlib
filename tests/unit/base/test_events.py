@@ -4,7 +4,6 @@ from dataclasses import replace
 import pytest
 
 from pysdrlib import err
-from pysdrlib.base.stream import RxEvent
 
 
 def test_a_lost_block_is_an_event(sdr, spec):
@@ -49,7 +48,6 @@ def test_a_lock_change_is_an_event_asked_only_while_listening(sdr, spec, monkeyp
         return
     locked = {"ref_locked": True}
     monkeypatch.setattr(type(sdr), "sensors", lambda self, channel=0: dict(locked))
-    asked = []
     from pysdrlib.base import settings
     monkeypatch.setattr(settings.events, "LOCK_CHECK", 0.0)
     sdr._announce(_meta(sdr))

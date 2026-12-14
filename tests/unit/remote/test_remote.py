@@ -444,8 +444,8 @@ class TestSlowDevice:
             return server, d, stops
         made = []
         yield make
-        for server, d in made:
-            server.stop()
+        for srv, _ in made:
+            srv.stop()
 
     def answers_quickly(self, server, dev_id):
         start = time.monotonic()

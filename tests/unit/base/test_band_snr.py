@@ -38,7 +38,7 @@ def test_signal_and_empty_come_together_and_in_order():
 def test_find_gain_picks_a_gain_for_named_bands():
     with pysdrlib.open("sim") as sdr:
         sdr.initialize(freq=100e6, rate=2e6)
-        found, rep = sdr.find_gain(signal=(99.6e6, 99.9e6), empty=(100.3e6, 100.6e6), report=True), None
+        found = sdr.find_gain(signal=(99.6e6, 99.9e6), empty=(100.3e6, 100.6e6), report=True)
         assert 0.0 <= found.gain <= 1.0
         assert found.floor_db
 

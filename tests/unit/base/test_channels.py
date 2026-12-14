@@ -8,7 +8,7 @@ import pytest
 
 from pysdrlib import units
 from pysdrlib import err
-from pysdrlib.base.caps import Chain, Port
+from pysdrlib.base.caps import Port
 
 from support.devices import BY_NAME, SAMPLES, fake_lib
 

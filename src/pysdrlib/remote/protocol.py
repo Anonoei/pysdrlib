@@ -194,7 +194,6 @@ def default_program() -> str:
     """The name a client reports when its caller gave none: the script or command that is running, with its subcommand
     where it is a command (`rpps rx ...`, `python -m rpps rx ...`: "rpps rx"; `scan.py ...`: "scan"; a shell with no
     script: "python")"""
-    import os
     import re
     import sys
     argv = sys.argv or [""]
