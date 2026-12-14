@@ -41,6 +41,8 @@ import contextlib
 import importlib
 import inspect
 import os
+from pathlib import Path
+from pathlib import Path
 import re
 import sys
 import tempfile
@@ -238,7 +240,7 @@ def unanswered(found=None, held=(), root=None) -> list:
         for u in left[unmatched:]:   # (a unit listed without a serial accounts for one of these)
             if (family_of(name) or name) in missing:
                 reason = f"its library isn't built (`pysdrlib build {family_of(name) or name}`)"
-            elif u["node"] and os.path.exists(u["node"]) and not os.access(u["node"], os.R_OK | os.W_OK):
+            elif u["node"] and Path(u["node"]).exists() and not os.access(u["node"], os.R_OK | os.W_OK):
                 reason = f"this user may not open it (`pysdrlib udev` writes the rule)"
             elif u["node"] and usb.holders(u["node"]):
                 reason = f"open in {', '.join(usb.program(p) for p in usb.holders(u['node']))}"

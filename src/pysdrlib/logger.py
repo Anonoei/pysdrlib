@@ -8,6 +8,7 @@ program sends them. A program that only wants pysdrlib's own log on a stream (th
 import logging
 import logging.handlers
 import os
+from pathlib import Path
 
 LOG_LEVEL_TRACE = 5
 
@@ -42,7 +43,7 @@ def configure(level=logging.INFO, stream=None, timestamps=True, path=None, max_b
     if path is None:
         handler = logging.StreamHandler(stream)
     else:   # (opened first: one that can't be leaves things as they were)
-        os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+        Path(path).resolve().parent.mkdir(parents=True, exist_ok=True)
         handler = _LogFile(path, maxBytes=max_bytes, backupCount=1, encoding="utf-8")
     before = unconfigure()
     handler.setLevel(level)

@@ -60,6 +60,7 @@ Endpoints handed out by the server may contain `{host}`, which the client replac
 it used to reach the C2 socket (so a server bound to 0.0.0.0 doesn't need to know its own address).
 """
 import re
+from pathlib import Path
 import json
 import struct
 
@@ -198,13 +199,13 @@ def default_program() -> str:
     import sys
     argv = sys.argv or [""]
     first = argv[0] or ""
-    name = os.path.splitext(os.path.basename(first))[0]
+    name = Path(first).stem if first else ""
     spec = getattr(sys.modules.get("__main__"), "__spec__", None)
     if name in ("", "-c", "-m", "-"):
         return getattr(spec, "name", None) or "python"
     command = not first.endswith(".py")   # (a console script; a script file's arguments are its own)
     if name == "__main__":   # python -m package
-        name = getattr(spec, "name", "").removesuffix(".__main__") or os.path.basename(os.path.dirname(first)) or "python"
+        name = getattr(spec, "name", "").removesuffix(".__main__") or Path(first).parent.name or "python"
         command = True
     sub = argv[1] if command and len(argv) > 1 else ""
     return f"{name} {sub}" if re.fullmatch(r"[a-z][a-z0-9_-]*", sub) else name
