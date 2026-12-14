@@ -348,14 +348,16 @@ class _Stream:
             self.stop_rx()
         try:
             if timed:
-                # (a host so busy that the burst could not be written before it was due starts again, further ahead: the
-                # burst would otherwise leave late, its delay not the same every time)
+                # (a host so busy that the burst could not be written before it was due, or that it left late, starts again,
+                # further ahead: the burst would otherwise leave late, its delay not the same every time)
                 for attempt in range(cfg.ATTEMPTS):
                     at = self.get_time() + cfg.START_IN * 2 ** attempt + net
                     try:
                         self.start_rx(channels=channels, at=at)
                         self.start_tx(at=at + lead)
                         if self.get_time() < at + lead - cfg.WRITE_BY:
+                            self.write(burst, timeout=timeout)
+                            self.stop_tx(drain=True)   # (a burst the radio found late says so here)
                             break
                         why = "was too late to write the burst"
                     except err.Late as exc:
@@ -370,8 +372,8 @@ class _Stream:
             else:
                 self.start_rx(channels=channels)
                 self.start_tx()
-            self.write(burst, timeout=timeout)
-            self.stop_tx(drain=True)
+                self.write(burst, timeout=timeout)
+                self.stop_tx(drain=True)
             count = int((lead + tail) * fs) + len(burst) + int(cfg.PAD * fs)
             out = self.read(count, timeout=timeout, meta=True, channel=channel)
         finally:

@@ -80,3 +80,16 @@ def test_a_transmitting_sim_in_an_air_has_the_airs_nominal_latency(tmp_path):
         assert tx.caps.tx_rx_latency == 0.25 and not tx.caps.tx_rx_latency_measured
     finally:
         tx.close()
+
+
+def test_a_burst_written_after_its_time_is_late(tmp_path):
+    import time
+    sdr = open_sim(tmp_path)
+    try:
+        sdr.start_tx(at=sdr.get_time() + 0.03)
+        time.sleep(0.15)   # the time has passed (a host too busy to write the burst)
+        with pytest.raises(err.Late):
+            sdr.write(np.zeros(1000, np.complex64))
+            sdr.stop_tx(drain=True)   # (with a transmit queue, the radio says so here)
+    finally:
+        sdr.close()

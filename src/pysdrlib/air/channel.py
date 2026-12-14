@@ -5,7 +5,7 @@ import time
 
 import numpy as np
 
-from .. import warn
+from .. import err, warn
 from . import settings
 from .oscillator import Oscillator
 
@@ -83,6 +83,9 @@ class TxChannel:
         time. Only on the wall clock"""
         if self.clock != "wall":
             raise ValueError("a transmit channel on the samples clock has no wall time to start at")
+        late = time.time() - float(t)
+        if late > settings.channel.LATE:   # (a radio's burst that is written after its time is late too)
+            raise err.Late(f"the burst was written {late:.3f} s after the time it was to leave at")
         self._retune(self.rate, self.freq)
         self.t0 = max(float(t), self.t0)
 
