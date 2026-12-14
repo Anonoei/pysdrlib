@@ -83,10 +83,10 @@ class TxChannel:
         time. Only on the wall clock"""
         if self.clock != "wall":
             raise ValueError("a transmit channel on the samples clock has no wall time to start at")
-        late = time.time() - float(t)
+        self._retune(self.rate, self.freq)   # (a new generation: starting at now, or after what is queued)
+        late = self.t0 - float(t)
         if late > settings.channel.LATE:   # (a radio's burst that is written after its time is late too)
             raise err.Late(f"the burst was written {late:.3f} s after the time it was to leave at")
-        self._retune(self.rate, self.freq)
         self.t0 = max(float(t), self.t0)
 
     def _publish(self, x):

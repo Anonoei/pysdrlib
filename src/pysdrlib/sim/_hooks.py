@@ -182,6 +182,9 @@ class _Hooks:
                 self._stop.wait(min(0.01, max(0.0, self._start_at - self._get_time())))
         if self._start_at is not None and self._air_rx is not None and self.realtime:   # (it hears the air from the time it started at)
             self._air_rx.anchor(self._start_at - self.air.latency, self._produced)   # (its first sample is the one at that time, `RxMeta.hw_time`)
+            # A block is delivered as its last sample is taken, as a radio's transfer is: the first covers the time from the
+            # start on, so it comes a block after it (what is transmitted meanwhile is in the air by the time it is mixed)
+            self._stop.wait(self._block / self._rx_rate)
         next_t = time.perf_counter()
         while not self._stop.is_set():
             if self.stalled:

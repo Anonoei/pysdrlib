@@ -169,7 +169,8 @@ Asking the library
 
 - A timed `stimulate` on a busy computer starts again, further ahead, when the burst could not be written before it was due, so
   its delay is the same every time (it was late, and the delay moved). A simulated radio in an air raises `err.Late` for a
-  burst written after its time, as a radio does, so the stimulus starts again.
+  burst written after its time, as a radio does, so the stimulus starts again, and its first block of a timed start comes a block
+  after the start, as a radio's transfer does (a burst written meanwhile was missed on a busy computer).
 - `RadioBrowser` and a server's scan hear Windows device changes at once.
 
 - `fft.set_simd(None)` puts back the `PYSDRLIB_SIMD` the environment had before it was first called, in place of removing the
