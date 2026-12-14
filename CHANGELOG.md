@@ -21,6 +21,7 @@ by a controller (a control, a gain, a retune, a sender's coming and going) reach
   where it used to take the offset off and move the centre.
 - A program that runs on this release and an older one asks for what it uses (`pysdrlib.has("read.at_gain")`,
   `pysdrlib.require_api(2)`) and pins `pysdrlib>=0.11,<1`: calls are added with defaults and removed only after a release that warned.
+- `UdpIq` no longer has a Python `sock` (the socket is the extension's): `port`, `peer` and `datagrams` say what it did.
 - The compiled extension has to be built again for `fft`'s `simd=` (a source install does it; a wheel has it).
 
 ### Added
@@ -36,7 +37,6 @@ Radios
 - A server looks at its radios the moment Linux tells it a USB device came or went, not only every `--scan-interval`
   (a container is not told, and keeps to the interval). Its `list` reply carries a `revision` that changes when the radios do.
 
-Radios
 - `open("a,b/")` (and `"a,b/<driver>"`) picks among the servers named, as `open("*/", servers=[...])` does; `--remote` given twice
   does the same. `open("*/", watch=True)` looks at a radio one of the servers hosts, the one receiving first.
 - `udpiq` reads its socket on a thread of the extension's, without the GIL, as `tcpiq` does: a fast stream no longer competes
@@ -133,7 +133,6 @@ Streams and tuning
 - `tune_rx` (with its flush) just before `start_rx` has its settling (`caps.retune_settle`) skipped from the start of the stream, as
   one made while receiving has.
 - Over a server, a block's `gain_start_db` after a `latest` read comes from the gain as it was a quarter second ago (`settings.client.GAIN_CACHE`), not a request each read.
-- Fixed: a host-timed `start_tx(at=)` far ahead no longer makes `stop_tx(drain=True)` or `write` report a stall while the queue is held back (and one too near says it will be late); the end of a `stream` over a lost server leaves the program's `err.Lost` in place, and `close` of a remote device whose server is gone no longer raises.
 - `Device.can(what)` and `abilities()` say whether this radio can do something (`"rx"`, `"tx"`, `"stimulate"`, `"retune"`,
   `"lo_offset"`, `"timed_tx"`, `"hardware_time"`...), where `has()` says the library has the call.
 - `Device.sample_time(meta, offset=0)` gives when a received sample arrived in the clock `start_tx(at=)` takes (the radio's where it
@@ -171,8 +170,7 @@ Asking the library
   its delay is the same every time (it was late, and the delay moved). A simulated radio in an air raises `err.Late` for a
   burst written after its time, as a radio does, so the stimulus starts again, and its first block of a timed start comes a block
   after the start, as a radio's transfer does (a burst written meanwhile was missed on a busy computer).
-- `RadioBrowser` and a server's scan hear Windows device changes at once.
-
+- A host-timed `start_tx(at=)` far ahead no longer makes `stop_tx(drain=True)` or `write` report a stall while the queue is held back (and one too near says it will be late); the end of a `stream` over a lost server leaves the program's `err.Lost` in place, and `close` of a remote device whose server is gone no longer raises.
 - `fft.set_simd(None)` puts back the `PYSDRLIB_SIMD` the environment had before it was first called, in place of removing the
   user's own.
 - Closing a remote radio this client opened and then released closes it on the server (it took control back first).

@@ -152,7 +152,7 @@ written: the lists only shrink.
 
 ## Native kernels
 
-The C++ lives in `csrc/pysdrlib_native/` (a driver's wrapper and the shared streaming core) and `include/` (the FFT shipped through `pysdrlib.get_include()`). The sample conversions are built for any CPU and with AVX2 and picked at run time (`PYSDRLIB_SIMD` caps it); `tools/bench_kernels.py` keeps a hash of each output per vector level, so a change to the C++ must keep every bit. `python tools/builder.py -c` compiles them in place.
+The C++ lives in `csrc/pysdrlib_native/` (a driver's wrapper and the shared streaming core) and `include/` (shared headers: the queues, the ring, the platform's sockets); `src/pysdrlib/include/pysdrlib/` is what `pysdrlib.get_include()` ships (the FFT and `convert/cpu.hpp`). The sample conversions are built for any CPU and with AVX2 and picked at run time (`PYSDRLIB_SIMD` caps it); `tools/bench_kernels.py` keeps a hash of each output per vector level, so a change to the C++ must keep every bit. `python tools/builder.py -c` compiles them in place.
 
 ## Settings
 
