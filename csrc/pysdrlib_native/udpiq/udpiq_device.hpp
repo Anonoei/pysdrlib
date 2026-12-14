@@ -29,8 +29,8 @@ public:
     UdpIqDevice() = default;
     ~UdpIqDevice() override;
 
-    // Bind `host`:`port` (port 0: any free one, see port()); with `group`, join that multicast group on `interface`
-    void open(const std::string& host, uint16_t port, const std::string& group, const std::string& interface,
+    // Bind `host`:`port` (port 0: any free one, see port()); with `group`, join that multicast group on `iface`
+    void open(const std::string& host, uint16_t port, const std::string& group, const std::string& iface,
               int rcvbuf_bytes, size_t datagram_bytes, const SampleFormat& format);
     void close() override;
 

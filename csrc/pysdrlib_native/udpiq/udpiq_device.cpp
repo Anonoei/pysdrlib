@@ -27,7 +27,7 @@ HardwareError UdpIqDevice::not_open_error() const {
     return HardwareError(UDPIQ_ERROR_NOT_OPEN, "the UDP IQ stream is not open");
 }
 
-void UdpIqDevice::open(const std::string& host, uint16_t port, const std::string& group, const std::string& interface,
+void UdpIqDevice::open(const std::string& host, uint16_t port, const std::string& group, const std::string& iface,
                        int rcvbuf_bytes, size_t datagram_bytes, const SampleFormat& format) {
     close();
     hw::check_format(format);
@@ -55,7 +55,7 @@ void UdpIqDevice::open(const std::string& host, uint16_t port, const std::string
         if (!group.empty()) {
             ip_mreq mreq{};
             if (inet_pton(AF_INET, group.c_str(), &mreq.imr_multiaddr) != 1 ||
-                inet_pton(AF_INET, interface.c_str(), &mreq.imr_interface) != 1 ||
+                inet_pton(AF_INET, iface.c_str(), &mreq.imr_interface) != 1 ||
                 setsockopt(s, IPPROTO_IP, IP_ADD_MEMBERSHIP, reinterpret_cast<const char*>(&mreq), sizeof(mreq)) != 0) {
                 why = "cannot join " + group + ": " + sock_strerror(sock_errno());
                 sock_close(s);

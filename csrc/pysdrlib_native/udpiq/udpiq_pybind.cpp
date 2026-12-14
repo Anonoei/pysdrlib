@@ -24,12 +24,12 @@ PYBIND11_MODULE(_udpiq, m) {
         .def("set_rate", &UdpIqDevice::set_rate, py::arg("rate"),
              "The rate the stream is declared at (stamps the first sample of a stream)");
 
-    m.def("listen", [](const std::string& host, uint16_t port, const std::string& group, const std::string& interface,
+    m.def("listen", [](const std::string& host, uint16_t port, const std::string& group, const std::string& iface,
                        int rcvbuf_bytes, size_t datagram_bytes, const std::string& kind, int bits, int storage,
                        bool packed, bool big_endian) {
         const SampleFormat f = hw::make_format(kind, bits, storage, packed, big_endian);
         return hw::open_device<UdpIqDevice>([&](UdpIqDevice& d) {
-            d.open(host, port, group, interface, rcvbuf_bytes, datagram_bytes, f);
+            d.open(host, port, group, iface, rcvbuf_bytes, datagram_bytes, f);
         });
     }, py::arg("host"), py::arg("port"), py::arg("group"), py::arg("interface"), py::arg("rcvbuf_bytes"),
        py::arg("datagram_bytes"), py::arg("kind"), py::arg("bits"), py::arg("storage"), py::arg("packed") = false,
