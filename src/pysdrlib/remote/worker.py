@@ -81,6 +81,24 @@ def _chain_list(caps) -> list:
              "lo": c.lo, "invert": c.invert, "polarization": c.polarization, "antenna": c.describe()} for c in caps.chains]
 
 
+def _find_gain_result(worker, result, kwargs):
+    """`find_gain`'s reports (`report=True`), as JSON"""
+    if not kwargs.get("report"):
+        return result
+    return {ch: r.to_dict() for ch, r in result.items()} if isinstance(result, dict) else result.to_dict()
+
+
+def _tx_stats_result(worker, result, kwargs):
+    """What a client's `stop_tx(drain=True)` waits for: the block the device has taken"""
+    return {**result, "block": worker.tx_taken}
+
+
+# what a call's result is made into before it is sent: method -> (worker, result, the call's kwargs) -> result
+_RESULT = {"find_gain": _find_gain_result, "get_tx_stats": _tx_stats_result}
+# the calls that start or stop a stream, which the server logs with who made them
+_LOGGED = frozenset({"start_rx", "stop_rx", "start_tx", "stop_tx"})
+
+
 class DeviceWorker:
     """One hosted device: its control socket, RX stream socket, and ownership state"""
     program = None      # name the controller gave for the program it runs (see `Server.open_device`), None if not told
@@ -478,12 +496,10 @@ class DeviceWorker:
                 result = getattr(self.device, method)(*args, **kwargs)
                 if method == "stop_tx":
                     self._settle_tx()
-                if method == "find_gain" and kwargs.get("report"):   # (its reports, as JSON)
-                    result = ({ch: r.to_dict() for ch, r in result.items()} if isinstance(result, dict)
-                              else result.to_dict())
-                if method == "get_tx_stats":   # (what a client's `stop_tx(drain=True)` waits for)
-                    result = {**result, "block": self.tx_taken}
-                if method in ("start_rx", "stop_rx", "start_tx", "stop_tx"):
+                shaped = _RESULT.get(method)
+                if shaped is not None:
+                    result = shaped(self, result, kwargs)
+                if method in _LOGGED:
                     self.log.info("%s: %s by %s", self.id, method, protocol.describe_client(self.program, self._peer))
                 if starts:
                     self.publisher.new_stream()
