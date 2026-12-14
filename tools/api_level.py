@@ -39,7 +39,7 @@ def shape() -> dict:
         if inspect.ismodule(target):
             for call in sorted(getattr(target, "__all__", None) or [n for n in dir(target) if not n.startswith("_")]):
                 member = getattr(target, call, None)
-                if inspect.isfunction(member):
+                if inspect.isfunction(member) and member.__module__.startswith("pysdrlib"):   # (not an import of the standard library's, whose arguments change with Python)
                     out[f"{name}.{call}"] = _keywords(member)
         elif dataclasses.is_dataclass(target):
             out[f"@{name}"] = [f.name for f in dataclasses.fields(target)]

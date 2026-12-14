@@ -25,7 +25,7 @@ jobs:
   build:
     name: Build
     runs-on: ubuntu-latest      # permissions: the workflow's (configure-pages reads the Pages settings)
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - name: Checkout repo
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -33,11 +33,12 @@ jobs:
         with:
           python-version: '3.12'
 
-      # The API pages are read from src/ statically (griffe): only the docs extra, the extensions aren't built
+      # The package with the docs extra: the API pages are read from src/ statically (griffe), but the command line page is
+      # written from the parsers, which import the compiled sample converter
       - name: Install docs tools
         run: |
           python -m pip install --upgrade pip
-          python -m pip install $(python -c "import tomllib; print(' '.join(tomllib.load(open('pyproject.toml', 'rb'))['project']['optional-dependencies']['docs']))")
+          python -m pip install -e ".[docs]"
 
       # API pages and llms files from the code (tools/gen_docs.py), then zensical build --strict into site/
       - name: Build docs

@@ -43,7 +43,7 @@ def test_while_receiving_it_is_in_the_stream_where_it_happened(sdr):
     sdr.read(10_000)
     sdr.set_freq_correction(1.0)
     kinds = []
-    for _ in range(20):
+    for _ in range(100):   # (the radio may have run ahead of the reader by all it holds: the event is where the stream was then)
         _, m = sdr.read(10_000, meta=True)
         kinds += [e.kind for e in m.events]
         if "ppm" in kinds:
