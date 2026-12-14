@@ -268,9 +268,7 @@ class NativeDevice(Device):
                     tap.retarget()
 
     def _apply_ddc_filter(self):
-        set_filter = getattr(self.device, "set_rx_filter", None)   # (a fake of an older extension has none)
-        if set_filter is not None:
-            set_filter(self._ddc_bandwidth / 2, self._ddc_rejection)
+        self.device.set_rx_filter(self._ddc_bandwidth / 2, self._ddc_rejection)
 
     def open_rx_tap(self, offset=0.0, rate=None, channel=0, buffer=None):
         """Another receive channel from this radio: a DDC of its own on the stream, `offset` Hz from the frequency the radio
@@ -332,20 +330,18 @@ class NativeDevice(Device):
             self._set_rx_shift(self._rx_shift())
 
     def set_rx_overload_level(self, level):
-        set_level = getattr(self.device, "set_rx_overload_level", None)   # (a fake of an older extension has none)
-        if set_level is not None:
-            set_level(float(level))
+        self.device.set_rx_overload_level(float(level))
 
     def _rx_overload_counts(self):
-        counts = getattr(self.device, "rx_overload", None)
-        if counts is None or not (self._ddc_rate or type(self).DDC_IN_DEVICE):
+        counts = self.device.rx_overload
+        if not (self._ddc_rate or type(self).DDC_IN_DEVICE):
             return {}
         found = {ch: counts(slot) for slot, ch in enumerate(self._rx_channels)}
         return {ch: tuple(now) for ch, now in found.items() if now is not None}
 
     def take_rx_overload(self, channels, who="find_gain"):
-        counts = getattr(self.device, "rx_overload", None)
-        if counts is None or not (self._ddc_rate or type(self).DDC_IN_DEVICE):
+        counts = self.device.rx_overload
+        if not (self._ddc_rate or type(self).DDC_IN_DEVICE):
             return None
         shares = []
         for ch in channels:
@@ -426,9 +422,8 @@ class NativeDevice(Device):
     def _start_after(self, delay):
         """Start the extension's receive stream `delay` seconds from now: the extension waits (without the GIL, to the
         microsecond), unless a driver starts its stream itself (`_start_stream`, the simulated radio)"""
-        start = getattr(self.device, "start_rx_after", None)
-        if start is not None and type(self)._start_stream is NativeDevice._start_stream:
-            start(float(delay))
+        if type(self)._start_stream is NativeDevice._start_stream:
+            self.device.start_rx_after(float(delay))
         else:
             self._wait_until(time.time() + delay)
             self._start_stream(None)
@@ -487,8 +482,7 @@ class NativeDevice(Device):
             self.start_rx()
             try:
                 self.read(1, timeout=timeout)
-                first = getattr(self.device, "rx_start_latency", None)
-                first = first(0) if first is not None else None
+                first = self.device.rx_start_latency(0)
                 if first is not None and self._stream_rate:
                     runs.append(min(max(first[0] - first[1] / self._stream_rate, 0.0), settings.native.START_LATENCY_MAX))
             finally:
@@ -515,8 +509,7 @@ class NativeDevice(Device):
     def _learn_start(self, slot):
         """From the first samples after a start: how long it took (the first delivery's samples came before it)"""
         self._learn_rx = False
-        first = getattr(self.device, "rx_start_latency", None)
-        first = first(slot) if first is not None else None
+        first = self.device.rx_start_latency(slot)
         rate = self._stream_rate
         if first is None or not rate:
             return
@@ -593,7 +586,7 @@ class NativeDevice(Device):
     # The extension's transmit thread (or callback) encodes complex64 to the hardware's format without the GIL
     def _start_tx(self):
         self.device.set_tx_buffer(int(self.TX_BUFFER_SECONDS * (self.get_tx_sample_rate(self.tx_channels[0]) or self._rx_rate)))
-        if getattr(self, "_tx_hold", None) is not None:   # (by the computer's clock: sent when the queue is let go)
+        if self._tx_hold is not None:   # (by the computer's clock: sent when the queue is let go)
             self.device.hold_tx(self._tx_hold)
         if self._tx_at is None:
             self.device.start_tx()
