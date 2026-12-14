@@ -86,3 +86,17 @@ class TestReduce:
                 next(sdr.sweep([50e6], count=100, block=10))
             with pytest.raises(ValueError, match="block"):
                 next(sdr.sweep([50e6], count=100, block=0, reduce=list))
+
+    def test_a_step_is_judged_at_the_clip_level_asked_for(self):
+        with pysdrlib.open("sim", realtime=False) as sdr:
+            sdr.initialize(freq=100e6, rate=1e6)
+            seen = []
+
+            def look(blocks):
+                x = np.concatenate(list(blocks))
+                seen.append(float(np.max(np.abs(x.real))))
+                return x
+
+            # at a level of almost nothing every step clips: the gain is stepped down as far as it goes, reading again each time
+            list(sdr.sweep([50e6], count=4096, block=1024, timeout=5, keep=True, find={"clip_level": 1e-3, "max_clip": 0.0}, reduce=look))
+            assert len(seen) > 1

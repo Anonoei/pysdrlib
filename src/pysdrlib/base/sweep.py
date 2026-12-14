@@ -47,28 +47,29 @@ def _read_step(dev, count, timeout, channel, on_drop, retries, tuned):
 class _Tally:
     """A tile read in blocks for `sweep(reduce=)`: `reduce` gets an iterator of the blocks (shifted back by the offset, as a tile
     is) and returns what the sweep yields in place of the samples; what the blocks clipped and the tile's `RxMeta` are kept here"""
-    def __init__(self, dev, channel, off, count, block, reduce):
-        self.dev, self.channel, self.off, self.count, self.block, self.reduce = dev, channel, off, int(count), block, reduce
-        self.clip, self.meta = 0.0, None
+    def __init__(self, dev, channel, off, count, block, reduce, level):
+        self.dev, self.channel, self.off, self.count, self.block, self.reduce, self.level = dev, channel, off, int(count), block, reduce, level
+        self.clip, self.judged, self.meta = 0.0, 0.0, None   # (the share at full scale, `RxMeta.clip`; the share at `level`, which judges the step)
 
     def blocks(self, timeout, on_drop):
-        dev, done, clipped = self.dev, 0, 0.0
+        dev, done, clipped, judged = self.dev, 0, 0.0, 0.0
         while done < self.count:
             n = min(self.block, self.count - done)
             x, m = dev.read(n, timeout=timeout, meta=True, channel=self.channel, on_drop="raise" if on_drop else None)
             if self.meta is None:
                 self.meta = dataclasses.replace(m, count=self.count, freq=m.freq - self.off)
             clipped += gains.clip_fraction(x) * n
+            judged += gains.clip_fraction(x, self.level) * n
             if self.off:
                 up = -self.off if dev.get_rx_inverted(self.channel) else self.off
                 x = x * np.exp(2j * np.pi * up / m.rate * (done + np.arange(n))).astype(np.complex64)
             done += n
-            self.clip = clipped / done
+            self.clip, self.judged = clipped / done, judged / done
             yield x
 
     def read(self, timeout, on_drop, retries, tuned):
         for attempt in range(int(retries) + 1 if on_drop == "retry" else 1):
-            self.meta, self.clip = None, 0.0
+            self.meta, self.clip, self.judged = None, 0.0, 0.0
             try:
                 blocks = self.blocks(timeout, on_drop)
                 result = self.reduce(blocks)
@@ -121,7 +122,7 @@ def sweep(dev, start, stop, step, count, timeout, meta, channel, repeat, offset,
                 if skip:
                     dev.read(int(skip), timeout=timeout, channel=channel)
                 if reduce is not None:
-                    tally = _Tally(dev, channel, off, count, block, reduce)
+                    tally = _Tally(dev, channel, off, count, block, reduce, find.get("clip_level", gains.CLIP_LEVEL))
                     x, m = tally.read(timeout, on_drop, retries, tuned)
                 else:
                     tally = None
@@ -185,7 +186,7 @@ def _unclipped(dev, x, m, keeping, tiles, find, read_args, tally=None):
 
     def clips(y):
         if tally is not None:   # (the blocks were counted as they were read: `reduce` made the samples into something else)
-            return tally.clip > max_clip
+            return tally.judged > max_clip
         return gains.clip_fraction(y, level) > max_clip
 
     def again(db):
