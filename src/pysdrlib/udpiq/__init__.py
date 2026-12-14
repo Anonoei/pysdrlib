@@ -42,7 +42,7 @@ group). `pysdrlib record udpiq://:5004 --rate 2e6 -o cap.sigmf` records one.
 - There is no authentication: any host that can reach the port can send, and what it sends is read as samples. Bind
   `127.0.0.1`, or the one interface the sender is on, if that matters.
 - It is not listed by `pysdrlib.find()`: there is nothing to enumerate.
-- Python only: the socket is read with Python's own, so there is nothing to build. TCP is `pysdrlib.tcpiq`.
+- The socket is read on a thread of the extension's, without the GIL. TCP is `pysdrlib.tcpiq`.
 """
 from .udpiq import UdpIq
 from ..base.convert import NAMES as FORMATS   # the sample_format names open() takes

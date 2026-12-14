@@ -39,6 +39,8 @@ Radios
 Radios
 - `open("a,b/")` (and `"a,b/<driver>"`) picks among the servers named, as `open("*/", servers=[...])` does; `--remote` given twice
   does the same. `open("*/", watch=True)` looks at a radio one of the servers hosts, the one receiving first.
+- `udpiq` reads its socket on a thread of the extension's, without the GIL, as `tcpiq` does: a fast stream no longer competes
+  with the program's own threads for the interpreter. Its `peer` log line ("samples from ...") is gone; `peer` says it.
 - `pysdrlib.get_include()` has `pysdrlib/convert/cpu.hpp` too: what the CPU can run (`hw::cpu().avx2`, `.avx512`; `PYSDRLIB_SIMD`
   caps it), for a program that builds its own kernels with the same levels.
 - `Device.now()` is the time `start_tx(at=)` and `start_rx(at=)` take, now: the radio's clock where it times transmits, else the

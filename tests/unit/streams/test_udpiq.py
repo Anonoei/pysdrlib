@@ -1,4 +1,4 @@
-"""udpiq: raw I/Q in UDP datagrams, over the loopback (no hardware). Python only: nothing to build beyond _samples"""
+"""udpiq: raw I/Q in UDP datagrams, over the loopback (no hardware)"""
 import socket
 import time
 
