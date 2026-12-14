@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 
 from pysdrlib import err, units
-from pysdrlib.base import capture
+from pysdrlib.base import sweep as capture
 
 
 class Fake:

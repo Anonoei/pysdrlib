@@ -326,7 +326,7 @@ def test_tracking_leaves_room_over_bursts_without_being_asked(mode):
 
 
 def test_find_gain_takes_the_length_of_a_look_in_seconds(monkeypatch):
-    from pysdrlib.base import capture
+    from pysdrlib.base import gainsearch as capture
     with pysdrlib.open("sim", **SIM) as sdr:
         sdr.initialize(freq=100e6, rate=1e6)
         counts = []
@@ -384,7 +384,7 @@ def test_only_a_tracking_mode_is_left_to_the_program():
 
 
 def test_one_list_of_gain_words():
-    from pysdrlib.base import capture
+    from pysdrlib.base import gainsearch as capture
     assert units.GAIN_SEARCHES == tuple(capture.AUTO) and units.GAIN_MODES == ("agc", *track.MODES)
     for word in units.GAIN_SEARCHES + units.GAIN_MODES:
         assert units.parse_gain(word.upper()) == word
@@ -401,7 +401,7 @@ def test_set_rx_gain_takes_a_gain_mode():
 
 
 def test_initialize_sets_the_lo_offset_before_it_searches(monkeypatch):
-    from pysdrlib.base import capture
+    from pysdrlib.base import gainsearch as capture
     with pysdrlib.open("sim", **SIM) as sdr:
         order, real = [], capture.find_gain
         monkeypatch.setattr(sdr, "set_rx_lo_offset", lambda hz, *a, **k: order.append(("lo", hz)))

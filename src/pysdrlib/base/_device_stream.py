@@ -7,7 +7,7 @@ import numpy as np
 from numpy.typing import NDArray
 from .. import err
 from . import caps as _caps
-from . import capture as _capture
+from . import gainsearch as _gainsearch, sweep as _sweep
 from . import gain as _gain
 from . import settings
 from . import levels as _levels
@@ -417,7 +417,7 @@ class _Stream:
         keep: hold the gain from step to step, for a sweep that goes on (`repeat`): True, or {"step_db": 3.0, "up_every": 8}.
         `gain` is set (or searched for, "auto") at the first step only; a step that clips has its gain stepped down by
         `step_db` and is read again; every `up_every` steps one `step_db` more gain is tried, and kept unless that step clips"""
-        return _capture.sweep(self, start, stop, step, count, timeout, meta, channel, repeat, offset, skip, on_drop,
+        return _sweep.sweep(self, start, stop, step, count, timeout, meta, channel, repeat, offset, skip, on_drop,
                               retries, gain, like, find, keep)
     def find_gain(self, channel=0, count=65536, max_clip=_gain.MAX_CLIP, clip_level=_gain.CLIP_LEVEL, headroom_db=None, confirm=None,
                   timeout=None, skip=0, capture=None, goal="clip", report=False, knee_margin_db=6.0, near=None, seconds=None,
@@ -479,7 +479,7 @@ class _Stream:
         a dB or two). Spurs of the radio's own (clocks, the ADC: they don't grow with the gain) are left out of that,
         and listed in `report`'s `spurs_hz`. On a radio with several
         stages, the splits of the gain chosen are compared, and the one with the least noise for the gain kept, if
-        it beats the radio's own split by over 0.5 dB, twice, by the gain the strong signals show (`capture.best_split`:
+        it beats the radio's own split by over 0.5 dB, twice, by the gain the strong signals show (`gainsearch.best_split`:
         gain nearer the antenna lowers the
         noise figure, where the antenna's noise doesn't dominate); the split set is `report`'s `stages_db`. A later
         `set_rx_gain` puts the radio's own split back. DC offset and LO leakage don't go with gain: `report`'s `dc_db` says how
@@ -493,7 +493,7 @@ class _Stream:
         channels = (channel,) if np.isscalar(channel) else tuple(channel)
         count = _track.look_count(self, channels, count, seconds)
         before = {ch: self.get_rx_gains_db(channel=ch) for ch in channels} if self._state["rx"] else {}
-        found = _capture.find_gain(self, channel, count, max_clip, clip_level, headroom_db, confirm, timeout, skip, capture,
+        found = _gainsearch.find_gain(self, channel, count, max_clip, clip_level, headroom_db, confirm, timeout, skip, capture,
                                    goal, report, knee_margin_db, near, signal, empty)
         self._mark_found_gains(before)
         return found

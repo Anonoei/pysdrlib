@@ -6,7 +6,7 @@ import zmq
 from .. import err, units
 from ..base import caps as _caps
 from ..base import convert
-from ..base import capture as _capture
+from ..base import gainsearch as _capture
 from ..base import gain as _gain
 from ..base import track as _track
 from ..base.device import Device

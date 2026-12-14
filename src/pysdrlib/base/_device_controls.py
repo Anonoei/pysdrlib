@@ -3,7 +3,7 @@ import contextlib
 import time
 
 from .. import err
-from . import capture as _capture, settings
+from . import loopback as _loopback, settings
 
 
 class _Controls:
@@ -324,7 +324,7 @@ class _Controls:
         Returns {"seconds", "samples" (at "rate"), "rate", "spread" (seconds the runs differ by), "runs", "peak_db" (the
         quietest run's correlation peak over its floor), "freq"}"""
         self._ensure_open("measure_tx_rx_latency")
-        return _capture.measure_tx_rx_latency(self, burst_seconds, repeat, timeout)
+        return _loopback.measure_tx_rx_latency(self, burst_seconds, repeat, timeout)
     @contextlib.contextmanager
     def host_clock_starts(self):
         """While inside, `start_tx(at=)` takes the computer's clock even on a radio with a clock of its own, as a radio with
@@ -367,7 +367,7 @@ class _Controls:
         Returns {"seconds" (the lead now in effect), "error" (how late the burst was before it), "spread" (of the runs),
         "runs", "clock_error" (the computer's and the radio's clocks, as far as they were compared), "peak_db", "rate", "freq"}"""
         self._ensure_open("measure_tx_start_latency")
-        return _capture.measure_tx_start_latency(self, burst_seconds, repeat, timeout)
+        return _loopback.measure_tx_start_latency(self, burst_seconds, repeat, timeout)
     def _need_clock(self, what):
         self._ensure_open(what)
         if not self.caps.hardware_time:

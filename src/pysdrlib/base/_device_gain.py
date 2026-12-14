@@ -2,7 +2,7 @@
 import time
 from .. import err
 from .. import units
-from . import capture as _capture
+from . import gainsearch as _capture
 from . import gain as _gain
 from . import track as _track
 

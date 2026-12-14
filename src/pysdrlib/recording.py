@@ -27,7 +27,7 @@ from typing import Optional
 import numpy as np
 
 from . import err, logger, settings
-from .base import capture as _capture
+from .base import gainsearch as _capture
 from .file.replay import check_not_the_recording
 from .file.sink import FileSink
 

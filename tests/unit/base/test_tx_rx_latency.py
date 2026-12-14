@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 
 from pysdrlib import err
-from pysdrlib.base import capture
+from pysdrlib.base import loopback as capture
 from pysdrlib.base.caps import Capabilities, from_json, without_tx
 
 RATE = 1e6

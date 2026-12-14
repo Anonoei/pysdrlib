@@ -75,7 +75,7 @@ pysdrlib info                     # this installation: libraries, udev, radios, 
 | `base/device.py` | `Device`: the API every driver presents, and the generic logic (gain and tuning, range checks, `read`/`stream`, the hooks a driver overrides); what it delegates to is below |
 | `base/lifetime.py` | The open devices, closed at exit and on signals |
 | `base/gain.py` | Gain arithmetic (pure): the split of a total, the settings a device can make, `clip_fraction` |
-| `base/capture.py` | The `sweep` and `find_gain` algorithms, over a device's public calls (documented on `Device`) |
+| `base/sweep.py`, `base/gainsearch.py`, `base/loopback.py` | The `sweep`, `find_gain` and latency-measurement algorithms, over a device's public calls (documented on `Device`) |
 | `base/_device_*.py` | The rest of `Device`, a mixin a subject: `tuning`, `gain`, `controls`, `info`, `stream`, and `hooks` (what a driver overrides) |
 | `base/rxstate.py`, `base/tx.py` | The receive stream's state (indices, discards, changes, timestamps, `RxMeta`, lining channels up); the transmit queue state and `write`'s loop |
 | `base/native.py` | `NativeDevice`: a `Device` over a compiled extension that streams on its own thread without the GIL |

@@ -34,7 +34,7 @@ import numpy as np
 from .. import _env, logger
 from .. import err, units
 from . import caps as _caps
-from . import capture as _capture
+from . import gainsearch as _capture
 from . import gain as _gain
 from . import track as _track
 from . import lifetime
