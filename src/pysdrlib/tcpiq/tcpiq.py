@@ -4,14 +4,14 @@ import time
 
 from ..base import convert
 from ..base.caps import Capabilities, Range
-from ..base.native import NativeDevice
+from ..base.source import StreamSource
 from ..base.stream import RxEvent
 from .. import err, warn
 from . import settings
 
 from . import lib
 
-class TcpIq(NativeDevice):
+class TcpIq(StreamSource):
     """Samples over TCP, raw interleaved I/Q. Connect to a server that sends them (`host`, `port`), or listen for a
     client that does (`listen=True`). `freq` and `rate` say what the stream is (nothing is sent back).
 
@@ -234,14 +234,3 @@ class TcpIq(NativeDevice):
             return (f"the client dropped {gone:.1f}s ago and has not reconnected (reconnect_timeout {limit:g}s); "
                     "still listening: reading works again once one connects")
         return None
-
-    def _set_rx_freq(self, freq, channel=0):
-        pass   # declared, not sent: the sender decides what it streams
-
-    def _set_rx_gain(self, gain, channel=0):
-        return {}   # a stream has no gain to set (initialize asks)
-
-    def _set_rx_channels(self, channels):
-        pass
-    def _set_tx_channels(self, channels):
-        pass

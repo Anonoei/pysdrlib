@@ -8,11 +8,11 @@ from .. import err
 from ..base import convert
 from ..base.caps import Capabilities, Range
 from ..base.lib import samples as _samples
-from ..base.native import NativeDevice
+from ..base.source import StreamSource
 from . import ring, stream
 
 
-class ShmDevice(NativeDevice):
+class ShmDevice(StreamSource):
     """A stream published on this machine by `ShmStream`, received like a radio: the same `read`, `stream`, `RxMeta`
     and drop reporting.
 
@@ -254,9 +254,6 @@ class ShmDevice(NativeDevice):
             self._thread = None
         super()._stop_rx()
 
-    def _set_rx_freq(self, freq, channel=0):
-        pass   # the publisher's (caps hold it to that)
-
     def _set_rx_sample_rate(self, rate, channel=0):
         if self._thread is None:
             return   # (start_rx sizes the queue)
@@ -265,8 +262,3 @@ class ShmDevice(NativeDevice):
         else:
             self._watchdog.set_rate(self._rx_rate)
 
-    def _set_rx_gain(self, gain, channel=0):
-        pass   # no stages: a total of 0 dB
-
-    def _set_rx_channels(self, channels):
-        pass

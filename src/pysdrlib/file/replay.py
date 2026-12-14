@@ -13,7 +13,7 @@ import numpy as np
 from ..base import convert
 from ..base.caps import Capabilities, Range
 from ..base.lib import samples as _samples
-from ..base.native import NativeDevice
+from ..base.source import StreamSource
 from .. import err
 from .file import File
 from .sink import FileSink
@@ -33,7 +33,7 @@ def check_not_the_recording(f, tx_path, name="tx_path", doing="transmitting"):
     if any(_same_file(r, w) for r in reads for w in writes):
         raise ValueError(f"{name}={str(tx_path)!r} is the recording being played ({f.path}): {doing} would erase it")
 
-class Replay(NativeDevice):
+class Replay(StreamSource):
     """A recording, received like a radio: the same `read`, `stream`, `RxMeta` and drop reporting, from a thread that
     delivers it in blocks at its sample rate (or as fast as it is read, `realtime=False`).
 
@@ -328,9 +328,6 @@ class Replay(NativeDevice):
     def _set_rx_sample_rate(self, rate, channel=0):
         if not self.state["rx"]:
             self._rate_changed()
-    def _set_rx_gain(self, gain, channel=0):
-        return {}
-
     # --- transmitting, into tx_path --- #
     def _set_tx_freq(self, freq, channel=0):
         self.sink.retune(freq)
@@ -387,7 +384,4 @@ class Replay(NativeDevice):
         tx = self._tx
         sent = self._sent(time.perf_counter())
         return {"written": tx["written"], "sent": sent, "underruns": tx["underruns"], "pending": tx["written"] - sent}
-    def _set_rx_channels(self, channels):
-        pass
-    def _set_tx_channels(self, channels):
-        pass
+

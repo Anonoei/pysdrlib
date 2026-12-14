@@ -11,10 +11,10 @@ from .. import err, logger
 from ..base import convert
 from ..base.caps import Capabilities, Range
 from ..base.lib import samples as _samples
-from ..base.native import NativeDevice
+from ..base.source import StreamSource
 
 
-class UdpIq(NativeDevice):
+class UdpIq(StreamSource):
     """Raw interleaved I/Q in UDP datagrams: the socket is bound at `open`, and what arrives is received like a radio's
     samples. `freq` and `rate` say what the stream is (nothing is sent back).
 
@@ -153,17 +153,5 @@ class UdpIq(NativeDevice):
         self._receiving = False
         super()._stop_rx()
 
-    def _set_rx_freq(self, freq, channel=0):
-        pass   # declared, not sent: the sender decides what it streams
-
     def _set_rx_sample_rate(self, rate, channel=0):
         self._rate_changed()
-
-    def _set_rx_gain(self, gain, channel=0):
-        return {}   # a stream has no gain to set
-
-    def _set_rx_channels(self, channels):
-        pass
-
-    def _set_tx_channels(self, channels):
-        pass
