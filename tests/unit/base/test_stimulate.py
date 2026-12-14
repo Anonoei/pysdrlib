@@ -197,3 +197,13 @@ def test_a_host_too_busy_to_write_in_time_starts_the_stimulus_again_further_ahea
         x, m = dev.stimulate(burst, 0.1)
         assert len(calls) == 2 and calls[1] - calls[0] > 0.0
         assert len(x) > len(burst)
+
+
+def test_a_long_read_of_the_newest_tells_its_progress():
+    import pysdrlib
+    with pysdrlib.open("sim") as sdr:
+        sdr.initialize(freq=100e6, rate=1e6)
+        sdr.start_rx()
+        seen = []
+        x = sdr.read(300_000, timeout=5, latest=True, progress=lambda done, total, part: seen.append(done))
+        assert len(x) == 300_000 and seen[-1] == 300_000 and len(seen) > 1

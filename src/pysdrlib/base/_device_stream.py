@@ -69,7 +69,7 @@ class _Stream:
         progress: for a long read, `progress(done, count, samples)` is called after each piece (about 0.1 s of samples, at most
         `settings.device.PROGRESS_BLOCK`) with what has been read so far and the piece just read; it returns True to end the read
         there (what was read is returned, fewer than `count`). The result is the whole, its `RxMeta` joined (`RxMeta.join`).
-        One channel, not with `latest`"""
+        One channel. With `latest`, the first piece is the newest there is and the rest follow it"""
         if progress is not None:
             return self._read_progress(count, timeout, meta, channel, on_drop, latest, port, at_gain, progress)
         check_on_drop(on_drop)
@@ -87,15 +87,15 @@ class _Stream:
 
     def _read_progress(self, count, timeout, meta, channel, on_drop, latest, port, at_gain, progress):
         """`read(progress=)`: the read in pieces, each told to `progress`, as one block"""
-        if latest or (channel is not None and not np.isscalar(channel)) or (port is not None and not isinstance(port, str)):
-            raise err.InvalidValue("read: progress is for one channel, not with latest")
+        if (channel is not None and not np.isscalar(channel)) or (port is not None and not isinstance(port, str)):
+            raise err.InvalidValue("read: progress is for one channel")
         count = int(count)
         ch = 0 if channel is None else channel
         rate = self.get_rx_sample_rate(ch) or self.caps.default_rate or 1e6
         piece = max(1, min(int(rate * 0.1), settings.device.PROGRESS_BLOCK))
         parts, metas, done = [], [], 0
         while done < count:
-            x, m = self.read(min(piece, count - done), timeout, True, channel, on_drop, False, port, at_gain)
+            x, m = self.read(min(piece, count - done), timeout, True, channel, on_drop, latest and not parts, port, at_gain)
             parts.append(x)
             metas.append(m)
             done += len(x)

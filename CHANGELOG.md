@@ -51,7 +51,7 @@ Radios
 Recording and gain
 - `pysdrlib.record(..., stop=event)` ends the recording when a `threading.Event` is set.
 - `read(count, progress=f)` reads a long block in pieces, calling `f(done, count, piece)` after each (True ends it early), and
-  returns the whole.
+  returns the whole; with `latest=True` the first piece is the newest there is.
 - `find_gain(signal=(lo, hi), empty=(lo, hi))` finds the gain with the best SNR of one band over another that has none, less any
   line that shows in the empty band at some gains only (distortion and spurs); `report=True` has the empty band's floor at each.
 - `sweep(keep=True)` holds the gain from tile to tile for a sweep that goes on: a tile that clips steps it down and is read
