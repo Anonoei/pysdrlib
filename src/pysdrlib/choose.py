@@ -185,6 +185,40 @@ def problems(caps, spec) -> list:
     return out
 
 
+def _grant_freq(caps, value, spec, out):
+    granted_, chain = _freq_granted(caps, value)
+    if chain is not _caps.IDENTITY:
+        lo, hi = _caps.span(value)
+        out["if_freq"] = chain.to_if(lo) if lo == hi else list(chain.span_to_if(lo, hi))
+        out["antenna"] = chain.antenna or chain.port
+        out["inverted"] = chain.invert
+    return granted_
+
+
+def _grant_rate(caps, value, spec, out):
+    rx_rates = caps.rx_rates or caps.rates
+    top = caps.max_rate(spec.get("channels", 1))
+    return min(_caps.at_least(rx_rates, value) or top, top) if rx_rates else value
+
+
+def _grant_bandwidth(caps, value, spec, out):
+    top = _bandwidth_limit(caps)
+    return min(value, top) if top is not None else value
+
+
+def _grant_channels(caps, value, spec, out):
+    return min(value, caps.channels.get("rx", 1))
+
+
+def _grant_tx(caps, value, spec, out):
+    return bool(value and caps.channels.get("tx", 0))
+
+
+# what each key of a spec is granted: (caps, asked value, the whole spec, the dict the result fills) -> the value
+_GRANT = {"freq": _grant_freq, "rate": _grant_rate, "bandwidth": _grant_bandwidth, "channels": _grant_channels,
+          "tx": _grant_tx}
+
+
 def granted(caps, spec) -> dict:
     """What the radio can do nearest to `spec`: for each key the value it would give (a frequency pair is the span clipped
     to what it tunes; a rate is the slowest it runs at that is not below the asked one, else its top; a key the radio puts no
@@ -193,27 +227,27 @@ def granted(caps, spec) -> dict:
     spec = normalize(spec)
     out = {}
     for key, value in spec.items():
-        if key == "freq":
-            out[key], chain = _freq_granted(caps, value)
-            if chain is not _caps.IDENTITY:
-                lo, hi = _caps.span(value)
-                out["if_freq"] = chain.to_if(lo) if lo == hi else list(chain.span_to_if(lo, hi))
-                out["antenna"] = chain.antenna or chain.port
-                out["inverted"] = chain.invert
-        elif key == "rate":
-            rx_rates = caps.rx_rates or caps.rates
-            top = caps.max_rate(spec.get("channels", 1))
-            out[key] = min(_caps.at_least(rx_rates, value) or top, top) if rx_rates else value
-        elif key == "bandwidth":
-            top = _bandwidth_limit(caps)
-            out[key] = min(value, top) if top is not None else value
-        elif key == "channels":
-            out[key] = min(value, caps.channels.get("rx", 1))
-        else:
-            out[key] = bool(value and caps.channels.get("tx", 0))
+        out[key] = _GRANT[key](caps, value, spec, out)
     return out
 
 
+def _cost_freq(asked, got):
+    a, b = _caps.span(asked), _caps.span(got)
+    scale = max(abs(a[1] - a[0]), abs(a[0]), 1.0)
+    return min(1.0, (abs(a[0] - b[0]) + abs(a[1] - b[1])) / scale)
+
+
+def _cost_tx(asked, got):
+    return 1.0
+
+
+def _cost_number(asked, got):
+    a, b = _caps.span(asked), _caps.span(got)
+    return min(1.0, abs(a[0] - b[0]) / max(abs(a[0]), 1.0))
+
+
+# how far a granted value is from the asked one, as the share of the key unmet (1.0 is all of it)
+_COST = {"freq": _cost_freq, "tx": _cost_tx, "rate": _cost_number, "bandwidth": _cost_number, "channels": _cost_number}
 
 
 def score(caps, spec) -> tuple:
@@ -226,17 +260,10 @@ def score(caps, spec) -> tuple:
     for key, value in spec.items():
         if got[key] == value:
             continue
-        a, b = _caps.span(value), _caps.span(got[key])
-        if key == "freq":
-            scale = max(abs(a[1] - a[0]), abs(a[0]), 1.0)
-            cost = min(1.0, (abs(a[0] - b[0]) + abs(a[1] - b[1])) / scale)
-        elif key == "tx":
-            cost = 1.0
-        else:
-            cost = min(1.0, abs(a[0] - b[0]) / max(abs(a[0]), 1.0))
-            if key == "rate" and b[0] > a[0]:
-                total += cost * settings.choose.OVER
-                continue
+        cost = _COST[key](value, got[key])
+        if key == "rate" and _caps.span(got[key])[0] > _caps.span(value)[0]:
+            total += cost * settings.choose.OVER
+            continue
         missed += 1
         total += cost
     return missed, total
