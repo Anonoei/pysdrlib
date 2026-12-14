@@ -37,7 +37,7 @@ test = ["pytest", "pytest-xdist", "pybind11>=2.13", "setuptools>=77.0", "pysdrli
 docs = ["zensical>=0.1.3", "mkdocstrings-python>=2.0", "numpy", "pyzmq", "zeroconf"]   # (the last three: the command line page is written from the parsers)
 # setuptools, numpy and pybind11: build_ext -i runs without build isolation; pybind11-stubgen: the extensions' .pyi
 dev = ["pysdrlib[remote,test,docs]", "twine", "build", "bumpver", "setuptools>=77.0", "numpy", "pybind11>=2.13",
-       "pybind11-stubgen", "matplotlib"]
+       "pybind11-stubgen", "matplotlib", "ruff==0.17.6"]   # (ruff: the version CI's Lint job pins)
 
 [project.scripts]
 pysdrlib = "pysdrlib.cli:main"

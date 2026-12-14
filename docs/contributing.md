@@ -173,7 +173,7 @@ checks:
 
 `pytest` runs without hardware. Drivers are tested over fakes of their extensions (`tests/support/devices.py`: a `Spec` per
 driver puts it under every contract test), and the rest over the simulated radio. Tests for a driver whose vendor
-library isn't there are skipped.
+library isn't there are skipped. `ruff check` (syntax errors and pyflakes, configured in `pyproject.toml`; the `dev` extra installs the version CI pins) passes too.
 
 Tests are in `tests/unit/<area>/`: `api` (finding, naming and opening radios), `base` (what every `Device` does),
 `native` (the C++), `drivers`, `sim` (and the air), `file`, `streams` (`shm`, `tcpiq`, `udpiq`), `remote`, `cli`, `ext`
