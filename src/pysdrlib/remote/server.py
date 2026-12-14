@@ -33,7 +33,7 @@ from . import protocol
 from . import settings
 from .worker import DeviceWorker, Sockets
 from .. import choose   # noqa: F401 (what `Server` chooses with)
-from ._server_common import OPERATOR_ONLY, _clean, _program   # noqa: F401 (OPERATOR_ONLY is read from here)
+from ._server_common import OPERATOR_ONLY, _clean, _program, take_request, unpack_request   # noqa: F401 (OPERATOR_ONLY is read from here)
 from ._server_requests import _Requests
 from ._server_choosing import _Choosing
 
@@ -210,15 +210,11 @@ class Server(_Requests, _Choosing):
         while not self._stop.is_set():
             try:
                 if self._c2.poll(settings.server.POLL_MS):
-                    frames = self._c2.recv_multipart(copy=False)
-                    self._request.peer = protocol.peer_of(frames[-1])
-                    frames = [f.bytes for f in frames]
-                    ident, req_id, op = frames[0], None, None
+                    ident, self._request.peer, frames = take_request(self._c2)
+                    req_id, op = None, None
                     began = time.monotonic()
                     try:
-                        if len(frames) != 2:   # a request is the sender's identity and one frame
-                            raise err.ProtocolError(f"a request is one frame, not {len(frames) - 1}")
-                        msg = protocol.unpack(frames[1])
+                        msg = unpack_request(frames)
                         req_id, op = msg.get("id"), _clean(msg.get("op"))
                         reply = protocol.ok(req_id, self._dispatch(msg))
                     except Exception as e:

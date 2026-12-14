@@ -12,3 +12,20 @@ def _program(name):
     if name is None:
         return None
     return _clean(name) or None
+
+
+def take_request(sock):
+    """One request off a router socket: (the sender's identity, its address as the transport gives it, the frames after
+    the identity). The caller answers with `sock.send_multipart([ident, reply])`"""
+    frames = sock.recv_multipart(copy=False)
+    peer = protocol.peer_of(frames[-1])
+    frames = [f.bytes for f in frames]
+    return frames[0], peer, frames[1:]
+
+
+def unpack_request(frames):
+    """The message in a request's frames (what follows the identity): a request is one frame"""
+    from .. import err
+    if len(frames) != 1:
+        raise err.ProtocolError(f"a request is one frame, not {len(frames)}")
+    return protocol.unpack(frames[0])

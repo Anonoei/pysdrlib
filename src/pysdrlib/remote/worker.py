@@ -17,6 +17,7 @@ from .. import err
 from .. import logger
 from . import protocol
 from . import settings
+from ._server_common import take_request, unpack_request
 from .publisher import Publisher
 
 
@@ -403,14 +404,10 @@ class DeviceWorker:
             try:
                 if not self.ctrl.poll(settings.server.POLL_MS):
                     continue
-                frames = self.ctrl.recv_multipart(copy=False)
-                self._peer = protocol.peer_of(frames[-1])
-                frames = [f.bytes for f in frames]
-                ident, req_id = frames[0], None
+                ident, self._peer, frames = take_request(self.ctrl)
+                req_id = None
                 try:
-                    if len(frames) != 2:   # a request is the sender's identity and one frame
-                        raise err.ProtocolError(f"a request is one frame, not {len(frames) - 1}")
-                    msg = protocol.unpack(frames[1])
+                    msg = unpack_request(frames)
                     req_id = msg.get("id")
                     self._reply_stream = self._reply_now = None
                     result = self._handle(msg)

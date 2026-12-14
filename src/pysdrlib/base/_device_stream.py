@@ -168,18 +168,21 @@ class _Stream:
             self._skip_to_latest(int(count), (channel,) if np.isscalar(channel) else tuple(channel))
         if not np.isscalar(channel):
             out, metas = self._read_aligned(int(count), timeout, True, tuple(channel))
-            self._announce(metas)
-            gap_check(on_drop, out, metas)
-            if self._trackers:
-                self._track_read(tuple(channel), out, metas)
+            self._delivered(tuple(channel), out, metas, on_drop)
             return (out, metas) if meta else out
         out = np.empty(int(count), dtype=np.complex64)
         m = self._read_into(out, timeout, channel)
-        self._announce(m)
-        gap_check(on_drop, out, m)
-        if self._trackers:
-            self._track_read((channel,), out[None], [m])
+        self._delivered((channel,), out[None], [m], on_drop, one=m)
         return (out, m) if meta else out
+
+    def _delivered(self, channels, samples, metas, on_drop=None, one=None, check=True):
+        """What a read does with what it returns: announce the metadata, report gaps to `on_drop` (`check`), and feed the
+        trackers. `samples` is (channels, n); `one` is the single channel's RxMeta, when it read one"""
+        self._announce(metas if one is None else one)
+        if check:
+            gap_check(on_drop, samples[0] if one is not None else samples, metas if one is None else one)
+        if self._trackers:
+            self._track_read(channels, samples, metas)
 
     def _port_channels(self, port, channel):
         """The channel (or channels) `read(port=...)` reads: each port named must be the one its channel is receiving on"""
@@ -253,10 +256,7 @@ class _Stream:
         except err.StreamStalled as exc:
             self._announce_stall(exc, channel)
             raise
-        self._announce(m)
-        gap_check(on_drop, out, m)
-        if self._trackers:
-            self._track_read((channel,), out[None], [m])
+        self._delivered((channel,), out[None], [m], on_drop, one=m)
         return (len(out), m) if meta else len(out)
     def stream(self, count, timeout=None, meta=False, channel=0, flush=True, on_drop=None, latest=False, stop=None,
                cut=False, heard=None, context=False):
@@ -300,14 +300,10 @@ class _Stream:
             if np.isscalar(channel):
                 x = np.empty(count, dtype=np.complex64)
                 m = self._read_into(x, timeout, channel, until=until)
-                self._announce(m)
-                if self._trackers:
-                    self._track_read((channel,), x[None], [m])
+                self._delivered((channel,), x[None], [m], one=m, check=False)
                 return x, m
             x, metas = self._read_aligned(count, timeout, True, tuple(channel), until=until)
-            self._announce(metas)
-            if self._trackers:
-                self._track_read(tuple(channel), x, metas)
+            self._delivered(tuple(channel), x, metas, check=False)
             return x, metas
         except ShortRead as short:
             if not ended[1] or not np.isscalar(channel) or short.meta is None:
