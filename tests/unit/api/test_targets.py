@@ -9,6 +9,11 @@ from pysdrlib import targets
 from pysdrlib.targets import Target, parse_target
 
 
+@pytest.fixture(autouse=True)
+def _mdns_alone(mdns_alone):
+    yield
+
+
 @pytest.mark.parametrize("text, expect", [
     ("hackrf", Target(None, "hackrf")),
     ("hackrf@0000a06", Target(None, "hackrf", "0000a06")),

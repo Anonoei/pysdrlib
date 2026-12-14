@@ -13,6 +13,11 @@ from pysdrlib.remote import Client, Server, inventory
 SIM = {"realtime": False, "block_samples": 8192}
 
 
+@pytest.fixture(autouse=True)
+def _mdns_alone(mdns_alone):
+    yield
+
+
 def caps(freq=((1e6, 6e9),), rates=((1e6, 20e6),), tx=0, rx=1, bw=()):
     return Capabilities(driver="x", channels={"rx": rx, "tx": tx}, freq=[Range(*r) for r in freq],
                         rates=[Range(*r) for r in rates], bandwidths={"rx": [Range(*r) for r in bw], "tx": []})

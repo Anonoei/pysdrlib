@@ -1,6 +1,8 @@
 import os
+import socket
 import sys
 import tempfile
+import time
 
 # Each xdist worker is one process: its math libraries stay at one thread, so `-n auto` doesn't oversubscribe. Before
 # anything imports numpy
@@ -89,3 +91,23 @@ def hardware(spec):
     if not spec.present(native):
         pytest.skip(f"no {spec.name} device attached")
     return native
+
+
+MDNS_LOCK_PORT = 47653
+
+
+@pytest.fixture
+def mdns_alone():
+    """Of the tests that listen for or announce servers on the network, one runs at a time on a machine: several processes
+    answering mDNS at once miss each other, as under `pytest -n`. The lock is a bound localhost port, which a process that
+    dies lets go of"""
+    deadline = time.monotonic() + 300
+    with socket.socket() as lock:
+        while True:
+            try:
+                lock.bind(("127.0.0.1", MDNS_LOCK_PORT))
+                break
+            except OSError:
+                assert time.monotonic() < deadline, f"port {MDNS_LOCK_PORT} stayed taken"
+                time.sleep(0.1)
+        yield
