@@ -41,8 +41,9 @@ Radios
   does the same. `open("*/", watch=True)` looks at a radio one of the servers hosts, the one receiving first.
 - `udpiq` reads its socket on a thread of the extension's, without the GIL, as `tcpiq` does: a fast stream no longer competes
   with the program's own threads for the interpreter. Its `peer` log line ("samples from ...") is gone; `peer` says it.
-- `pysdrlib.get_include()` has `pysdrlib/convert/cpu.hpp` too: what the CPU can run (`hw::cpu().avx2`, `.avx512`; `PYSDRLIB_SIMD`
-  caps it), for a program that builds its own kernels with the same levels.
+- `pysdrlib.get_include()` has `pysdrlib/convert/cpu.hpp` too: what the CPU can run (`hw::cpu().avx2`, `.avx512`; `hw::simd_level("MY_SIMD")`
+  is the widest level capped by a variable of the program's own, `PYSDRLIB_SIMD` by default, and `HW_TARGET("avx2")` marks a
+  function built for one), for a program that builds its own kernels with the same levels.
 - `Device.now()` is the time `start_tx(at=)` and `start_rx(at=)` take, now: the radio's clock where it times transmits, else the
   computer's, so a program needs no `get_time()` for one radio and `time.time()` for another.
 - `set_rx_sample_rate(rate, exact=True)` and `initialize(rate=..., exact_rate=True)` raise when the radio can only come near the
