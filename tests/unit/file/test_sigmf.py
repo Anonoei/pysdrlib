@@ -605,3 +605,44 @@ class TestMetadataByDefault:
         assert not FileSink(tmp_path / "x.cf32", append=True).sigmf
         with pytest.raises(ValueError, match="sigmf=False"):
             FileSink(tmp_path / "x.ci4", sigmf=True)
+
+class TestMalformedMetadata:
+    """Metadata that is the wrong shape is a ValueError naming the file and the field, not a TypeError or an accepted value"""
+
+    GLOBAL = {"core:datatype": "cf32_le", "core:sample_rate": 1e6}
+
+    def meta(self, tmp_path, glob=None, **sections):
+        base = tmp_path / "bad.sigmf-meta"
+        base.write_text(json.dumps({"global": {**self.GLOBAL, **(glob or {})}, **sections}).replace("1e999", "Infinity"))
+        (tmp_path / "bad.sigmf-data").write_bytes(b"")
+        return tmp_path / "bad"
+
+    @pytest.mark.parametrize("sections, field", [
+        ({"captures": None}, "captures"),
+        ({"captures": [5]}, "captures"),
+        ({"captures": [{"core:sample_start": "x"}]}, "core:sample_start"),
+        ({"captures": [{"core:sample_start": 2 ** 70}]}, "core:sample_start"),
+        ({"captures": [{"core:sample_start": 0, "core:frequency": "x"}]}, "core:frequency"),
+        ({"annotations": "../x"}, "annotations"),
+        ({"annotations": [{"core:sample_start": None}]}, "core:sample_start"),
+    ])
+    def test_wrong_sections(self, tmp_path, sections, field):
+        with pytest.raises(ValueError, match=field) as e:
+            sigmf.read(self.meta(tmp_path, **sections))
+        assert "bad.sigmf-meta" in str(e.value)
+
+    @pytest.mark.parametrize("rate", ["x", True, "inf", "1e6"])
+    def test_wrong_rates(self, tmp_path, rate):
+        with pytest.raises(ValueError, match="core:sample_rate"):
+            sigmf.read(self.meta(tmp_path, glob={"core:sample_rate": rate}))
+
+    def test_a_non_finite_rate(self, tmp_path):
+        path = self.meta(tmp_path)
+        text = (tmp_path / "bad.sigmf-meta").read_text().replace("1000000.0", "-Infinity")
+        (tmp_path / "bad.sigmf-meta").write_text(text)
+        with pytest.raises(ValueError, match="core:sample_rate"):
+            sigmf.read(path)
+
+    def test_a_good_one_still_reads(self, tmp_path):
+        m = sigmf.read(self.meta(tmp_path, captures=[{"core:sample_start": 0, "core:frequency": 100e6}], annotations=[]))
+        assert m.rate == 1e6 and m.captures == [(0, 100e6)]

@@ -16,6 +16,7 @@ FIXED = {   # What stays beside its code: hardware, standards, number formats, w
     "radios.py": "_NETLINK_KOBJECT_UEVENT _WM_DEVICECHANGE _WM_DESTROY _DEVICE_EVENTS",   # (the system's numbers for its device messages)
     "base/stream.py": "_EPOCH_2000",
     "file/sink.py": "_EPOCH_PLAUSIBLE",
+    "file/sigmf.py": "_LIMIT",   # (a sample number or a rate beyond this is no position in any file: not tuned)
     "hackrf/hackrf.py": "BASEBAND_FILTERS",
     "logger.py": "LOG_LEVEL_TRACE",
     "remote/protocol.py": "VERSION NO_INDEX FLAG_PACKED FLAG_BIG_ENDIAN FLAG_SHM FLAG_EVENT MAX_BLOCK_SAMPLES "
