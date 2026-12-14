@@ -10,7 +10,7 @@
 #include <complex>
 #include <cstdint>
 
-#include "convert/cpu.hpp"
+#include "pysdrlib/convert/cpu.hpp"
 
 namespace air {
 

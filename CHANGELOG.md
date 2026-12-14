@@ -39,6 +39,8 @@ Radios
 Radios
 - `open("a,b/")` (and `"a,b/<driver>"`) picks among the servers named, as `open("*/", servers=[...])` does; `--remote` given twice
   does the same. `open("*/", watch=True)` looks at a radio one of the servers hosts, the one receiving first.
+- `pysdrlib.get_include()` has `pysdrlib/convert/cpu.hpp` too: what the CPU can run (`hw::cpu().avx2`, `.avx512`; `PYSDRLIB_SIMD`
+  caps it), for a program that builds its own kernels with the same levels.
 - `Device.now()` is the time `start_tx(at=)` and `start_rx(at=)` take, now: the radio's clock where it times transmits, else the
   computer's, so a program needs no `get_time()` for one radio and `time.time()` for another.
 - `set_rx_sample_rate(rate, exact=True)` and `initialize(rate=..., exact_rate=True)` raise when the radio can only come near the

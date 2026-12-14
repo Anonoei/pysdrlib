@@ -8,14 +8,14 @@
 //     outside_samples(fmt, in, count)          how many components that clamps (integer formats of 8 or 16 bits)
 //
 // The loops are convert/loops.inl's, built for any CPU and with AVX2 (csrc/pysdrlib_native/convert, linked into every
-// extension); the first conversion picks the build this CPU runs (convert/cpu.hpp: PYSDRLIB_SIMD caps it), on every
+// extension); the first conversion picks the build this CPU runs (pysdrlib/convert/cpu.hpp: PYSDRLIB_SIMD caps it), on every
 // platform and compiler. Their arithmetic matches pysdrlib's numpy reference (tests/reference) to the last bit.
 
 #include <complex>
 #include <stdexcept>
 
 #include "hardware_format.hpp"
-#include "convert/cpu.hpp"
+#include "pysdrlib/convert/cpu.hpp"
 #include "convert/table.hpp"
 
 namespace hw {

@@ -438,7 +438,7 @@ CONVERT = NATIVE / "convert"
 CONVERT_DEPENDS = ("include/convert/loops.inl", "include/convert/table.hpp", "include/hardware_format.hpp")
 # The air's mixing loops (include/air/mix_loops.inl), built for any CPU, with AVX2 and with AVX-512, into the sample extension
 AIR = NATIVE / "air"
-AIR_DEPENDS = ("include/air/mix_loops.inl", "include/air/mix.hpp", "include/convert/cpu.hpp")
+AIR_DEPENDS = ("include/air/mix_loops.inl", "include/air/mix.hpp")
 # pysdrlib's FFT (include/pysdrlib/fft, shipped in the package: `pysdrlib.get_include`), built for any CPU and with AVX2,
 # into every extension: the DDC's complex transforms
 FFT = NATIVE / "fft"
@@ -484,7 +484,7 @@ def build_ext_command():
                                   ["-march=x86-64", "-mtune=generic"] if x86 and not msvc else [])
                 obj = self.compiler.object_filenames([src], output_dir=self.build_temp)[0]
                 if self.force or newer([src, *_posix(*(NATIVE / d for d in CONVERT_DEPENDS))], obj):
-                    self.compiler.compile([src], output_dir=self.build_temp, include_dirs=_posix(NATIVE / "include"),
+                    self.compiler.compile([src], output_dir=self.build_temp, include_dirs=_posix(NATIVE / "include", INCLUDE),
                                           extra_postargs=flags)
                 objects.append(obj)
             return objects
@@ -521,8 +521,8 @@ def build_ext_command():
                 src = (AIR / name).as_posix()
                 flags = common + (wide[name] if x86 and name in wide else ["-march=x86-64", "-mtune=generic"] if x86 and not msvc else [])
                 obj = self.compiler.object_filenames([src], output_dir=self.build_temp)[0]
-                if self.force or newer([src, *_posix(*(NATIVE / d for d in AIR_DEPENDS))], obj):
-                    self.compiler.compile([src], output_dir=self.build_temp, include_dirs=_posix(NATIVE / "include"), extra_postargs=flags)
+                if self.force or newer([src, *_posix(*(NATIVE / d for d in AIR_DEPENDS), INCLUDE / "pysdrlib" / "convert" / "cpu.hpp")], obj):
+                    self.compiler.compile([src], output_dir=self.build_temp, include_dirs=_posix(NATIVE / "include", INCLUDE), extra_postargs=flags)
                 objects.append(obj)
             return objects
 
@@ -583,7 +583,7 @@ def pybind_extension(device: str, header_dir, header, extra_sources=(), include_
                        INCLUDE / "pysdrlib" / "fft" / "fft.hpp", INCLUDE / "pysdrlib" / "fft" / "table.hpp",
                        *(shared / f"hardware_{part}.hpp"
                          for part in ("wrapper", "threaded", "pybind", "format", "convert", "rx", "ring", "tx")),
-                       *(shared / "convert" / f for f in ("cpu.hpp", "table.hpp"))),
+                       INCLUDE / "pysdrlib" / "convert" / "cpu.hpp", shared / "convert" / "table.hpp"),
         libraries=list(libraries),
         # windows.h defines min and max as macros, which std::min and std::max then trip over
         define_macros=[("NOMINMAX", None)] if windows else [],
@@ -611,7 +611,7 @@ def samples_extension():
         depends=_posix(INCLUDE / "pysdrlib" / "fft" / "fft.hpp", INCLUDE / "pysdrlib" / "fft" / "table.hpp",
                        shared / "dsp" / "ddc.hpp", shared / "dsp" / "vec.hpp", shared / "air" / "mix.hpp", *(shared / f"hardware_{part}.hpp"
                          for part in ("format", "convert", "ring", "shm", "wrapper", "pybind", "rx", "tx")),
-                       *(shared / "convert" / f for f in ("cpu.hpp", "table.hpp"))),
+                       INCLUDE / "pysdrlib" / "convert" / "cpu.hpp", shared / "convert" / "table.hpp"),
         extra_compile_args=list(FP_FLAGS),   # (its own: Pybind11Extension adds to it)
         cxx_std=17,
     )
