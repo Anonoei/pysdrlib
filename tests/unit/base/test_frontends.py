@@ -266,7 +266,19 @@ def test_antenna_info_names_each_port_chain_and_antenna(sim):
     assert antennas.format_antenna(info[0]["antenna"]).startswith("ANT500 (") and info[1]["antenna"] is None
     sim.set_rx_antenna("B")
     assert [i["selected"] for i in sim.rx_antenna_info()] == [False, True]
-    assert sim.tx_antenna_info() == [{"port": None, "chain": None, "antenna": None, "inverted": False, "selected": True}]
+    assert sim.tx_antenna_info() == [{"port": None, "label": "", "chain": None, "antenna": None, "inverted": False, "selected": True}]
+
+
+def test_antenna_info_can_lead_with_an_auto_row_and_has_a_label_for_each_port(sim):
+    sim.caps.chains = [Chain(port="A", lo=12e9, invert=True, antenna="ANT500", name="mirror"), Chain(lo=0.0, name="direct")]
+    info = sim.rx_antenna_info(auto=True)
+    assert [(i["port"], i["label"], i["selected"]) for i in info][0] == ("auto", "auto", True)
+    assert info[1]["label"].startswith("A: ANT500 (") and info[1]["label"].endswith("(mirrored)") and info[2]["label"] == "B"
+    assert [i["selected"] for i in info[1:]] == [False, False]      # (the frequency picks: no port is the choice)
+    sim.set_rx_antenna("B")
+    assert [(i["port"], i["selected"]) for i in sim.rx_antenna_info(auto=True)] == [("auto", False), ("A", False), ("B", True)]
+    assert [i["port"] for i in sim.rx_antenna_info()] == ["A", "B"]      # (no such row unless asked)
+    assert [i["port"] for i in sim.tx_antenna_info(auto=True)] == [None]   # (one port: nothing to choose)
 
 
 # --- the server's file --- #

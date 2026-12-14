@@ -1,4 +1,5 @@
 """sweep(like=): a channel swept as another is received"""
+import numpy as np
 import pytest
 
 import pysdrlib
@@ -46,3 +47,42 @@ def test_sweep_find_gives_the_search_its_options():
         assert seen and all(k["max_clip"] == 0.01 and k["headroom_db"] == 3 for k in seen)
         with pytest.raises(pysdrlib.err.InvalidValue):
             list(sdr.sweep(100e6, 101e6, 1e6, gain="auto", find={"nope": 1}))
+
+
+class TestReduce:
+    """sweep(reduce=, block=): a step's dwell is taken in blocks and made into something else as it goes"""
+
+    def test_blocks_are_the_steps_samples_and_the_result_is_what_is_yielded(self):
+        with pysdrlib.open("sim", realtime=False) as sdr:
+            sdr.initialize(freq=100e6, rate=1e6)
+            seen = []
+
+            def power(blocks):
+                total, n = 0.0, 0
+                for b in blocks:
+                    seen.append(len(b))
+                    total += float(np.sum(np.abs(b) ** 2))
+                    n += len(b)
+                return total / n
+
+            out = list(sdr.sweep([90e6, 91e6], count=10_000, block=4096, timeout=5, meta=True, reduce=power))
+            assert [f for f, _, _ in out] == [90e6, 91e6]
+            assert seen == [4096, 4096, 1808] * 2
+            assert all(isinstance(p, float) and p > 0 and m.count == 10_000 for _, p, m in out)
+
+    def test_it_agrees_with_one_array(self):
+        with pysdrlib.open("sim", realtime=False) as sdr:
+            sdr.initialize(freq=100e6, rate=1e6)
+            sdr.set_tone(125e3)
+            (_, whole), = sdr.sweep([50e6], count=8192, offset=100e3, timeout=5)
+            (_, parts), = sdr.sweep([50e6], count=8192, block=1000, offset=100e3, timeout=5, reduce=lambda bs: np.concatenate(list(bs)))
+            f = np.fft.fftfreq(8192, 1e-6)
+            assert abs(f[np.argmax(np.abs(np.fft.fft(whole)))] - f[np.argmax(np.abs(np.fft.fft(parts)))]) < 500
+
+    def test_block_without_reduce_is_refused(self):
+        with pysdrlib.open("sim", realtime=False) as sdr:
+            sdr.initialize(freq=100e6, rate=1e6)
+            with pytest.raises(ValueError, match="reduce"):
+                next(sdr.sweep([50e6], count=100, block=10))
+            with pytest.raises(ValueError, match="block"):
+                next(sdr.sweep([50e6], count=100, block=0, reduce=list))

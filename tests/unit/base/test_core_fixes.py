@@ -223,6 +223,28 @@ class TestStartingAChannel:
         list(s.sweep([100e6], count=100, channel=1, timeout=2))
         assert s.rx_channels == (0, 1)
 
+    def test_sweep_adds_a_channel_a_running_stream_lacks(self):
+        s = sim(channels=2, cls=Sim)
+        s.start_rx(channels=(0,))
+        assert len(list(s.sweep([100e6], count=100, channel=1, timeout=2))) == 1
+        assert s.state["rx"] and s.rx_channels == (0, 1)
+        s.stop_rx()
+
+    def test_sweep_tunes_the_radio_back(self):
+        s = sim(cls=Sim)
+        s.set_rx_freq(433e6)
+        assert [f for f, _ in s.sweep([100e6, 200e6], count=100, timeout=2)] == [100e6, 200e6]
+        assert s.get_rx_freq() == 433e6
+        s.start_rx()
+        for f, _ in s.sweep([100e6], count=100, timeout=2):
+            assert s.get_rx_freq() == f
+        assert s.state["rx"] and s.get_rx_freq() == 433e6
+        gen = s.sweep([100e6, 200e6], count=100, timeout=2)
+        next(gen)
+        gen.close()      # (a loop that breaks)
+        assert s.get_rx_freq() == 433e6
+        s.stop_rx()
+
     @pytest.mark.parametrize("use", ["sweep", "stream", "find_gain"])
     def test_channel_0_after_another_was_streaming(self, use):
         s = sim(channels=2, cls=Sim)

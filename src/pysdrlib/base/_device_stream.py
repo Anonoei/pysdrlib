@@ -152,6 +152,8 @@ class _Stream:
         block's gain events. actual: by the gains the radio really has (`set_gain_table`, `get_rx_gain_error_db`) in place of those it
         reports. For a program that keeps the samples as received too (peak and clip detection, recording). Raises
         `err.NotSupported` for a block with no `gain_start_db`"""
+        if not isinstance(meta, RxMeta):
+            raise TypeError(f"put_on_gain takes the RxMeta of the block, not {type(meta).__name__}")
         if meta.gain_start_db is None:
             raise err.NotSupported("put_on_gain: the block has no gain_start_db (read it with meta=True from a radio with a gain)")
         adjust = None
@@ -390,7 +392,7 @@ class _Stream:
         return 0.0
 
     def sweep(self, start, stop=None, step=None, count=65536, timeout=None, meta=False, channel=0, repeat=False,
-              offset=0.0, skip=0, on_drop=None, retries=3, gain=None, like=None, find=None, keep=None):
+              offset=0.0, skip=0, on_drop=None, retries=3, gain=None, like=None, find=None, keep=None, reduce=None, block=None):
         """Step the receiver across frequencies, yielding (frequency, samples): `count` samples at each, all received
         after its retune and settling (`set_rx_freq(..., flush=True)`):
 
@@ -404,7 +406,8 @@ class _Stream:
         of the device's own settling (`caps.retune_settle`). repeat: sweep again and again, until the loop breaks.
         meta: yield (frequency, samples, RxMeta). on_drop: "raise" (as `read`'s), or "retry": capture a step again
         when samples were lost inside it, up to `retries` times, then raise err.Dropped. Starts receiving if it wasn't,
-        and stops it again when the sweep ends (or the loop breaks).
+        and stops it again when the sweep ends (or the loop breaks); a running stream that doesn't carry `channel` gets it added
+        (`set_rx_channels`, a gap in the stream, which keeps it). The radio is tuned back to where it was when the sweep ends (the settling skipped, `flush=True`, where the stream goes on).
         gain: what `set_rx_gain` takes, set once, after the first retune (a fraction is of the range there, where it
         follows the frequency: `caps.gain_follows_freq`); "auto" (or "auto-clip"): `find_gain` at each step. With `meta`, each step's
         `RxMeta.gain_db` is the total gain it was received at
@@ -418,9 +421,14 @@ class _Stream:
         gain stepped down 3 dB at a time (at most 8), so what is yielded does not.
         keep: hold the gain from step to step, for a sweep that goes on (`repeat`): True, or {"step_db": 3.0, "up_every": 8}.
         `gain` is set (or searched for, "auto") at the first step only; a step that clips has its gain stepped down by
-        `step_db` and is read again; every `up_every` steps one `step_db` more gain is tried, and kept unless that step clips"""
+        `step_db` and is read again; every `up_every` steps one `step_db` more gain is tried, and kept unless that step clips.
+        reduce: take each step's `count` samples in pieces of `block` (default `settings.sweep.BLOCK`) instead of one array, for a
+        dwell too long to hold: `reduce(blocks)` is called with an iterator of the step's blocks (shifted back by `offset`, as a step's
+        samples are) and what it returns is yielded in place of the samples (a power spectrum summed over the blocks, say; with `meta`,
+        `RxMeta` is the step's first block's, its `count` the whole step's). `gain="auto"` and `keep` still judge the step, by the share of
+        the samples it clipped across the blocks, and read it again (calling `reduce` again) as they do. `on_drop="retry"` too"""
         return _sweep.sweep(self, start, stop, step, count, timeout, meta, channel, repeat, offset, skip, on_drop,
-                              retries, gain, like, find, keep)
+                              retries, gain, like, find, keep, reduce, block)
     def find_gain(self, channel=0, count=65536, max_clip=_gain.MAX_CLIP, clip_level=_gain.CLIP_LEVEL, headroom_db=None, confirm=None,
                   timeout=None, skip=0, capture=None, goal="clip", report=False, knee_margin_db=6.0, near=None, seconds=None,
                   signal=None, empty=None):
@@ -830,7 +838,10 @@ class _Stream:
         return self._tx_stats(slot=slot)
 
     def _channel_list(self, direction, channels):
-        chs = (int(channels),) if np.isscalar(channels) else tuple(int(c) for c in channels)
+        try:
+            chs = (int(channels),) if np.isscalar(channels) else tuple(int(c) for c in channels)
+        except (TypeError, ValueError, OverflowError):
+            raise err.InvalidValue(f"{direction} channels {channels!r}: channel numbers") from None
         if not chs or len(set(chs)) != len(chs):
             raise err.InvalidValue(f"{direction} channels {channels}: one or more, each once")
         for ch in chs:

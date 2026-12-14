@@ -472,7 +472,8 @@
    "freq"
   ],
   "rx_antenna_info": [
-   "channel"
+   "channel",
+   "auto"
   ],
   "rx_antennas": [
    "channel"
@@ -726,26 +727,15 @@
    "gain",
    "like",
    "find",
-   "keep"
+   "keep",
+   "reduce",
+   "block"
   ],
   "take_rx_overload": [
    "channels",
    "who"
   ],
   "take_stream_changes": [],
-  "targets.dataclass": [
-   "cls",
-   "init",
-   "repr",
-   "eq",
-   "order",
-   "unsafe_hash",
-   "frozen",
-   "match_args",
-   "kw_only",
-   "slots",
-   "weakref_slot"
-  ],
   "targets.discover": [
    "servers",
    "local",
@@ -760,16 +750,6 @@
   ],
   "targets.endpoint": [
    "server"
-  ],
-  "targets.field": [
-   "default",
-   "default_factory",
-   "init",
-   "repr",
-   "hash",
-   "compare",
-   "metadata",
-   "kw_only"
   ],
   "targets.format_target": [
    "server",
@@ -814,7 +794,8 @@
    "flush"
   ],
   "tx_antenna_info": [
-   "channel"
+   "channel",
+   "auto"
   ],
   "tx_antennas": [
    "channel"
@@ -863,6 +844,6 @@
    "timeout"
   ]
  },
- "digest": "338402ae2139ff78225c02c66a5d16a4c5d51449",
+ "digest": "3671746866987f3742b4289abd828ceb64e78c64",
  "level": 2
 }

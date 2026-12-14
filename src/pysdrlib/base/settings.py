@@ -14,6 +14,7 @@ class sweep:
     STEP_DB = 3.0            # `sweep(keep=)`: the gain a tile that clips steps down by, and a step up tries
     UP_EVERY = 8             # tiles between tries at a higher gain, where the signal may have gone down
     MAX_STEPS = 8            # most steps down for one tile
+    BLOCK = 65536            # `sweep(reduce=)`: the samples of a tile a block has, unless `block` says
 
 
 class native:

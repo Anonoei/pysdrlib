@@ -83,7 +83,7 @@ def dc_width(nfft: int) -> int:
     spread of them"""
     return max(3, math.ceil(0.005 * nfft))
 
-def _outside_dc(p_db, dc):
+def outside_dc(p_db, dc):
     nfft = p_db.shape[-1]
     keep = np.ones(nfft, bool)
     keep[max(0, nfft // 2 - dc):nfft // 2 + dc + 1] = False
@@ -93,7 +93,7 @@ def noise_floor(p_db, dc: int | None = None):
     """The noise floor of a `psd` (dB per bin): its median bin, leaving out DC (`dc_width` bins either side) and the
     strongest tenth of the bins (signals). A signal over more than about half the band reads as the floor"""
     p = np.asarray(p_db)
-    keep = _outside_dc(p, dc_width(p.shape[-1]) if dc is None else dc)
+    keep = outside_dc(p, dc_width(p.shape[-1]) if dc is None else dc)
     floor = np.percentile(p[..., keep], 45, axis=-1)   # the median of the weakest nine tenths
     return float(floor) if p.ndim == 1 else floor
 
@@ -182,7 +182,7 @@ def dc_level(p_db, dc: int | None = None):
     (`sweep(offset=)`): gain doesn't remove it"""
     p = np.asarray(p_db)
     dc = dc_width(p.shape[-1]) if dc is None else dc
-    near = p[..., ~_outside_dc(p, dc)].max(axis=-1)
+    near = p[..., ~outside_dc(p, dc)].max(axis=-1)
     level = near - noise_floor(p, dc)
     return float(level) if p.ndim == 1 else level
 
@@ -252,7 +252,7 @@ def signal_bins(p_db, floor_db, above_db: float = 15.0, most: int | None = None,
     from before it does): `find_gain(goal="snr")` checks the knee against it, as a band full of signals (FM
     broadcast) raises the floor the knee is fitted to"""
     p = np.asarray(p_db)
-    keep = _outside_dc(p, dc_width(p.shape[-1]) if dc is None else dc)
+    keep = outside_dc(p, dc_width(p.shape[-1]) if dc is None else dc)
     idx = np.flatnonzero(keep & (p > floor_db + above_db))
     most = max(3, p.shape[-1] // 50) if most is None else most
     return idx[np.argsort(p[idx])[::-1][:most]]
@@ -296,7 +296,7 @@ def fixed_bins(p_low, p_high, step_db, floor_db=None, above_db: float = 10.0, mo
     the gain. DC is left out. Their indexes (DC at nfft // 2)"""
     lo, hi = np.asarray(p_low), np.asarray(p_high)
     floor = noise_floor(lo, dc) if floor_db is None else floor_db
-    keep = _outside_dc(lo, dc_width(lo.shape[-1]) if dc is None else dc)
+    keep = outside_dc(lo, dc_width(lo.shape[-1]) if dc is None else dc)
     return np.flatnonzero(keep & (lo > floor + above_db) & (np.abs(hi - lo) < most * step_db))
 
 def compression(p_low, p_high, step_db, bins):
@@ -341,7 +341,7 @@ def nonlinear_bins(p_low, p_high, step_db, floor_db=None, above_db: float = 15.0
     Returns their indexes (in the psd's order, DC at nfft // 2)"""
     lo, hi = np.asarray(p_low), np.asarray(p_high)
     floor = noise_floor(hi, dc) if floor_db is None else floor_db
-    keep = _outside_dc(hi, dc_width(hi.shape[-1]) if dc is None else dc)
+    keep = outside_dc(hi, dc_width(hi.shape[-1]) if dc is None else dc)
     grew = (hi - lo > slope * step_db + np.asarray(scatter_db)) & (hi > floor + above_db) & keep
     return np.flatnonzero(grew)
 
@@ -358,7 +358,10 @@ class GainReport:
     when there were none: `signal_bins`); stages_db: the gain of each stage set; split_db: dB less noise for the gain
     than the radio's own split of it would have had (0: its own was kept); spurs_hz: offsets (Hz) of the radio's own
     spurs, which don't grow with the gain (`fixed_bins`); compression_db: how much less than the gain step the strong
-    signals grew just below the gain set (`compression`; None: no strong signals)"""
+    signals grew just below the gain set (`compression`; None: no strong signals).
+    For `find_gain(signal=, empty=)`: floor_db is the `empty` band's level at each gain, band_snr_db the `signal` band over it
+    ({gain dB: dB}), spur_db the strongest line in `empty` at that gain and not at all of them, the penalty taken off the
+    score ({gain dB: dB}); snr_loss_db is what the gain set gives up against the best score"""
     gain: float
     gain_db: float
     clip_db: float
@@ -372,6 +375,8 @@ class GainReport:
     split_db: float | None = None
     spurs_hz: list = dataclasses.field(default_factory=list)
     compression_db: float | None = None
+    band_snr_db: dict = dataclasses.field(default_factory=dict)
+    spur_db: dict = dataclasses.field(default_factory=dict)
 
     def to_dict(self):
         """For JSON (a server's reply): infinities as strings"""
@@ -380,7 +385,9 @@ class GainReport:
         out = dataclasses.asdict(self)
         out.update(knee_db=num(self.knee_db), snr_loss_db=num(self.snr_loss_db),
                    floor_db=[[g, f] for g, f in self.floor_db.items()],
-                   signal_db=[[g, f] for g, f in self.signal_db.items()])
+                   signal_db=[[g, f] for g, f in self.signal_db.items()],
+                   band_snr_db=[[g, f] for g, f in self.band_snr_db.items()],
+                   spur_db=[[g, f] for g, f in self.spur_db.items()])
         return out
 
     @classmethod
@@ -390,7 +397,7 @@ class GainReport:
         for name in ("knee_db", "snr_loss_db"):
             if isinstance(fields.get(name), str):
                 fields[name] = float(fields[name])
-        for name in ("floor_db", "signal_db"):
+        for name in ("floor_db", "signal_db", "band_snr_db", "spur_db"):
             fields[name] = {float(g): float(f) for g, f in fields.get(name) or ()}
         return cls(**fields)
 

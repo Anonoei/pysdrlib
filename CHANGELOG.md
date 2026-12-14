@@ -12,6 +12,7 @@ by a controller (a control, a gain, a retune, a sender's coming and going) reach
 
 ### Upgrading
 
+- numpy 2.0 or newer is required (it is the oldest the tests run against), so that an extension built here loads with either 2.x.
 - The remote protocol is 9 (calls were added: `tune_rx`, `is_rx_antenna_auto`, `get_controls_revision`...): upgrade servers
   and clients together.
 - The value of a "gain" event (`RxMeta.events`, `on_event`) is the radio's total gain also when one stage changed (it was the
@@ -108,6 +109,15 @@ Streams and tuning
 - `sweep(..., like=channel)` sweeps a channel as another is received: it takes the other's antenna choice (auto stays auto) and
   gain. `sweep(meta=True)` says each step's `RxMeta.clip`, the share of its samples at full scale as read, before an `offset`
   shift (`clip` is new: `overload` stays the converter's, ahead of a DDC).
+- `sweep` tunes the radio back to where it was when it ends (or its loop breaks; the settling is skipped where the stream goes on), and adds `channel` to a running stream that
+  doesn't carry it (`set_rx_channels`: a gap in the stream, and the channel stays).
+- `sweep(reduce=fn, block=n)` takes a step's dwell in blocks, for one too long to hold (tens of millions of samples): `fn` is given an iterator
+  of the step's blocks (shifted back by `offset`) and what it returns is yielded in place of the samples, a spectrum summed over them,
+  say. `gain="auto"` and `keep` still judge the step by the share of its samples that clipped, and read it again.
+- `find_gain(signal=, empty=)` leaves DC and the LO's leakage out of both bands, as `goal="snr"` does, and `GainReport` says what it
+  scored: `band_snr_db` (the signal band over the empty one at each gain) and `spur_db` (the line taken off each).
+- `rx_antenna_info(auto=True)` (and `tx_antenna_info`) leads with an `"auto"` row, selected while the frequency picks the port,
+  and each row has a `label`, the port as a line of text (`RX2: ANT500 (Whip / monopole, ...)`; the bare name when nothing is fitted).
 - `stimulate(burst)` transmits a burst once, at the receive rate, and receives what comes back, started at a time of the
   radio's clock where it keeps one, so the delay is the same each time (over a server, the host-timed start of a radio with no
   clock is made early by the round trip to it).
@@ -166,6 +176,12 @@ Asking the library
 
 ### Fixed
 
+- A wrong kind of argument is an `err.InvalidValue` or a `TypeError` saying what was expected, not an `AttributeError` or `OverflowError` from
+  inside: `put_on_gain`, `sample_time` and `describe_status` given something else than an `RxMeta` or status, `set_ports` a non-dict, a channel
+  that is not a number (`start_rx`, `set_rx_channels`), and `Sim.drop` an infinite or non-numeric count.
+- Reading a `.sigmf-meta` with the wrong shape (`captures` null or not objects, a `core:sample_start` or `core:frequency` that is not a number or is
+  out of range, `annotations` not a list, a non-numeric or non-finite `core:sample_rate`) is a `ValueError` naming the file and the field, not a
+  `TypeError`, `AttributeError`, `OverflowError` or an accepted value.
 - A timed `stimulate` on a busy computer starts again, further ahead, when the burst could not be written before it was due, so
   its delay is the same every time (it was late, and the delay moved). A simulated radio in an air raises `err.Late` for a
   burst written after its time, as a radio does, so the stimulus starts again, and its first block of a timed start comes a block

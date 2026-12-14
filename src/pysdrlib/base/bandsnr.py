@@ -38,8 +38,10 @@ def spur_bins(spectra_db, mask, line_db):
 def band_snr_gains(dev, channels, steps, ceiling, set_gains, look, count, signal, empty, reports):
     """For each channel, of the gains up to its `ceiling` (dB: the most that doesn't clip, less the headroom; `settings.gain.LADDER` of
     them, evenly from the least), the one whose `signal` band stands highest over its `empty` one (Hz, over the air), less the
-    strongest line that shows in `empty` at that gain and not at all of them (`spur_bins`). Where gains score alike (within 0.5 dB) the least wins.
-    Returns {channel: dB}; the scores are `reports[ch].floor_db`"""
+    strongest line that shows in `empty` at that gain and not at all of them (`spur_bins`). DC and the LO leakage around it
+    (`gain.dc_width` bins either side) count in neither band. Where gains score alike (within 0.5 dB) the least wins.
+    Returns {channel: dB}; `reports[ch]` has `floor_db` (the `empty` band at each gain), `band_snr_db` (`signal` over `empty`) and
+    `spur_db` (the line taken off), each by gain"""
     chosen = {}
     rungs = max(2, int(settings.gain.LADDER))
     usable = {ch: [g for g in steps[ch] if g <= ceiling[ch]] or [min(steps[ch])] for ch in channels}
@@ -59,19 +61,22 @@ def band_snr_gains(dev, channels, steps, ceiling, set_gains, look, count, signal
         rate = dev.get_rx_sample_rate(ch)
         nfft = len(next(iter(spectra[ch].values())))
         freqs = dev.get_rx_freq(ch) + np.linspace(-rate / 2, rate / 2, nfft, endpoint=False)
-        sig, emp = _bins(freqs, signal, "signal"), _bins(freqs, empty, "empty")
+        away = gains.outside_dc(spectra[ch][next(iter(spectra[ch]))], gains.dc_width(nfft))   # (DC and the LO's leakage are no signal and no floor)
+        sig, emp = _bins(freqs, signal, "signal") & away, _bins(freqs, empty, "empty") & away
         if not sig.any() or not emp.any():
             raise err.InvalidValue(f"find_gain: signal {tuple(signal)!r} and empty {tuple(empty)!r} must each reach bins of the "
-                                   f"{(freqs[0] / 1e6):.3f} to {(freqs[-1] / 1e6):.3f} MHz the radio receives")
+                                   f"{(freqs[0] / 1e6):.3f} to {(freqs[-1] / 1e6):.3f} MHz the radio receives, away from DC")
         if (sig & emp).any():
             raise err.InvalidValue("find_gain: signal and empty overlap")
         spurs = spur_bins(spectra[ch], emp, settings.gain.LINE_DB)
-        scores = {}
+        scores, snr, penalties = {}, {}, {}
         for g, p in spectra[ch].items():
-            penalty = max(spurs[g], default=0.0)
-            scores[g] = band_db(p, sig) - band_db(p, emp) - penalty
+            penalties[g] = max(spurs[g], default=0.0)
+            snr[g] = band_db(p, sig) - band_db(p, emp)
+            scores[g] = snr[g] - penalties[g]
         best = max(scores.values())
         chosen[ch] = min(g for g, s in scores.items() if s >= best - 0.5)
         reports[ch].floor_db = {g: band_db(p, emp) for g, p in spectra[ch].items()}
+        reports[ch].band_snr_db, reports[ch].spur_db = snr, penalties
         reports[ch].snr_loss_db = best - scores[chosen[ch]]
     return chosen

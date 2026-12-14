@@ -240,7 +240,7 @@ class TestSweep:
             sdr.initialize(freq=100e6, rate=1e6)
             sdr.set_tone(125e3)
             (f, x, m), = sdr.sweep([50e6], count=4096, offset=100e3, timeout=2, meta=True)
-            assert f == 50e6 and m.freq == 50e6 and sdr.get_rx_freq() == 50.1e6
+            assert f == 50e6 and m.freq == 50e6 and sdr.get_rx_freq() == 100e6   # (tuned back)
             peak = np.fft.fftfreq(4096, 1 / 1e6)[np.argmax(np.abs(np.fft.fft(x)))]
             assert abs(peak - 225e3) < 500
 

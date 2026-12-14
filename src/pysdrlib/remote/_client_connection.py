@@ -210,8 +210,9 @@ class _Connection:
     def on_event(self, callback, kinds=None):
         """`Device.on_event`, and for the setting kinds also what the server says of controls set while nothing receives (by any
         client: the controller's `set_*`), which no stream carries: heard in a thread of its own, started with the first listener
-        (a callback is called in it). It covers only the time nothing receives: a viewer that is not reading while the controller
-        streams hears those controls only in the blocks it reads (poll `get_controls_revision` to hear them otherwise)"""
+        (a callback is called in it). A viewer that is reading hears them in the blocks it reads, and not twice: the thread stays
+        quiet for `settings.client.NEWS_QUIET` after a read; one that is not reading hears them from the thread, whether the
+        controller is streaming or not"""
         super().on_event(callback, kinds)
         if self._news is None and self._state["open"] and (kinds is None or set(kinds) & SETTING_KINDS):
             self._news_start()

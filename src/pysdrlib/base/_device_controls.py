@@ -55,34 +55,41 @@ class _Controls:
     def tx_antennas(self, channel=0):
         """The transmitter's selectable antenna ports ([]: just the one)"""
         return list(self.caps.antennas[self._direction("tx", channel)])
-    def rx_antenna_info(self, channel=0):
+    def rx_antenna_info(self, channel=0, auto=False):
         """Each receive antenna port and what is on it, as `rx_antennas` lists them (one entry, port None, when there is
-        just the one): [{"port", "chain", "antenna", "inverted", "selected"}]. chain: the name of the `caps.Chain` the
-        port goes through (None: none declared); antenna: `Chain.describe()` of the antenna fitted (None: not known;
-        `pysdrlib.base.antennas.format_antenna` makes text of it); inverted: whether the spectrum comes mirrored there
-        (see `get_rx_inverted`); selected: whether it is the port in use (None for each of several when none was ever
-        selected: the radio's default)"""
-        return self._antenna_info("rx", channel)
+        just the one): [{"port", "label", "chain", "antenna", "inverted", "selected"}]. label: the port as a line of text
+        (`RX2: ANT500 (Whip / monopole, ...)`, as `describe_rx_antennas` has it, without "in use"); chain: the name of the
+        `caps.Chain` the port goes through (None: none declared); antenna: `Chain.describe()` of the antenna fitted (None:
+        not known; `pysdrlib.base.antennas.format_antenna` makes text of it); inverted: whether the spectrum comes mirrored
+        there (see `get_rx_inverted`); selected: whether it is the port in use (None for each of several when none was ever
+        selected: the radio's default). auto=True: a first row, port "auto" (label "auto"), is what a list to choose from
+        shows: selected when the frequency picks the port (`is_rx_antenna_auto`), and then no port is (a radio with just the
+        one port has no such row)"""
+        return self._antenna_info("rx", channel, auto)
     def describe_rx_antennas(self, channel=0):
         """`rx_antenna_info` as lines of text, one a port that has something to say: `RX2: ANT500 (Whip / monopole, ...) (in use)`"""
         from .antennas import describe_port
         lines = (describe_port(a["port"], a["antenna"], selected=bool(a["port"]) and bool(a["selected"]), inverted=a["inverted"])
                  for a in self.rx_antenna_info(channel))
         return [line for line in lines if line]
-    def tx_antenna_info(self, channel=0):
+    def tx_antenna_info(self, channel=0, auto=False):
         """Each transmit antenna port and what is on it: as `rx_antenna_info`"""
-        return self._antenna_info("tx", channel)
+        return self._antenna_info("tx", channel, auto)
 
-    def _antenna_info(self, d, channel):
+    def _antenna_info(self, d, channel, auto=False):
         self._direction(d, channel)
         ports = list(self.caps.antennas[d]) or [None]
         chosen = self._antenna.get((d, channel))
+        by_frequency = auto and len(ports) > 1 and (d, channel) not in self._antenna_chosen
         out = []
+        if auto and len(ports) > 1:
+            out.append({"port": "auto", "label": "auto", "chain": None, "antenna": None, "inverted": False, "selected": by_frequency})
         for port in ports:
             chain = self._chain_for_port(d, port, channel)
-            out.append({"port": port, "chain": (chain.name or None) if chain else None,
-                        "antenna": chain.describe() if chain else None, "inverted": bool(chain and chain.invert),
-                        "selected": True if len(ports) == 1 else (None if chosen is None else port == chosen)})
+            antenna, inverted = (chain.describe() if chain else None), bool(chain and chain.invert)
+            out.append({"port": port, "label": _label(port, antenna, inverted),
+                        "chain": (chain.name or None) if chain else None, "antenna": antenna, "inverted": inverted,
+                        "selected": True if len(ports) == 1 else (False if by_frequency else (None if chosen is None else port == chosen))})
         return out
 
     def set_rx_antenna(self, name, channel=0):
@@ -201,7 +208,9 @@ class _Controls:
         clock (`RxMeta.hw_time`) where it times transmits, else the computer's (`time.time()`, seconds since 1970), which
         `RxMeta.time` (`time.monotonic()`) is not. `sample_time(meta) + delay` is when to start a reply `delay` later.
         Raises `err.NotSupported` for a block with no time"""
-        from .stream import _elapsed
+        from .stream import RxMeta, _elapsed
+        if not isinstance(meta, RxMeta):
+            raise TypeError(f"sample_time takes the RxMeta of the block, not {type(meta).__name__}")
         later = _elapsed(meta, offset % meta.count if meta.count else 0)
         if self.caps.timed_tx and not self._tx_by_host:
             if meta.hw_time is None:
@@ -276,6 +285,8 @@ class _Controls:
         (an internal clock has no reference to lock to), the temperature and where the transmitter was calibrated; what it has no
         meaning for is left out. "" for a radio that is not open"""
         from .. import units
+        if status is not None and not isinstance(status, dict):
+            raise TypeError(f"describe_status takes what `status()` returns (a dict), not {type(status).__name__}")
         hw = self.status() if status is None else status
         parts = []
         if hw.get("clock_source"):
@@ -404,3 +415,9 @@ class _Controls:
             getter = getattr(self, spec.getter)
             return getter(channel=channel) if spec.per_channel else getter()
         return self._settings.get((name, channel), spec.default)
+
+def _label(port, antenna, inverted):
+    """A port as one line of text: `RX2: ANT500 (Whip / monopole, ...) (mirrored)`; the bare name when nothing is known of it"""
+    from .antennas import describe_port
+    line = describe_port(port, antenna, inverted=inverted)
+    return line if antenna or inverted else (port or "")

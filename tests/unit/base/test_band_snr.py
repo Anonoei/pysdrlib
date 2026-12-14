@@ -41,6 +41,16 @@ def test_find_gain_picks_a_gain_for_named_bands():
         found = sdr.find_gain(signal=(99.6e6, 99.9e6), empty=(100.3e6, 100.6e6), report=True)
         assert 0.0 <= found.gain <= 1.0
         assert found.floor_db
+        assert set(found.band_snr_db) == set(found.spur_db) == set(found.floor_db) and found.band_snr_db
+        again = type(found).from_dict(found.to_dict())
+        assert again.band_snr_db == found.band_snr_db and again.spur_db == found.spur_db
+
+
+def test_dc_and_its_leakage_are_in_neither_band():
+    with pysdrlib.open("sim") as sdr:
+        sdr.initialize(freq=100e6, rate=2e6)
+        with pytest.raises(err.InvalidValue, match="away from DC"):
+            sdr.find_gain(signal=(99.9999e6, 100.0001e6), empty=(100.3e6, 100.6e6))
 
 
 def test_bands_work_over_a_server():
@@ -50,6 +60,6 @@ def test_bands_work_over_a_server():
         with pysdrlib.open(f"{server.endpoint.removeprefix('tcp://')}/sim") as sdr:
             sdr.initialize(freq=100e6, rate=2e6)
             rep = sdr.find_gain(signal=(99.6e6, 99.9e6), empty=(100.3e6, 100.6e6), report=True)
-            assert 0.0 <= rep.gain <= 1.0
+            assert 0.0 <= rep.gain <= 1.0 and rep.band_snr_db and rep.spur_db.keys() == rep.band_snr_db.keys()
     finally:
         server.stop()

@@ -274,6 +274,8 @@ class _Info:
         open: raises `err.InvalidValue` for a channel or antenna it lacks, and for True where it has a choice of antennas.
         {} or None: no names"""
         self._ensure_open("set_ports")
+        if ports is not None and not isinstance(ports, dict):
+            raise TypeError(f"set_ports takes {{name: caps.Port}}, not {type(ports).__name__}")
         for name, port in (ports or {}).items():
             if not isinstance(port, _caps.Port):
                 raise TypeError(f"set_ports takes caps.Port, not {type(port).__name__}")
