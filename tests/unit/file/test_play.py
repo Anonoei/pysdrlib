@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 
 import pysdrlib
+from support import signals
 from pysdrlib import logger
 from pysdrlib.cli import main
 
@@ -60,7 +61,7 @@ def test_serve(rec):
     endpoint = f"tcp://127.0.0.1:{port}"
     proc = subprocess.Popen([sys.executable, "-m", "pysdrlib", "play", str(rec), "--serve", endpoint, "--loop"],
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                            preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))   # (a background shell leaves SIGINT ignored)
+                            **signals.popen_options())
     try:
         for line in proc.stdout:
             if "serving it as" in line:

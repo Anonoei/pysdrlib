@@ -12,6 +12,7 @@ import pytest
 zmq = pytest.importorskip("zmq")
 
 import pysdrlib
+from support import signals
 from pysdrlib import err
 from pysdrlib.remote import Client, RemoteDevice, Server
 from pysdrlib.remote import cli
@@ -549,14 +550,9 @@ elif sys.argv[2] == "raise":
 """
 
 
-def _sigint_default():
-    """For a child that a signal is sent to: a shell that started the tests in the background has SIGINT ignored, and the child inherits that"""
-    signal.signal(signal.SIGINT, signal.SIG_DFL)
-
-
 def run_client(endpoint, how="wait"):
     process = subprocess.Popen([sys.executable, "-c", CLIENT, endpoint, how], stdout=subprocess.PIPE, text=True,
-                               **({} if sys.platform == "win32" else {"preexec_fn": _sigint_default}))
+                               **signals.popen_options())
     assert process.stdout.readline() == "ready\n"
     return process
 
