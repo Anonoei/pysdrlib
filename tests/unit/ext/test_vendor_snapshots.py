@@ -2,7 +2,6 @@
 borrowed from whatever the build machine has installed. And the tool that makes them destroys nothing by failing"""
 import importlib.util
 import re
-from pathlib import Path
 
 import pytest
 from support.paths import ROOT as REPO

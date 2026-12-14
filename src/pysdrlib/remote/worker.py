@@ -17,6 +17,7 @@ from .. import err
 from .. import logger
 from . import protocol
 from . import settings
+from ._server_common import take_request, unpack_request
 from .publisher import Publisher
 
 
@@ -80,6 +81,24 @@ def _chain_list(caps) -> list:
              "lo": c.lo, "invert": c.invert, "polarization": c.polarization, "antenna": c.describe()} for c in caps.chains]
 
 
+def _find_gain_result(worker, result, kwargs):
+    """`find_gain`'s reports (`report=True`), as JSON"""
+    if not kwargs.get("report"):
+        return result
+    return {ch: r.to_dict() for ch, r in result.items()} if isinstance(result, dict) else result.to_dict()
+
+
+def _tx_stats_result(worker, result, kwargs):
+    """What a client's `stop_tx(drain=True)` waits for: the block the device has taken"""
+    return {**result, "block": worker.tx_taken}
+
+
+# what a call's result is made into before it is sent: method -> (worker, result, the call's kwargs) -> result
+_RESULT = {"find_gain": _find_gain_result, "get_tx_stats": _tx_stats_result}
+# the calls that start or stop a stream, which the server logs with who made them
+_LOGGED = frozenset({"start_rx", "stop_rx", "start_tx", "stop_tx"})
+
+
 class DeviceWorker:
     """One hosted device: its control socket, RX stream socket, and ownership state"""
     program = None      # name the controller gave for the program it runs (see `Server.open_device`), None if not told
@@ -138,6 +157,7 @@ class DeviceWorker:
             for sock in socks:
                 sock.close(0)
             raise
+        self.publisher.hear_controls()
         self._threads = [
             threading.Thread(target=self._control_loop, name=f"pysdrlib-{dev_id}-ctrl", daemon=True),
             threading.Thread(target=self.publisher.run, name=f"pysdrlib-{dev_id}-rx", daemon=True),
@@ -402,14 +422,10 @@ class DeviceWorker:
             try:
                 if not self.ctrl.poll(settings.server.POLL_MS):
                     continue
-                frames = self.ctrl.recv_multipart(copy=False)
-                self._peer = protocol.peer_of(frames[-1])
-                frames = [f.bytes for f in frames]
-                ident, req_id = frames[0], None
+                ident, self._peer, frames = take_request(self.ctrl)
+                req_id = None
                 try:
-                    if len(frames) != 2:   # a request is the sender's identity and one frame
-                        raise err.ProtocolError(f"a request is one frame, not {len(frames) - 1}")
-                    msg = protocol.unpack(frames[1])
+                    msg = unpack_request(frames)
                     req_id = msg.get("id")
                     self._reply_stream = self._reply_now = None
                     result = self._handle(msg)
@@ -480,12 +496,10 @@ class DeviceWorker:
                 result = getattr(self.device, method)(*args, **kwargs)
                 if method == "stop_tx":
                     self._settle_tx()
-                if method == "find_gain" and kwargs.get("report"):   # (its reports, as JSON)
-                    result = ({ch: r.to_dict() for ch, r in result.items()} if isinstance(result, dict)
-                              else result.to_dict())
-                if method == "get_tx_stats":   # (what a client's `stop_tx(drain=True)` waits for)
-                    result = {**result, "block": self.tx_taken}
-                if method in ("start_rx", "stop_rx", "start_tx", "stop_tx"):
+                shaped = _RESULT.get(method)
+                if shaped is not None:
+                    result = shaped(self, result, kwargs)
+                if method in _LOGGED:
                     self.log.info("%s: %s by %s", self.id, method, protocol.describe_client(self.program, self._peer))
                 if starts:
                     self.publisher.new_stream()

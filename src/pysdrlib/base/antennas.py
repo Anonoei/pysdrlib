@@ -145,3 +145,13 @@ def format_antenna(info):
     if info.get("impedance"):
         parts.append(f"{info['impedance']:g} ohm")
     return info["name"] + (f" ({', '.join(parts)})" if parts else "")
+
+
+def describe_port(port, antenna=None, name=None, selected=None, inverted=False):
+    """One antenna port as a line: `RX2: ANT500 (Whip / monopole, ...)`; the port, what is fitted (`antenna`, as `format_antenna`
+    takes it; else `name`), "(in use)" for the one selected and "(mirrored)" where the spectrum comes inverted there.
+    "" when there is nothing to say (a lone port with nothing fitted)"""
+    text = format_antenna(antenna) if antenna else (name or "")
+    notes = [n for n, on in (("in use", selected), ("mirrored", inverted)) if on]
+    line = " ".join(x for x in (f"{port}:" if port else "", text, f"({', '.join(notes)})" if notes else "") if x)
+    return line

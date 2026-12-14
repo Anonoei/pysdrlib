@@ -1,14 +1,17 @@
 """A TCP stream of raw I/Q samples (receive only), as the client or the server: see `pysdrlib.tcpiq`"""
 import threading
+import time
 
 from ..base import convert
 from ..base.caps import Capabilities, Range
-from ..base.native import NativeDevice
+from ..base.source import StreamSource
+from ..base.stream import RxEvent
 from .. import err, warn
+from . import settings
 
 from . import lib
 
-class TcpIq(NativeDevice):
+class TcpIq(StreamSource):
     """Samples over TCP, raw interleaved I/Q. Connect to a server that sends them (`host`, `port`), or listen for a
     client that does (`listen=True`). `freq` and `rate` say what the stream is (nothing is sent back).
 
@@ -31,11 +34,14 @@ class TcpIq(NativeDevice):
     STALL_TIMEOUT = None          # the sender sets the pace, and a server may have no client yet
     MAX_BUFFER_SAMPLES = 2**24    # the rate is only declared: don't let it size a huge queue
     SAMPLE_FORMAT = convert.FLOAT32   # the default; `open(sample_format=...)` gives an instance its own
-    RATE_TOLERANCE = 0.1   # warn when samples arrive this far (relatively) from the declared rate ...
-    RATE_WINDOWS = 3       # ... in this many measurements in a row (about a second each)
-    WATCH = 0.5            # seconds between looks at the connection, to log what happens to it
 
     device: lib.tcpiq.device   # the extension's device (None until `open`)
+    reconnect_timeout = None   # (`open`'s: seconds a dropped client may take to come back)
+    _watcher = None            # the thread that logs what happens to the connection, while it is open
+    _rate_seen = None          # the rate measurements judged so far ...
+    _rate_stream = None        # ... and of which client's stream
+    _rate_off = 0              # measurements in a row off the declared rate
+    _rate_warned = False
 
     def _open(self, host=None, port=1234, timeout=5.0, listen=False, sample_format=convert.FLOAT32, reconnect_timeout=10.0):
         """host, port: the server to connect to; or, with `listen`, the address to listen on (host default: every
@@ -65,45 +71,75 @@ class TcpIq(NativeDevice):
 
     def open(self, *args, **kwargs):
         super().open(*args, **kwargs)
-        if self.device is not None and getattr(self, "_watcher", None) is None:
+        if self.device is not None and self._watcher is None:
             self._watching = threading.Event()
             self._watcher = threading.Thread(target=self._watch, args=(self.device, self._watching), name="tcpiq-watch",
                                              daemon=True)
             self._watcher.start()
 
     def _close(self):
-        watcher, self._watcher = getattr(self, "_watcher", None), None
+        watcher, self._watcher = self._watcher, None
         if watcher is not None:
             self._watching.set()
-            watcher.join(2 * self.WATCH)
+            watcher.join(2 * settings.tcpiq.WATCH)
         super()._close()
 
+    # what the watcher says to `on_event` listeners, besides logging it (the thread that watches calls them): `RxEvent.kind` of
+    # each, with its `detail` in words
+    PEER_EVENTS = {"takeover": "peer_takeover", "connected": "peer_connected", "dropped": "peer_dropped", "closed": "peer_closed",
+                   "rate": "peer_rate"}
+
+    def on_event(self, callback, kinds=None):
+        """`Device.on_event`; a sender already connected is said to the new listener at once (`peer_connected`: it connected
+        before anyone listened, as a client does at `open`)"""
+        super().on_event(callback, kinds)
+        peer = self.peer
+        if peer and (kinds is None or "peer_connected" in kinds):
+            try:
+                callback(RxEvent(self.PEER_EVENTS["connected"], 0, 0, detail=f"{peer} is connected", time=time.monotonic()))
+            except Exception:
+                self.log.exception("an on_event callback raised")
+        return callback
+
+    def _said(self, what, detail, value=None):
+        self._emit(RxEvent(self.PEER_EVENTS[what], 0, 0, value=value, detail=detail, time=time.monotonic()))
+
     def _watch(self, d, stop):
-        """Log what happens to the connection (on a thread of its own, until `stop`)"""
+        """Log what happens to the connection, and say it to `on_event` listeners (kinds `PEER_EVENTS`: a sender connected,
+        dropped or took over, the server closed the stream, the rate the samples arrive at when it is not the one set), on a
+        thread of its own, until `stop`"""
         log, listening = self.log, d.listening
-        peer, conns, replaced, rtl, rated = None, d.connections, d.replaced, False, False
-        while not stop.wait(self.WATCH):
+        peer, conns, replaced, rtl, rated = None, d.connections, d.replaced, False, None   # (rated: the rate set when it was said)
+        while not stop.wait(settings.tcpiq.WATCH):
             try:
                 now, n, r = d.peer or None, d.connections, d.replaced
                 if r > replaced and now:
                     log.info("sender %s took over from %s", now, peer or "the previous one")
+                    self._said("takeover", f"{now} took over from {peer or 'the previous sender'}")
                 elif now != peer or n != conns:
                     if peer and not now:
                         log.warning("sender %s dropped%s", peer, ", waiting for one to connect" if listening else "")
+                        self._said("dropped", f"{peer} dropped" + (", waiting for one to connect" if listening else ""))
                     if now:
                         log.info("sender %s %s", now, "connected" if listening else "is the server")
+                        self._said("connected", f"{now} " + ("connected" if listening else "is the server"))
                 if now != peer or n != conns:   # a new sender: said afresh
-                    rtl, rated = False, False
+                    rtl, rated = False, None
                 peer, conns, replaced = now, n, r
-                if not listening and d.eof:
+                if not listening and d.eof and not stop.is_set():   # (closing it ourselves is not the server's doing)
                     log.warning("the server %s closed the stream", peer or "")
+                    self._said("closed", f"the server {peer or ''} closed the stream")
                     return
                 if now and not rtl and d.rtl_header:
                     rtl = True
                     log.info("rtl_tcp server, tuner %s", d.rtl_tuner_name or f"type {d.rtl_tuner}")
-                if now and not rated and d.rx_rate:
-                    rated = True
-                    log.info("samples arriving at %s/s", f"{d.rx_rate:,.0f}")
+                set_rate = float(self.get_rx_sample_rate())
+                if now and d.rx_rate and rated != set_rate:   # (once for a sender, and again when the rate set changes)
+                    if rated is None:
+                        log.info("samples arriving at %s/s", f"{d.rx_rate:,.0f}")
+                    rated = set_rate
+                    if set_rate and abs(d.rx_rate - set_rate) > settings.tcpiq.RATE_TOLERANCE * set_rate:
+                        self._said("rate", f"samples arrive at {d.rx_rate:,.0f}/s, not the {set_rate:,.0f}/s set", d.rx_rate)
             except Exception as e:   # (never let watching take anything down)
                 log.debug("watching the connection: %s", e)
                 return
@@ -145,24 +181,24 @@ class TcpIq(NativeDevice):
         rate = self.measured_rate
         if rate is None or not self._rx_rate:
             return None
-        return abs(rate - self._rx_rate) > self.RATE_TOLERANCE * self._rx_rate
+        return abs(rate - self._rx_rate) > settings.tcpiq.RATE_TOLERANCE * self._rx_rate
 
     def _check_counters(self, *counters, have_samples):
         super()._check_counters(*counters, have_samples=have_samples)
         d = self.device
         windows = d.rate_windows
-        if windows == getattr(self, "_rate_seen", None):
+        if windows == self._rate_seen:
             return
         self._rate_seen = windows
         rate = d.rx_rate
         stream = d.connections
-        if stream != getattr(self, "_rate_stream", None):   # a new client: judge it afresh
+        if stream != self._rate_stream:   # a new client: judge it afresh
             self._rate_stream, self._rate_off, self._rate_warned = stream, 0, False
-        if not rate or abs(rate - self._rx_rate) <= self.RATE_TOLERANCE * self._rx_rate:
+        if not rate or abs(rate - self._rx_rate) <= settings.tcpiq.RATE_TOLERANCE * self._rx_rate:
             self._rate_off = 0
             return
         self._rate_off += 1
-        if self._rate_off >= self.RATE_WINDOWS and not self._rate_warned:
+        if self._rate_off >= settings.tcpiq.RATE_WINDOWS and not self._rate_warned:
             self._rate_warned = True
             warn.RateMismatch(f"{self.NAME}: samples arrive at {rate:,.0f}/s, but the rate is declared as {self._rx_rate:,.0f}; "
                               "set_rx_sample_rate() to what the sender streams (a sender not paced in real time, "
@@ -185,7 +221,7 @@ class TcpIq(NativeDevice):
     def _rx_lost(self):
         """Connected: the server closed the stream, or keepalive found it gone. Listening: the client dropped
         `reconnect_timeout` seconds ago, and none has connected since"""
-        d, limit = self.device, getattr(self, "reconnect_timeout", None)
+        d, limit = self.device, self.reconnect_timeout
         if d is None:
             return None
         if not d.listening:
@@ -198,14 +234,3 @@ class TcpIq(NativeDevice):
             return (f"the client dropped {gone:.1f}s ago and has not reconnected (reconnect_timeout {limit:g}s); "
                     "still listening: reading works again once one connects")
         return None
-
-    def _set_rx_freq(self, freq, channel=0):
-        pass   # declared, not sent: the sender decides what it streams
-
-    def _set_rx_gain(self, gain, channel=0):
-        return {}   # a stream has no gain to set (initialize asks)
-
-    def _set_rx_channels(self, channels):
-        pass
-    def _set_tx_channels(self, channels):
-        pass

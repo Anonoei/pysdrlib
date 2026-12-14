@@ -128,7 +128,7 @@ def test_bursts_longer_than_a_look_are_not_taken_for_the_noise_floor():
 
 
 def test_floors_are_torn_only_where_one_signal_cant_give_them():
-    from pysdrlib.base.capture import _torn
+    from pysdrlib.base.gainsearch import _torn
     assert not _torn({0: -101.0, 8: -98.0, 17: -91.0, 25: -83.0, 33: -75.0, 42: -65.6, 50: -50.8})   # (a B210 near its limit: 6.8 dB over)
     assert not _torn({0: -90.0, 20: -90.0, 40: -90.0})        # (all front end noise: the floor doesn't move)
     assert _torn({0: -60.0, 20: -90.0})                       # lower at a higher gain
@@ -328,7 +328,7 @@ def over(x):
     return pysdrlib.base.gain.clip_share(x, 0.98)
 
 def test_the_quietest_split_moves_gain_forward():
-    from pysdrlib.base import capture
+    from pysdrlib.base import gainsearch as capture
     dev = Staged({"A": 0, "B": 40})
     reports = {0: gains.GainReport(0, 0, 40)}
     found = capture.best_split(dev, (0,), dev.look, 65536, 1e-4, over, reports)
@@ -337,7 +337,7 @@ def test_the_quietest_split_moves_gain_forward():
 
 
 def test_a_split_within_the_tolerance_stays_the_radios():
-    from pysdrlib.base import capture
+    from pysdrlib.base import gainsearch as capture
     dev = Staged({"A": 30, "B": 10})   # already the quietest
     reports = {0: gains.GainReport(0, 0, 40)}
     assert capture.best_split(dev, (0,), dev.look, 65536, 1e-4, over, reports) == {}
@@ -345,7 +345,7 @@ def test_a_split_within_the_tolerance_stays_the_radios():
 
 
 def test_a_split_that_adds_gain_is_not_quieter():
-    from pysdrlib.base import capture
+    from pysdrlib.base import gainsearch as capture
     dev = Staged({"A": 0, "B": 39})   # the total can only be made as 39 or more: 40 (A 0 + B 40) must not win
     dev.look = lambda n, s=dev: np.atleast_2d((1e-3 * (s.rng.standard_normal(n) + 1j * s.rng.standard_normal(n)))
                                               .astype(np.complex64))   # noise after every stage: no split helps
@@ -356,7 +356,7 @@ def test_a_split_that_adds_gain_is_not_quieter():
 
 def test_the_radios_split_making_less_than_asked_does_not_hide_the_quieter_ones():
     """A HackRF's own split of 55 dB makes 54: splits making 55 were read, then not compared, and the amp stayed off"""
-    from pysdrlib.base import capture
+    from pysdrlib.base import gainsearch as capture
     dev = Staged({"A": 0, "B": 39})
     reports = {0: gains.GainReport(0, 0, 40)}
     found = capture.best_split(dev, (0,), dev.look, 65536, 1e-4, over, reports)
@@ -365,7 +365,7 @@ def test_the_radios_split_making_less_than_asked_does_not_hide_the_quieter_ones(
 
 
 def test_the_most_gain_in_front_clipping_leaves_the_others_to_try():
-    from pysdrlib.base import capture
+    from pysdrlib.base import gainsearch as capture
     dev = Staged({"A": 0, "B": 40})
     look = lambda n: np.ones((1, n), np.complex64) if dev.gains["A"] == 30 else dev.look(n)
     reports = {0: gains.GainReport(0, 0, 40)}
@@ -375,7 +375,7 @@ def test_the_most_gain_in_front_clipping_leaves_the_others_to_try():
 
 def test_a_stage_that_gives_more_than_it_says_is_judged_by_the_signals():
     """A HackRF's 11 dB amplifier gives about 14: by the nominal gain it looked noisier than leaving it off"""
-    from pysdrlib.base import capture
+    from pysdrlib.base import gainsearch as capture
     dev = Staged({"A": 0, "B": 40})
 
     def look(n):
@@ -395,7 +395,7 @@ def test_a_stage_that_gives_more_than_it_says_is_judged_by_the_signals():
 
 def test_a_split_that_wins_only_once_is_not_taken():
     """Traffic that comes and goes between reads looks like a quieter split, once"""
-    from pysdrlib.base import capture
+    from pysdrlib.base import gainsearch as capture
     dev = Staged({"A": 30, "B": 10})   # already the quietest
     reads = []
     look = lambda n: (reads.append(n), dev.look(n) * (4 if len(reads) == 1 else 1))[1]   # (the own: louder, once)
@@ -406,7 +406,7 @@ def test_a_split_that_wins_only_once_is_not_taken():
 
 def test_the_split_search_bisects():
     """Twelve candidates, in order of gain in front: the ends, then a bisection (the noise falls, then holds)"""
-    from pysdrlib.base import capture
+    from pysdrlib.base import gainsearch as capture
     dev = Staged({"A": 0, "B": 40}, step_a=2)
     reads = []
     look = lambda n: (reads.append(n), dev.look(n))[1]

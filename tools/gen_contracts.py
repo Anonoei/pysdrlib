@@ -4,7 +4,7 @@
     python tools/gen_contracts.py            # writes docs/guide/contracts.md
     python tools/gen_contracts.py --check    # exits 1 if that file is not what the code says now
 
-Each public method of `Device` (and the module functions of `base/capture.py` it calls) is read as a syntax tree: the
+Each public method of `Device` (and the module functions of `base/sweep.py`, `gainsearch.py` and `loopback.py` it calls) is read as a syntax tree: the
 errors it raises itself (`raise err.X`), the calls it makes to other methods of the class, and what marks a wait (a
 `timeout` argument, `time.sleep`, waiting on a queue) or a clamp (`_within`, `_clamp_gain`, `_invalid`). Following
 the calls gives what a call can do through the others. What a driver's own hooks do is not followed: the table is what
@@ -65,7 +65,7 @@ class Facts:
                 self.clamps |= name in CLAMPS
                 if owner in ("self", "dev", "sdr"):
                     self.calls.add(name)
-                elif owner == "_capture":
+                elif owner in ("_capture", "_sweep", "_gainsearch", "_loopback"):
                     self.calls.add(f"capture.{name}")
             elif isinstance(n, ast.Call) and isinstance(n.func, ast.Name):
                 self.clamps |= n.func.id in CLAMPS
@@ -74,7 +74,7 @@ class Facts:
 
 def analyse():
     from pysdrlib import err
-    from pysdrlib.base import capture
+    from pysdrlib.base import gainsearch, loopback, sweep
     from pysdrlib.base.device import Device
     errors = {n for n, c in vars(err).items() if inspect.isclass(c) and issubclass(c, err.Error)}
     # the hooks a driver defines (after the marker in `_device_hooks`) are not followed
@@ -92,9 +92,10 @@ def analyse():
             if inspect.isfunction(f) and name not in hook_names:
                 nodes[name] = Facts(f, errors)
                 group[name] = GROUPS.get(cls.__name__, cls.__name__)
-    for name, f in vars(capture).items():
-        if inspect.isfunction(f) and f.__module__ == capture.__name__:
-            nodes[f"capture.{name}"] = Facts(f, errors)
+    for module in (sweep, gainsearch, loopback):
+        for name, f in vars(module).items():
+            if inspect.isfunction(f) and f.__module__ == module.__name__:
+                nodes[f"capture.{name}"] = Facts(f, errors)
     reach = {}
 
     def close(name, seen=()):

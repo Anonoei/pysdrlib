@@ -8,11 +8,11 @@ from .. import err
 from ..base import convert
 from ..base.caps import Capabilities, Range
 from ..base.lib import samples as _samples
-from ..base.native import NativeDevice
+from ..base.source import StreamSource
 from . import ring, stream
 
 
-class ShmDevice(NativeDevice):
+class ShmDevice(StreamSource):
     """A stream published on this machine by `ShmStream`, received like a radio: the same `read`, `stream`, `RxMeta`
     and drop reporting.
 
@@ -34,7 +34,7 @@ class ShmDevice(NativeDevice):
     NAME = "Shared-memory stream"
     CLIENT_OPEN_ARGS = ("serial", "serial_number")
     CAPS = Capabilities(
-        driver="", loss_detection="partial",
+        driver="", loss_detection="partial", fixed=True,
         freq=[Range(0, 1e12)], default_freq=100_000_000,
         rates=[Range(1, 1e10)], default_rate=2_000_000,
         gains={"rx": {}, "tx": {}},
@@ -126,7 +126,7 @@ class ShmDevice(NativeDevice):
 
     # --- the queue, which grows under a reader when the publisher's rate does --- #
     def _wanted_queue(self):
-        return min(int(self.BUFFER_SECONDS * self._rx_rate), self.MAX_BUFFER_SAMPLES)
+        return self._queue_samples(self._rx_rate)
 
     def _rate_changed(self, rate=None):
         super()._rate_changed(rate)
@@ -149,16 +149,12 @@ class ShmDevice(NativeDevice):
                     return
             self._stop.wait(self.POLL_SECONDS)
 
-    def _rx_read_into(self, out, timeout, slot=0):
+    def _wait_before_read(self, out, timeout, slot):
         self.device.wait_rx(len(out), float(timeout), slot)   # outside the lock: the thread isn't held up meanwhile
-        with self._queue_lock:
-            n, first, stamps, *counters = self.device.read_rx_into(out, 0.0, slot)
-            self._read_at[slot] = self._position_of(counters)
-            first += self._rx_base
-            if n and stamps:
-                self._take_stamp(slot)
-        self._check_counters(*counters, have_samples=n > 0)   # outside it: `on_drop` may call anything (stop_rx)
-        return n, first
+        return 0.0
+
+    def _queue_guard(self):
+        return self._queue_lock
 
     def _rx_position(self, slot=0):
         with self._queue_lock:
@@ -254,9 +250,6 @@ class ShmDevice(NativeDevice):
             self._thread = None
         super()._stop_rx()
 
-    def _set_rx_freq(self, freq, channel=0):
-        pass   # the publisher's (caps hold it to that)
-
     def _set_rx_sample_rate(self, rate, channel=0):
         if self._thread is None:
             return   # (start_rx sizes the queue)
@@ -265,8 +258,3 @@ class ShmDevice(NativeDevice):
         else:
             self._watchdog.set_rate(self._rx_rate)
 
-    def _set_rx_gain(self, gain, channel=0):
-        pass   # no stages: a total of 0 dB
-
-    def _set_rx_channels(self, channels):
-        pass

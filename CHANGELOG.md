@@ -3,6 +3,195 @@
 What changed in each release, newest first. Each release is tagged `vX.Y.Z` on GitHub, and the same version is on
 PyPI.
 
+## 0.11.0 (2026-12-13)
+
+A program that shows a radio's controls, tracks its gain or sweeps across it stops working around what the library left to it:
+a gain search no longer holds a lock inside `read`, controls say where they go and when they are used, and a change made
+by a controller (a control, a gain, a retune, a sender's coming and going) reaches a listener without asking again on a timer.
+`pysdrlib.has` and `pysdrlib.require_api` let a program ask for a call instead of pinning a release.
+
+### Upgrading
+
+- numpy 2.0 or newer is required (it is the oldest the tests run against), so that an extension built here loads with either 2.x.
+- The remote protocol is 9 (calls were added: `tune_rx`, `is_rx_antenna_auto`, `get_controls_revision`...): upgrade servers
+  and clients together.
+- The value of a "gain" event (`RxMeta.events`, `on_event`) is the radio's total gain also when one stage changed (it was the
+  stage's), and a gain change made with `flush=True` is an event, just past the flush. A program that read a stage's value from
+  it reads `get_rx_gains_db()` for that.
+- A rate change that the software DDC can't keep an offset (`set_rx_offset`) for keeps the frequency received: the radio retunes,
+  where it used to take the offset off and move the centre.
+- A program that runs on this release and an older one asks for what it uses (`pysdrlib.has("read.at_gain")`,
+  `pysdrlib.require_api(2)`) and pins `pysdrlib>=0.11,<1`: calls are added with defaults and removed only after a release that warned.
+- `UdpIq` no longer has a Python `sock` (the socket is the extension's): `port`, `peer` and `datagrams` say what it did.
+- The compiled extension has to be built again for `fft`'s `simd=` (a source install does it; a wheel has it).
+
+### Added
+
+Radios
+- `pysdrlib.RadioBrowser(on_change=...)` tells a program when a radio is plugged in or taken out, here or on a server, so a
+  list of radios stays right: `on_change(radios, changes)` gets `("attached" | "detached" | "changed", radio)` pairs. It looks
+  at once when Linux says a USB device came or went and otherwise every couple of seconds (`settings.radios`); a server that
+  is slow to answer keeps its radios for a look or two before they are called gone. It follows Windows device changes too.
+  It can start on its own thread (`block=False`), watch servers announcing themselves (`announced=True`), change its servers
+  while it runs (`set_servers`, `add_server`, `remove_server`), be paused (`pause`, `resume`), report servers that fail or
+  recover (`on_error`) and has a `revision` that moves when what it lists does.
+- A server looks at its radios the moment Linux tells it a USB device came or went, not only every `--scan-interval`
+  (a container is not told, and keeps to the interval). Its `list` reply carries a `revision` that changes when the radios do.
+
+- `open("a,b/")` (and `"a,b/<driver>"`) picks among the servers named, as `open("*/", servers=[...])` does; `--remote` given twice
+  does the same. `open("*/", watch=True)` looks at a radio one of the servers hosts, the one receiving first.
+- `udpiq` reads its socket on a thread of the extension's, without the GIL, as `tcpiq` does: a fast stream no longer competes
+  with the program's own threads for the interpreter. Its `peer` log line ("samples from ...") is gone; `peer` says it.
+- `pysdrlib.get_include()` has `pysdrlib/convert/cpu.hpp` too: what the CPU can run (`hw::cpu().avx2`, `.avx512`; `hw::simd_level("MY_SIMD")`
+  is the widest level capped by a variable of the program's own, `PYSDRLIB_SIMD` by default, and `HW_TARGET("avx2")` marks a
+  function built for one), for a program that builds its own kernels with the same levels.
+- `Device.now()` is the time `start_tx(at=)` and `start_rx(at=)` take, now: the radio's clock where it times transmits, else the
+  computer's, so a program needs no `get_time()` for one radio and `time.time()` for another.
+- `set_rx_sample_rate(rate, exact=True)` and `initialize(rate=..., exact_rate=True)` raise when the radio can only come near the
+  rate (it keeps the one it had), instead of settling for the nearest.
+- `set_rx_lo_offset("auto")` (and `initialize(lo_offset="auto")`) puts the LO just outside the band received, 0.6 of the rate off.
+- The file radio takes `speed=` (and `pysdrlib play --speed`): the recording is played faster or slower, with its own rate and times.
+- A viewer that does not read the stream hears the controls set while it runs (`on_event`), from the server's news, and
+  `get_controls_revision` counts them.
+
+Recording and gain
+- `pysdrlib.record(..., stop=event)` ends the recording when a `threading.Event` is set.
+- `read(count, progress=f)` reads a long block in pieces, calling `f(done, count, piece)` after each (True ends it early), and
+  returns the whole; with `latest=True` the first piece is the newest there is.
+- `find_gain(signal=(lo, hi), empty=(lo, hi))` finds the gain with the best SNR of one band over another that has none, less any
+  line that shows in the empty band at some gains only (distortion and spurs); `report=True` has the empty band's floor at each.
+- `sweep(keep=True)` holds the gain from tile to tile for a sweep that goes on: a tile that clips steps it down and is read
+  again, and every few tiles a step up is tried. A sweep with `gain="auto"` reads a tile that clips again at a lower gain too.
+
+Gain
+- `set_rx_gain_mode("track", inline=False)` leaves the gain search to the program: `read` only notes that one is due
+  (`track_due()`), and `track_gain()` runs it where the program can wait. A search is a few dozen reads of its own, which
+  stalled whatever held a lock around `read` (a display and its controls) for its first block.
+- `units.parse_gain`, `set_rx_gain` and `initialize(rx_gain=)` take `agc`, `track` and `track-clip` as well as `auto` and
+  `auto-clip`. `units.GainMode`, `units.GainSearch` and `controls.Group` are the words of gain modes, searches and control groups
+  as string enums (a plain string still equals one; `units.GAIN_SEARCHES`, `GAIN_MODES`).
+- `find_gain(seconds=)` takes the length of each look in seconds, as `set_rx_gain_mode(seconds=)` does, and
+  `initialize(lo_offset=, gain_seconds=, headroom_db=)` sets the LO offset before a gain is searched for.
+- `get_rx_gain_headroom` / `set_rx_gain_headroom` keep a tracking mode's headroom, whatever the gain mode is. The `headroom_db`
+  control sets it, and setting a gain mode through a control no longer drops it.
+- `read(count, at_gain=dB)` puts every block on one gain: what was received while the gain changed (tracking, a search, another
+  program) is scaled by each stretch's gain, so a signal that stays does not move as the gain follows it.
+
+Controls
+- A control (`pysdrlib.controls`) says where a program shows it: `group`, `advanced` and `when` (it is used only while another
+  control has one of some values, as a manual gain is with the "manual" gain mode). A radio's own settings (`Setting`) declare
+  theirs, which reach a client of a server too, and DDC, FPGA, PLL and the like keep their capitals in a setting's label.
+- `controls.apply_noted` is `apply` with a note on what the radio made of a number ("asked 1.5 MHz, got 1.75 MHz").
+- A `lo_offset` control (`set_rx_lo_offset`, where there is a software DDC), in the Tuning group, used while `set:ddc` is on.
+- A control set on a radio is counted (`get_controls_revision`) and said to `on_event` by its control key (`ppm`, `clock`,
+  `gain_mode`, `headroom_db`, `lo_offset`, `set:<name>`), in the stream where it is receiving. A remote device's `on_event` hears
+  the ones set while nothing is receiving, from a thread of its own started with the first listener for a setting kind, so a
+  program that asked for the controls on a timer can listen instead.
+- `is_rx_antenna_auto()` says whether the frequency picks the antenna port (`get_rx_antenna` names the port in use either way),
+  and the antenna control reads "auto".
+- Text for what a program shows: `Device.describe_status()` (the clock, locks, temperature and transmitter calibration, as one
+  line), `Device.describe_rx_antennas()` and `Radio.describe_antennas()` (a line a port, `RX2: ANT500 (Whip / monopole, 50 ohm) (in use)`).
+
+Streams and tuning
+- `tune_rx(freq)` centres the stream at a frequency the cheapest way: with the DDC where the band captured reaches it (no
+  retune, no gap), else with a retune, and an automatic antenna port is picked again either way.
+- `set_rx_channels(channels)` changes the channels of a running stream (stopped and started again, and put back if that
+  fails; there is a gap), and `rate_warning(rate)` says in words what the radio cannot do at a rate.
+- `stream(heard={"stall", "unlocked", ...})` gives each block the events of those kinds heard since the last one
+  (`RxMeta.heard`, with the stream's `index`), and `stream(context=True)` puts `get_rx_context()` on `RxMeta.context` of each
+  channel's first block and of any block a setting changed in (as of when the block was read; a piece `cut` at a retune says in its
+  own `freq` and `rate` where it was), so a program places them without a listener or a question of its own.
+- `RxMeta.join(pieces)` is the meta of blocks read one after another as one (gaps and events keep their place, samples missing
+  between two pieces are a gap), and `RxGroup.read(latest=True)` reads the newest samples of every radio: what queued up is left
+  out of each by the same time, so they stay aligned (`Aligned.skipped`).
+- `RxGroup.tune(freq=, rate=)` sets the frequency and rate of every radio (one number, or one for each) and starts the group
+  again together: a change to one radio's stream while the others run would leave them off each other's time.
+- `sweep(..., like=channel)` sweeps a channel as another is received: it takes the other's antenna choice (auto stays auto) and
+  gain. `sweep(meta=True)` says each step's `RxMeta.clip`, the share of its samples at full scale as read, before an `offset`
+  shift (`clip` is new: `overload` stays the converter's, ahead of a DDC).
+- `sweep` tunes the radio back to where it was when it ends (or its loop breaks; the settling is skipped where the stream goes on), and adds `channel` to a running stream that
+  doesn't carry it (`set_rx_channels`: a gap in the stream, and the channel stays).
+- `sweep(reduce=fn, block=n)` takes a step's dwell in blocks, for one too long to hold (tens of millions of samples): `fn` is given an iterator
+  of the step's blocks (shifted back by `offset`) and what it returns is yielded in place of the samples, a spectrum summed over them,
+  say. `gain="auto"` and `keep` still judge the step by the share of its samples that clipped, and read it again.
+- `find_gain(signal=, empty=)` leaves DC and the LO's leakage out of both bands, as `goal="snr"` does, and `GainReport` says what it
+  scored: `band_snr_db` (the signal band over the empty one at each gain) and `spur_db` (the line taken off each).
+- `rx_antenna_info(auto=True)` (and `tx_antenna_info`) leads with an `"auto"` row, selected while the frequency picks the port,
+  and each row has a `label`, the port as a line of text (`RX2: ANT500 (Whip / monopole, ...)`; the bare name when nothing is fitted).
+- `stimulate(burst)` transmits a burst once, at the receive rate, and receives what comes back, started at a time of the
+  radio's clock where it keeps one, so the delay is the same each time (over a server, the host-timed start of a radio with no
+  clock is made early by the round trip to it).
+- `pysdrlib.fft`'s `fft`, `ifft`, `rfft`, `irfft` and `framed_psd` take `simd=` ("generic", "avx2", "avx512"): a cap on the vector
+  level for that call alone, where `set_simd` and `PYSDRLIB_SIMD` set it for the whole process. So do `SampleFormat`'s
+  `to_complex64`, `decode_into`, `from_complex64` and `outside`. The software DDC runs on the radio's own thread and takes only
+  the process's setting.
+- `RxGroup.read(at_gain=)` puts every radio's samples on a gain (one number, or one for each), `RxMeta.gain_end_db` says the gain a
+  `read(at_gain=)` block was received at, at its end, and `RxGroup.tune` puts the other radios back when one refuses. A remote
+  device's `on_event` hears controls set while nothing receives, not those set while the controller streams and it does not read.
+- `read(at_gain=, latest=True)` (and a block after a flushed change) stays on the gain asked for when a gain change was among the samples skipped.
+- Every block read with `meta=True` has `RxMeta.gain_start_db` (the total gain at its first sample, following gain changes even among
+  samples a `latest` read skipped), and `Device.put_on_gain(samples, meta, ref_db)` puts a block already read on a gain, for a program that
+  also needs the samples as received. `RxMeta.join` takes `gain_end_db` from the last piece.
+- A timed start already past raises `err.Late` (an `InvalidValue`, with `at` and `now`), `Device.write_burst(samples, at=None, channel=None)`
+  transmits one burst whole, `record(channel=(0, 1), names=("H", "V"))` names the files by channel, `sweep(find={...})` gives each
+  step's `find_gain` its options, and `pysdrlib.frontends.save(path, dev, ppm=, level=, lo=...)` writes measurements into the
+  radio's entry of a frontends JSON file (`calibrate --save` uses it). `has("Device.tune_rx")` is `has("tune_rx")`.
+- `set_gain_table(points)` (or a frontends entry's `gain_table`) says what gains really are, measured: `get_rx_gain_error_db` and
+  `get_rx_gain_actual_db` give the error and the gain with it, interpolated between the gains measured at the frequency, and
+  `put_on_gain(..., actual=True)` scales by it. The gain set and reported stays as it is.
+- A name with a dot (`radiohost.lan`) is told to be a server's address, and `gain_seconds` / `find_gain(seconds=)` may look at up to 2^21 samples.
+- `tune_rx` (with its flush) just before `start_rx` has its settling (`caps.retune_settle`) skipped from the start of the stream, as
+  one made while receiving has.
+- Over a server, a block's `gain_start_db` after a `latest` read comes from the gain as it was a quarter second ago (`settings.client.GAIN_CACHE`), not a request each read.
+- `Device.can(what)` and `abilities()` say whether this radio can do something (`"rx"`, `"tx"`, `"stimulate"`, `"retune"`,
+  `"lo_offset"`, `"timed_tx"`, `"hardware_time"`...), where `has()` says the library has the call.
+- `Device.sample_time(meta, offset=0)` gives when a received sample arrived in the clock `start_tx(at=)` takes (the radio's where it
+  times transmits, else the computer's `time.time()`; `RxMeta.time` is `time.monotonic()`), so "when it arrived plus a delay" is a time
+  that can be started at.
+
+Finding and opening radios
+- `Request.resolved` is the target `open` would use (its own, else `$PYSDRLIB_RADIO`'s), without opening anything. `want` is
+  ignored for a stream URL (`need` is still refused: a source that is one has nothing to choose among).
+- A server with no hardware that opens one type opens it for a request with `need` or `want` too (`"host/"`), where it failed as
+  "none attached".
+- `open("radiohost/", watch=True)` looks at a radio the server already hosts: the one that is receiving, else any (with `claim`,
+  one nobody controls); a server that hosts none opens a new one.
+- `Device.eof` and `Device.port` are on every device (False and None where they mean nothing), `Radio.fixed` (and `caps.fixed`)
+  says a radio's frequency and rate are its source's to say (a shared-memory stream), and `targets.is_server_address` tells
+  `192.168.1.10:5555` from a driver: `open` and `options.request` answer one with "is a server, not a driver", naming what to write instead.
+- `Browser.servers(wait=)` waits for a browser just made to hear its first answers, and `discover(errors=[])` without pyzmq lists
+  the radios attached here and reports the servers it could not ask (it raised).
+- `discover` and `servers` list a server once however it is named (`localhost`, `127.0.0.1`, or the address it announces itself
+  on: `targets.same_server`, `distinct_servers`), and a radio with a serial that two servers reach once.
+- A `tcpiq` device says to `on_event` that a sender connected, dropped or took over, that the server closed the stream, and that
+  samples arrive at another rate than the one set (`peer_connected`, `peer_dropped`, `peer_takeover`, `peer_closed`, `peer_rate`: a listener added late hears a sender already
+  connected, and a new rate is said again when the set rate changes).
+
+Asking the library
+- `pysdrlib.API_LEVEL` (2 here; 0.10.0 is 1) goes up whenever `Device`'s calls (or the fields and calls of the data classes and
+  modules a program reads) change, and `pysdrlib.has("read.at_gain")`, `has("RxMeta.clip")` and `pysdrlib.require_api(2)` ask it.
+- `Device.label` names a radio to a person (its description, or driver and serial; over a server, also its id and where), and
+  `pysdrlib.CLIP_LEVEL` and `pysdrlib.format_antenna` are at the top level.
+- The server image is also on Docker Hub (`anonoei/pysdrlib`), with the same tags as on ghcr.io.
+
+### Fixed
+
+- A wrong kind of argument is an `err.InvalidValue` or a `TypeError` saying what was expected, not an `AttributeError` or `OverflowError` from
+  inside: `put_on_gain`, `sample_time` and `describe_status` given something else than an `RxMeta` or status, `set_ports` a non-dict, a channel
+  that is not a number (`start_rx`, `set_rx_channels`), and `Sim.drop` an infinite or non-numeric count.
+- Reading a `.sigmf-meta` with the wrong shape (`captures` null or not objects, a `core:sample_start` or `core:frequency` that is not a number or is
+  out of range, `annotations` not a list, a non-numeric or non-finite `core:sample_rate`) is a `ValueError` naming the file and the field, not a
+  `TypeError`, `AttributeError`, `OverflowError` or an accepted value.
+- A timed `stimulate` on a busy computer starts again, further ahead, when the burst could not be written before it was due, so
+  its delay is the same every time (it was late, and the delay moved). A simulated radio in an air raises `err.Late` for a
+  burst written after its time, as a radio does, so the stimulus starts again, and its first block of a timed start comes a block
+  after the start, as a radio's transfer does (a burst written meanwhile was missed on a busy computer).
+- A host-timed `start_tx(at=)` far ahead no longer makes `stop_tx(drain=True)` or `write` report a stall while the queue is held back (and one too near says it will be late); the end of a `stream` over a lost server leaves the program's `err.Lost` in place, and `close` of a remote device whose server is gone no longer raises.
+- `fft.set_simd(None)` puts back the `PYSDRLIB_SIMD` the environment had before it was first called, in place of removing the
+  user's own.
+- Closing a remote radio this client opened and then released closes it on the server (it took control back first).
+- `options.request(args, "*/")` refused a target for any server, which `Request` and `open(servers=)` take.
+
 ## 0.10.0 (2026-12-11)
 
 A program needs to know less about which radio it has, and a radio no longer goes somewhere other than where it was

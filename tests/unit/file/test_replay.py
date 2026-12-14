@@ -240,7 +240,7 @@ class TestSweep:
             sdr.initialize(freq=100e6, rate=1e6)
             sdr.set_tone(125e3)
             (f, x, m), = sdr.sweep([50e6], count=4096, offset=100e3, timeout=2, meta=True)
-            assert f == 50e6 and m.freq == 50e6 and sdr.get_rx_freq() == 50.1e6
+            assert f == 50e6 and m.freq == 50e6 and sdr.get_rx_freq() == 100e6   # (tuned back)
             peak = np.fft.fftfreq(4096, 1 / 1e6)[np.argmax(np.abs(np.fft.fft(x)))]
             assert abs(peak - 225e3) < 500
 
@@ -301,3 +301,18 @@ def test_the_last_block_of_an_ended_recording_has_no_dc(tmp_path):
             blocks = list(s)
     assert [len(b) for b in blocks] == [1000, 1000, 500]
     assert all(np.abs(b).max() < 1e-3 for b in blocks)
+
+
+def test_speed_plays_faster_and_leaves_the_rate_as_recorded(tmp_path):
+    path = ramp(tmp_path, 40_000)
+    with pysdrlib.open("file", path=path, fmt="cf32", rate=10e3, speed=10.0) as sdr:   # 4 s of recording
+        sdr.initialize()
+        sdr.start_rx()
+        t = time.monotonic()
+        x, m = sdr.read(30_000, timeout=5, meta=True)
+        took = time.monotonic() - t
+        assert took < 1.5 and m.rate == 10e3 and sdr.get_rx_sample_rate() == 10e3
+        assert np.array_equal(x.real, np.arange(30_000))
+    import pytest
+    with pytest.raises(ValueError):
+        pysdrlib.open("file", path=path, fmt="cf32", rate=10e3, speed=0)

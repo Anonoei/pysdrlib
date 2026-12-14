@@ -56,6 +56,13 @@ A radio with a clock (`caps.timed_tx`: a USRP, and a simulated radio in an air) 
 `start_tx(at=t)` after `start_rx(at=t0)`, then write the burst, then `stop_tx(drain=True)`. See
 [Sensors and the radio's clock](controls.md#sensors-and-the-radios-clock).
 
+Start by a received block's time: `sdr.sample_time(meta, offset)` gives when a sample arrived in the clock `start_tx(at=)` takes (the
+radio's where it has one, else the computer's `time.time()`, which is not `RxMeta.time`'s `time.monotonic()`), so
+`sdr.start_tx(at=sdr.sample_time(meta) + 0.05)` replies 50 ms after it. A start already past raises `err.Late` (an `InvalidValue`,
+with `.at` and `.now`). `sdr.write_burst(samples, at=None)` is one burst whole: start, write, `stop_tx(drain=True)`.
+`stimulate(burst)` transmits one and receives what comes back, started at a time of the clock; over a server it allows for the
+round trip.
+
 ## While receiving
 
 | Radio | |

@@ -14,23 +14,11 @@ from pysdrlib.remote.cli import main as cli
 
 
 LISTEN = 1.5    # seconds discover() listens
-LOCK_PORT = 47653
 
 
 @pytest.fixture(autouse=True)
-def one_at_a_time():
-    """Of these, one test runs at a time on a machine: several processes answering mDNS at once miss each other, as under
-    `pytest -n`. The lock is a bound localhost port, which a process that dies lets go of"""
-    deadline = time.monotonic() + 300
-    with socket.socket() as lock:
-        while True:
-            try:
-                lock.bind(("127.0.0.1", LOCK_PORT))
-                break
-            except OSError:
-                assert time.monotonic() < deadline, f"port {LOCK_PORT} stayed taken"
-                time.sleep(0.1)
-        yield
+def one_at_a_time(mdns_alone):
+    yield
 
 
 def _lan_address():
@@ -52,9 +40,18 @@ def _mine(found, server):
     return [f for f in found if f["name"] == server.advertised_name]
 
 
+def _heard(server):
+    """What `discover` finds of `server`: listened for again, a few times, as a slow machine can miss the announcement in one listen"""
+    for _ in range(4):
+        mine = _mine(discover(LISTEN), server)
+        if mine:
+            break
+    return mine
+
+
 class TestAdvertise:
     def test_found_with_its_endpoint(self, advertised):
-        mine = _mine(discover(LISTEN), advertised)
+        mine = _heard(advertised)
         assert len(mine) == 1
         s = mine[0]
         assert s["address"] == advertised.endpoint
@@ -63,7 +60,7 @@ class TestAdvertise:
         assert s["version"]
 
     def test_client_asks_what_it_has(self, advertised):
-        address = _mine(discover(LISTEN), advertised)[0]["address"]
+        address = _heard(advertised)[0]["address"]
         with Client(address) as c:
             assert c.types() == ["sim"]
             assert c.list() == []
@@ -102,6 +99,14 @@ class TestBrowser:
                 server.stop()
             _until(lambda: not [s for s in browser.servers() if s["name"] == name])
         assert any(name in names for names in heard) and name not in heard[-1]
+
+    def test_a_browser_just_made_can_be_waited_on(self, advertised):
+        with Browser() as browser:
+            assert _mine(browser.servers(wait=10), advertised)
+        with Browser(check=0) as quiet:   # (nobody need be there: it gives up when the time is up)
+            started = time.monotonic()
+            quiet.servers(wait=0.2)
+            assert time.monotonic() - started < 5
 
     def test_a_callback_that_raises_or_closes_does_not_stick(self, advertised):
         calls = []
@@ -152,11 +157,18 @@ class TestOtherProtocol:
         advertiser.stop()
 
     def test_left_out_and_said_why(self, outdated):
-        errors = []
-        assert not _mine_by_name(discover(LISTEN, errors=errors), outdated.name)
-        why = [e for address, e in errors if address.endswith(":5999")]
+        for _ in range(4):   # (a slow machine can miss the announcement in one listen)
+            errors = []
+            assert not _mine_by_name(discover(LISTEN, errors=errors), outdated.name)
+            why = [e for address, e in errors if address.endswith(":5999")]
+            if why:
+                break
         assert why and isinstance(why[0], err.ProtocolError) and "update the server" in str(why[0])
-        assert _mine_by_name(discover(LISTEN, all_versions=True), outdated.name)
+        for _ in range(4):
+            if _mine_by_name(discover(LISTEN, all_versions=True), outdated.name):
+                break
+        else:
+            pytest.fail("the outdated server was not found with all_versions")
 
     def test_discover_and_open_report_it(self, outdated, monkeypatch):
         import pysdrlib
@@ -167,11 +179,20 @@ class TestOtherProtocol:
             errors.extend(e for e in mine if e[0].endswith(":5999"))
             return []
         monkeypatch.setattr(discovery, "discover", only_this_one)
-        errors = []
-        assert pysdrlib.discover(local=False, zeroconf=True, timeout=LISTEN, errors=errors) == []
+        for _ in range(4):   # (a slow machine can miss the announcement in one listen)
+            errors = []
+            assert pysdrlib.discover(local=False, zeroconf=True, timeout=LISTEN, errors=errors) == []
+            if errors:
+                break
         assert [type(e) for _, e in errors] == [err.ProtocolError]
-        with pytest.raises(err.NoDevice, match="update the server"):
-            pysdrlib.open("*/sim", discover_timeout=LISTEN)
+        for _ in range(4):
+            try:
+                pysdrlib.open("*/sim", discover_timeout=LISTEN)
+            except err.NoDevice as exc:
+                if "update the server" in str(exc):
+                    break
+        else:
+            pytest.fail("open() never reported the server's protocol")
 
 
 def _mine_by_name(found, name):

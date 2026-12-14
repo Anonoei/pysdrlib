@@ -5,56 +5,7 @@
 #include <algorithm>
 #include <cstring>
 
-// ---- sockets, the same on every platform from here on ---- //
-#ifdef _WIN32
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <winsock2.h>
-#include <ws2tcpip.h>
-using sock_t = SOCKET;
-static const sock_t NO_SOCKET = INVALID_SOCKET;
-static int sock_close(sock_t s) { return closesocket(s); }
-static int sock_poll(pollfd* p, unsigned long n, int ms) { return WSAPoll(p, n, ms); }
-static int sock_errno() { return WSAGetLastError(); }
-static bool interrupted(int e) { return e == WSAEINTR || e == WSAEWOULDBLOCK; }
-static bool in_progress(int e) { return e == WSAEWOULDBLOCK || e == WSAEINPROGRESS; }
-static void set_blocking(sock_t s, bool blocking) {
-    u_long nb = blocking ? 0 : 1;
-    ioctlsocket(s, FIONBIO, &nb);
-}
-static std::string sock_strerror(int e) { return "error " + std::to_string(e); }
-static void sockets_init() {
-    static std::once_flag once;
-    std::call_once(once, [] {
-        WSADATA data;
-        if (WSAStartup(MAKEWORD(2, 2), &data) != 0) throw HardwareError(TCPIQ_ERROR_FAILED, "WSAStartup failed");
-    });
-}
-#else
-#include <cerrno>
-#include <fcntl.h>
-#include <netdb.h>
-#include <netinet/in.h>
-#include <netinet/tcp.h>
-#include <poll.h>
-#include <sys/socket.h>
-#include <sys/types.h>
-#include <unistd.h>
-using sock_t = int;
-static const sock_t NO_SOCKET = -1;
-static int sock_close(sock_t s) { return ::close(s); }
-static int sock_poll(pollfd* p, nfds_t n, int ms) { return ::poll(p, n, ms); }
-static int sock_errno() { return errno; }
-static bool interrupted(int e) { return e == EINTR || e == EAGAIN || e == EWOULDBLOCK; }
-static bool in_progress(int e) { return e == EINPROGRESS; }
-static void set_blocking(sock_t s, bool blocking) {
-    int flags = fcntl(s, F_GETFL, 0);
-    fcntl(s, F_SETFL, blocking ? (flags & ~O_NONBLOCK) : (flags | O_NONBLOCK));
-}
-static std::string sock_strerror(int e) { return std::strerror(e); }
-static void sockets_init() {}
-#endif
+#include "hardware_sockets.hpp"
 
 struct TcpIqConn {
     sock_t listener = NO_SOCKET;   // listening
@@ -73,28 +24,6 @@ constexpr auto RATE_WINDOW = std::chrono::milliseconds(1000);
 constexpr auto RATE_WARMUP = std::chrono::milliseconds(250);
 constexpr auto RATE_GAP = std::chrono::milliseconds(500);
 constexpr auto RATE_STALE = std::chrono::milliseconds(2000);
-
-struct AddrInfo {
-    addrinfo* list = nullptr;
-    ~AddrInfo() { if (list) freeaddrinfo(list); }
-};
-
-void resolve(AddrInfo& out, const std::string& host, uint16_t port, bool passive, int error_code) {
-    addrinfo hints{};
-    hints.ai_family = AF_UNSPEC;
-    hints.ai_socktype = SOCK_STREAM;
-    hints.ai_protocol = IPPROTO_TCP;
-    if (passive) hints.ai_flags = AI_PASSIVE;
-    const std::string service = std::to_string(port);
-    int r = getaddrinfo(host.empty() ? nullptr : host.c_str(), service.c_str(), &hints, &out.list);
-    if (r != 0 || !out.list)
-        throw HardwareError(error_code, "cannot resolve '" + host + "': " + gai_strerror(r));
-}
-
-void set_rcvbuf(sock_t s) {
-    int size = RCVBUF_BYTES;
-    setsockopt(s, SOL_SOCKET, SO_RCVBUF, reinterpret_cast<const char*>(&size), sizeof(size));
-}
 
 // A client that vanishes without closing (crashed, its network dropped) is noticed within ~KEEPALIVE_IDLE + 3 *
 // KEEPALIVE_INTERVAL seconds, so a listening device goes back to waiting for one, instead of on a dead connection
@@ -118,22 +47,6 @@ void set_keepalive(sock_t s) {
     int count = KEEPALIVE_COUNT;
     setsockopt(s, IPPROTO_TCP, TCP_KEEPCNT, reinterpret_cast<const char*>(&count), sizeof(count));
 #endif
-}
-
-std::string addr_text(const sockaddr* sa, socklen_t len) {
-    char host[NI_MAXHOST] = {0}, serv[NI_MAXSERV] = {0};
-    if (getnameinfo(sa, len, host, sizeof(host), serv, sizeof(serv), NI_NUMERICHOST | NI_NUMERICSERV) != 0) return "?";
-    std::string h = host;
-    if (h.find(':') != std::string::npos) h = "[" + h + "]";   // IPv6
-    return h + ":" + serv;
-}
-
-uint16_t local_port(sock_t s) {
-    sockaddr_storage local{};
-    socklen_t len = sizeof(local);
-    if (getsockname(s, reinterpret_cast<sockaddr*>(&local), &len) != 0) return 0;
-    return ntohs(local.ss_family == AF_INET6 ? reinterpret_cast<sockaddr_in6*>(&local)->sin6_port
-                                             : reinterpret_cast<sockaddr_in*>(&local)->sin_port);
 }
 
 // Connect `s` to `ai` within `timeout` seconds (negative: the system's own); returns 0 or the socket error
@@ -178,9 +91,9 @@ HardwareError TcpIqDevice::not_open_error() const {
 void TcpIqDevice::open_connect(const std::string& host, uint16_t port, double timeout, const SampleFormat& format) {
     close();
     hw::check_format(format);
-    sockets_init();
+    sockets_init(TCPIQ_ERROR_FAILED);
     AddrInfo addrs;
-    resolve(addrs, host, port, false, TCPIQ_ERROR_CONNECT);
+    resolve(addrs, host, port, false, SOCK_STREAM, IPPROTO_TCP, TCPIQ_ERROR_CONNECT);
     std::string why = "no address";
     for (addrinfo* ai = addrs.list; ai; ai = ai->ai_next) {
         sock_t s = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
@@ -188,7 +101,7 @@ void TcpIqDevice::open_connect(const std::string& host, uint16_t port, double ti
             why = sock_strerror(sock_errno());
             continue;
         }
-        set_rcvbuf(s);
+        set_rcvbuf(s, RCVBUF_BYTES);
         int err = connect_within(s, ai, timeout);
         if (err == 0) {
             set_keepalive(s);   // a server that vanishes without closing (host off, network gone) fails recv in ~5 s
@@ -216,9 +129,9 @@ void TcpIqDevice::open_connect(const std::string& host, uint16_t port, double ti
 void TcpIqDevice::open_listen(const std::string& host, uint16_t port, const SampleFormat& format) {
     close();
     hw::check_format(format);
-    sockets_init();
+    sockets_init(TCPIQ_ERROR_FAILED);
     AddrInfo addrs;
-    resolve(addrs, host, port, true, TCPIQ_ERROR_BIND);
+    resolve(addrs, host, port, true, SOCK_STREAM, IPPROTO_TCP, TCPIQ_ERROR_BIND);
     std::string why = "no address";
     for (addrinfo* ai = addrs.list; ai; ai = ai->ai_next) {
         sock_t s = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
@@ -232,7 +145,7 @@ void TcpIqDevice::open_listen(const std::string& host, uint16_t port, const Samp
 #else           // rebinding right after a previous server closed (TIME_WAIT)
         setsockopt(s, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char*>(&on), sizeof(on));
 #endif
-        set_rcvbuf(s);   // inherited by accepted sockets, before the handshake sizes the window
+        set_rcvbuf(s, RCVBUF_BYTES);   // inherited by accepted sockets, before the handshake sizes the window
         if (bind(s, ai->ai_addr, static_cast<socklen_t>(ai->ai_addrlen)) != 0 || listen(s, 1) != 0) {
             why = sock_strerror(sock_errno());
             sock_close(s);
@@ -432,7 +345,7 @@ bool TcpIqDevice::accept_client(TcpIqConn* c) {
         ++replaced_;
     }
     set_blocking(s, true);
-    set_rcvbuf(s);
+    set_rcvbuf(s, RCVBUF_BYTES);
     set_keepalive(s);
     c->client = s;
     new_stream();

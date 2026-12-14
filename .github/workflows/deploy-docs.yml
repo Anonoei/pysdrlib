@@ -25,30 +25,29 @@ jobs:
   build:
     name: Build
     runs-on: ubuntu-latest      # permissions: the workflow's (configure-pages reads the Pages settings)
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - name: Checkout repo
-        uses: actions/checkout@v6
-      - uses: actions/setup-python@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: '3.12'
-          cache: pip
-          cache-dependency-path: pyproject.toml
 
-      # The API pages are read from src/ statically (griffe): only the docs extra, the extensions aren't built
+      # The package with the docs extra: the API pages are read from src/ statically (griffe), but the command line page is
+      # written from the parsers, which import the compiled sample converter
       - name: Install docs tools
         run: |
           python -m pip install --upgrade pip
-          python -m pip install $(python -c "import tomllib; print(' '.join(tomllib.load(open('pyproject.toml', 'rb'))['project']['optional-dependencies']['docs']))")
+          python -m pip install -e ".[docs]"
 
       # API pages and llms files from the code (tools/gen_docs.py), then zensical build --strict into site/
       - name: Build docs
         run: python tools/builder.py -d
 
       - name: Setup Pages
-        uses: actions/configure-pages@v5
+        uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
       - name: Upload artifact
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: './site'
 
@@ -66,6 +65,6 @@ jobs:
     steps:
       - name: Deploy to GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
         with:
           token: ${{ secrets.GITHUB_TOKEN }}

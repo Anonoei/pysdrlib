@@ -258,5 +258,10 @@ def get(name: str):
                 _member_entries[name] = _Registered(name, f"pysdrlib.{family}:{classes[name]}", "pysdrlib")
             return _resolve(_member_entries[name])
     if name not in NOT_DRIVERS and name not in packages():
+        from . import targets
+        if targets.is_server_address(name):
+            where = targets.short(name) if ("://" in name or ":" in name) else name
+            raise err.NoDevice(f"{name!r} is a server, not a driver: a radio on it is {where}/ (the server picks one), "
+                               f"{where}/<driver> or {where}/<id>")
         raise err.NoDevice(f"no driver {name!r} (drivers: {describe_drivers(ls())})")
     return importlib.import_module(f".{name}", "pysdrlib")

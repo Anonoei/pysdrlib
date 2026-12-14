@@ -4,12 +4,14 @@ and the shared-memory rings. See `protocol` for what goes over the RX socket.
 `lock` is the device's: reads and the changes that go with them are taken inside it, publishing happens outside it. Only
 the pump thread sends on the RX socket.
 """
+import collections
 import time
 
 import zmq
 
 from .. import err
 from .. import shm
+from ..base.stream import SETTING_KINDS
 from . import protocol
 from . import settings
 
@@ -50,6 +52,8 @@ class Publisher:
         self._subs = {}                         # topic -> subscribers, from the RX socket's subscription messages
         self._topic = dev_id.encode()
         self._shm_topic = protocol.SHM_PREFIX + self._topic
+        self._news_topic = protocol.NEWS_PREFIX + self._topic
+        self._news = collections.deque()        # controls set where no stream carried them, until published (see `_publish_news`)
         self._dev_id = dev_id
         self._profiles = {}                     # topic -> SampleFormat: the formats clients asked for (set_rx_wire)
         self._counters = dict.fromkeys(("rx_samples", "rx_blocks", "rx_bytes", "shm_notices"), 0)
@@ -59,6 +63,21 @@ class Publisher:
         sock.setsockopt(zmq.XPUB_VERBOSE, 1)
         sock.setsockopt(zmq.SNDHWM, protocol.RX_SEND_BLOCKS)
         sock.setsockopt(zmq.MAXMSGSIZE, settings.publisher.MAX_SUBSCRIPTION_BYTES)   # all it is sent are subscriptions
+
+    def hear_controls(self):
+        """Say to the news topic the controls set while no stream carries them (the device's `on_event`: it says a control set
+        with nothing receiving at once, and in the stream's events while one is)"""
+        self.device.on_event(lambda e: self._news.append((e.kind, e.value, e.channel)), kinds=SETTING_KINDS)
+
+    def _publish_news(self):
+        """The controls set since the last time, to whoever subscribed to the news (pump thread only)"""
+        if not self._news:
+            return
+        events = []
+        while self._news:
+            events.append(self._news.popleft())
+        if self._subs.get(self._news_topic):
+            self.sock.send_multipart([self._news_topic, protocol.news(events)])
 
     # --- who listens --- #
     def subscribers(self, topic: bytes) -> int:
@@ -80,6 +99,17 @@ class Publisher:
 
     # --- the pump thread --- #
     def run(self):
+        """The pump thread's body (`_pump`): it ends quietly when the ZeroMQ context is torn down under it, as a server does when it
+        gives up on a radio that won't answer"""
+        try:
+            self._pump()
+        except zmq.ContextTerminated:
+            return
+        except zmq.ZMQError:
+            if not self._stop.is_set():
+                raise
+
+    def _pump(self):
         """Publish every channel the device streams, each block tagged with its channel and the index of its first
         sample, so clients keep the channels apart and aligned and see where samples were lost"""
         stalled = False   # log a stall once, not on every poll
@@ -87,10 +117,12 @@ class Publisher:
         while not self._stop.is_set():
             if not self.streaming.wait(settings.server.POLL_MS / 1000):
                 self._poll_subscriptions()
+                self._publish_news()
                 continue
             failed = True
             try:
                 self._poll_subscriptions()
+                self._publish_news()
                 channels = tuple(self.device.rx_channels)
                 # Until a block's worth has arrived (the GIL is free meanwhile): publishing each USB packet as it comes
                 # costs several times the CPU of publishing a couple of milliseconds at once
@@ -145,7 +177,7 @@ class Publisher:
             if len(msg) < 2 or msg[0] not in (0, 1):
                 continue
             topic = bytes(msg[1:])
-            if topic not in (self._topic, self._shm_topic):   # a profile (a client's own format), or nothing of ours
+            if topic not in (self._topic, self._shm_topic, self._news_topic):   # a profile (a client's own format), or nothing of ours
                 name = protocol.profile_of(topic, self._dev_id)
                 if name is None:
                     continue
@@ -175,6 +207,9 @@ class Publisher:
             return None
         taken = self.device.take_stream_changes()
         events, stamps, discard = taken.events, taken.stamps, taken.discard
+        for _, kind, value, channel in events:   # (the controls set while a stream runs, for a client that doesn't read it)
+            if kind in SETTING_KINDS or kind.startswith("set:"):
+                self._news.append((kind, value, channel))
         settle, overload = taken.settle, self._overload_news(taken.overload)
         lock = self._lock_news(start is not None or bool(events))
         if (start is None and not events and not stamps and discard == self._sent_discard and overload is None

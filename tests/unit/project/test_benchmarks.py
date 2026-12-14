@@ -9,7 +9,6 @@ measured today, so they trip on a real regression, not on a noisy runner.
 """
 import os
 import sys
-from pathlib import Path
 
 import pytest
 from support.paths import ROOT as REPO

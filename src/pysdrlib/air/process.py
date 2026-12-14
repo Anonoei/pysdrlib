@@ -19,7 +19,6 @@ import time
 from multiprocessing.connection import Client, Listener
 from pathlib import Path
 
-import numpy as np
 
 from .. import err, logger, warn
 from . import settings
@@ -54,6 +53,31 @@ def running(air):
 def _send(conn, msg: dict):
     """A request or reply, as JSON: never pickle, which would run whatever the other end made of it"""
     conn.send_bytes(json.dumps(msg, default=lambda o: o.tolist()).encode())   # (default: numpy scalars and arrays)
+
+
+def _place(session, msg):
+    session.rx.place(msg["position"], msg.get("velocity"))
+    return {}
+
+
+def _reference(session, msg):
+    session.rx.set_reference(msg["ppm"], msg["phase_noise"])
+    return {}
+
+
+def _link_to(session, msg):
+    session.link = msg["link"]
+    return {}
+
+
+def _ignore(session, msg):
+    session.rx.ignore(msg["name"])
+    return {}
+
+
+# what a receiver may ask of its session: (session, the message) -> the reply
+_REQUESTS = {"open": lambda session, msg: session.start(msg), "update": lambda session, msg: session.start(msg),
+             "place": _place, "reference": _reference, "link": _link_to, "ignore": _ignore}
 
 
 def _recv(conn) -> dict:
@@ -201,23 +225,9 @@ class AirProcess:
             while True:
                 msg = _recv(session.conn)
                 what = msg.get("op")
+                handler = _REQUESTS.get(what)
                 with session.lock:
-                    if what in ("open", "update"):
-                        reply = session.start(msg)
-                    elif what == "place":
-                        session.rx.place(msg["position"], msg.get("velocity"))
-                        reply = {}
-                    elif what == "reference":
-                        session.rx.set_reference(msg["ppm"], msg["phase_noise"])
-                        reply = {}
-                    elif what == "link":
-                        session.link = msg["link"]
-                        reply = {}
-                    elif what == "ignore":
-                        session.rx.ignore(msg["name"])
-                        reply = {}
-                    else:
-                        reply = {"error": f"unknown request {what!r}"}
+                    reply = handler(session, msg) if handler else {"error": f"unknown request {what!r}"}
                 _send(session.conn, reply)
                 self._wake.set()
         except (EOFError, OSError):

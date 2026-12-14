@@ -21,6 +21,7 @@ just ask for the over-the-air frequency they want (see `choose`, `pysdrlib.base.
         // "settings": {"dc_offset": true},    // the driver's (`settings()`)
         // "tx": false,                        // don't transmit with this radio (`disable_tx`)
         // "level": [{"freq": 433e6, "span": 20e6, "gain_db": 40, "offset_db": -52.5, "accuracy": 1, "date": "2026-12-01", "temperature": 31.5}],   // `set_level_table`; date: ISO 8601, temperature: deg C
+        // "gain_table": [{"freq": 433e6, "span": 20e6, "gain_db": 40, "error_db": -1.5}],   // `set_gain_table`: what a gain really is, beyond what it reports (`get_rx_gain_actual_db`)
         // "calibrated": "2026-12-01, against a signal generator", "notes": "...", "location": "roof",
         // "max_input_dbm": -15,               // these four are only told (`caps.station`)
         // "rx_start_latency": 0.0012, "tx_start_latency": -0.0004,   // seconds a start by the computer's clock is made early by (`pysdrlib calibrate latency`)
@@ -76,7 +77,7 @@ from ..base import station as _station
 
 _ANTENNA_KEYS = {"usable", "optimal", "tx_optimal", "doc", "kind", "size", "length", "impedance", "notes"}
 _RADIO_KEYS = {"driver", "serial", "label", "chain", "ports", "rx_order", "description", "ppm", "ppm_accuracy", "clock_source",
-               "bias_t", "rx_antenna", "tx_antenna", "settings", "level", "calibrated", "notes", "location", "max_input_dbm", "tx",
+               "bias_t", "rx_antenna", "tx_antenna", "settings", "level", "gain_table", "calibrated", "notes", "location", "max_input_dbm", "tx",
                "rx_start_latency", "tx_start_latency"}
 _PORT_KEYS = {"channel", "rx", "tx"}
 _CHAIN_KEYS = {"direction", "port", "channel", "antenna", "lo", "invert", "lo_accuracy", "polarization", "usable", "optimal",
@@ -203,6 +204,12 @@ def _profile(radio):
         for point in radio["level"]:
             _station.LevelPoint.make(point)
         out["level"] = list(radio["level"])
+    if "gain_table" in radio:
+        if not isinstance(radio["gain_table"], list):
+            raise ValueError(f"gain_table is a list of points, not {radio['gain_table']!r}")
+        for point in radio["gain_table"]:
+            _station.GainPoint.make(point)
+        out["gain_table"] = list(radio["gain_table"])
     return out
 
 
@@ -224,6 +231,8 @@ def apply_to(device, profile):
         device.set_setting(name, value)
     if "level" in profile:
         device.set_level_table(profile["level"])
+    if "gain_table" in profile:
+        device.set_gain_table(profile["gain_table"])
     info = {k: profile[k] for k in _station.INFO_KEYS if k in profile}
     if info:
         device.set_station(**info)

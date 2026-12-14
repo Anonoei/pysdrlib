@@ -1,230 +1,16 @@
-"""The algorithms over a device's public calls: `Device.sweep` and `Device.find_gain` (documented there)"""
-import dataclasses
-import math
-import time
+"""`Device.find_gain`: the searches for the gain that clips least, or has the best SNR"""
 
 import numpy as np
 
 from .. import err
 from .. import units
 from . import gain as gains
+from .bandsnr import band_snr_gains
 from . import settings
 from . import track
 
-def _sweep_freqs(dev, start, stop, step, channel):
-    """The centre frequencies of `Device.sweep`"""
-    if stop is None:
-        freqs = np.asarray(list(np.atleast_1d(start)), dtype=float)
-    else:
-        if step is None:
-            step = 0.8 * (dev.get_rx_sample_rate(channel) or dev.caps.default_rate)
-        if step == 0 or (stop - start) * step < 0:
-            raise ValueError(f"step {step} doesn't go from {start} to {stop}")
-        freqs = start + step * np.arange(int(np.floor((stop - start) / step + 1e-9)) + 1)
-    if not len(freqs):
-        raise ValueError("no frequencies to sweep")
-    return freqs
-
-def _tune_off_centre(dev, f, offset, channel):
-    """Tune to `f` + the offset: (what was tuned, the offset used). At the end of the radio's range the offset goes the
-    other way, or not at all: `f` itself is what's asked"""
-    for off in dict.fromkeys((offset, -offset, 0.0)):
-        try:
-            return dev.set_rx_freq(float(f) + off, channel=channel, flush=True) - off, off
-        except err.InvalidValue:
-            if not off:
-                raise
-
-def _read_step(dev, count, timeout, channel, on_drop, retries, tuned):
-    """One step's samples, and again where `on_drop="retry"` and some were lost"""
-    for attempt in range(int(retries) + 1 if on_drop == "retry" else 1):
-        try:
-            return dev.read(count, timeout=timeout, meta=True, channel=channel, on_drop="raise" if on_drop else None)
-        except err.Dropped as e:
-            if on_drop != "retry" or attempt == int(retries):
-                raise
-            dev.log.debug("sweep at %g Hz lost %d samples: capturing it again", tuned, e.lost)
-
-def sweep(dev, start, stop, step, count, timeout, meta, channel, repeat, offset, skip, on_drop, retries, gain):
-    """`Device.sweep`"""
-    if on_drop not in (None, "raise", "retry"):
-        raise ValueError(f"on_drop is None, 'raise' or 'retry', not {on_drop!r}")
-    freqs = _sweep_freqs(dev, start, stop, step, channel)
-    started = not dev.state["rx"]
-    if started:
-        dev.start_rx(channels=None if channel in dev.rx_channels else (channel,))
-    shift, shift_of = None, None
-    auto = isinstance(gain, str) and gain in AUTO
-    near = None   # (auto: the last step's gain, where the next step's search starts)
-    to_set = None if auto else gain   # (set once tuned: a range may follow the frequency)
-    try:
-        while True:
-            for f in freqs:
-                tuned, off = _tune_off_centre(dev, f, offset, channel)
-                if to_set is not None:
-                    dev.set_rx_gain(to_set, channel=channel, flush=True)
-                    to_set = None
-                if auto:
-                    dev.find_gain(channel=channel, timeout=timeout, skip=skip, goal=AUTO[gain], near=near)
-                    near = dev.get_rx_gain_db(channel=channel)
-                if skip:
-                    dev.read(int(skip), timeout=timeout, channel=channel)
-                x, m = _read_step(dev, count, timeout, channel, on_drop, retries, tuned)
-                if off:
-                    # the signal at `tuned` sat at -off (+off where the chain mirrors the spectrum)
-                    up = -off if dev.get_rx_inverted(channel) else off
-                    if shift is None or len(shift) != count or shift_of != (up, m.rate):
-                        shift_of = (up, m.rate)
-                        shift = np.exp(2j * np.pi * up / m.rate * np.arange(count)).astype(np.complex64)
-                    x *= shift   # bring it to the middle
-                    m = dataclasses.replace(m, freq=m.freq - off)
-                if meta:
-                    m = dataclasses.replace(m, gain_db=dev.get_rx_gain_db(channel=channel))
-                yield (tuned, x, m) if meta else (tuned, x)
-            if not repeat:
-                break
-    finally:
-        if started and dev.state["rx"]:
-            dev.stop_rx()
-
-# What `set_rx_gain` (and `sweep(gain=)`, `initialize(rx_gain=)`, `record --gain`) take for `find_gain`: its goal
-AUTO = {"auto": "snr", "auto-clip": "clip"}
 GOALS = ("clip", "snr")
-
-class _Loopback:
-    """A known burst, and finding it in what the receiver read: `measure_tx_rx_latency`'s and `measure_tx_start_latency`'s"""
-    def __init__(self, dev, burst_seconds):
-        self.dev = dev
-        self.rx, self.tx = dev.rx_channels[0], dev.tx_channels[0]
-        self.rate = rate = dev.get_rx_sample_rate(self.rx)
-        if abs(dev.get_tx_sample_rate(self.tx) - rate) > 1e-6 * rate:
-            dev.set_tx_sample_rate(rate, self.tx)
-        n = max(256, int(round(float(burst_seconds) * rate)))
-        rng = np.random.default_rng(1)
-        amplitude = settings.latency.BURST_AMPLITUDE
-        self.burst = (amplitude * (rng.choice([-1.0, 1.0], n) + 1j * rng.choice([-1.0, 1.0], n))).astype(np.complex64)
-        self.count = int(round((settings.latency.TX_AFTER + settings.latency.TRAIL) * rate)) + n
-        self.size = 1 << int(self.count + n - 1).bit_length()
-        self.reference = np.conj(np.fft.fft(self.burst, self.size))
-        self.ratios = []
-
-    def run(self, timeout, tx_at, host=False):
-        """Receive from a second ahead, transmit the burst (`tx_at` is what `start_tx(at=)` takes: the radio's clock, or the
-        computer's with `host`), and the radio's time of the burst's first sample as received"""
-        dev, rate, count = self.dev, self.rate, self.count
-        dev.start_rx(at=dev.get_time() + settings.latency.RX_AHEAD)
-        try:
-            at = tx_at()
-            dev.start_tx(at=at)
-            x = meta = None
-            try:
-                dev.write(self.burst, timeout=timeout)
-                if host:   # (the queue is held until `at`: read meanwhile, and a drain after it isn't a stall)
-                    x, meta = dev.read(count, timeout=timeout, meta=True)
-                dev.stop_tx(drain=True)
-            except BaseException:
-                if dev.state["tx"]:
-                    dev.stop_tx()
-                raise
-            if meta is None:
-                x, meta = dev.read(count, timeout=timeout, meta=True)
-        finally:
-            dev.stop_rx()
-        if meta.hw_time is None:
-            raise err.NotSupported(f"{type(dev).NAME} gives no time of its clock with its samples (RxMeta.hw_time)")
-        if meta.gaps:
-            raise err.Dropped(f"{sum(g[1] for g in meta.gaps):,} samples were lost during the measurement: run it again")
-        magnitude = np.abs(np.fft.ifft(np.fft.fft(x, self.size) * self.reference))[:count]
-        k = int(np.argmax(magnitude))
-        floor = float(np.median(magnitude))
-        ratio = float(magnitude[k]) / floor if floor > 0 else float("inf")
-        if not ratio >= settings.latency.PEAK_RATIO:
-            raise err.NotSupported(f"the burst wasn't found in what was received (its correlation stands {ratio:.1f} times above the "
-                                   f"median, {settings.latency.PEAK_RATIO:g} needed): connect the transmitter to the receiver, "
-                                   f"or raise the transmit gain or the receive gain")
-        shift = 0.0
-        if 0 < k < count - 1:   # (the peak's place between two samples)
-            a, b, c = float(magnitude[k - 1]), float(magnitude[k]), float(magnitude[k + 1])
-            if a - 2 * b + c:
-                shift = 0.5 * (a - c) / (a - 2 * b + c)
-        self.ratios.append(ratio)
-        return meta.hw_time + (k + shift) / rate
-
-    @property
-    def peak_db(self):
-        return 20 * math.log10(min(self.ratios))
-
-
-def _need_loopback(dev):
-    caps = dev.caps
-    if not (caps.timed_tx and caps.timed_start and caps.full_duplex):
-        raise err.NotSupported(f"{type(dev).NAME} can't transmit and receive at once on one clock (caps.timed_tx, timed_start, full_duplex)")
-    if dev.state["rx"] or dev.state["tx"]:
-        raise err.Busy("stop receiving and transmitting first: the measurement runs its own streams")
-
-
-def measure_tx_rx_latency(dev, burst_seconds, repeat, timeout):
-    """`Device.measure_tx_rx_latency`: a known burst transmitted at a time of the radio's clock and found in what it receives, `repeat`
-    times; the time from one to the other, with how far the runs differ"""
-    _need_loopback(dev)
-    loop = _Loopback(dev, burst_seconds)
-    found = []
-    for _ in range(int(repeat)):
-        start_tx = None
-
-        def at():
-            nonlocal start_tx
-            start_tx = dev.get_time() + settings.latency.RX_AHEAD + settings.latency.TX_AFTER
-            return start_tx
-        found.append(loop.run(timeout, at) - (start_tx or 0.0))
-    seconds = float(np.median(found))
-    dev.caps.tx_rx_latency, dev.caps.tx_rx_latency_measured = seconds, True
-    rate = loop.rate
-    return {"seconds": seconds, "samples": seconds * rate, "rate": float(rate), "spread": float(max(found) - min(found)),
-            "runs": [float(f) for f in found], "peak_db": loop.peak_db, "freq": dev.get_rx_freq(loop.rx)}
-
-
-def _clock_offset(dev, rounds=15):
-    """(the radio's clock less the computer's, how far that may be out): the radio read between two readings of the
-    computer's, the quickest of `rounds`"""
-    best = None
-    for _ in range(rounds):
-        before = time.time()
-        device = dev.get_time()
-        after = time.time()
-        if best is None or after - before < best[1]:
-            best = (device - (before + after) / 2, after - before)
-    return best[0], best[1] / 2
-
-
-def measure_tx_start_latency(dev, burst_seconds, repeat, timeout):
-    """`Device.measure_tx_start_latency`: starts by the computer's clock, as a radio with none starts them, on a radio that has
-    a clock to see where the burst went out; the lead the transmit start needs to be at the time asked"""
-    _need_loopback(dev)
-    if dev.tx_start_latency is None:
-        raise err.NotSupported(f"{type(dev).NAME} starts by the computer's clock in the radio itself: nothing to measure")
-    caps = dev.caps
-    if not caps.tx_rx_latency_measured:
-        measure_tx_rx_latency(dev, burst_seconds, 1, timeout)   # (the radio's own transmit-to-receive time comes out of it)
-    loop = _Loopback(dev, burst_seconds)
-    offset, clock_error = _clock_offset(dev)
-    lead = dev.tx_start_latency
-    errors = []
-    with dev.host_clock_starts():
-        for _ in range(int(repeat)):
-            asked = None
-
-            def at():
-                nonlocal asked
-                asked = time.time() + settings.latency.RX_AHEAD + settings.latency.TX_AFTER
-                return asked
-            onset = loop.run(timeout, at, host=True)
-            errors.append((onset - offset) - caps.tx_rx_latency - asked)   # (late: positive)
-    error = float(np.median(errors))
-    dev.set_start_latency(tx=lead + error)
-    return {"seconds": lead + error, "error": error, "spread": float(max(errors) - min(errors)),
-            "runs": [float(e) for e in errors], "clock_error": clock_error, "peak_db": loop.peak_db,
-            "rate": float(loop.rate), "freq": dev.get_rx_freq(loop.rx)}
+AUTO = {units.GainSearch.AUTO: "snr", units.GainSearch.AUTO_CLIP: "clip"}   # gain search -> find_gain's goal
 
 
 def _count_input_from_here(dev, channels, target, timeout):
@@ -378,8 +164,12 @@ class _ClipSearch:
             self.chosen[ch] = gain
 
 def find_gain(dev, channel, count, max_clip, clip_level, headroom_db, confirm, timeout, skip, capture, goal="clip",
-              report=False, knee_margin_db=6.0, near=None):
+              report=False, knee_margin_db=6.0, near=None, signal=None, empty=None):
     """`Device.find_gain`"""
+    if (signal is None) != (empty is None):
+        raise err.InvalidValue("find_gain: signal and empty come together (the band to raise and the band that has none)")
+    if signal is not None:
+        goal = "snr"
     if goal not in GOALS:
         raise err.InvalidValue(f"find_gain: goal is one of {', '.join(GOALS)}, not {goal!r}")
     multi = not np.isscalar(channel)
@@ -402,7 +192,11 @@ def find_gain(dev, channel, count, max_clip, clip_level, headroom_db, confirm, t
             search.choose()
             reports = {ch: gains.GainReport(0.0, 0.0, search.clip_db[ch]) for ch in channels}
             chosen, splits = search.chosen, {}
-            if goal == "snr":
+            if signal is not None:
+                chosen = band_snr_gains(dev, channels, search.steps, chosen, search.set_gains, search.look, count, signal, empty,
+                                        reports)
+                splits = {}
+            elif goal == "snr":
                 chosen, splits = snr_gains(dev, channels, search.steps, chosen, reports, search.set_gains, search.look,
                                            count, search.joint, knee_margin_db, max_clip, search.over_of, search.spectra,
                                            search.floors)

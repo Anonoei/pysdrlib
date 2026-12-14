@@ -165,6 +165,7 @@ Beside its chains, a radio entry says what the server does when it opens the rad
 | `rx_antenna`, `tx_antenna` | Selects the antenna and keeps it whatever the frequency: a name, or a list of one per channel (left out: picked by frequency, above) |
 | `settings` | Sets the driver's settings, `{name: value}` |
 | `level` | Loads level calibrations measured beforehand (below) |
+| `gain_table` | Loads what the gain settings really are, measured (below) |
 | `bias_t` | Powers the antenna connector. Only set it when what is there takes DC |
 | `tx` | `false`: the radio doesn't transmit. Clients see no transmit channels and `start_tx` is refused |
 
@@ -184,6 +185,17 @@ dBm = dBFS + `offset_db`, within `span` Hz centred on `freq`, with `gain_db` (th
 gain mode. `channel` and `port` narrow a point further. `sdr.get_level_calibration()` returns the point that fits, and
 nothing when none does. A calibration set with `set_level_calibration` wins while it holds. To get the level at the
 antenna, give the chain a `gain_db` and read `get_rx_context().antenna_level_offset`.
+
+A `gain_table` point says what a gain really is where the reported total is not exact:
+
+```json
+"gain_table": [{"freq": 433e6, "span": 20e6, "gain_db": 40, "error_db": -1.5}]
+```
+
+The radio does `gain_db` + `error_db` when `gain_db` is set, within `span` Hz of `freq` (`channel`, `port`, `accuracy`, `date` and
+`temperature` as for `level`). Between the gains measured at the nearest frequency the error is interpolated, and past the ends it
+is the end one. `sdr.get_rx_gain_actual_db()` and `get_rx_gain_error_db(gain=)` give it, while `get_rx_gain_db` still says what
+was set. Over a program, `sdr.set_gain_table(points)` does the same.
 
 ## Checking a file
 

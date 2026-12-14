@@ -34,7 +34,7 @@
 #include <tuple>
 #include <vector>
 
-#include "convert/cpu.hpp"
+#include "pysdrlib/convert/cpu.hpp"
 #include "pffft.h"
 #include "pysdrlib/fft/fft.hpp"
 #include "dsp/vec_avx2.hpp"

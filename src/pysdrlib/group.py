@@ -50,6 +50,7 @@ class Aligned:
     meta: list
     offsets: list
     ok: bool
+    skipped: tuple = ()   # `read(latest=True)`: the samples left unread before the block, each radio's
 
     def __iter__(self):
         return iter(zip(self.samples, self.meta))
@@ -181,6 +182,52 @@ class RxGroup:
         self.stop()
         return self.start(at=at, lead=lead, channels=channels)
 
+    def tune(self, freq=None, rate=None, *, at=None, lead=None):
+        """Change the frequency and/or the sample rate of every radio (every channel the group receives), and start them
+        again together: a change to one radio's stream while the others run would leave them off each other's time, so a
+        started group is stopped, set, and started again at one time (`start`: the same channels; `at`, `lead`). Not
+        started: only set. freq, rate: one number for every radio, or a sequence with one for each (None: left as it is).
+        The rate first, then the frequency (a DDC pan where the radio has one: `tune_rx`). If a radio refuses, the others are put back
+        as they were and the error is raised (the group started again as it was). Returns the radios' `get_rx_freq`
+        and `get_rx_sample_rate`, as `([freq...], [rate...])` of the first channel of each"""
+        def each(value, what):
+            if value is None:
+                return [None] * len(self.devices)
+            values = list(value) if isinstance(value, (list, tuple)) else [value] * len(self.devices)
+            if len(values) != len(self.devices):
+                raise err.InvalidValue(f"RxGroup.tune: {what} for {len(values)} radios, and the group has {len(self.devices)}")
+            return values
+        freqs, rates = each(freq, "frequencies"), each(rate, "rates")
+        was, channels = self._started, self.channels
+        if was:
+            self.stop()
+        before = [[(ch, d.get_rx_freq(ch), d.get_rx_sample_rate(ch)) for ch in (channels if channels is not None else d.rx_channels)]
+                  for d in self.devices]
+        try:
+            for d, f, r in zip(self.devices, freqs, rates):
+                for ch in (channels if channels is not None else d.rx_channels):
+                    if r is not None:
+                        d.set_rx_sample_rate(r, ch)
+                    if f is not None:
+                        d.tune_rx(f, ch, flush=False)
+        except Exception:
+            for d, old in zip(self.devices, before):   # (one radio refused: the others are put back, as far as they go)
+                for ch, f0, r0 in old:
+                    try:
+                        d.set_rx_sample_rate(r0, ch)
+                        d.tune_rx(f0, ch, flush=False)
+                    except Exception:
+                        pass
+            raise
+        finally:
+            if was:
+                self.start(at=at, lead=lead, channels=channels)
+        return ([d.get_rx_freq(self._first(d)) for d in self.devices],
+                [d.get_rx_sample_rate(self._first(d)) for d in self.devices])
+
+    def _first(self, d):
+        return (self.channels or d.rx_channels)[0]
+
     def stop(self):
         """Stop every radio's receive stream"""
         for d, forward in self._forwards:
@@ -192,11 +239,15 @@ class RxGroup:
         self._started = False
 
     # ------------------------------------------------------------------ read
-    def read(self, n=None, timeout=None, *, seconds=None) -> Aligned:
+    def read(self, n=None, timeout=None, *, seconds=None, latest=False, at_gain=None) -> Aligned:
         """`n` samples of every radio (channel 0 of each, or `channels` of `start`: then each block is `(len, n)`), after the
         start. `seconds=` instead of `n`: each radio's samples for that time at its own rate (blocks of different lengths
         for radios at different rates). `timeout` (default: the wait for the start, plus the read's time, plus a second).
-        A loss or misalignment is added to `events`, counted in `lost` and given to the `on_event` callbacks"""
+        latest: the newest samples, as `Device.read(latest=True)`: what queued up while the program was busy is read and left
+        out, the same time of it from every radio, so they stay aligned (`Aligned.skipped` says how much; a loss in it is
+        not counted: it is not in the block). Radios that lost their common start show it in the block's `ok`.
+        at_gain: the total gain [dB] to put every radio's samples on (`Device.read(at_gain=)`): one number, or a sequence with one
+        for each radio. A loss or misalignment is added to `events`, counted in `lost` and given to the `on_event` callbacks"""
         if not self._started:
             raise err.Busy("RxGroup.read: start() first")
         if (n is None) == (seconds is None):
@@ -206,14 +257,30 @@ class RxGroup:
         if timeout is None:
             wait = max(0.0, self.start_time - max(d.get_time() for d in self.devices))
             timeout = wait + max(c / r for c, r in zip(counts, rates)) + 1.0
+        skipped = self._skip_queued(counts, rates, timeout) if latest else ()
+        if at_gain is None or isinstance(at_gain, (int, float)):
+            at_gain = [at_gain] * len(self.devices)
+        elif len(at_gain) != len(self.devices):
+            raise err.InvalidValue(f"RxGroup.read: at_gain for {len(at_gain)} radios, and the group has {len(self.devices)}")
         samples, metas = [], []
-        for d, count in zip(self.devices, counts):
-            x, m = d.read(count, timeout=timeout, meta=True)
+        for d, count, g in zip(self.devices, counts, at_gain):
+            x, m = d.read(count, timeout=timeout, meta=True, at_gain=g)
             samples.append(x)
             metas.append(m)
         got = self._aligned(samples, metas)
+        got.skipped = skipped
         self._report(got)
         return got
+
+    def _skip_queued(self, counts, rates, timeout):
+        """Read and leave out what is queued beyond the block, as much time of it from each radio (the least any has): -> the
+        samples each skipped"""
+        ahead = min((d.wait_available(0) - c) / r for d, c, r in zip(self.devices, counts, rates))
+        skips = [max(0, int(ahead * r)) for r in rates]
+        for d, k in zip(self.devices, skips):
+            if k:
+                d.read(k, timeout=timeout, meta=True)
+        return tuple(skips)
 
     def _report(self, got):
         found = []

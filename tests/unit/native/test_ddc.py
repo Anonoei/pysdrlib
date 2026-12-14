@@ -392,7 +392,8 @@ class TestOffset:
         sdr.set_rx_offset(100e3)
         with pytest.warns(UserWarning):
             sdr.set_rx_sample_rate(2e6)
-        assert sdr.get_rx_offset() == 0 and sdr.get_rx_freq() == 100e6
+        assert sdr.get_rx_offset() == 0 and sdr.get_rx_freq() == 100.1e6   # (the frequency received stays: the radio retunes)
+        assert sdr._sim_cf == 100.1e6
 
     def test_not_without_a_ddc(self):
         sdr = NarrowSim(realtime=False, block_samples=65536)
@@ -613,6 +614,14 @@ class TestLoOffset:
         """(frequency received, rate received, the hardware's tuning, the hardware's rate)"""
         return sdr.get_rx_freq(), sdr.get_rx_sample_rate(), sdr._sim_cf, sdr._rx_rate
 
+    def test_it_is_a_control(self, sdr):
+        from pysdrlib import controls
+        found = {c.key: c for c in controls.controls(sdr)}
+        assert "lo_offset" in found and found["lo_offset"].when == ("set:ddc", True) and found["lo_offset"].value == 0.0
+        assert controls.apply(sdr, "lo_offset", "1.5M") == 1.5e6 and controls.apply(sdr, "lo_offset", "off") == 0.0
+        assert {c.key: c for c in controls.controls(sdr)}["lo_offset"].value == 0.0
+        assert controls.apply_noted(sdr, "lo_offset", 1.0e6)[1] is None
+
     def test_the_radio_moves_and_runs_faster_and_the_stream_stays(self, sdr):
         assert sdr.set_rx_lo_offset(1.5e6) == 1.5e6 == sdr.get_rx_lo_offset()
         assert self.state(sdr) == (100e6, 2e6, 98.5e6, 8e6)
@@ -627,6 +636,11 @@ class TestLoOffset:
         sdr.set_rx_lo_offset(1.5e6, flush=True)
         x, m = sdr.read(20000, timeout=5, meta=True)
         assert m.freq == 100e6 and m.rate == 2e6 and len(x) == 20000
+
+    def test_auto_puts_the_lo_just_outside_the_band(self, sdr):
+        assert sdr.set_rx_lo_offset("auto") == pytest.approx(0.6 * 2e6) == sdr.get_rx_lo_offset()
+        with pytest.raises(err.InvalidValue):
+            sdr.set_rx_lo_offset("sideways")
 
     def test_below_too(self, sdr):
         sdr.set_rx_lo_offset(-1.5e6)
@@ -718,3 +732,40 @@ class TestBadValues:
         assert not sdr._taps
         with pytest.raises(err.InvalidValue, match="closed"):
             tap.read(10, timeout=0.1)
+
+
+class TestTune:
+    """`tune_rx`: the DDC where it reaches, a retune where it doesn't"""
+
+    @pytest.fixture
+    def sdr(self):
+        sdr = NarrowSim(tones=[(200e3, -20)], block_samples=65536)
+        sdr.open()
+        sdr.initialize(freq=100e6, rate=250e3)
+        yield sdr
+        sdr.close()
+
+    def test_a_near_frequency_is_a_pan_and_a_far_one_a_retune(self, sdr):
+        assert sdr.tune_rx(100.2e6) == 100.2e6 and sdr._sim_cf == 100e6 and sdr.get_rx_offset() == 200e3   # (the radio did not move)
+        assert sdr.tune_rx(100.1e6) == 100.1e6 and sdr._sim_cf == 100e6 and sdr.get_rx_offset() == 100e3
+        far = sdr.tune_rx(150e6)   # (a retune keeps the offset: the radio goes to what puts the centre at 150 MHz)
+        assert far == 150e6 and sdr._sim_cf == 150e6 - sdr.get_rx_offset() and sdr._sim_cf != 100e6
+
+    def test_not_while_the_lo_is_kept_off_the_center(self, sdr):
+        sdr.set_rx_lo_offset(100e3)
+        sdr.tune_rx(100.05e6)   # (a pan would undo the offset: the radio is retuned, 100 kHz under the center)
+        assert sdr.get_rx_freq() == 100.05e6 and sdr.get_rx_lo_offset() == 100e3 and sdr._sim_cf == 100.05e6 - 100e3
+
+    def test_a_radio_with_no_ddc_retunes(self):
+        from pysdrlib.sim.sim import Sim
+        with Sim(realtime=False) as sdr:
+            sdr.initialize(freq=100e6, rate=1e6)
+            assert sdr.tune_rx(101e6) == 101e6 and sdr.get_rx_freq() == 101e6
+
+    def test_an_automatic_antenna_is_picked_again_after_a_pan(self, sdr, monkeypatch):
+        picked = []
+        monkeypatch.setattr(type(sdr), "is_rx_antenna_auto", lambda self, channel=0: True)
+        monkeypatch.setattr(type(sdr), "_ports_to_pick", lambda self, d, channel: ["A", "B"])
+        monkeypatch.setattr(type(sdr), "_auto_port", lambda self, d, channel, freq, were=None: picked.append(freq))
+        sdr.tune_rx(100.1e6)
+        assert picked == [100.1e6] and sdr.get_rx_offset() == 100e3

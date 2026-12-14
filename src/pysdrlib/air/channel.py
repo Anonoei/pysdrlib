@@ -5,7 +5,7 @@ import time
 
 import numpy as np
 
-from .. import warn
+from .. import err, warn
 from . import settings
 from .oscillator import Oscillator
 
@@ -83,7 +83,10 @@ class TxChannel:
         time. Only on the wall clock"""
         if self.clock != "wall":
             raise ValueError("a transmit channel on the samples clock has no wall time to start at")
-        self._retune(self.rate, self.freq)
+        self._retune(self.rate, self.freq)   # (a new generation: starting at now, or after what is queued)
+        late = self.t0 - float(t)
+        if late > settings.channel.LATE:   # (a radio's burst that is written after its time is late too)
+            raise err.Late(f"the burst was written {late:.3f} s after the time it was to leave at")
         self.t0 = max(float(t), self.t0)
 
     def _publish(self, x):
@@ -263,7 +266,7 @@ class RxChannel:
         """The air's doppler and phase on what was heard, then its noise. The shift is integrated as time goes by: its
         frequency runs on from where it was (a new `doppler` is a step in frequency, never a jump of phase; a new
         `doppler_rate` only changes how it goes on)"""
-        air, n = self.air, len(out)
+        air = self.air
         if air.doppler != self._seen_doppler:
             self._seen_doppler, self._freq = air.doppler, air.doppler
         if self._freq or air.doppler_rate or air.phase or self._cyc:

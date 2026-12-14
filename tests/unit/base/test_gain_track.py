@@ -323,3 +323,96 @@ def test_tracking_leaves_room_over_bursts_without_being_asked(mode):
         sdr.read(65536)
         assert sdr.get_rx_gain_db() == pytest.approx(most - 6, abs=1)
         sdr.stop_rx()
+
+
+def test_find_gain_takes_the_length_of_a_look_in_seconds(monkeypatch):
+    from pysdrlib.base import gainsearch as capture
+    with pysdrlib.open("sim", **SIM) as sdr:
+        sdr.initialize(freq=100e6, rate=1e6)
+        counts = []
+        real = capture.find_gain
+        monkeypatch.setattr(capture, "find_gain", lambda dev, channel, count, *a, **k: (counts.append(count), real(dev, channel, count, *a, **k))[1])
+        sdr.find_gain(seconds=0.1)
+        assert counts == [track.samples(0.1, 1e6)] == [100000]
+        with pytest.raises(pysdrlib.err.InvalidValue):
+            sdr.find_gain(count=1000, seconds=0.1)
+        with pytest.raises(pysdrlib.err.InvalidValue):
+            sdr.find_gain(seconds=0)
+
+
+@pytest.mark.parametrize("mode", ["track", "track-clip"])
+def test_initialize_keeps_a_gain_mode(mode):
+    with pysdrlib.open("sim", **SIM) as sdr:
+        sdr.initialize(freq=100e6, rate=1e6, rx_gain=mode)
+        assert sdr.get_rx_gain_mode() == mode
+
+
+def test_a_search_can_be_left_to_the_program(monkeypatch):
+    monkeypatch.setattr(settings.track, "CLIP_HOLD", 0.0)
+    with pysdrlib.open("sim", **SIM) as sdr:
+        sdr.initialize(freq=100e6, rate=1e6, rx_gain=units.dB(0))
+        sdr.set_rx_gain_mode("track-clip", inline=False)
+        asked = []
+        find = sdr.find_gain
+        monkeypatch.setattr(sdr, "find_gain", lambda **k: (asked.append(k), find(**k))[1])
+        sdr.start_rx()
+        assert sdr.track_due() == {}
+        sdr.read(65536)
+        assert asked == [] and sdr.get_rx_gain_db() == 0   # (read left it: the gain is as it was)
+        assert sdr.track_due() == {0: "started"}
+        assert sdr.track_gain(channel=1) == {} and asked == []
+        assert sdr.track_gain() == {0: "started"} and len(asked) == 1
+        assert sdr.get_rx_gain_db() > 20 and sdr.track_due() == {}
+        assert sdr.track_gain() == {}
+        sdr.read(65536)
+        assert len(asked) == 1   # (nothing changed)
+        sdr.configure(tones=[(100e3, -10)])   # 20 dB stronger: it clips, and is due again, not searched
+        for _ in range(50):
+            sdr.read(65536)
+            if sdr.track_due():
+                break
+        assert sdr.track_due() == {0: "clipping"} and len(asked) == 1
+        sdr.track_gain()
+        assert len(asked) == 2 and sdr.track_due() == {}
+        sdr.stop_rx()
+
+
+def test_only_a_tracking_mode_is_left_to_the_program():
+    with pysdrlib.open("sim", **SIM) as sdr:
+        with pytest.raises(pysdrlib.err.InvalidValue):
+            sdr.set_rx_gain_mode("manual", inline=False)
+
+
+def test_one_list_of_gain_words():
+    from pysdrlib.base import gainsearch as capture
+    assert units.GAIN_SEARCHES == tuple(capture.AUTO) and units.GAIN_MODES == ("agc", *track.MODES)
+    for word in units.GAIN_SEARCHES + units.GAIN_MODES:
+        assert units.parse_gain(word.upper()) == word
+    with pytest.raises(units.UnitError, match="track-clip"):
+        units.parse_gain("loud")
+
+
+def test_set_rx_gain_takes_a_gain_mode():
+    with pysdrlib.open("sim", **SIM) as sdr:
+        sdr.initialize(freq=100e6, rate=1e6)
+        assert sdr.set_rx_gain("track") == "track" and sdr.get_rx_gain_mode() == "track"
+        with pytest.raises(pysdrlib.err.InvalidValue):
+            sdr.set_rx_gain("track", stage="LNA")
+
+
+def test_initialize_sets_the_lo_offset_before_it_searches(monkeypatch):
+    from pysdrlib.base import gainsearch as capture
+    with pysdrlib.open("sim", **SIM) as sdr:
+        order, real = [], capture.find_gain
+        monkeypatch.setattr(sdr, "set_rx_lo_offset", lambda hz, *a, **k: order.append(("lo", hz)))
+        monkeypatch.setattr(capture, "find_gain", lambda dev, channel, count, *a, **k: (order.append(("find", count)), real(dev, channel, count, *a, **k))[1])
+        sdr.initialize(freq=100e6, rate=1e6, rx_gain="auto", lo_offset=250e3, gain_seconds=0.1)
+        assert order[0] == ("lo", 250e3) and order[1] == ("find", 100000)
+
+
+def test_initialize_hands_a_modes_search_on():
+    with pysdrlib.open("sim", **SIM) as sdr:
+        sdr.initialize(freq=100e6, rate=1e6, rx_gain="track", gain_seconds=0.2, headroom_db=3)
+        assert sdr._trackers[0].seconds == 0.2 and sdr._trackers[0].headroom_db == 3
+        with pytest.raises(pysdrlib.err.InvalidValue):
+            sdr.initialize(freq=100e6, rate=1e6, rx_gain=0.5, gain_seconds=0.2)

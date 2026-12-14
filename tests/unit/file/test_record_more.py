@@ -150,3 +150,34 @@ def test_the_lowest_rate_loses_nothing(tmp_path):
         sdr.initialize(rate=1000)
         done = pysdrlib.record(sdr, tmp_path / "out.cf32", seconds=1)
     assert done.lost == 0 and 800 <= done.samples <= 1500
+
+
+def test_channels_can_be_named(tmp_path):
+    with pysdrlib.open("sim", channels=2) as sdr:
+        sdr.initialize(freq=100e6, rate=1e6)
+        done = pysdrlib.record(sdr, tmp_path / "cap.sigmf", channel=(0, 1), samples=2000, names=("H", "V"))
+        assert [p.path.name for p in done.channels] == ["cap-H.sigmf-data", "cap-V.sigmf-data"]
+        for bad in (("H",), ("H", "H"), "HV", ("a/b", "c")):
+            with pytest.raises(ValueError):
+                pysdrlib.record(sdr, tmp_path / "x.sigmf", channel=(0, 1), samples=10, names=bad)
+        with pytest.raises(ValueError):
+            pysdrlib.record(sdr, tmp_path / "y.sigmf", channel=0, samples=10, names=("H",))
+
+
+def test_a_recording_ends_when_the_stop_event_is_set(tmp_path):
+    import threading
+    import pysdrlib
+    stop = threading.Event()
+    with pysdrlib.open("sim") as sdr:
+        sdr.initialize(freq=100e6, rate=1e6)
+        n = []
+        def progress(r):
+            n.append(1)
+            if len(n) == 3:
+                stop.set()
+        rec = pysdrlib.record(sdr, tmp_path / "x.sigmf", progress=progress, stop=stop)
+        assert 3 <= len(n) <= 5 and rec.samples > 0
+        stop.clear()
+        stop.set()
+        rec = pysdrlib.record(sdr, tmp_path / "y.sigmf", stop=stop)     # a stop alone is a limit, ending at the first block
+        assert rec.samples > 0

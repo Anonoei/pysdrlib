@@ -19,7 +19,7 @@ from pysdrlib.remote import server as server_mod
 from pysdrlib.remote import control, discovery, settings
 from pysdrlib.remote.control import Channel
 from pysdrlib.remote.publisher import Publisher
-from pysdrlib.shm import ShmReader, ring, stream
+from pysdrlib.shm import ring, stream
 
 
 @pytest.fixture

@@ -25,16 +25,18 @@ raises `err.InvalidValue`: the radio is never put somewhere else. Other values o
 are clamped with a warning, or raise too with `strict = True`.
 """
 import inspect
+import time
 from types import MappingProxyType
 from typing import Any
 
 import numpy as np
 
 from .. import _env, logger
-from .. import err
+from .. import err, units
 from . import caps as _caps
-from . import capture as _capture
+from . import gainsearch as _capture
 from . import gain as _gain
+from . import track as _track
 from . import lifetime
 from . import settings
 from .rxstate import RxState
@@ -200,12 +202,18 @@ class Device(_Tuning, _Gain, _Controls, _Info, _Stream, _Events, _Hooks):
         self._description = None   # given with set_description (or a server's frontends file)
         self._info = {}       # set_station
         self._tx_disabled = False   # disable_tx
+        self._gain_table = []    # set_gain_table (`station.GainPoint`s)
         self._level_table = []   # set_level_table (`station.LevelPoint`s)
         self._rx_order = None   # the order the hardware is asked for several channels in (see set_rx_order)
         self._caps = None
         self._caps_open = False
         self._usb_speed = None      # the USB link's Mbit/s, once known (`base.usb`)
         self._trackers = {}         # channel -> `track.Tracker` (gain mode "track" or "track-clip")
+        self._tx_held_until = None  # time.time() until which a host-timed `start_tx(at=)` holds the transmit queue back
+        self._tuned_at = None       # time.monotonic() of the last retune made while not receiving (its settling may run into the next start)
+        self._gain_seen = {}        # channel -> the total gain at the end of the last block `read(at_gain=)` gave
+        self._control_rev = 0       # controls set so far (`controls_revision`)
+        self._headroom = {}         # channel -> the headroom a tracking mode is given (`set_rx_gain_headroom`)
         self._tracking = False      # a tracker's search is under way (its reads aren't looked at)
         self._usb_warned = set()    # (rate, channels) the link was said to be too slow for
         self._rx_channels = (0,)    # what the receive stream carries (slot k: the k-th of them)
@@ -309,15 +317,21 @@ class Device(_Tuning, _Gain, _Controls, _Info, _Stream, _Events, _Hooks):
         self._tune_rate(self.get_rx_sample_rate(), "rx", 0, False)
         for ch in range(self.caps.channels.get("rx") or 1):   # (held to this unit's range: not a value anyone asked for)
             self._tune_freq(self.get_rx_freq(ch), "rx", ch, False)
-    def initialize(self, freq=None, rate=None, rx_gain=None, tx_gain=None):
+    def initialize(self, freq=None, rate=None, rx_gain=None, tx_gain=None, lo_offset=None, gain_seconds=None, headroom_db=None,
+                   exact_rate=False):
         """Tune the receiver (and the transmitter, where it has its own synthesizer) to `freq` and `rate`, and set the gains.
         Each gain is what `set_rx_gain` takes (a fraction, `units.dB(30)` or, to receive, "auto" or "auto-clip"), None (the defaults), or
+        a receive gain mode kept (`set_rx_gain_mode`: "agc", "track" or "track-clip"), or
         a dict of stages, `{"IF": units.dB(16), "BB": 0.5}` (see `rx_gain_stages()`; a stage not named keeps the device's).
+        exact_rate: as `set_rx_sample_rate(exact=)`: a rate the radio can only come near raises (the frequency is set by then).
+        lo_offset: `set_rx_lo_offset` [Hz], set before a gain is searched for (the search is of what the radio then reads).
+        gain_seconds, headroom_db: how long each look of a gain search is, and how far below the gain found to stay, for
+        "auto", "auto-clip", "track" and "track-clip" (`find_gain`, `set_rx_gain_mode`)
         Returns channel 0's `get_rx_context()`: the frequency, rate, gains and port in effect"""
         self.log.trace("initialize(freq=%s, rate=%s, rx_gain=%s, tx_gain=%s)", freq, rate, rx_gain, tx_gain)
         self._ensure_open("initialize")
         freq = self.set_rx_freq(freq)
-        rate = self.set_rx_sample_rate(rate)
+        rate = self.set_rx_sample_rate(rate, exact=exact_rate)
         can_tx = type(self).CAN_TRANSMIT and bool(self.caps.channels.get("tx"))   # (this unit, as opened, may not)
         if can_tx and self.caps.shared.get("freq") != "device":   # a transmitter of its own
             self._tune_freq(freq, "tx", 0, False)   # (held: its chain may not reach where the receiver's does)
@@ -326,11 +340,17 @@ class Device(_Tuning, _Gain, _Controls, _Info, _Stream, _Events, _Hooks):
             low = min((r.lo for r in self.caps.rates), default=rate) if self.caps.rx_rates else rate
             self._tune_rate(max(rate, low), "tx", 0, False)
         auto = isinstance(rx_gain, str) and rx_gain in _capture.AUTO   # measured once the radio is set up
-        self._initial_gain("rx", None if auto else rx_gain)
+        kept = rx_gain if isinstance(rx_gain, str) and rx_gain in units.GAIN_MODES else None   # a mode, set after
+        _track.check_search("track" if auto else kept or "manual", gain_seconds, headroom_db)   # (only a search takes them)
+        self._initial_gain("rx", None if auto or kept else rx_gain)
+        if lo_offset is not None:   # (before a gain is searched for: it is of what the radio then reads)
+            self.set_rx_lo_offset(lo_offset)
         if can_tx:
             self._initial_gain("tx", tx_gain)
+        if kept:
+            self.set_rx_gain_mode(kept, **_track.search_args(kept, gain_seconds, headroom_db))
         if auto:
-            self.find_gain(goal=_capture.AUTO[rx_gain])
+            self.find_gain(goal=_capture.AUTO[rx_gain], **_track.search_args(None, gain_seconds, headroom_db))
         return self.get_rx_context()
 
     def _initial_gain(self, d, gain):
@@ -398,6 +418,7 @@ class Device(_Tuning, _Gain, _Controls, _Info, _Stream, _Events, _Hooks):
             self._rx_channels = chs
         self._select_antennas("rx", found)   # after the channels: a driver that refuses those has had nothing switched
         self._rxstate.reset()
+        self._gain_seen.clear()
         self._lock_fresh = True
         for ch in self._rx_channels:   # what the stream starts at: a block from before a later change keeps saying so
             d = self._direction("rx", ch)
@@ -405,7 +426,7 @@ class Device(_Tuning, _Gain, _Controls, _Info, _Stream, _Events, _Hooks):
             self._rxstate.starts_at("rate", ch, self._tuning.get(("rate", d, ch), self._now_rate))
         self._usb_check(self.get_rx_sample_rate(self._rx_channels[0]), len(self._rx_channels))
         for tracker in self._trackers.values():   # (a new stream: searched again at its first read)
-            tracker.started = False
+            tracker.started, tracker.due = False, None
         self._rx_at = None if soft else at
         try:
             if soft:
@@ -415,10 +436,54 @@ class Device(_Tuning, _Gain, _Controls, _Info, _Stream, _Events, _Hooks):
         finally:
             self._rx_at = None
         self._state["rx"] = True
+        self._skip_settling_at_start()
+    def _skip_settling_at_start(self):
+        """A retune made just before the stream started is still settling (`caps.retune_settle`): skip what remains of it, as
+        for a retune made while receiving, so the first block is all at the new frequency"""
+        tuned, self._tuned_at = self._tuned_at, None
+        if tuned is None or not self.caps.retune_settle or not self._now_rate:
+            return
+        left = self.caps.retune_settle - (time.monotonic() - tuned)
+        if left > 0:
+            self._rxstate.discard_before(int(left * self._now_rate))
+    def set_rx_channels(self, channels):
+        """The channels the receive stream carries, changed while receiving: the stream is stopped and started again with
+        `channels` (one or several), and put back as it was if that fails. Not receiving: what the next `start_rx` carries.
+        A radio's stream can't change its channels without a gap, in the channels that stay as well: `RxMeta.index`
+        jumps, and the tracked gains are searched again, as at any start. Returns the channels"""
+        self._ensure_open("set_rx_channels")
+        chs = self._channel_list("rx", channels)
+        if chs == self._rx_channels:
+            return chs
+        if not self._state["rx"]:
+            self._set_rx_channels(self._hardware_rx_channels(chs))
+            self._rx_channels = chs
+            return chs
+        old = self._rx_channels
+        self.stop_rx()
+        try:
+            self.start_rx(channels=chs)
+        except BaseException:
+            try:
+                self.start_rx(channels=old)
+            except Exception:
+                self.log.exception("set_rx_channels: the stream of %s could not be started again", list(old))
+            raise
+        return chs
     def start_rx_at(self, at, channels=None, ports=None):
         """`start_rx(channels, ports, at=at)`: start receiving at a time (the radio's clock where it has one, else the
         computer's: see `start_rx`)"""
         return self.start_rx(channels, ports, at=at)
+    @property
+    def eof(self):
+        """The receive stream has ended for good: a recording that ran out, a server that closed a stream. False for a
+        radio, and for what can still come (a recording that loops). `read` then times out"""
+        return False
+    @property
+    def port(self):
+        """The network port a stream device listens on (`tcpiq`, `udpiq`: the one bound, when opened with 0); None for
+        any other"""
+        return None
     @property
     def rx_channels(self):
         """The channels the receive stream carries"""
@@ -483,6 +548,7 @@ class Device(_Tuning, _Gain, _Controls, _Info, _Stream, _Events, _Hooks):
         self._txstate.restart()
         self._tx_underruns = 0
         self._tx_at = None if soft else at
+        self._tx_held_until = None
         try:
             if soft:
                 self._start_by_host("tx", at)

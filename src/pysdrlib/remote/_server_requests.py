@@ -10,6 +10,7 @@ from . import settings
 from .relay import RelayWorker
 from .taps import TapWorker, host as host_tap
 from .worker import DeviceWorker
+from ..radios import UsbEvents
 from ._server_common import OPERATOR_ONLY
 
 
@@ -27,13 +28,20 @@ class _Requests:
         return self.frontends.unmatched(radios)
 
     def _scan_loop(self):
-        while True:
-            try:
-                self.scan()
-            except Exception:
-                self.log.exception("looking for radios failed")
-            if self._stop.wait(self.scan_interval if self.scan_interval > 0 else 10.0):
-                return
+        """Look at the attached radios every `scan_interval` s, and at once when the system says a USB device came or went (where it
+        can: a container is not told, and there it is the interval)"""
+        usb = UsbEvents()
+        try:
+            while True:
+                try:
+                    self.scan()
+                except Exception:
+                    self.log.exception("looking for radios failed")
+                usb.wait(self.scan_interval if self.scan_interval > 0 else 10.0, self._stop)
+                if self._stop.is_set():
+                    return
+        finally:
+            usb.close()
 
     def _credit_leases(self, busy):
         """The C2 thread took `busy` seconds over a request (a slow radio to open): the heartbeats sent meanwhile are still

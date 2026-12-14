@@ -257,7 +257,7 @@ class Formats(Enum):
 
     @classmethod
     def ls(cls):
-        """Names of every format (without the aliases)"""
+        """Names of every format (each once)"""
         return [fmt.name for fmt in cls]
 
     @property
@@ -276,7 +276,7 @@ class Formats(Enum):
 
     @classmethod
     def get(cls, name):
-        """The format called `name`: one of `ls()` or an alias (`Formats.get("cf32")`, the same as `Formats["cf32"]`), or
+        """The format called `name`: one of `ls()` or another name for one (`Formats.get("cf32")`, the same as `Formats["cf32"]`), or
         a SigMF datatype ("cf32_le", "ci16_le", "cu8"). A member is returned as it is. Raises KeyError for an unknown
         name"""
         if isinstance(name, cls):

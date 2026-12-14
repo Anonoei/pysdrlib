@@ -155,22 +155,53 @@ def read(path) -> Meta:
         fmt = Formats.get(datatype)
     except KeyError as e:
         raise _err.UnknownFormat(f"{meta_path}: datatype {datatype!r} is not supported: {e}") from None
-    if int(glob.get("core:num_channels", 1)) != 1:
-        raise ValueError(f"{meta_path}: {glob['core:num_channels']} channels; only single-channel recordings are supported")
-    caps = sorted(raw.get("captures", []), key=lambda c: c.get("core:sample_start", 0))
-    offset = int(glob.get("core:offset", 0) or 0)
-    starts = [int(c.get("core:sample_start", 0)) - offset for c in caps]
+    channels = _whole(glob.get("core:num_channels", 1), meta_path, "core:num_channels")
+    if channels != 1:
+        raise ValueError(f"{meta_path}: {channels} channels; only single-channel recordings are supported")
+    raw_caps = _list_of_objects(raw.get("captures", []), meta_path, "captures")
+    caps = sorted(raw_caps, key=lambda c: _whole(c.get("core:sample_start", 0), meta_path, "captures core:sample_start"))
+    offset = _whole(glob.get("core:offset", 0) or 0, meta_path, "core:offset")
+    starts = [_whole(c.get("core:sample_start", 0), meta_path, "captures core:sample_start") - offset for c in caps]
+    for c in caps:
+        if c.get("core:frequency") is not None:
+            _number(c["core:frequency"], meta_path, "captures core:frequency")
     captures = [(max(0, start), c.get("core:frequency")) for k, (start, c) in enumerate(zip(starts, caps))
                 if not (k + 1 < len(starts) and start < 0 and starts[k + 1] <= 0)]   # (superseded before the file starts)
     rate = glob.get("core:sample_rate")
-    rate = float(rate) if rate is not None else None
+    if rate is not None:
+        rate = _number(rate, meta_path, "core:sample_rate")   # (a rate of 0 or below is kept: `pysdrlib play --rate` replaces it)
     when = next(((start, c["core:datetime"]) for start, c in zip(starts, caps) if "core:datetime" in c), None)
     if when is not None:
         when = _first_sample_time(*when, rate)
-    annotations = raw.get("annotations", [])
+    annotations = _list_of_objects(raw.get("annotations", []), meta_path, "annotations")
+    for a in annotations:
+        _whole(a.get("core:sample_start", 0), meta_path, "annotations core:sample_start")
+        if a.get("core:sample_count") is not None:
+            _whole(a["core:sample_count"], meta_path, "annotations core:sample_count")
     if offset:
         annotations = [a for a in (_shifted(a, offset) for a in annotations) if a is not None]
     return Meta(fmt, rate, captures, when, annotations, raw)
+
+_LIMIT = 2 ** 62   # (a sample number beyond this is not a position in any file)
+
+def _number(value, meta_path, what):
+    """`value` as a finite float; ValueError naming the file and field if it is not a number"""
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not -_LIMIT < value < _LIMIT:
+        raise ValueError(f"{meta_path}: {what} is {value!r}; it is a finite number")
+    return float(value)
+
+def _whole(value, meta_path, what):
+    """`value` as an int (a whole number); ValueError naming the file and field if it is not one"""
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)
+    if isinstance(value, bool) or not isinstance(value, int) or not -_LIMIT < value < _LIMIT:
+        raise ValueError(f"{meta_path}: {what} is {value!r}; it is a whole number")
+    return value
+
+def _list_of_objects(value, meta_path, what):
+    if not isinstance(value, list) or not all(isinstance(v, dict) for v in value):
+        raise ValueError(f"{meta_path}: {what} is a list of objects")
+    return value
 
 def _first_sample_time(start, text, rate):
     """When sample 0 was taken, from `text`, the time of sample `start` (None: can't be worked out)"""

@@ -27,7 +27,7 @@ from typing import Optional
 import numpy as np
 
 from . import err, logger, settings
-from .base import capture as _capture
+from .base import gainsearch as _capture
 from .file.replay import check_not_the_recording
 from .file.sink import FileSink
 
@@ -63,10 +63,10 @@ class Recording:
     channel: Optional[int] = None
     channels: tuple = ()
 
-def _channel_path(path, ch):
-    """cap.sigmf -> cap-ch0.sigmf"""
+def _channel_path(path, ch, name=None):
+    """cap.sigmf -> cap-ch0.sigmf (cap-H.sigmf for the name "H")"""
     path = Path(path)
-    return path.with_name(f"{path.stem}-ch{ch}{path.suffix}")
+    return path.with_name(f"{path.stem}-{'ch' + str(ch) if name is None else name}{path.suffix}")
 
 def _read_block(sdr, chans, channel, count, wait):
     """`read` up to `count` samples (with their meta), waiting up to `wait` seconds. What is queued of a stream that has
@@ -116,10 +116,12 @@ def _signals_held():
         signum, frame = pending[0]
         before[signum](signum, frame)
 
-def _check_stop_and_gain(samples, seconds, size, progress, gain, headroom_db):
+def _check_stop_and_gain(samples, seconds, size, progress, gain, headroom_db, stop=None):
     """The stop and gain arguments' errors; whether `gain` is "auto" or "auto-clip" """
-    if samples is None and seconds is None and size is None and progress is None:
-        raise ValueError("give a stop: samples, seconds, size, or a progress that returns True")
+    if samples is None and seconds is None and size is None and progress is None and stop is None:
+        raise ValueError("give a stop: samples, seconds, size, a stop event, or a progress that returns True")
+    if stop is not None and not callable(getattr(stop, "is_set", None)):
+        raise ValueError(f"stop is an Event (anything with is_set()), not {stop!r}")
     auto = gain in _capture.AUTO if isinstance(gain, str) else False
     if headroom_db and not auto:
         raise ValueError("headroom_db goes with gain='auto' or 'auto-clip'")
@@ -206,9 +208,9 @@ def _record_loop(sdr, sinks, parts, out, chans, channel, multi, limit, seconds, 
 
 def record(sdr, path, fmt=None, *, samples=None, seconds=None, size=None, gain=None, headroom_db=None,
            channel=0, timeout=5.0, sigmf=None, extra=None, description=None,
-           progress=None) -> Recording:
+           progress=None, names=None, stop=None) -> Recording:
     """Record `channel` of an opened, configured device to `path`, until the first of `samples`, `seconds` or `size` (the
-    sample file's, in bytes), or `progress` returns True. At least one of those four must be given.
+    sample file's, in bytes), or `progress` returns True, or `stop` (a `threading.Event`) is set, which ends it at the next block. At least one of those must be given.
 
     fmt: a `Formats` name (None: what the extension names, else cf32). Samples are scaled to it and saturate.
     sigmf: write the metadata beside the samples (None: unless the format can't have it; False: the samples alone), with
@@ -221,17 +223,27 @@ def record(sdr, path, fmt=None, *, samples=None, seconds=None, size=None, gain=N
     timeout: seconds the radio may be late with samples.
 
     channel: one, or several (a sequence), received together into a file each: "cap.sigmf" becomes cap-ch0.sigmf,
-    cap-ch1.sigmf..., each with its own lost samples; their samples line up. `size` is each file's.
+    cap-ch1.sigmf..., each with its own lost samples; their samples line up. `size` is each file's. names: one text for each
+    of several channels, in place of `ch0`, `ch1`: `names=("H", "V")` gives cap-H.sigmf and cap-V.sigmf.
 
     Starts receiving if the device wasn't, and stops it again. An exception (Ctrl-C too) ends the recording, with the
     file closed, and is raised. A KeyboardInterrupt has the `Recording` so far as its `recording`: Ctrl-C waits for the
     block being written, so that it counts what the files hold"""
-    auto = _check_stop_and_gain(samples, seconds, size, progress, gain, headroom_db)
+    auto = _check_stop_and_gain(samples, seconds, size, progress, gain, headroom_db, stop)
+    if stop is not None:   # (looked at as `progress` is, after each block)
+        inner = progress
+        progress = lambda r: stop.is_set() or (inner is not None and inner(r) is True)
     multi = not np.isscalar(channel)
     chans = tuple(channel) if multi else (channel,)
     if not chans or len(set(chans)) != len(chans):
         raise ValueError(f"channel is a channel, or several naming each once, not {channel!r}")
-    names = [_channel_path(path, ch) if multi else path for ch in chans]
+    if names is not None:
+        if not multi:
+            raise ValueError("names are for several channels: give channel a sequence")
+        if isinstance(names, str) or len(names) != len(chans) or len(set(names)) != len(names) \
+                or not all(isinstance(n, str) and n and not set(n) & set("/\\") for n in names):
+            raise ValueError(f"names is one text for each of the {len(chans)} channels, each different and not a path, not {names!r}")
+    names = [_channel_path(path, ch, None if names is None else names[i]) if multi else path for i, ch in enumerate(chans)]
     # (not opened yet: what is wrong with the arguments is said before the radio is touched or a file truncated)
     sinks = [FileSink(name, fmt, clip=True, sigmf=sigmf, hw=sdr.id, extra=extra,
                       description=description) for name in names]

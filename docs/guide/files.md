@@ -46,6 +46,10 @@ The recording is delivered on a thread, paced to its sample rate (`realtime=Fals
 SigMF capture is a retune. Retuning it changes only the frequency reported, not the samples. A server hosts it like a radio:
 `pysdrlib server --open file:path=capture.sigmf,loop=true`.
 
+A recording plays faster or slower than it was made with `speed=`: `pysdrlib.open("file", path="cap.sigmf", speed=4)` delivers
+it four times as fast, with its own rate and times (opening it at `rate=fs*4` would mislabel it); `pysdrlib play --speed 4` does
+the same.
+
 ## Transmitting into a file
 
 ```python
@@ -74,7 +78,7 @@ radio's gain first: this one can't recover what the radio didn't resolve.
 
 ## Recording from Python
 
-`record(..., channel=(0, 1))` writes a file per channel (`cap-ch0.sigmf`, `cap-ch1.sigmf`), received together. Writing
+`record(..., channel=(0, 1))` writes a file per channel (`cap-ch0.sigmf`, `cap-ch1.sigmf`), received together; `names=("H", "V")` names them `cap-H.sigmf` and `cap-V.sigmf`. Writing
 your own, `FileSink.missing(n)` records `n` lost samples where you have no `RxMeta` to say so.
 
 `pysdrlib.record` is what the command below runs, on any opened and configured device:

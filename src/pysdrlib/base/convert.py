@@ -90,29 +90,30 @@ class SampleFormat:
             return (2 ** self.bits - 1) / 2
         return 1.0
 
-    def to_complex64(self, raw, valid=None):
+    def to_complex64(self, raw, valid=None, simd=None):
         """Raw interleaved I/Q (ndarray or bytes-like) -> complex64 in [-1, 1].
-        `valid` is the number of valid *bytes* in `raw` (default: all). Returns a new array."""
+        `valid` is the number of valid *bytes* in `raw` (default: all). `simd`: "generic" or "avx2" to cap the loops used for
+        this call (default: the process's, `PYSDRLIB_SIMD`). Returns a new array."""
         if isinstance(raw, np.ndarray) and not raw.flags.c_contiguous:
             raw = np.ascontiguousarray(raw)   # the extension reads memory as it is laid out
-        return _samples.decode(raw, self.kind, self.bits, self.storage, self.packed, self.byteorder == ">", valid)
+        return _samples.decode(raw, self.kind, self.bits, self.storage, self.packed, self.byteorder == ">", valid, simd)
 
-    def decode_into(self, raw, out) -> int:
+    def decode_into(self, raw, out, simd=None) -> int:
         """`to_complex64` into `out` (a contiguous complex64 array of yours): as many samples as `raw` and `out` both
         hold; returns how many"""
         if out.dtype != np.complex64 or not out.flags.c_contiguous:
             raise TypeError("decode_into needs a contiguous complex64 array")
-        return _samples.decode_into(raw, out, self.kind, self.bits, self.storage, self.packed, self.byteorder == ">")
+        return _samples.decode_into(raw, out, self.kind, self.bits, self.storage, self.packed, self.byteorder == ">", simd)
 
-    def from_complex64(self, iq):
+    def from_complex64(self, iq, simd=None):
         """complex64 in [-1, 1] -> raw data in this layout (typed array, or uint8 bytes if packed)"""
-        raw = _samples.encode(np.asarray(iq), self.kind, self.bits, self.storage, self.packed, self.byteorder == ">")
+        raw = _samples.encode(np.asarray(iq), self.kind, self.bits, self.storage, self.packed, self.byteorder == ">", simd)
         return raw if self.packed else raw.view(self.dtype)
 
-    def outside(self, iq) -> int:
+    def outside(self, iq, simd=None) -> int:
         """How many components (I or Q) of complex64 `iq` `from_complex64` saturates: outside the range before
         rounding, or NaN. Integer formats of 8 or 16 bits, not packed (ValueError for another)"""
-        return _samples.outside(np.asarray(iq), self.kind, self.bits, self.storage)
+        return _samples.outside(np.asarray(iq), self.kind, self.bits, self.storage, simd)
 
     def __str__(self):
         return f"{self.kind}{self.bits}" + ("" if self.bits == self.storage else f" in {self.storage}") \

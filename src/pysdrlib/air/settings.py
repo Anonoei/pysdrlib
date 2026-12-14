@@ -8,6 +8,7 @@ class link:
     INTERP_TAPS = 8         # samples a delayed sample is interpolated from (a windowed sinc)
 
 class channel:
+    LATE = 0.01           # seconds past its time that a timed first write may come: later is err.Late (a radio's late burst)
     LEAD = 0.05           # seconds a wall-clock transmit channel publishes ahead of now (a radio's queue); `write` waits for the rest
 
 class process:

@@ -1,5 +1,4 @@
 """`pysdrlib udev`: the USB rules radios need"""
-import re
 from pathlib import Path
 
 import pytest

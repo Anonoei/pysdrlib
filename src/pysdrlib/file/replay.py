@@ -2,6 +2,7 @@
 `pysdrlib.open("file", path=..., tx_path=...)`"""
 import collections
 import dataclasses
+import math
 import threading
 import time
 from bisect import bisect_right
@@ -12,7 +13,7 @@ import numpy as np
 from ..base import convert
 from ..base.caps import Capabilities, Range
 from ..base.lib import samples as _samples
-from ..base.native import NativeDevice
+from ..base.source import StreamSource
 from .. import err
 from .file import File
 from .sink import FileSink
@@ -32,7 +33,7 @@ def check_not_the_recording(f, tx_path, name="tx_path", doing="transmitting"):
     if any(_same_file(r, w) for r in reads for w in writes):
         raise ValueError(f"{name}={str(tx_path)!r} is the recording being played ({f.path}): {doing} would erase it")
 
-class Replay(NativeDevice):
+class Replay(StreamSource):
     """A recording, received like a radio: the same `read`, `stream`, `RxMeta` and drop reporting, from a thread that
     delivers it in blocks at its sample rate (or as fast as it is read, `realtime=False`).
 
@@ -88,10 +89,12 @@ class Replay(NativeDevice):
         self._tx = {"written": 0, "underruns": 0, "t0": None, "sent0": 0}
 
     def _open(self, path=None, fmt=None, rate=None, freq=None, loop=False, realtime=True, block_samples=65536,
-              tx_path=None, tx_format="cf32"):
+              tx_path=None, tx_format="cf32", speed=1.0):
         """path: the recording; fmt: its `Formats` name (from the metadata for SigMF); rate, freq: its sample rate and
         centre frequency (needed, unless the SigMF metadata has them: given, they override it); loop: start again at
         the end; realtime: deliver (and transmit) at the sample rate (False: as fast as it is read or written).
+        speed: with realtime, how many times faster than that (2: twice as fast; 0.5: half): the samples, their rate and
+        their times are the recording's, only the pace changes (a recording opened at `rate=fs*speed` would be mislabelled)
         tx_path, tx_format: the file what is transmitted is written to, in this format, with its metadata (as `FileSink` writes it)"""
         if path is None and tx_path is None:
             raise ValueError("open('file', path=...): the recording to play (and/or tx_path=...: a file to transmit to)")
@@ -107,6 +110,9 @@ class Replay(NativeDevice):
                 check_not_the_recording(f, tx_path)
         if rate is not None and not float(rate) > 0:
             raise ValueError(f"the sample rate is above 0, not {rate!r}")
+        if not float(speed) > 0 or not math.isfinite(float(speed)):
+            raise ValueError(f"the speed is above 0 (1: as recorded), not {speed!r}")
+        self.speed = float(speed)
         self.file, self.loop, self.realtime = f, bool(loop), bool(realtime)
         self.block_samples = int(block_samples)
         self._rate = float(rate) if rate is not None else None   # the recording's: the only rate it plays at
@@ -241,7 +247,7 @@ class Replay(NativeDevice):
                 return None
             f.seek(0)
             self._retuned(total, self._freq_at(0))
-        n = min(self.block_samples, f.max_samp - f.cur_samp, max(1, self._queue_samples() // 2))
+        n = min(self.block_samples, f.max_samp - f.cur_samp, max(1, self._queue_samples(self._rx_rate) // 2))
         meta = f.meta
         if meta is not None and self._label is None:
             k = bisect_right(meta.captures, f.cur_samp, key=lambda c: c[0])   # (in order, as read)
@@ -276,7 +282,7 @@ class Replay(NativeDevice):
                 self._stop.wait(0.05)
                 continue
             if not self.realtime:   # as fast as it is read: wait for room, rather than lose any
-                room = self._queue_samples() - len(x)
+                room = self._queue_samples(self._rx_rate) - len(x)
                 while not self._stop.is_set():   # samples a read is still copying out hold their slots too
                     s = self.device.rx_stats()
                     if s["pending"] + s["reading"] <= room:
@@ -285,16 +291,12 @@ class Replay(NativeDevice):
             self.device.dispatch_rx(x.view(np.float32), None, 0)
             total += len(x)
             if self.realtime:
-                next_t += len(x) / self._rate
+                next_t += len(x) / (self._rate * self.speed)
                 delay = next_t - time.perf_counter()
                 if delay > 0:
                     self._stop.wait(delay)
                 elif delay < -1.0:
                     next_t = time.perf_counter()   # far behind (a slow disk): don't burst to catch up
-
-    def _queue_samples(self):
-        size = int(type(self).BUFFER_SECONDS * self._rx_rate)
-        return min(size, type(self).MAX_BUFFER_SAMPLES)
 
     def _start_rx(self):
         self._need_recording("start_rx")
@@ -322,9 +324,6 @@ class Replay(NativeDevice):
     def _set_rx_sample_rate(self, rate, channel=0):
         if not self.state["rx"]:
             self._rate_changed()
-    def _set_rx_gain(self, gain, channel=0):
-        return {}
-
     # --- transmitting, into tx_path --- #
     def _set_tx_freq(self, freq, channel=0):
         self.sink.retune(freq)
@@ -381,7 +380,4 @@ class Replay(NativeDevice):
         tx = self._tx
         sent = self._sent(time.perf_counter())
         return {"written": tx["written"], "sent": sent, "underruns": tx["underruns"], "pending": tx["written"] - sent}
-    def _set_rx_channels(self, channels):
-        pass
-    def _set_tx_channels(self, channels):
-        pass
+

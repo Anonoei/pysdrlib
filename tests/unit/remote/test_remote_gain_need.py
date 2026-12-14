@@ -1,13 +1,11 @@
 """find_gain and need= through a server, a stream's last DC block, and options.add_record_command"""
-import argparse
 
-import numpy as np
 import pytest
 
 pytest.importorskip("zmq")
 
 import pysdrlib
-from pysdrlib import err, options
+from pysdrlib import err
 from pysdrlib.remote import Client, RemoteDevice, Server
 
 @pytest.fixture

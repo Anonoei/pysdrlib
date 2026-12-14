@@ -3,7 +3,19 @@
 class device:
     READ_SLICE = 0.1         # seconds a read or write waits at a time, between checks on the stream (stalls, stop_rx, stop_tx)
     SKIP_BLOCK = 1 << 16     # the most a read takes at once while skipping to the discard point (after a flush)
+    PROGRESS_BLOCK = 1 << 18  # the most a `read(progress=)` takes at once
     ALIGNED_BLOCK = 1 << 16  # the most samples a read of several channels takes of one before turning to the next
+
+class lo:
+    AUTO_FRACTION = 0.6      # `set_rx_lo_offset("auto")`: the LO this much of the sample rate off the centre, outside the band it receives
+
+
+class sweep:
+    STEP_DB = 3.0            # `sweep(keep=)`: the gain a tile that clips steps down by, and a step up tries
+    UP_EVERY = 8             # tiles between tries at a higher gain, where the signal may have gone down
+    MAX_STEPS = 8            # most steps down for one tile
+    BLOCK = 65536            # `sweep(reduce=)`: the samples of a tile a block has, unless `block` says
+
 
 class native:
     OVERLOAD_WARN = 0.001    # the share of a DDC's input at full scale from which a stream warns of an overloaded converter
@@ -27,15 +39,24 @@ class tx:
 
 class track:
     LOOK = 65536             # samples at the end of each read the floor is taken from, and the stretches clipping is judged in
+    COUNT = 65536            # find_gain's default `count`: given with `seconds`, it is a mistake
     BACKOFF_DB = 6.0         # how far below a gain that clipped the gain stays, until a retune or a floor move
     LEAST = 4096             # fewer than this in a read: no floor from it (clipping is still looked for)
-    MOST = 1 << 20           # the longest look a search takes for `set_rx_gain_mode(seconds=)` (its last is 4 times it)
+    MOST = 1 << 21           # the longest look a search takes for `set_rx_gain_mode(seconds=)` (its last is 4 times it)
     FLOOR_EVERY = 0.1        # seconds between looks at the floor (a spectrum of each read would not keep up at 10 MS/s)
     MAX_CLIP = 1e-4          # a read with more of its samples clipping is searched again at once (gain.MAX_CLIP, find_gain's own)
     CLIP_HOLD = 0.5          # seconds between searches for clipping (a burst that clips every read doesn't make it hunt)
     DRIFT_DB = 6.0           # dB the floor may move from where it was after a search before it counts as changed
     HOLD = 2.0               # seconds it must stay moved before the gain is searched again
     MIN_INTERVAL = 5.0       # seconds at least between searches for a moved floor
+
+class stimulus:
+    LEAD_TIMED = 0.02        # seconds the receiver runs before the burst leaves, on a radio that times both starts
+    LEAD_UNTIMED = 0.05      # ... on one that doesn't (the start of the burst has to land inside what is received)
+    START_IN = 0.05          # seconds ahead of the radio's clock that a timed receive starts
+    ATTEMPTS = 3             # tries at a timed stimulus, each starting twice as far ahead, where the host was too busy to write the burst in time
+    WRITE_BY = 0.005         # seconds before its start that the burst must be on its way to the radio
+    PAD = 0.01               # seconds of receive after the burst and the tail asked for
 
 class usb:
     # bytes a second each USB speed (Mbit/s) carries in bulk transfers, in practice: well under its signalling rate
@@ -60,6 +81,7 @@ class gain:
     BURST_MOST = 1 << 22     # ... of at most this many samples
     BURST_HEADROOM_DB = 6.0  # ... and the gain stays this far under the highest that didn't clip, for a stronger one
     LADDER = 7               # gains `find_gain(goal="snr")` measures the noise floor at, from the least to the ceiling
+    LINE_DB = 10.0           # how far a bin stands over its band's median to be a line (`find_gain(signal=, empty=)`'s spur test)
     STEP_DB = 6.0            # the least gain step its distortion test compares across (linear: 6 dB; third-order: 18)
     MAX_BACKOFF_DB = 12.0    # how far below the knee (or the ceiling) distortion may push the gain (two steps)
     PLATEAU_DB = 1.0         # the strongest signals within this of their best SNR (fitted over the gains measured): at their plateau

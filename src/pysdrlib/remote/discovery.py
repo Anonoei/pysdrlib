@@ -173,11 +173,16 @@ class Browser:
     def __exit__(self, *exc):
         self.close()
 
-    def servers(self, all_versions=False, errors=None) -> list[dict]:
+    def servers(self, all_versions=False, errors=None, wait=None) -> list[dict]:
         """The servers announcing themselves now, each as `discover` describes one. Those speaking another protocol
         version than this pysdrlib are left out unless `all_versions`; when `errors` is a list, (address,
-        err.ProtocolError saying which side to update) is added to it for each left out"""
+        err.ProtocolError saying which side to update) is added to it for each left out. wait: seconds to give a browser
+        just made to hear the first answers: it returns as soon as one server is heard of and every one heard of has been
+        looked up, or after `wait` (the networks that have none, and the first listing of a browser made a moment ago, are
+        the reason for it; a browser that has run a while needs none)"""
         from .. import __version__
+        if wait:
+            self._wait_for_first(float(wait))
         with self._lock:
             records = [self._found[name] for name in sorted(self._found) if self._listed(name)]
         out = []
@@ -188,6 +193,16 @@ class Browser:
             elif errors is not None:
                 errors.append((r["address"], err.ProtocolError(why)))
         return out
+
+    def _wait_for_first(self, seconds):
+        """Until a server is listed and none heard of is still being looked up, or `seconds` have passed"""
+        end = time.monotonic() + seconds
+        while time.monotonic() < end and not self._closed.is_set():
+            with self._lock:
+                heard = any(self._listed(name) for name in self._found)
+            if heard and not self._announced.unfinished_tasks:
+                return
+            time.sleep(0.02)
 
     def close(self):
         """Stop listening (`servers` keeps what was there)"""

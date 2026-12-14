@@ -2,19 +2,34 @@
 import dataclasses
 import datetime as _dt
 import math
-from .. import err, warn
+from .. import err
 from . import caps as _caps, station
+from . import settings as base_settings
 from .stream import RxContext, StreamChanges
 
 
 class _Tuning:
     # ------------------------------------------------------------------ tuning
-    def set_rx_sample_rate(self, rate=None, channel=0, flush=False):
+    def set_rx_sample_rate(self, rate=None, channel=0, flush=False, exact=False):
         """Set the receive sample rate (the nominal one: a frequency correction is applied to what the hardware is asked
         for). What else changes with it: `caps.shared["rate"]` (a device with one clock for both directions sets both).
         flush: while receiving, discard the samples from before the change. A rate beyond what the radio makes is held to
-        it with a warning (`strict`: raises). Returns the rate in effect"""
-        return self._tune_rate(rate, "rx", channel, flush)
+        it with a warning (`strict`: raises). Returns the rate in effect.
+        exact: a rate the radio can only come near (it makes the nearest it has) raises `err.InvalidValue` instead, and the rate
+        stays what it was; a number is the most it may differ by, in Hz (True: a millionth of the rate)"""
+        before = self._tuning.get(("rate", self._direction("rx", channel), channel), self._now_rate) if exact else None
+        made = self._tune_rate(rate, "rx", channel, flush)
+        if exact and rate is not None:
+            self._check_exact(rate, made, exact, before, channel)
+        return made
+    def _check_exact(self, rate, made, exact, before, channel):
+        """Refuse (and put the receive rate back) when `made` is not the `rate` asked for, within `exact`"""
+        slack = 1e-6 * abs(rate) if exact is True else float(exact)
+        if abs(made - rate) <= slack:
+            return
+        if before:
+            self._tune_rate(before, "rx", channel, False)
+        raise err.InvalidValue(f"{type(self).NAME} can't make a sample rate of {rate:,.0f} Hz: the nearest it has is {made:,.0f} Hz")
     def set_tx_sample_rate(self, rate=None, channel=0):
         """Set the transmit sample rate (see `set_rx_sample_rate`). A rate beyond `caps.rates` raises `err.InvalidValue`
         (a waveform sent at another rate is another signal): there is no DDC to transmit through. Raises
@@ -34,6 +49,30 @@ class _Tuning:
         after it (`caps.retune_settle`), so the next `read` is all at the new frequency. Returns the frequency.
         A frequency the radio can't tune (`caps.freq`, through its chain) raises `err.InvalidValue`: nothing is moved"""
         return self._tune_freq(freq, "rx", channel, flush, refuse=True)
+    def tune_rx(self, freq, channel=0, flush=True):
+        """Centre the receive stream at `freq` [Hz, over the air] the cheapest way there is: with the software DDC
+        (`set_rx_offset`) where the band the radio captures reaches it, which doesn't retune the radio, so there is no wait for
+        its synthesizer and no gap in the samples, else with `set_rx_freq`. The antenna port stays the best one at `freq`
+        while it is left to the frequency (`is_rx_antenna_auto`), which only a retune does by itself. Not through the DDC
+        while `set_rx_lo_offset` keeps the LO off the centre (a pan would undo it). Returns the centre, as `get_rx_freq` says.
+        One call on a server, so what it does is not interleaved with another client's"""
+        self._ensure_open("tune_rx")
+        self._check_channel("rx", channel)
+        freq = float(freq)
+        if not math.isfinite(freq):
+            raise err.InvalidValue(f"the frequency is a number of Hz, not {freq:g}")
+        limit = self._rx_offset_limit()
+        if limit is not None and not self.get_rx_lo_offset(channel):
+            offset = self._rx_offset + freq - self.get_rx_freq(channel)
+            if abs(offset) <= limit + 1e-6:
+                if self.is_rx_antenna_auto(channel) and self._ports_to_pick("rx", channel):
+                    before = self._chain("rx", channel)
+                    self._auto_port("rx", channel, freq)
+                    if self._chain("rx", channel) is not before:   # (another chain moves frequencies differently: a retune says where)
+                        return self.set_rx_freq(freq, channel, flush)
+                self.set_rx_offset(offset, channel, flush)
+                return float(self.get_rx_freq(channel))
+        return self.set_rx_freq(freq, channel, flush)
     def set_tx_freq(self, freq=None, channel=0, after_queued=False):
         """Set the transmit center frequency (see `set_rx_freq`). Raises `err.NotSupported` on a receiver. A change takes
         effect at once, ahead of samples already written (a quarter of a second or more); after_queued=True first waits
@@ -240,14 +279,19 @@ class _Tuning:
         the rate you receive (60 MS/s for 20 MS/s and 11 MHz): a link or host that can't keep up with it loses samples,
         which `RxMeta.gaps` shows. `err.InvalidValue`, with nothing changed, where no rate the radio sustains has room; a
         later rate change that leaves none brings the LO as near as it can, with a warning. 0 puts the LO back on the
-        centre. `set_rx_offset` replaces it. The same for every
+        centre. "auto": 0.6 of the sample rate (`settings.lo.AUTO_FRACTION`), outside the band, for the rate now.
+        `set_rx_offset` replaces it. The same for every
         channel. `err.NotSupported`: no software DDC (`ddc`, the RX-888's own). Returns the offset in effect"""
         self._ensure_open("set_rx_lo_offset")
         self._check_channel("rx", channel)
+        rate = self.get_rx_sample_rate(channel) or self.caps.default_rate
+        if isinstance(hz, str):
+            if hz != "auto":
+                raise err.InvalidValue(f"the LO offset is a frequency in Hz, or \"auto\", not {hz!r}")
+            hz = base_settings.lo.AUTO_FRACTION * rate   # (just outside the band: its leakage and DC are not in what is received)
         hz = float(hz)
         if not math.isfinite(hz):
             raise err.InvalidValue(f"the LO offset is a frequency in Hz, not {hz:g}")
-        rate = self.get_rx_sample_rate(channel) or self.caps.default_rate
         source = self._rx_lo_source(rate, abs(hz))
         if hz:
             if source is None:
@@ -258,6 +302,7 @@ class _Tuning:
         if not hz:
             self._place_lo(flush)   # (the radio back first, while the DDC still has its band)
         self._tune_rate(rate, "rx", channel, flush)
+        self._control_changed("lo_offset", self.get_rx_lo_offset(channel), channel)
         return self.get_rx_lo_offset(channel)
     def get_rx_lo_offset(self, channel=0):
         """How far below the frequency you receive the LO is kept [Hz]: `set_rx_lo_offset`'s (0: not offset)"""
@@ -626,6 +671,7 @@ class _Tuning:
                 applied = True
             if not applied:
                 setter(self._now_freq if kind == "freq" else self._now_rate, None, channel, False)
+        self._control_changed("ppm", self._ppm, channel)
         return self._ppm
     def get_freq_correction(self, channel=0):
         """Frequency reference error [ppm] last set with `set_freq_correction`"""

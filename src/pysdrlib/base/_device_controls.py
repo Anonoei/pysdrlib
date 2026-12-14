@@ -1,8 +1,9 @@
 """`Device`'s filter, antenna, clock, sensors and device-specific settings"""
 import contextlib
+import time
 
 from .. import err
-from . import capture as _capture, settings
+from . import loopback as _loopback, settings
 
 
 class _Controls:
@@ -54,28 +55,41 @@ class _Controls:
     def tx_antennas(self, channel=0):
         """The transmitter's selectable antenna ports ([]: just the one)"""
         return list(self.caps.antennas[self._direction("tx", channel)])
-    def rx_antenna_info(self, channel=0):
+    def rx_antenna_info(self, channel=0, auto=False):
         """Each receive antenna port and what is on it, as `rx_antennas` lists them (one entry, port None, when there is
-        just the one): [{"port", "chain", "antenna", "inverted", "selected"}]. chain: the name of the `caps.Chain` the
-        port goes through (None: none declared); antenna: `Chain.describe()` of the antenna fitted (None: not known;
-        `pysdrlib.base.antennas.format_antenna` makes text of it); inverted: whether the spectrum comes mirrored there
-        (see `get_rx_inverted`); selected: whether it is the port in use (None for each of several when none was ever
-        selected: the radio's default)"""
-        return self._antenna_info("rx", channel)
-    def tx_antenna_info(self, channel=0):
+        just the one): [{"port", "label", "chain", "antenna", "inverted", "selected"}]. label: the port as a line of text
+        (`RX2: ANT500 (Whip / monopole, ...)`, as `describe_rx_antennas` has it, without "in use"); chain: the name of the
+        `caps.Chain` the port goes through (None: none declared); antenna: `Chain.describe()` of the antenna fitted (None:
+        not known; `pysdrlib.base.antennas.format_antenna` makes text of it); inverted: whether the spectrum comes mirrored
+        there (see `get_rx_inverted`); selected: whether it is the port in use (None for each of several when none was ever
+        selected: the radio's default). auto=True: a first row, port "auto" (label "auto"), is what a list to choose from
+        shows: selected when the frequency picks the port (`is_rx_antenna_auto`), and then no port is (a radio with just the
+        one port has no such row)"""
+        return self._antenna_info("rx", channel, auto)
+    def describe_rx_antennas(self, channel=0):
+        """`rx_antenna_info` as lines of text, one a port that has something to say: `RX2: ANT500 (Whip / monopole, ...) (in use)`"""
+        from .antennas import describe_port
+        lines = (describe_port(a["port"], a["antenna"], selected=bool(a["port"]) and bool(a["selected"]), inverted=a["inverted"])
+                 for a in self.rx_antenna_info(channel))
+        return [line for line in lines if line]
+    def tx_antenna_info(self, channel=0, auto=False):
         """Each transmit antenna port and what is on it: as `rx_antenna_info`"""
-        return self._antenna_info("tx", channel)
+        return self._antenna_info("tx", channel, auto)
 
-    def _antenna_info(self, d, channel):
+    def _antenna_info(self, d, channel, auto=False):
         self._direction(d, channel)
         ports = list(self.caps.antennas[d]) or [None]
         chosen = self._antenna.get((d, channel))
+        by_frequency = auto and len(ports) > 1 and (d, channel) not in self._antenna_chosen
         out = []
+        if auto and len(ports) > 1:
+            out.append({"port": "auto", "label": "auto", "chain": None, "antenna": None, "inverted": False, "selected": by_frequency})
         for port in ports:
             chain = self._chain_for_port(d, port, channel)
-            out.append({"port": port, "chain": (chain.name or None) if chain else None,
-                        "antenna": chain.describe() if chain else None, "inverted": bool(chain and chain.invert),
-                        "selected": True if len(ports) == 1 else (None if chosen is None else port == chosen)})
+            antenna, inverted = (chain.describe() if chain else None), bool(chain and chain.invert)
+            out.append({"port": port, "label": _label(port, antenna, inverted),
+                        "chain": (chain.name or None) if chain else None, "antenna": antenna, "inverted": inverted,
+                        "selected": True if len(ports) == 1 else (False if by_frequency else (None if chosen is None else port == chosen))})
         return out
 
     def set_rx_antenna(self, name, channel=0):
@@ -95,6 +109,16 @@ class _Controls:
     def get_tx_antenna(self, channel=0):
         """The transmit antenna port (see `get_rx_antenna`)"""
         return self._antenna_now("tx", channel)
+
+    def is_rx_antenna_auto(self, channel=0):
+        """Whether the frequency picks the receive antenna port (the default: `set_rx_antenna("auto")` or none chosen), as
+        against a port named with `set_rx_antenna`. `get_rx_antenna` says the port in use either way"""
+        self._direction("rx", channel)
+        return ("rx", channel) not in self._antenna_chosen
+    def is_tx_antenna_auto(self, channel=0):
+        """`is_rx_antenna_auto`, for the transmit antenna"""
+        self._direction("tx", channel)
+        return ("tx", channel) not in self._antenna_chosen
 
     def _antenna_now(self, d, channel):
         self._direction(d, channel)
@@ -139,6 +163,7 @@ class _Controls:
             raise err.NotSupported(f"{type(self).NAME} has no clock source {name!r} (it has {self.caps.clock_sources})")
         self._set_clock_source(name)
         self._clock_source = name
+        self._control_changed("clock", name)
         return name
     def get_clock_source(self):
         """The reference clock in use, as the hardware says it where it can (`caps.sensors` has "clock_source"), else the one
@@ -170,6 +195,30 @@ class _Controls:
         """The device's time [s]. Raises `err.NotSupported` for a radio without a clock (`caps.hardware_time`)"""
         self._need_clock("get_time")
         return self._get_time()
+    def now(self):
+        """The time `start_tx(at=)` and `start_rx(at=)` take, now: the radio's clock (`get_time`) where it times transmits, else the
+        computer's (`time.time()`). `now() + 2` is two seconds from now, on any radio (`get_time` raises for one with no clock).
+        Over a server it is the server's"""
+        self._ensure_open("now")
+        if self.caps.timed_tx and not self._tx_by_host:
+            return self.get_time()
+        return time.time()
+    def sample_time(self, meta, offset=0):
+        """When sample `offset` of the block `meta` describes was received, as a time `start_tx(at=)` takes: the radio's
+        clock (`RxMeta.hw_time`) where it times transmits, else the computer's (`time.time()`, seconds since 1970), which
+        `RxMeta.time` (`time.monotonic()`) is not. `sample_time(meta) + delay` is when to start a reply `delay` later.
+        Raises `err.NotSupported` for a block with no time"""
+        from .stream import RxMeta, _elapsed
+        if not isinstance(meta, RxMeta):
+            raise TypeError(f"sample_time takes the RxMeta of the block, not {type(meta).__name__}")
+        later = _elapsed(meta, offset % meta.count if meta.count else 0)
+        if self.caps.timed_tx and not self._tx_by_host:
+            if meta.hw_time is None:
+                raise err.NotSupported(f"{type(self).NAME}: the block has no radio time (hw_time)")
+            return meta.hw_time + later
+        if meta.time is None:
+            raise err.NotSupported("the block has no time")
+        return time.time() - time.monotonic() + meta.time + later
     def set_time(self, seconds=0.0, at_pps=False):
         """Set the device's time; at_pps: on the next PPS edge (to align several radios: see the clock and time sources).
         Raises `err.NotSupported` for a radio without a clock"""
@@ -231,6 +280,26 @@ class _Controls:
         for name in self.settings():
             out["settings"][name] = self.get_setting(name)
         return out
+    def describe_status(self, status=None):
+        """`status` (default: `self.status()`) as one line of text: the clock, whether the reference and the LO are locked
+        (an internal clock has no reference to lock to), the temperature and where the transmitter was calibrated; what it has no
+        meaning for is left out. "" for a radio that is not open"""
+        from .. import units
+        if status is not None and not isinstance(status, dict):
+            raise TypeError(f"describe_status takes what `status()` returns (a dict), not {type(status).__name__}")
+        hw = self.status() if status is None else status
+        parts = []
+        if hw.get("clock_source"):
+            parts.append(f"clock {hw['clock_source']}")
+        for key, label in (("ref_locked", "reference"), ("lo_locked", "LO")):
+            if hw.get(key) is None or (key == "ref_locked" and hw.get("clock_source") == "internal"):
+                continue
+            parts.append(f"{label} {'locked' if hw[key] else 'NOT LOCKED'}")
+        if hw.get("temperature") is not None:
+            parts.append(f"{hw['temperature']:.0f} °C")
+        if hw.get("tx_calibrated") is not None:
+            parts.append(f"transmitter calibrated at {units.format(hw['tx_calibrated'], 'Hz')}")
+        return " · ".join(parts)
     def set_tx_quality(self, quality):
         """How the transmitter is kept: "quiet" (the default) puts nothing on the air but what you write: `start_tx` never
         calibrates, so a radio that has a calibration (`caps.tx_calibration`) transmits with its reset I/Q balance (an image
@@ -266,7 +335,7 @@ class _Controls:
         Returns {"seconds", "samples" (at "rate"), "rate", "spread" (seconds the runs differ by), "runs", "peak_db" (the
         quietest run's correlation peak over its floor), "freq"}"""
         self._ensure_open("measure_tx_rx_latency")
-        return _capture.measure_tx_rx_latency(self, burst_seconds, repeat, timeout)
+        return _loopback.measure_tx_rx_latency(self, burst_seconds, repeat, timeout)
     @contextlib.contextmanager
     def host_clock_starts(self):
         """While inside, `start_tx(at=)` takes the computer's clock even on a radio with a clock of its own, as a radio with
@@ -309,7 +378,7 @@ class _Controls:
         Returns {"seconds" (the lead now in effect), "error" (how late the burst was before it), "spread" (of the runs),
         "runs", "clock_error" (the computer's and the radio's clocks, as far as they were compared), "peak_db", "rate", "freq"}"""
         self._ensure_open("measure_tx_start_latency")
-        return _capture.measure_tx_start_latency(self, burst_seconds, repeat, timeout)
+        return _loopback.measure_tx_start_latency(self, burst_seconds, repeat, timeout)
     def _need_clock(self, what):
         self._ensure_open(what)
         if not self.caps.hardware_time:
@@ -335,6 +404,7 @@ class _Controls:
         method = getattr(self, spec.method)
         method(value, channel=channel) if spec.per_channel else method(value)
         self._settings[(name, channel)] = value
+        self._control_changed(f"set:{name}", value, channel)
         return value
     def get_setting(self, name, channel=0):
         """Value of a device specific setting listed in `caps.settings`. Raises `err.NotSupported` for an unknown name"""
@@ -345,3 +415,9 @@ class _Controls:
             getter = getattr(self, spec.getter)
             return getter(channel=channel) if spec.per_channel else getter()
         return self._settings.get((name, channel), spec.default)
+
+def _label(port, antenna, inverted):
+    """A port as one line of text: `RX2: ANT500 (Whip / monopole, ...) (mirrored)`; the bare name when nothing is known of it"""
+    from .antennas import describe_port
+    line = describe_port(port, antenna, inverted=inverted)
+    return line if antenna or inverted else (port or "")

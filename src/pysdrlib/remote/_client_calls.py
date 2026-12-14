@@ -3,10 +3,10 @@ import contextlib
 import time
 import numpy as np
 import zmq
-from .. import err
+from .. import err, units
 from ..base import caps as _caps
 from ..base import convert
-from ..base import capture as _capture
+from ..base import gainsearch as _capture
 from ..base import gain as _gain
 from ..base import track as _track
 from ..base.device import Device
@@ -79,26 +79,41 @@ class _Calls:
     def set_rx_gain(self, gain=None, stage=None, channel=0, flush=False):
         if isinstance(gain, str) and gain in _capture.AUTO and stage is None:
             return self.find_gain(channel=channel, goal=_capture.AUTO[gain])
+        if isinstance(gain, str) and gain in units.GAIN_MODES and stage is None:
+            return self.set_rx_gain_mode(gain, channel=channel)
         return self._call("set_rx_gain", gain, stage=stage, channel=channel, flush=flush)
 
-    def initialize(self, freq=None, rate=None, rx_gain=None, tx_gain=None):
+    def initialize(self, freq=None, rate=None, rx_gain=None, tx_gain=None, lo_offset=None, gain_seconds=None, headroom_db=None,
+                   exact_rate=False):
         auto = isinstance(rx_gain, str) and rx_gain in _capture.AUTO
-        context = self._call("initialize", freq=freq, rate=rate, rx_gain=None if auto else rx_gain, tx_gain=tx_gain)
-        if auto:
-            self.find_gain(goal=_capture.AUTO[rx_gain])
+        kept = rx_gain if isinstance(rx_gain, str) and rx_gain in units.GAIN_MODES else None
+        _track.check_search("track" if auto else kept or "manual", gain_seconds, headroom_db)
+        context = self._call("initialize", freq=freq, rate=rate, rx_gain=None if auto or kept else rx_gain, tx_gain=tx_gain,
+                             exact_rate=exact_rate)
+        if lo_offset is not None:   # (before a gain is searched for: it is of what the radio then reads)
+            self.set_rx_lo_offset(lo_offset)
+        if kept:
+            self.set_rx_gain_mode(kept, **_track.search_args(kept, gain_seconds, headroom_db))
             return self.get_rx_context()
+        if auto:
+            self.find_gain(goal=_capture.AUTO[rx_gain], **_track.search_args(None, gain_seconds, headroom_db))
+            return self.get_rx_context()
+        if lo_offset is not None:
+            return self._inversion_put_right(self.get_rx_context())
         return self._inversion_put_right(RxContext.from_json(context))
     initialize.__doc__ = Device.initialize.__doc__
 
     # "track" is the client's: its reads are what the tracker looks at, and the server is "manual" and searches when asked
-    def set_rx_gain_mode(self, mode, channel=0, seconds=None, headroom_db=None):
-        search = _track.check_search(mode, seconds, headroom_db)
+    def set_rx_gain_mode(self, mode, channel=0, seconds=None, headroom_db=None, inline=True):
+        search = _track.check_search(mode, seconds, headroom_db, inline)
         if mode in _track.MODES:
             if mode not in self.caps.gain_modes.get("rx", ()):
                 raise err.NotSupported(f"{self.id} has no RX gain mode {mode!r}")
             if self._call("get_rx_gain_mode", channel=channel) != "manual":
                 self._call("set_rx_gain_mode", "manual", channel=channel)
-            self._trackers[channel] = _track.Tracker(_track.MODES[mode], *search)
+            self._trackers[channel] = _track.Tracker(_track.MODES[mode], *search, inline=inline)
+            if search[1] is not None:
+                self._headroom[channel] = search[1]
             self._gain_mode[("rx", channel)] = mode
             return mode
         self._trackers.pop(channel, None)
@@ -112,12 +127,16 @@ class _Calls:
     set_rx_gain_mode.__doc__, get_rx_gain_mode.__doc__ = Device.set_rx_gain_mode.__doc__, Device.get_rx_gain_mode.__doc__
 
     def find_gain(self, channel=0, count=65536, max_clip=_gain.MAX_CLIP, clip_level=_gain.CLIP_LEVEL, headroom_db=None, confirm=None,
-                  timeout=None, skip=0, capture=None, goal="clip", report=False, knee_margin_db=6.0, near=None):
+                  timeout=None, skip=0, capture=None, goal="clip", report=False, knee_margin_db=6.0, near=None, seconds=None,
+                  signal=None, empty=None):
         """The gain is found on the server; a `capture` is read here, over the stream"""
+        count = _track.look_count(self, (channel,) if np.isscalar(channel) else tuple(channel), count, seconds)
         args = dict(channel=channel, count=count, max_clip=max_clip, clip_level=clip_level, headroom_db=headroom_db,
                     confirm=confirm, timeout=timeout, skip=skip)
         if goal != "clip" or report:   # (a server older than goal= takes the call as it always did)
             args.update(goal=goal, report=bool(report), knee_margin_db=knee_margin_db)
+        if signal is not None or empty is not None:
+            args.update(signal=None if signal is None else list(signal), empty=None if empty is None else list(empty))
         if near is not None and not self._old_find_gain:
             args["near"] = dict(near) if isinstance(near, dict) else near
         try:
@@ -206,6 +225,22 @@ class _Calls:
         if method in ("measure_tx_rx_latency", "measure_tx_start_latency"):
             self._remote_caps = None   # (the server's `caps.tx_rx_latency` is the measured one now)
         return reply.get("result")
+
+    def _gain_now(self, ch):
+        seen = self.__dict__.setdefault("_gain_cache", {})
+        at, value = seen.get(ch, (None, None))
+        now = time.monotonic()
+        if at is None or now - at > settings.client.GAIN_CACHE:
+            value = self.get_rx_gain_db(channel=ch)
+            seen[ch] = (now, value)
+        return value
+
+    def _stimulus_network(self):
+        """The round trip to the server (`sync_clock`, a few exchanges): what a stimulus waits for more than a local radio's"""
+        try:
+            return float(self.sync_clock(rounds=3).get("rtt") or 0.0)
+        except Exception:
+            return 0.0
 
     def sync_clock(self, rounds=None):
         """Find how far the server's clock (`time.time()` there) is from this computer's, as a program that starts a

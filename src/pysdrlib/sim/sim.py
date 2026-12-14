@@ -41,11 +41,13 @@ another, shifted to its frequency and resampled to its rate. The transmit gain (
 the air's `latency` (and the distance, `set_position`), `loss_db` and the transmit gain down: a loopback to test a timed
 transmit-and-receive (`measure_tx_rx_latency`) with no radio.
 """
+import math
 import threading
 import time
 
 import numpy as np
 
+from .. import err
 from ..base import convert
 from ..air.noise import Noise
 from ..base.caps import Capabilities, GainStage, Range
@@ -312,6 +314,8 @@ class Sim(_Hooks, NativeDevice):
     def drop(self, count, after=0):
         """Lose `count` samples (of every channel), as a radio's overflow: readers see a gap. after: once this many more
         samples are delivered (rounded up to a whole block), so a drop can land inside a read"""
+        if not all(isinstance(v, (int, float)) and math.isfinite(v) for v in (count, after)):
+            raise err.InvalidValue(f"drop: count and after are numbers of samples, not {count!r}, {after!r}")
         with self._deliver_lock:
             self._pending_drop.append((self._produced + int(after), int(count)))
 

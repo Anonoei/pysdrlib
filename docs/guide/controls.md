@@ -118,7 +118,7 @@ On a HackRF, against a grid of its three stages' settings, by the SNR of the wea
 2026-12-11): the SNR goal came within 1.8 dB of the best setting, and the clip goal, which leaves the amplifier off, as
 far as 9.5 dB short.
 
-`sweep(gain="auto")` (or `"auto-clip"`) starts each step's search from the gain the last one found (`find_gain(near=)`):
+`sweep(gain="auto")` (or `"auto-clip"`; `find={"max_clip": 0.01, "headroom_db": 3}` gives each step's `find_gain` its options) starts each step's search from the gain the last one found (`find_gain(near=)`):
 two or three reads where the gain hasn't moved, instead of a bisection from the most gain.
 
 ### Keeping the gain right while receiving
@@ -149,6 +149,17 @@ sdr.start_rx()
 for block in sdr.stream(65536):   # searched after the first block, then when needed
     ...
 ```
+
+A program that knows where its signal is and where there is none asks for the gain between them:
+
+```python
+sdr.find_gain(signal=(99.6e6, 99.9e6), empty=(100.3e6, 100.6e6))   # Hz over the air
+```
+
+The gain it sets is the least that is within 0.5 dB of the best SNR of the first band over the second, less the strongest
+line in the empty band that shows at that gain and not at all the others (distortion, a spur). `set_rx_lo_offset("auto")`
+puts the LO just outside the band received (0.6 of the rate off); `set_rx_sample_rate(rate, exact=True)` raises where the
+radio can only make a rate near it.
 
 ## Antennas
 

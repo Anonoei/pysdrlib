@@ -115,6 +115,39 @@ with Browser(on_change=lambda servers: print([s["name"] for s in servers])) as b
     browser.servers()                                                 # who is there now, without waiting
 ```
 
+## Radios as they are plugged in and out
+
+`pysdrlib.RadioBrowser` does for radios what `Browser` does for servers: it lists the radios here and on the servers, and
+calls `on_change(radios, changes)` when one comes or goes, so a radio picker stays right.
+
+```python
+import pysdrlib
+
+def changed(radios, changes):
+    for what, radio in changes:                      # "attached", "detached" or "changed"
+        print(what, radio.target)
+
+with pysdrlib.RadioBrowser(on_change=changed, servers=["radiohost"]) as radios:
+    radios.list()                                     # the radios now; radios.refresh() looks at once
+```
+
+A program that shows the list builds it with `RadioBrowser(on_change=..., on_error=..., block=False, announced=True)`: the first
+listing arrives in `on_change` from the browser's thread (an unreachable server doesn't hold the caller up), servers announcing
+themselves are included, and `on_error(errors)` says when a server stops or starts answering. `set_servers`, `add_server` and
+`remove_server` change what is asked while it runs; `pause()` and `resume()` stop and restart the looking; `revision` moves
+when `list()` or `errors` would differ.
+
+On Linux and Windows a USB plug or unplug is noticed at once; elsewhere, and in a container (which is not told), radios are looked
+at every `settings.radios.INTERVAL` seconds. A server does the same on its side, so what a client sees is as fresh as the
+server's scan (`--scan-interval`) or its USB events. Ask `pysdrlib.has("RadioBrowser")` before using it.
+
+One string can name several servers to pick among: `pysdrlib.open("radiohost,lab:5556/")` (`"a,b/<driver>"` too) is
+`open("*/", servers=["radiohost", "lab:5556"])`, and `--remote` given twice does the same. `open("*/", watch=True)` looks at
+a radio one of them hosts, the one receiving first.
+
+A program that only watches (it does not read the stream) hears the controls its controller sets, while a stream runs too:
+`sdr.on_event(callback, kinds={"gain", "freq"})` is called from the server's news, and `get_controls_revision()` moves.
+
 `PYSDRLIB_SERVERS` lists the servers `pysdrlib.discover()` and `pysdrlib ls --servers` ask by default. `PYSDRLIB_RADIO=radiohost/` points every program that opens "a radio" (`pysdrlib.open()`, or a command given none) at a server's.
 
 ## Sharing a radio between programs on one machine
@@ -129,6 +162,12 @@ sdr.initialize(freq=100e6, rate=10e6); sdr.start_rx()
 view = pysdrlib.open(f"ipc:///tmp/pysdrlib/{sdr.id}")                  # another program: a spectrum display, say
 x = view.read(65536)                                                    # the same stream, at its own pace
 ```
+
+`pysdrlib.open("host/", watch=True)` takes the hosted radio that is receiving (any it hosts, when none is) without controlling it. A
+remote device's `on_event` hears the controls the controller sets while nothing receives, from the server; while the controller
+streams they come with the blocks, so a viewer that is not reading hears them at its next read.
+
+The remote protocol is 9 in 0.11: a server and its clients move to it together (a mismatch is refused, naming the one to update).
 
 ## Relaying a radio on another machine
 

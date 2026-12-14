@@ -20,7 +20,7 @@ computer's clock does on that radio; `latency rx` needs only the radio.
 import json
 import sys
 
-from .. import devices, err, options, units
+from .. import err, frontends, options, units
 
 
 def add_arguments(sub):
@@ -45,36 +45,12 @@ def add_arguments(sub):
     latency.add_argument("--timeout", type=float, default=10.0)
 
 
-def _entry(data, dev, args):
-    """The radio entry of a frontends file's data that matches the device (made, by serial, when there is none)"""
-    serial = dev.caps.info.get("serial")
-    serial = str(serial) if serial else None
-    # (the name a file entry matches by: a client says what it asked the server for, a radio here its package: pysdrlib.uhd.uhd is "uhd")
-    driver = getattr(dev, "type", None) if type(dev).__module__.startswith("pysdrlib.remote") else None
-    driver = driver or type(dev).__module__.split(".")[1]
-    for radio in data.setdefault("radio", []):
-        if devices.is_a(driver, str(radio.get("driver"))) and str(radio.get("serial", "")).lower() == (serial or "").lower():
-            return radio
-    radio = {"driver": driver}
-    if serial:
-        radio["serial"] = serial
-    data["radio"].append(radio)
-    return radio
-
-
 def save(path, dev, figures, args):
     """Put `figures` ({key: seconds}) in the matching radio entry of the JSON file `path`"""
     try:
-        with open(path) as f:
-            data = json.load(f)
-    except FileNotFoundError:
-        data = {}
-    except ValueError:
-        raise SystemExit(f"error: {path} isn't JSON: add the lines above to it by hand")
-    _entry(data, dev, args).update(figures)
-    with open(path, "w") as f:
-        json.dump(data, f, indent=2)
-        f.write("\n")
+        frontends.save(path, dev, **figures)
+    except ValueError as exc:
+        raise SystemExit(f"error: {exc}")
     print(f"saved to {path}")
 
 

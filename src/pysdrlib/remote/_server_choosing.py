@@ -40,7 +40,7 @@ class _Choosing:
         worker = self.workers.get(name)
         if worker is not None:
             return worker.current_caps()
-        devices.require_type(name, self.types(), also=f"hosting no device of that id; ")
+        devices.require_type(name, self.types(), also="hosting no device of that id; ")
         if name in devices.families():
             name = self._member_attached(name)
         caps = self._class_caps(name)
@@ -268,8 +268,8 @@ class _Choosing:
             return self.metrics(msg.get("device"))
         if op == protocol.Op.LIST:
             return {"types": self.types(), "devices": [w.status() for w in self.workers.values()],
-                    "available": self.available(), "unanswered": self.unanswered()
-                    , "openable": self.openable()}
+                    "available": self.available(), "unanswered": self.unanswered(),
+                    "revision": self.attached.revision, "openable": self.openable()}
         if op == protocol.Op.CAPS:
             return self.caps_of(msg.get("device")).json()
         if op == protocol.Op.CHOOSE:

@@ -123,7 +123,7 @@ class _Hooks:
             gain = float(actual)
         self._gain_values.setdefault((direction, channel), {})[stage] = gain
         if direction == "rx" and not busy:
-            self._note("gain", gain, channel, False, at=at)
+            self._note("gain", self._get_gain_db("rx", None, channel), channel, False, at=at)
         return gain
 
     def _ensure_open(self, name):
@@ -286,6 +286,11 @@ class _Hooks:
         raise err.NotSupported(f"{type(self).NAME} has no transmit path")
     def _tx_check(self):
         """Raise if transmitting has failed"""
+    def _tx_held_left(self):
+        """Seconds a host-timed start still holds the transmit queue back (nothing goes out, so a queue that takes nothing is
+        not stalled): 0 when it is let go, or there was none"""
+        until = self._tx_held_until
+        return 0.0 if until is None else max(0.0, until - time.time())
     def _tx_drain(self):
         """Wait until what was written has been transmitted: the queues first (as `_tx_stats` counts them), then what is
         beyond them (`_tx_unsent`)"""
@@ -303,7 +308,10 @@ class _Hooks:
             if not pending:
                 break
             now = time.monotonic()
-            if pending != left:
+            held = self._tx_held_left()
+            if held:   # (the start is holding the queue: the wait for a stall begins when it is let go)
+                left, moved = pending, now + held
+            elif pending != left:
                 left, moved = pending, now
             elif now - moved > stall + min(pending, settings.tx.BLOCK) / rate:
                 raise err.StreamStalled(f"{type(self).NAME} stopped transmitting with {pending} samples still to send")
@@ -318,7 +326,9 @@ class _Hooks:
         self._finite(at, f"{name}: at")
         now = self.get_time() if hardware else time.time()
         if not at > now:
-            raise err.InvalidValue(f"{name}: at={at:.3f} is not after the {'device' if hardware else 'computer'}'s time now, {now:.3f}")
+            late = err.Late(f"{name}: at={at:.3f} is not after the {'device' if hardware else 'computer'}'s time now, {now:.3f}")
+            late.at, late.now = at, now
+            raise late
         return at
     def _start_by_host(self, direction, at):
         """Start a stream by the computer's clock, for a radio with none of its own: wait for `at`, then start (a driver

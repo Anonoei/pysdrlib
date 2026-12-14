@@ -41,6 +41,7 @@ import contextlib
 import importlib
 import inspect
 import os
+from pathlib import Path
 import re
 import sys
 import tempfile
@@ -238,8 +239,8 @@ def unanswered(found=None, held=(), root=None) -> list:
         for u in left[unmatched:]:   # (a unit listed without a serial accounts for one of these)
             if (family_of(name) or name) in missing:
                 reason = f"its library isn't built (`pysdrlib build {family_of(name) or name}`)"
-            elif u["node"] and os.path.exists(u["node"]) and not os.access(u["node"], os.R_OK | os.W_OK):
-                reason = f"this user may not open it (`pysdrlib udev` writes the rule)"
+            elif u["node"] and Path(u["node"]).exists() and not os.access(u["node"], os.R_OK | os.W_OK):
+                reason = "this user may not open it (`pysdrlib udev` writes the rule)"
             elif u["node"] and usb.holders(u["node"]):
                 reason = f"open in {', '.join(usb.program(p) for p in usb.holders(u['node']))}"
             else:
@@ -344,9 +345,18 @@ def _connect(address: Optional[str] = None, device: Optional[str] = None, *, cla
         raise ImportError("connecting to a server needs pyzmq: pip install pysdrlib[remote]") from exc
     if address is None:
         return _connect_anywhere(device, claim, reuse, **kwargs)
+    from . import targets
+    watch = kwargs.pop("watch", False)
     with Client(address, kwargs.get("timeout", 5.0)) as client:
         hosted, types, openable = client.list(), client.types(), client.openable()
     ids = {d["id"]: d for d in hosted}
+    if watch and device is None and hosted:   # (a radio to look at: the one that is receiving, else any it hosts)
+        pool = [d for d in hosted if not d["controlled"]] if claim else hosted
+        if not pool:
+            raise err.Busy(f"every radio on {targets.short(address)} has a controller: {', '.join(ids)}")
+        device = next((d for d in pool if d["state"].get("rx")), pool[0])["id"]
+        for k in ("serial", "label", "need", "want", "pick"):   # (it looks at a radio that is there: nothing to choose by)
+            kwargs.pop(k, None)
     choosing = any(kwargs.get(k) is not None for k in ("serial", "label", "need", "want", "pick"))
     if device is None or (choosing and device not in ids):
         if device is not None:
@@ -357,7 +367,7 @@ def _connect(address: Optional[str] = None, device: Optional[str] = None, *, cla
             dev.open()
         except err.NoDevice as e:
             # Nothing attached for it to pick: a server that opens one type with no hardware (`--devices sim`) opens that
-            if not (device is None and not choosing and e.reason == "none_attached" and len(openable) == 1):
+            if not (device is None and e.reason == "none_attached" and len(openable) == 1):   # (need and want too: it is the type that is left)
                 raise
             return _connect(address, openable[0], claim=claim, reuse=reuse, **kwargs)
         return dev
@@ -379,6 +389,22 @@ def _connect(address: Optional[str] = None, device: Optional[str] = None, *, cla
     dev.open()
     return dev
 
+def _hosted_on(servers, claim, timeout) -> list:
+    """The addresses of `servers` (dicts with "address") that host a radio to look at (with `claim`, one nobody controls), those with
+    one receiving first; a server that doesn't answer has none"""
+    from .remote import Client
+    receiving, other = [], []
+    for server in servers:
+        try:
+            with Client(server["address"], timeout) as client:
+                hosted = client.list()
+        except (err.Error, TimeoutError, OSError):
+            continue
+        pool = [d for d in hosted if not d["controlled"]] if claim else hosted
+        if pool:
+            (receiving if any(d["state"].get("rx") for d in pool) else other).append(server["address"])
+    return receiving + other
+
 def _connect_anywhere(device, claim, reuse, discover_timeout=2.0, servers=None, **kwargs) -> Device:
     """`_connect` with no address: the best server for the request, of `servers` (addresses) or, None, of those on the
     local network"""
@@ -397,6 +423,10 @@ def _connect_anywhere(device, claim, reuse, discover_timeout=2.0, servers=None, 
                    for a in dict.fromkeys(targets.servers(servers) if isinstance(servers, str) else map(targets.endpoint, servers))]
         if not servers:
             raise err.NoDevice("no servers given")
+    if kwargs.get("watch") and device is None:   # (a radio to look at: one a server hosts already, the one receiving first)
+        seen = _hosted_on(servers, claim, kwargs.get("timeout", 5.0))
+        if seen:
+            return _connect(seen[0], None, claim=claim, reuse=reuse, **kwargs)
     choices, hosting, reasons = discovery.rank(servers, device, kwargs.get("serial"), kwargs.get("label"), kwargs.get("need"),
                                                kwargs.get("want"), kwargs.get("timeout", 5.0))
     if hosting:
@@ -444,11 +474,14 @@ def open(what=None, serial=None, *, label=None, need=None, want=None, program=No
     program: your program's name, which a server shows to others. claim: control a device a server already hosts (a
     radio here, or one you open on a server, is yours anyway).
     kwargs: here, the rest go to `Device.open`. For a server's, to `RemoteDevice` (`transport`, `timeout`, `wire`,
-    `init_kwargs`...); reuse=True takes over a hosted device of a type nobody controls before opening another.
+    `init_kwargs`...); reuse=True takes over a hosted device of a type nobody controls before opening another. watch=True,
+    for `"radiohost/"` alone (and `"*/"`, `"a,b/"`: the first server that hosts one, the one receiving first): look at a radio the server already hosts, the one that is receiving, else any (with `claim`,
+    one nobody controls: `err.Busy` if all have a controller); a server that hosts none opens a new one, as without it.
 
     `"*/"` finds the servers announcing themselves on the local network (`pysdrlib.remote.discover`, which needs zeroconf;
     `discover_timeout`, default 2, is how many seconds to listen), or, given `servers=` (addresses, or a string of them),
-    asks those: `open("*/", servers=["radiohost", "lab:5556"], need={"rate": 10e6})`. Without it nothing is looked for
+    asks those: `open("*/", servers=["radiohost", "lab:5556"], need={"rate": 10e6})`, which `open("radiohost,lab:5556/", need=...)`
+    says in one string (`"a,b/<driver>"` too). Without it nothing is looked for
     over a network. A server that has no radio attached and can open only one type (`pysdrlib server --devices sim`) opens
     that for `"radiohost/"`. A server's devices need pyzmq (`pip install pysdrlib[remote]`).
 
@@ -460,6 +493,11 @@ def open(what=None, serial=None, *, label=None, need=None, want=None, program=No
     chosen = {k: v for k, v in (("label", label), ("need", need), ("want", want)) if v is not None}
     if isinstance(what, targets.Radio):
         what = what.target
+    several = targets.split_servers(what)   # ("a,b/driver": the same as "*/driver" with servers=["a", "b"])
+    if several is not None:
+        named, rest = several
+        kwargs["servers"] = targets.distinct_servers([*named, *(targets.servers(kwargs["servers"]) if kwargs.get("servers") else [])])
+        what = f"*/{rest}"
     if isinstance(what, DeviceInfo):
         if chosen:
             raise ValueError(f"a DeviceInfo is one radio: not with {', '.join(chosen)}")
@@ -467,8 +505,9 @@ def open(what=None, serial=None, *, label=None, need=None, want=None, program=No
             kwargs["serial"] = serial
         return what.open(**kwargs)
     if targets.is_stream(what):
-        if chosen:
-            raise ValueError(f"{what} is one source: not with {', '.join(chosen)}")
+        refused = [k for k in chosen if k != "want"]   # (`want` is a wish: a source that is one has nothing to choose among)
+        if refused:
+            raise ValueError(f"{what} is one source: not with {', '.join(refused)}")
         what, given = targets.parse_stream(what)
         kwargs = {**given, **kwargs}
     elif isinstance(what, str) and (what == "*" or what.startswith("*/")):

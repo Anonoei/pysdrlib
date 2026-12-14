@@ -8,6 +8,11 @@ from pysdrlib import err, options
 from pysdrlib.devices import DeviceInfo
 
 
+@pytest.fixture(autouse=True)
+def _mdns_alone(mdns_alone):
+    yield
+
+
 @pytest.fixture
 def attached(monkeypatch):
     infos = [DeviceInfo("sim", "Sim A", "AAA", 0, {"serial": "AAA"}), DeviceInfo("sim", "Sim B", "BBB", 1, {"serial": "BBB"})]

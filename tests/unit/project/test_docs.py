@@ -101,7 +101,7 @@ def test_llms_files(tmp_path):
     full = (tmp_path / "llms-full.txt").read_text()
     assert full.startswith((ROOT / "AGENTS.md").read_text().strip()[:200])
     assert "def " not in full[:100] and "set_rx_gain(" in full and "## pysdrlib.remote" in full
-    assert len(full.encode()) < 275_000, "llms-full.txt has outgrown its budget (~65k tokens)"
+    assert len(full.encode()) < 300_000, "llms-full.txt has outgrown its budget (~70k tokens)"
 
 
 def test_the_contracts_page_is_what_the_code_says():

@@ -13,6 +13,7 @@ import numpy as np
 import pytest
 
 import pysdrlib
+from pysdrlib.tcpiq import settings
 from pysdrlib import devices, err, testing
 from pysdrlib.base import convert
 
@@ -146,6 +147,49 @@ class TestServer:
                 time.sleep(0.0005)
             y = listening.read(len(x), timeout=2.0)
         assert np.array_equal(y, x)
+
+    def test_a_sender_connecting_dropping_and_a_rate_that_is_not_the_one_set_are_events(self, listening):
+        heard = []
+        listening.on_event(heard.append, kinds=set(listening.PEER_EVENTS.values()))
+        listening.start_rx()
+        with client(listening) as c:
+            c.sendall(tone(200_000).tobytes())
+            listening.read(1000, timeout=2.0)
+            assert wait_for(lambda: any(e.kind == "peer_connected" for e in heard))
+        assert wait_for(lambda: any(e.kind == "peer_dropped" for e in heard))
+        assert all(e.detail for e in heard)
+
+    def test_a_listener_added_after_the_sender_connected_hears_it_and_a_new_rate_is_said_again(self, listening):
+        listening.start_rx()
+        with client(listening) as c:
+            c.sendall(tone(200_000).tobytes())
+            listening.read(1000, timeout=2.0)
+            assert wait_for(lambda: listening.peer)
+            late = []
+            listening.on_event(late.append, kinds={"peer_connected", "peer_rate"})
+            assert [e.kind for e in late] == ["peer_connected"] and late[0].detail   # (said to it at once)
+
+    def test_a_rate_that_is_not_the_one_set_is_said_again_when_the_rate_set_changes(self, listening, monkeypatch):
+        import threading
+        from types import SimpleNamespace
+        fake = SimpleNamespace(listening=True, connections=1, replaced=0, peer="127.0.0.1:1", eof=False, rtl_header=False,
+                               rtl_tuner_name="", rtl_tuner=0, rx_rate=1e6)
+        heard = []
+        listening.on_event(heard.append, kinds={"peer_rate"})
+        stop = threading.Event()
+        monkeypatch.setattr(settings.tcpiq, "WATCH", 0.01)
+        t = threading.Thread(target=listening._watch, args=(fake, stop), daemon=True)
+        t.start()
+        try:
+            listening.set_rx_sample_rate(2e6)
+            assert wait_for(lambda: len(heard) == 1)           # (1 MS/s arrives, 2 MS/s is set)
+            time.sleep(0.1)
+            assert len(heard) == 1                             # (once)
+            listening.set_rx_sample_rate(4e6)
+            assert wait_for(lambda: len(heard) == 2)           # (and again for the new one)
+        finally:
+            stop.set()
+            t.join(2)
 
     def test_accepts_the_next_client_after_one_leaves(self, listening):
         listening.start_rx()
@@ -353,8 +397,8 @@ class TestMeasuredRate:
         assert not [w for w in recwarn if "rate is declared" in str(w.message)]
         sender.join()
 
-    def test_a_mismatch_is_warned_once(self, listening):
-        listening.RATE_WINDOWS = 1
+    def test_a_mismatch_is_warned_once(self, listening, monkeypatch):
+        monkeypatch.setattr(settings.tcpiq, "RATE_WINDOWS", 1)
         listening.start_rx()   # declared 1 MS/s; the sender streams 200 kS/s
         sender = paced_sender(listening.port, 200e3, 3.0)
         with pytest.warns(UserWarning, match="rate is declared as 1,000,000") as caught:   # warn.RateMismatch
@@ -416,9 +460,9 @@ class TestMeasuredRate:
         assert listening.reconnect_timeout == 10.0
 
 
-def test_what_happens_to_the_connection_is_logged(listening, caplog):
+def test_what_happens_to_the_connection_is_logged(listening, caplog, monkeypatch):
     import logging
-    listening.WATCH = 0.02
+    monkeypatch.setattr(settings.tcpiq, "WATCH", 0.02)
     with caplog.at_level(logging.INFO, logger="pysdrlib"):
         with client(listening) as c:
             c.sendall(rtl_header() + tone(20_000).tobytes())

@@ -121,10 +121,7 @@ class NativeDevice(Device):
             self._set_rx_digital_gain(10 ** (self._digital_db / 20))   # (a radio opened again)
         for tap in self._taps:
             tap.retarget()
-        size = max(int(type(self).BUFFER_SECONDS * rate),
-                   self._queue_floor(rate, self._ddc_source if self._ddc_rate else rate))
-        if type(self).MAX_BUFFER_SAMPLES is not None:
-            size = min(size, type(self).MAX_BUFFER_SAMPLES)
+        size = self._queue_samples(rate)
         reached = self.device.set_rx_buffer(size, len(self._rx_channels))   # a queue per channel
         if self._state["rx"]:   # resizing the queue discards it and restarts its count: keep the stream's indices going
             self._rx_base += reached
@@ -134,6 +131,14 @@ class NativeDevice(Device):
             self._rxstate.forget_stamps()
         self._dropped_reported = 0
         self._watchdog.set_rate(rate)
+
+    def _queue_samples(self, rate):
+        """The samples a receive queue at `rate` holds: BUFFER_SECONDS of them, at least what _queue_floor asks, at most
+        MAX_BUFFER_SAMPLES"""
+        size = max(int(type(self).BUFFER_SECONDS * rate),
+                   self._queue_floor(rate, self._ddc_source if self._ddc_rate else rate))
+        limit = type(self).MAX_BUFFER_SAMPLES
+        return size if limit is None else min(size, limit)
 
     def _queue_floor(self, rate, source):
         """The samples a queue at `rate` needs to hold two of the deliveries that arrive at the hardware's rate `source`"""
@@ -268,9 +273,7 @@ class NativeDevice(Device):
                     tap.retarget()
 
     def _apply_ddc_filter(self):
-        set_filter = getattr(self.device, "set_rx_filter", None)   # (a fake of an older extension has none)
-        if set_filter is not None:
-            set_filter(self._ddc_bandwidth / 2, self._ddc_rejection)
+        self.device.set_rx_filter(self._ddc_bandwidth / 2, self._ddc_rejection)
 
     def open_rx_tap(self, offset=0.0, rate=None, channel=0, buffer=None):
         """Another receive channel from this radio: a DDC of its own on the stream, `offset` Hz from the frequency the radio
@@ -322,26 +325,28 @@ class NativeDevice(Device):
         if abs(self._rx_offset) > limit + 1e-6:
             held = math.copysign(limit, self._rx_offset)
             self._invalid(f"{type(self).NAME}: the offset {self._rx_offset:,.0f} Hz is more than the DDC at this rate "
-                          f"allows, ±{limit:,.0f}: using {held:,.0f}")
+                          f"allows, ±{limit:,.0f}: using {held:,.0f}, and the radio retuned to keep the frequency")
+            centres = self._stream_centres()   # (the frequency received is kept: what the offset can't reach, the radio tunes)
             self._apply_rx_offset(held)
+            for ch, freq in centres:
+                if freq is not None:
+                    self._tune_freq(freq, "rx", ch, False)
         elif self._rx_offset:
             self._set_rx_shift(self._rx_shift())
 
     def set_rx_overload_level(self, level):
-        set_level = getattr(self.device, "set_rx_overload_level", None)   # (a fake of an older extension has none)
-        if set_level is not None:
-            set_level(float(level))
+        self.device.set_rx_overload_level(float(level))
 
     def _rx_overload_counts(self):
-        counts = getattr(self.device, "rx_overload", None)
-        if counts is None or not (self._ddc_rate or type(self).DDC_IN_DEVICE):
+        counts = self.device.rx_overload
+        if not (self._ddc_rate or type(self).DDC_IN_DEVICE):
             return {}
         found = {ch: counts(slot) for slot, ch in enumerate(self._rx_channels)}
         return {ch: tuple(now) for ch, now in found.items() if now is not None}
 
     def take_rx_overload(self, channels, who="find_gain"):
-        counts = getattr(self.device, "rx_overload", None)
-        if counts is None or not (self._ddc_rate or type(self).DDC_IN_DEVICE):
+        counts = self.device.rx_overload
+        if not (self._ddc_rate or type(self).DDC_IN_DEVICE):
             return None
         shares = []
         for ch in channels:
@@ -422,9 +427,8 @@ class NativeDevice(Device):
     def _start_after(self, delay):
         """Start the extension's receive stream `delay` seconds from now: the extension waits (without the GIL, to the
         microsecond), unless a driver starts its stream itself (`_start_stream`, the simulated radio)"""
-        start = getattr(self.device, "start_rx_after", None)
-        if start is not None and type(self)._start_stream is NativeDevice._start_stream:
-            start(float(delay))
+        if type(self)._start_stream is NativeDevice._start_stream:
+            self.device.start_rx_after(float(delay))
         else:
             self._wait_until(time.time() + delay)
             self._start_stream(None)
@@ -444,8 +448,12 @@ class NativeDevice(Device):
         else:
             lead = self.tx_pipeline(self._tx_channels[0])["in_flight"] + self._start_lead["tx"]
             self._tx_hold = max(0.0, at - time.time() - lead)
+            if at - time.time() < lead:   # (the first sample can't be held back less than what the library and USB hold)
+                self.log.warning("start_tx(at=): %.0f ms ahead is less than the %.0f ms the pipeline holds: the first sample leaves late by "
+                                 "up to %.0f ms", (at - time.time()) * 1e3, lead * 1e3, (lead - (at - time.time())) * 1e3)
             try:
                 self._start_tx()
+                self._tx_held_until = time.time() + self._tx_hold if self._tx_hold else None   # (the queue takes nothing out until then)
             finally:
                 self._tx_hold = None
     def _calibrate_rx_start(self):
@@ -479,8 +487,7 @@ class NativeDevice(Device):
             self.start_rx()
             try:
                 self.read(1, timeout=timeout)
-                first = getattr(self.device, "rx_start_latency", None)
-                first = first(0) if first is not None else None
+                first = self.device.rx_start_latency(0)
                 if first is not None and self._stream_rate:
                     runs.append(min(max(first[0] - first[1] / self._stream_rate, 0.0), settings.native.START_LATENCY_MAX))
             finally:
@@ -507,8 +514,7 @@ class NativeDevice(Device):
     def _learn_start(self, slot):
         """From the first samples after a start: how long it took (the first delivery's samples came before it)"""
         self._learn_rx = False
-        first = getattr(self.device, "rx_start_latency", None)
-        first = first(slot) if first is not None else None
+        first = self.device.rx_start_latency(slot)
         rate = self._stream_rate
         if first is None or not rate:
             return
@@ -551,16 +557,27 @@ class NativeDevice(Device):
         return out[:n], first
     def _rx_read_into(self, out, timeout, slot=0):
         # one native call: wait, read straight into `out`, and the counters the watchdog needs
-        n, first, stamps, *counters = self.device.read_rx_into(out, float(timeout), slot)
-        self._read_at[slot] = self._position_of(counters)
+        timeout = self._wait_before_read(out, timeout, slot)
+        with self._queue_guard():
+            n, first, stamps, *counters = self.device.read_rx_into(out, float(timeout), slot)
+            self._read_at[slot] = self._position_of(counters)
+            if n and stamps:
+                self._take_stamp(slot)
+            first += self._rx_base
         if slot:   # the stream is judged by its first queue (all are fed together)
             counters = self.device.rx_counters()
-        self._check_counters(*counters, have_samples=n > 0)
+        self._check_counters(*counters, have_samples=n > 0)   # outside the guard: `on_drop` may call anything
         if n and self._learn_rx:
             self._learn_start(slot)
-        if n and stamps:
-            self._take_stamp(slot)
-        return n, self._rx_base + first
+        return n, first
+
+    def _wait_before_read(self, out, timeout, slot):
+        """Before a read: the time the read itself may wait (a device that waits first, outside `_queue_guard`, returns 0)"""
+        return timeout
+
+    def _queue_guard(self):
+        """What a read of the queue and the work that resizes it hold (a context manager; nothing by default)"""
+        return contextlib.nullcontext()
 
     def _position_of(self, counters):
         """`_rx_position` from a slot's counters (`rx_counters`, or `read_rx_into`'s)"""
@@ -585,7 +602,7 @@ class NativeDevice(Device):
     # The extension's transmit thread (or callback) encodes complex64 to the hardware's format without the GIL
     def _start_tx(self):
         self.device.set_tx_buffer(int(self.TX_BUFFER_SECONDS * (self.get_tx_sample_rate(self.tx_channels[0]) or self._rx_rate)))
-        if getattr(self, "_tx_hold", None) is not None:   # (by the computer's clock: sent when the queue is let go)
+        if self._tx_hold is not None:   # (by the computer's clock: sent when the queue is let go)
             self.device.hold_tx(self._tx_hold)
         if self._tx_at is None:
             self.device.start_tx()

@@ -15,7 +15,7 @@ ENV HOME=/home/pysdrlib PYTHONUNBUFFERED=1
 WORKDIR /data
 # The release installed (the release workflow passes the tag's version). 0.10.0 on: before it, a server let clients
 # transmit without --allow-tx (--only-binary: no wheel is an error, not a build)
-ARG PYSDRLIB_VERSION=0.10.0
+ARG PYSDRLIB_VERSION=0.11.0
 RUN pip install --no-cache-dir --only-binary=pysdrlib "pysdrlib[remote]==$PYSDRLIB_VERSION" \
     && python -c "from pysdrlib.base.lib import _samples"
 USER pysdrlib

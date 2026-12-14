@@ -16,7 +16,9 @@ A search after clipping may not see what clipped (a burst that comes once in a w
 `settings.track.BACKOFF_DB` below the one that did, and so are later searches', until the channel is retuned, the floor
 moves, or the mode is set again.
 
-The search runs between reads, never inside one: after the `read` that saw the change, before the next. Its own reads
+The search runs after the `read` that saw the change, before it returns (`set_rx_gain_mode(inline=False)`: when the program
+calls `track_gain()`, so a program that holds a lock around its reads, or must keep a display moving, runs it where it
+can wait: `track_due()` says whether one is due). Its own reads
 take samples from the stream, so the next read starts later (its `RxMeta.index` jumps), and a gain it changed is a
 "gain" event of that read's `RxMeta.events`, as any `find_gain` while receiving leaves. The hold keeps the gain from hunting on a signal that comes and goes. A remote device
 tracks on the client: the server is set to "manual" and searches when asked (`find_gain` there).
@@ -27,11 +29,11 @@ import math
 
 import numpy as np
 
-from .. import err
+from .. import err, units
 from . import gain as _gain
 from . import settings
 
-MODES = {"track": "snr", "track-clip": "clip"}   # gain mode -> find_gain's goal
+MODES = {units.GainMode.TRACK: "snr", units.GainMode.TRACK_CLIP: "clip"}   # gain mode -> find_gain's goal
 
 def add_modes(caps):
     """The tracking modes in `caps.gain_modes["rx"]`, for a receiver with gain stages"""
@@ -40,10 +42,10 @@ def add_modes(caps):
         caps.gain_modes["rx"] = list(modes) + [m for m in MODES if m not in modes]
     return caps
 
-def check_search(mode, seconds, headroom_db):
+def check_search(mode, seconds, headroom_db, inline=True):
     """(seconds or None, headroom_db or None) as `set_rx_gain_mode` takes them: only a tracking mode searches"""
-    if (seconds is not None or headroom_db is not None) and mode not in MODES:
-        raise err.InvalidValue(f"set_rx_gain_mode: seconds and headroom_db are a tracking mode's ({', '.join(MODES)}), "
+    if (seconds is not None or headroom_db is not None or not inline) and mode not in MODES:
+        raise err.InvalidValue(f"set_rx_gain_mode: seconds, headroom_db and inline are a tracking mode's ({', '.join(MODES)}), "
                                f"not {mode!r}'s")
     if seconds is not None and not (math.isfinite(seconds) and seconds > 0):
         raise err.InvalidValue(f"set_rx_gain_mode: seconds is more than 0, not {seconds!r}")
@@ -56,6 +58,24 @@ def samples(seconds, rate):
     `settings.track.MOST`"""
     return int(min(max(seconds * rate, settings.track.LEAST), settings.track.MOST))
 
+def search_args(mode, seconds, headroom_db):
+    """The keyword arguments a search takes of `seconds` and `headroom_db` (those not None): `set_rx_gain_mode`'s for a
+    tracking `mode`, else `find_gain`'s (a mode None)"""
+    found = {} if headroom_db is None else {"headroom_db": headroom_db}
+    if seconds is not None:
+        found["seconds"] = seconds
+    return found if mode is None or mode in MODES else {}
+
+def look_count(dev, channels, count, seconds):
+    """`find_gain`'s `count`, or what `seconds` of the first channel's samples come to (`InvalidValue` for both)"""
+    if seconds is None:
+        return count
+    if count != settings.track.COUNT:
+        raise err.InvalidValue("find_gain: count or seconds, not both")
+    if not (math.isfinite(seconds) and seconds > 0):
+        raise err.InvalidValue(f"find_gain: seconds is more than 0, not {seconds!r}")
+    return samples(seconds, dev.get_rx_sample_rate(channels[0]))
+
 def _clips(samples):
     """Whether any `settings.track.LOOK` of a read clips (a long one's share of the whole would hide a burst)"""
     parts = np.asarray(samples).view(np.float32)
@@ -67,8 +87,10 @@ def _clips(samples):
 
 class Tracker:
     """One channel's: what its last search found, and what has changed since"""
-    def __init__(self, goal, seconds=None, headroom_db=None):
+    def __init__(self, goal, seconds=None, headroom_db=None, inline=True):
         self.goal, self.seconds, self.headroom_db = goal, seconds, headroom_db
+        self.inline = inline    # the search runs inside the `read` that saw the reason (else `Device.track_gain` runs it)
+        self.due = None         # why it should search (not inline: until `track_gain` has)
         self.started = False    # it has searched since tracking began
         self.floor = None       # the floor seen after it (dB per bin)
         self.since = None       # when the floor first stood away from that (monotonic seconds)
@@ -121,5 +143,6 @@ class Tracker:
         return None
 
     def searched(self, now):
+        self.due = None
         self.started, self.floor, self.since, self.last = True, None, None, now
         self.looked, self.clean = -math.inf, False

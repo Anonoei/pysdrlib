@@ -1,4 +1,4 @@
-"""udpiq: raw I/Q in UDP datagrams, over the loopback (no hardware). Python only: nothing to build beyond _samples"""
+"""udpiq: raw I/Q in UDP datagrams, over the loopback (no hardware)"""
 import socket
 import time
 
@@ -54,7 +54,7 @@ def test_cf32_split_across_datagrams(sdr, sender):
 def test_formats(name, sender):
     fmt = convert.sample_format(name)
     x = tone(8_000) * 0.5
-    with pysdrlib.open(f"udpiq://127.0.0.1:0", sample_format=name) as sdr:
+    with pysdrlib.open("udpiq://127.0.0.1:0", sample_format=name) as sdr:
         sdr.initialize(rate=1e6)
         sdr.start_rx()
         send(sender, sdr, np.asarray(fmt.from_complex64(x)).tobytes(), size=999)

@@ -32,6 +32,11 @@ block published: 3 frames like a block, with FLAG_SHM in the header (channel, in
 the name of the segment as the payload (empty: the server could not make one, so use the other topic). The server
 encodes and sends full blocks only while someone subscribes to the device id.
 
+Controls set while no stream carries them (a client's `set_*` on a radio that isn't receiving) go as one message
+[topic `news:<device id>`, JSON `{"events": [[kind, value, channel], ...]}`] to the clients subscribed to it, which say them to their
+`on_event` listeners (`RemoteDevice` subscribes, in a thread of its own, once a listener wants a setting kind): no client asks the
+server again to learn of them.
+
 Changes to the stream (a retune, a new gain, a flush) go to both topics as *events*: FLAG_EVENT in the header and a
 JSON payload `{"seq": n, "events": [[index, kind, value, channel], ...], "stamps": [[index, seconds, channel], ...],
 "discard": index, "gen": g}` (events: settings that changed; stamps: how the radio's clock read), published before any
@@ -55,6 +60,7 @@ Endpoints handed out by the server may contain `{host}`, which the client replac
 it used to reach the C2 socket (so a server bound to 0.0.0.0 doesn't need to know its own address).
 """
 import re
+from pathlib import Path
 import json
 import struct
 
@@ -66,7 +72,7 @@ from ..base import convert
 
 COMPLEX64_LE = np.dtype("<c8")
 
-VERSION = 8   # server and client must agree (checked at `hello`)
+VERSION = 9   # server and client must agree (checked at `hello`)
 
 
 class Op:
@@ -101,6 +107,7 @@ FLAG_BIG_ENDIAN = 2
 FLAG_SHM = 4
 FLAG_EVENT = 8
 SHM_PREFIX = b"shm:"
+NEWS_PREFIX = b"news:"      # + device id: what a control set while no stream carries it says (see `news`)
 PROFILE_PREFIX = b"wire:"   # + format name + ":" + device id: a device's blocks in a format of the subscriber's choosing
 
 def profile_topic(device_id: str, name: str) -> bytes:
@@ -133,9 +140,9 @@ MAX_BLOCK_SAMPLES = 131072
 # The `Device` methods a client may call on a hosted device (a viewer: those `is_readonly`). A server adds the driver's own
 # (see the module docs). Every public method of `Device` is here or in `LOCAL_METHODS`
 REMOTE_METHODS = frozenset("""
-    initialize start_rx stop_rx start_tx stop_tx get_tx_stats tx_pipeline get_caps get_rx_context
+    is_rx_antenna_auto is_tx_antenna_auto initialize start_rx stop_rx start_tx stop_tx get_tx_stats tx_pipeline get_caps get_rx_context
     set_rx_sample_rate set_tx_sample_rate get_rx_sample_rate get_tx_sample_rate
-    set_rx_freq set_tx_freq get_rx_freq get_tx_freq get_rx_inverted set_rx_offset get_rx_offset get_rx_offset_range set_rx_lo_offset get_rx_lo_offset set_rx_digital_gain get_rx_digital_gain
+    get_controls_revision set_rx_freq tune_rx set_tx_freq get_rx_freq get_tx_freq get_rx_inverted set_rx_offset get_rx_offset get_rx_offset_range set_rx_lo_offset get_rx_lo_offset set_rx_digital_gain get_rx_digital_gain
     add_rx_notch remove_rx_notch get_rx_notches
     set_freq_correction get_freq_correction get_freq_correction_accuracy set_level_calibration get_level_calibration
     set_rx_gain set_tx_gain get_rx_gain get_tx_gain set_rx_gain_db set_tx_gain_db get_rx_gain_db get_tx_gain_db
@@ -145,14 +152,14 @@ REMOTE_METHODS = frozenset("""
     rx_antennas tx_antennas rx_antenna_info tx_antenna_info set_rx_antenna set_tx_antenna get_rx_antenna get_tx_antenna
     clock_sources set_clock_source get_clock_source set_bias_t settings set_setting get_setting
     get_chains get_ports get_rx_ports get_tx_ports get_rx_order
-    sensors get_time set_time get_rx_freq_range get_tx_freq_range measure_tx_rx_latency measure_tx_start_latency measure_rx_start_latency set_start_latency get_start_latency calibrate_tx set_tx_quality get_tx_quality status
+    sensors get_time now set_time get_rx_freq_range get_tx_freq_range measure_tx_rx_latency measure_tx_start_latency measure_rx_start_latency set_start_latency get_start_latency calibrate_tx set_tx_quality get_tx_quality status
 """.split())
 
 # Never run for a client: lifecycle is C2's job, samples are streamed, `find` looks at the server's machine and network,
 # `sweep` is a generator (run client side), and what is between the radio and the air is the operator's (its frontends file)
 LOCAL_METHODS = frozenset("""
-    find open close start_rx_at start_tx_at host_clock_starts get_samples read read_into read_available wait_available stream flush write sweep
-    on_event off_event set_description set_station disable_tx set_level_table set_chains set_rx_chain set_tx_chain set_ports set_rx_order stream_start take_stream_changes set_rx_overload_level take_rx_overload open_rx_tap
+    find open close track_due track_gain can abilities sample_time describe_rx_antennas describe_status stimulate set_rx_channels rate_warning set_rx_gain_headroom get_rx_gain_headroom start_rx_at start_tx_at write_burst put_on_gain host_clock_starts get_samples read read_into read_available wait_available stream flush write sweep
+    on_event off_event set_description set_station disable_tx set_level_table set_gain_table get_gain_table get_rx_gain_error_db get_rx_gain_actual_db set_chains set_rx_chain set_tx_chain set_ports set_rx_order stream_start take_stream_changes set_rx_overload_level take_rx_overload open_rx_tap
 """.split())
 
 # Errors are re-raised on the client as the same type if it is one of these: pysdrlib's own, and some builtins
@@ -163,7 +170,7 @@ _ERRORS = {
     )
 }
 # What an error carries besides its message that code relies on (`err.NoDevice.reason`, `err.Dropped.lost`)
-_ERROR_ATTRS = ("reason", "lost")
+_ERROR_ATTRS = ("reason", "lost", "at", "now")
 
 def openable(reply: dict) -> list:
     """The types a `hello` or `list` reply offers as a choice (`Server.openable`); an older server: all its types"""
@@ -187,18 +194,17 @@ def default_program() -> str:
     """The name a client reports when its caller gave none: the script or command that is running, with its subcommand
     where it is a command (`rpps rx ...`, `python -m rpps rx ...`: "rpps rx"; `scan.py ...`: "scan"; a shell with no
     script: "python")"""
-    import os
     import re
     import sys
     argv = sys.argv or [""]
     first = argv[0] or ""
-    name = os.path.splitext(os.path.basename(first))[0]
+    name = Path(first).stem if first else ""
     spec = getattr(sys.modules.get("__main__"), "__spec__", None)
     if name in ("", "-c", "-m", "-"):
         return getattr(spec, "name", None) or "python"
     command = not first.endswith(".py")   # (a console script; a script file's arguments are its own)
     if name == "__main__":   # python -m package
-        name = getattr(spec, "name", "").removesuffix(".__main__") or os.path.basename(os.path.dirname(first)) or "python"
+        name = getattr(spec, "name", "").removesuffix(".__main__") or Path(first).parent.name or "python"
         command = True
     sub = argv[1] if command and len(argv) > 1 else ""
     return f"{name} {sub}" if re.fullmatch(r"[a-z][a-z0-9_-]*", sub) else name
@@ -289,7 +295,7 @@ def fail(req_id, exc: BaseException) -> bytes:
     error = {"type": type(exc).__name__, "msg": str(exc)}
     for name in _ERROR_ATTRS:
         value = getattr(exc, name, None)
-        if isinstance(value, (str, int)):
+        if isinstance(value, (str, int, float)):
             error[name] = value
     try:
         return pack({"id": req_id, "ok": False, "error": error})
@@ -382,6 +388,15 @@ def pack_event(timestamp: float, change: dict):
 def is_event(header: bytes) -> bool:
     """Whether a message on the RX stream is an event (`pack_event`) rather than samples or a notice"""
     return len(header) == HEADER.size and bool(header[4] & FLAG_EVENT)
+
+def news(events) -> bytes:
+    """The payload of a message on the news topic (`NEWS_PREFIX` + the device id): controls set where no receive stream
+    carries them, `[[kind, value, channel], ...]`, as `Device.on_event` told the server's listeners. The client says them to its own"""
+    return pack({"events": [list(e) for e in events]})
+
+def unpack_news(payload) -> list:
+    """The `(kind, value, channel)` of each event of a news message"""
+    return [(str(k), v, int(ch)) for k, v, ch in unpack(bytes(payload)).get("events", ())]
 
 def unpack_event(payload) -> dict:
     """The `change` an event message carries"""

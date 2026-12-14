@@ -12,6 +12,7 @@ import pytest
 zmq = pytest.importorskip("zmq")
 
 import pysdrlib
+from support import signals
 from pysdrlib import err
 from pysdrlib.remote import Client, RemoteDevice, Server
 from pysdrlib.remote import cli
@@ -536,7 +537,8 @@ def test_a_radio_in_use_is_named(server, monkeypatch):
 
 
 CLIENT = """
-import sys, time, pysdrlib
+import faulthandler, sys, time, pysdrlib
+faulthandler.dump_traceback_later(25)   # (where it was, if it hangs: the test reports what the child wrote)
 sdr = pysdrlib.open(f"{sys.argv[1]}/sim")
 sdr.start_rx()
 sdr.read(4096, timeout=5)
@@ -549,7 +551,8 @@ elif sys.argv[2] == "raise":
 
 
 def run_client(endpoint, how="wait"):
-    process = subprocess.Popen([sys.executable, "-c", CLIENT, endpoint, how], stdout=subprocess.PIPE, text=True)
+    process = subprocess.Popen([sys.executable, "-c", CLIENT, endpoint, how], stdout=subprocess.PIPE, text=True,
+                               **signals.popen_options())
     assert process.stdout.readline() == "ready\n"
     return process
 

@@ -6,10 +6,13 @@ import weakref
 import zmq
 from .. import err
 from ..base import lifetime
+from ..base.stream import RxEvent, SETTING_KINDS
 from . import protocol
 from . import receive
 from . import settings
 from .control import Channel, hello
+
+_UNREACHABLE = (TimeoutError, err.Lost, zmq.ZMQError, ConnectionError)   # a server that does not answer, or is gone
 
 
 def _host_of(address: str):
@@ -164,6 +167,15 @@ class _Connection:
         self._ensure_open("close")
         if not self._added:
             return self.detach()
+        if not self.token:   # (released since: control is taken back, to close what this client put there)
+            try:
+                self.claim()
+            except (err.Busy, err.NotController) as e:   # (somebody else has it now: it is theirs)
+                self.log.warning("%s was not closed on the server: %s", self.id, e)
+                return self.detach()
+            except _UNREACHABLE as e:   # (the server is gone: nothing there to close)
+                self.log.warning("%s was not closed on the server: %s", self.id, e)
+                return self.detach()
         try:
             # (given up first, as in `release`: a heartbeat answered while the server closes must not read as control lost)
             token, self.token = self.token, None
@@ -173,6 +185,8 @@ class _Connection:
                 except err.NoDevice as e:   # gone already (a tap goes with its radio)
                     self.log.debug("%s was not closed on the server: %s", self.id, e)
                 except err.NotController as e:   # it isn't ours to close any more
+                    self.log.warning("%s was not closed on the server: %s", self.id, e)
+                except _UNREACHABLE as e:   # the server is gone, and the device with it: a device that is gone still closes
                     self.log.warning("%s was not closed on the server: %s", self.id, e)
         finally:
             self._teardown()
@@ -185,12 +199,66 @@ class _Connection:
         self._ensure_open("detach")
         try:
             if self.token:
-                self.release()
+                try:
+                    self.release()
+                except _UNREACHABLE as e:   # (the server is gone: control of nothing to give up)
+                    self.log.warning("%s: control was not given up on the server: %s", self.id, e)
         finally:
             self._teardown()
             self._state.update(open=False, rx=False, tx=False)
 
+    def on_event(self, callback, kinds=None):
+        """`Device.on_event`, and for the setting kinds also what the server says of controls set while nothing receives (by any
+        client: the controller's `set_*`), which no stream carries: heard in a thread of its own, started with the first listener
+        (a callback is called in it). A viewer that is reading hears them in the blocks it reads, and not twice: the thread stays
+        quiet for `settings.client.NEWS_QUIET` after a read; one that is not reading hears them from the thread, whether the
+        controller is streaming or not"""
+        super().on_event(callback, kinds)
+        if self._news is None and self._state["open"] and (kinds is None or set(kinds) & SETTING_KINDS):
+            self._news_start()
+        return callback
+
+    def _announce(self, metas):
+        self._read_at = time.monotonic()
+        super()._announce(metas)
+
+    def _news_start(self):
+        """Listen to the server's news topic on a socket of this thread's own (one is not shared between threads)"""
+        if self._endpoints is None:
+            return
+        self._news_stop = stop = threading.Event()
+        topic = protocol.NEWS_PREFIX + self.id.encode()
+        sock = zmq.Context.instance().socket(zmq.SUB)
+        sock.setsockopt(zmq.LINGER, 0)
+        sock.connect(self._endpoint(self._endpoints["rx"]))
+        sock.setsockopt(zmq.SUBSCRIBE, topic)
+
+        def run():
+            try:
+                while not stop.is_set():
+                    if not sock.poll(int(settings.client.NEWS_POLL * 1000)):
+                        continue
+                    _, payload = sock.recv_multipart()
+                    if time.monotonic() - self._read_at < settings.client.NEWS_QUIET:
+                        continue   # (a program that reads hears what changed in its blocks: not twice)
+                    for kind, value, channel in protocol.unpack_news(payload):
+                        self._emit(RxEvent(kind, channel, 0, value=value, time=time.monotonic()))
+            except Exception:
+                if not stop.is_set():
+                    self.log.exception("%s: the server's news ended", self.id)
+            finally:
+                sock.close(0)
+        self._news = threading.Thread(target=run, name=f"pysdrlib-{self.id}-news", daemon=True)
+        self._news.start()
+
+    def _news_end(self):
+        self._news_stop.set()
+        if self._news is not None and self._news is not threading.current_thread():
+            self._news.join(2 * settings.client.NEWS_POLL + 1)
+        self._news = None
+
     def _teardown(self):
+        self._news_end()
         lifetime.closed(self)
         self._closing = True   # a read under way on another thread stops, and lets go of the receive state
         self._beat_stop.set()
