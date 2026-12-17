@@ -42,8 +42,8 @@ def test_start_writes_what_was_held_dated_by_its_first_sample(tmp_path):
     assert sink.count == 3000 and pre.held == 0
     meta = meta_of(out)
     first = dt.datetime.fromisoformat(meta["captures"][0]["core:datetime"].replace("Z", "+00:00"))
-    # the oldest block held was received 0.3 s before the blocks were made, however long writing them took
-    assert before - 0.3 - 0.05 < first.timestamp() < after - 0.3 + 0.05
+    # the oldest block held was received 0.2 s before the blocks were made, however long writing them took
+    assert before - 0.2 - 0.05 < first.timestamp() < after - 0.2 + 0.05
     assert {"core:sample_start": 2000, "core:label": "trigger"}.items() <= meta["annotations"][0].items()
     assert meta["global"]["core:sample_rate"] == 10e3
     assert np.allclose(pysdrlib.File(f"{out}.sigmf").read(-1)[:3], 0.08)
