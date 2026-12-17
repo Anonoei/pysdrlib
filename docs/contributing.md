@@ -29,7 +29,7 @@ python tools/builder.py -s -c -t     # install with the dev extras, compile the 
 | --- | --- |
 | `-s` | Install the package and the dev extras (editable) |
 | `-n NAME` | Generate the skeleton of a new driver (`python -m pysdrlib.scaffold`) |
-| `-v M\|m\|p` | Bump the major, minor or patch version (a dry run without `-r`) |
+| `-v M\|m\|p\|f` | Open the next major, minor or patch version as `.dev0`, or `f`: make it the release (a dry run without `-r`) |
 | `-c` | Compile the extensions in place |
 | `-b` | Build the sdist and wheel into `dist/`, and check them with twine |
 | `-l` | Install in editable mode |
@@ -37,7 +37,8 @@ python tools/builder.py -s -c -t     # install with the dev extras, compile the 
 | `-d` | Build this site into `site/` |
 | `-u` | Upload `dist/` to TestPyPI (PyPI with `-r`) |
 
-The same helper, with the same flags, is in RPPS and pyspecan.
+`builder.py` is one file, the same in pysdrlib, RPPS and pyspecan, and `tests/unit/policy/test_builder.py` pins it: a change to
+it goes to all three. What is pysdrlib's own (`-n`, what `-c` runs, `.dev` versions) is in `tools/builder_local.py`.
 
 Releases are published by CI from a GitHub release tagged `vX.Y.Z`, and the site by `deploy-docs.yml` on every push to
 `main`. Between releases the version is the next one's `.devN` (`0.8.1.dev0`), so a server or `discover` shows a build
@@ -235,7 +236,7 @@ until it is written again after a change that moves one. `docs/api/` is generate
 
 ## Changelog
 
-`CHANGELOG.md` is for people who use the library: what changed per release, in the words of what a program does, breaking changes first (under Upgrading). The open section is headed `## X.Y.Z (Unreleased)`; a feature says the `API_LEVEL` it came in. Nothing about how the project is built or released belongs in it.
+`CHANGELOG.md` is for people who use the library: what changed per release, in the words of what a program does, The open section is headed `## Unreleased`, and a section's parts come in this order, those that have something: Highlights, Upgrading, Breaking, Added, Changed, Fixed (as in RPPS and pyspecan). A feature says the `API_LEVEL` it came in. Nothing about how the project is built or released belongs in it.
 
 ## CI and releases
 
@@ -248,7 +249,7 @@ until it is written again after a change that moves one. `docs/api/` is generate
 
 No commit is tested twice: a pull request from `dev` shows its push's checks, and a push to `main` whose files already passed on another branch skips the jobs. `PYSDRLIB_TEST_SHARD=1/2` runs every second test, which is how CI splits a pass. Actions are pinned to commits, which Dependabot proposes to move.
 
-To release: check CHANGELOG.md's section against [Changelog](#changelog) and give its "(Unreleased)" heading its date; `python tools/builder.py -v p` (or `m`, `M`) previews the bump and `-r` makes it; merge to `main`; publish a GitHub release tagged exactly `v<version>`.
+To release: check CHANGELOG.md's section against [Changelog](#changelog) and head it with the version and its date (`## 0.12.0 (2026-12-20)`); `python tools/builder.py -v p` (or `m`, `M`) previews the bump and `-r` makes it; merge to `main`; publish a GitHub release tagged exactly `v<version>`.
 
 ## Conventions
 
