@@ -1,13 +1,13 @@
 """`Device`'s capabilities, station information and USB link"""
 import dataclasses
+
+from .. import err, warn
 from .. import units as _units
-from .. import warn
-from .. import err
 from . import caps as _caps
+from . import settings
 from . import station as _station
 from . import track as _track
 from . import usb as _usb
-from . import settings
 
 
 def _tracks(dev):
@@ -72,7 +72,7 @@ class _Info:
                 c.settings["ddc_rejection"] = _caps.Setting(float, "How far down the DDC's stopband is [dB] (40 to 140)",
                                                             "_set_ddc_rejection", getter="_get_ddc_rejection",
                                                             default=settings.native.DDC_REJECTION, group="DDC", when=("set:ddc", True))
-            from .device import Device   # (it is made of this module)
+            from .device import Device  # (it is made of this module)
             if type(self)._set_bias_t is not Device._set_bias_t and "bias_t" not in c.settings:
                 c.settings["bias_t"] = _caps.Setting(bool, "Power on the antenna port (bias tee)", "set_bias_t", default=False,
                                                    advanced=False)

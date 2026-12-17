@@ -111,6 +111,7 @@ def test_after_queued_with_nothing_transmitting_does_not_wait():
 
 def test_a_transmit_stage_takes_after_queued_and_a_receive_stage_does_not():
     import inspect
+
     from support.devices import BY_NAME
     hackrf = BY_NAME["hackrf"].device_class
     assert "after_queued" in inspect.signature(hackrf.set_tx_if_gain).parameters

@@ -4,10 +4,9 @@ import sys
 import pytest
 
 import pysdrlib
-from pysdrlib import err
+from pysdrlib import choose, err
 from pysdrlib.base.caps import Capabilities, Range
 from pysdrlib.devices import DeviceInfo
-from pysdrlib import choose
 from pysdrlib.remote import Client, Server, inventory
 
 SIM = {"realtime": False, "block_samples": 8192}

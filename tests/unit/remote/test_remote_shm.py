@@ -13,8 +13,7 @@ import numpy as np
 import pytest
 
 import pysdrlib
-from pysdrlib import err
-from pysdrlib import shm
+from pysdrlib import err, shm
 from pysdrlib.remote import Server
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="ZeroMQ has no ipc:// transport on Windows")

@@ -2,9 +2,11 @@
 import dataclasses
 import datetime as _dt
 import math
+
 from .. import err
-from . import caps as _caps, station
+from . import caps as _caps
 from . import settings as base_settings
+from . import station
 from .stream import RxContext, StreamChanges
 
 

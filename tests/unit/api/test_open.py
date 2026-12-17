@@ -92,6 +92,7 @@ def test_a_setting_without_a_value_is_refused():
 def test_quiet_holds_what_is_printed_to_stderr(capfd, caplog, monkeypatch):
     import logging
     import os
+
     from pysdrlib import devices
     def noisy(*args, **kwargs):
         os.write(2, b"vendor library: probing usb\n")

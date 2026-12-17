@@ -13,13 +13,12 @@ import tempfile
 import threading
 import time
 import weakref
-from typing import Optional
 from pathlib import Path
+from typing import Optional
 
-from ..base.io import retry_busy
-from . import ring
-from . import settings
 from .. import _env
+from ..base.io import retry_busy
+from . import ring, settings
 
 FORMAT = 2                    # the manifest's "format": a reader refuses a later one
 DIR_ENV = "PYSDRLIB_SHM_DIR"

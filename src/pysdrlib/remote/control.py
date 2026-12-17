@@ -6,8 +6,7 @@ import zmq
 
 from .. import err, targets
 from ..base import caps as _caps
-from . import protocol
-from . import settings
+from . import protocol, settings
 
 
 class Channel:

@@ -3,14 +3,17 @@ import contextlib
 import time
 from collections.abc import Sequence
 from typing import Any, Literal, overload
+
 import numpy as np
 from numpy.typing import NDArray
+
 from .. import err
 from . import caps as _caps
-from . import gainsearch as _gainsearch, sweep as _sweep
 from . import gain as _gain
-from . import settings
+from . import gainsearch as _gainsearch
 from . import levels as _levels
+from . import settings
+from . import sweep as _sweep
 from . import track as _track
 from .rxstate import joined, offset_of, realigned
 from .stream import RxEvent, RxMeta, RxStream, ShortRead, check_on_drop, gap_check

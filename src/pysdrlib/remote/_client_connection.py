@@ -3,13 +3,13 @@ import socket
 import threading
 import time
 import weakref
+
 import zmq
+
 from .. import err
 from ..base import lifetime
-from ..base.stream import RxEvent, SETTING_KINDS
-from . import protocol
-from . import receive
-from . import settings
+from ..base.stream import SETTING_KINDS, RxEvent
+from . import protocol, receive, settings
 from .control import Channel, hello
 
 _UNREACHABLE = (TimeoutError, err.Lost, zmq.ZMQError, ConnectionError)   # a server that does not answer, or is gone
@@ -98,7 +98,7 @@ class _Connection:
         res = self._c2.request(protocol.Op.OPEN_TAP, wait=max(self._c2.timeout, settings.client.OPEN_TIMEOUT), device=self.id,
                                token=self.token, offset=float(offset), rate=None if rate is None else float(rate),
                                channel=int(channel), program=self.program)
-        from .client import RemoteDevice, RemoteTap   # (it is made of this module)
+        from .client import RemoteDevice, RemoteTap  # (it is made of this module)
         dev = RemoteDevice(self.address, id=res["device"], timeout=self.timeout, transport=self.transport, program=self.program)
         try:
             dev.open()   # (attached: the controller's token is the one the server made for this client)

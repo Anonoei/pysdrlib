@@ -59,8 +59,8 @@ the `Dropped` warning). There is no stall watchdog, because the sender decides w
 - Client: a stream that ends (the server closed it) stops the receive thread, and `read` then times out. `sdr.eof` says so.
 - The extension uses only the operating system's sockets, so there is no vendor library to build.
 """
+from ..base.convert import NAMES as FORMATS  # the sample_format names open() takes (e.g. a --format option's choices)
 from .tcpiq import TcpIq
-from ..base.convert import NAMES as FORMATS   # the sample_format names open() takes (e.g. a --format option's choices)
 
 Device = TcpIq
 NEEDS_HARDWARE = False   # opens with no radio attached (`devices.needs_hardware`)

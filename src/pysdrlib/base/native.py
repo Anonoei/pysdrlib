@@ -14,8 +14,8 @@ import numpy as np
 
 from .. import err, units, warn
 from . import caps as _caps
-from .device import Device
 from . import settings
+from .device import Device
 from .lib import _samples
 from .watchdog import StreamStats, Watchdog
 

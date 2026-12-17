@@ -8,6 +8,7 @@ import pysdrlib
 from pysdrlib import err
 from pysdrlib.remote import Client, RemoteDevice, Server
 
+
 @pytest.fixture
 def remote():
     with Server("tcp://127.0.0.1:0", devices=["sim"], lease=0) as server:

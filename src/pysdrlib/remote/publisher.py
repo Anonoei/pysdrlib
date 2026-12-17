@@ -9,11 +9,9 @@ import time
 
 import zmq
 
-from .. import err
-from .. import shm
+from .. import err, shm
 from ..base.stream import SETTING_KINDS
-from . import protocol
-from . import settings
+from . import protocol, settings
 
 
 class Publisher:

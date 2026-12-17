@@ -4,16 +4,16 @@ The simulated device exercises pysdrlib's generic layers (Device base class, dri
 callback, conversion, the ring) with no hardware.
 """
 import time
+
 import numpy as np
 import pytest
-from pysdrlib.base.gain import rounding_is_quiet
-import pysdrlib
-from pysdrlib import units
-from pysdrlib import err
-from pysdrlib.base import convert
-from pysdrlib.sim import Sim
-from support.sim_rigs import tone_hz   # noqa: F401 (fixtures are used by name)
 
+import pysdrlib
+from pysdrlib import err, units
+from pysdrlib.base import convert
+from pysdrlib.base.gain import rounding_is_quiet
+from pysdrlib.sim import Sim
+from support.sim_rigs import tone_hz  # noqa: F401 (fixtures are used by name)
 
 ConfigSim = Sim.CAPS
 

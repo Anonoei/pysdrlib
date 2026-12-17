@@ -2,8 +2,8 @@
 (installed, or built before), or `pysdrlib build <driver>` builds it on the user's machine. Covers pysdrlib._ext for every
 device in tests/support/devices.py without needing cmake, libusb or a device.
 """
-import importlib.util
 import dataclasses
+import importlib.util
 import os
 import sys
 from pathlib import Path

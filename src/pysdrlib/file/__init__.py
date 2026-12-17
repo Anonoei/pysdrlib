@@ -102,8 +102,8 @@ from typing import TYPE_CHECKING
 
 from . import sigmf
 from .file import File
-from .sink import FileSink
 from .preroll import PreRoll
+from .sink import FileSink
 
 if TYPE_CHECKING:
     from .replay import Replay

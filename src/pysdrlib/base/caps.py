@@ -13,7 +13,7 @@ driver refines it for the unit that is attached (a tuner's real gain steps, the 
 """
 import copy
 import math
-from dataclasses import dataclass, field, asdict
+from dataclasses import asdict, dataclass, field
 from typing import Any, Optional
 
 DIRECTIONS = ("rx", "tx")

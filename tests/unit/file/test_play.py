@@ -8,9 +8,10 @@ import numpy as np
 import pytest
 
 import pysdrlib
-from support import signals
 from pysdrlib import logger
 from pysdrlib.cli import main
+from support import signals
+
 
 @pytest.fixture
 def rec(tmp_path):

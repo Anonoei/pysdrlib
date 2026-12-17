@@ -1,9 +1,9 @@
-from ..base.native import NativeDevice
+from .. import err, units
 from ..base import convert, usb
 from ..base.caps import Capabilities, GainStage, Range, Setting
-from .. import err, units
-
+from ..base.native import NativeDevice
 from . import lib, settings
+
 
 class RX888(NativeDevice):
     TUNE_AT_OPEN = True

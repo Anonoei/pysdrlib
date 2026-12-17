@@ -9,7 +9,7 @@ directory = tempfile.mkdtemp()
 air = Air("example-group", directory=directory)
 
 # --8<-- [start:group]
-from pysdrlib import RxGroup
+from pysdrlib import RxGroup  # noqa: E402
 
 a = pysdrlib.open("sim", air=air)
 b = pysdrlib.open("sim", air=air)

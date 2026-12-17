@@ -17,6 +17,7 @@ import numpy as np
 
 from .. import err
 
+
 @dataclass(frozen=True)
 class Event:
     """A setting that changed while receiving. offset: first sample of the block it applies to (it may still

@@ -4,9 +4,10 @@ import pytest
 
 pytest.importorskip("pysdrlib.uhd", exc_type=ImportError)
 
+from test_images import cache, server  # noqa: F401  (fixtures: a cache of its own, and downloads from memory)
+
 from pysdrlib import cli, images
 from pysdrlib.uhd import images as uhd_images
-from test_images import cache, server  # noqa: F401  (fixtures: a cache of its own, and downloads from memory)
 
 
 @pytest.fixture(autouse=True)

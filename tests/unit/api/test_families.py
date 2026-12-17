@@ -8,10 +8,10 @@ from pysdrlib import cli, devices, err, options, testing
 
 pytest.importorskip("pysdrlib.uhd", exc_type=ImportError)
 
-from support.devices import UHD_FAKE, FakeDevice
-from pysdrlib.uhd import uhd as uhd_module
 from pysdrlib.uhd import images
 from pysdrlib.uhd import lib as real_lib
+from pysdrlib.uhd import uhd as uhd_module
+from support.devices import UHD_FAKE, FakeDevice
 
 B200 = {"type": "b200", "name": "B210", "serial": "31B92DD", "product": "B210"}
 X300 = {"type": "x300", "addr": "192.168.10.2", "serial": "3125A1F", "product": "X310"}

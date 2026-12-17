@@ -8,6 +8,7 @@ import numpy as np
 
 from .stream import Event, RxMeta, sample_time
 
+
 class SampleQueue:
     """The queue of a device that hands over samples through `_get_samples` (one with its own queue, as a native one,
     leaves it empty). index: the stream index of its first sample"""

@@ -1,11 +1,11 @@
 import dataclasses
 
-from ..base.native import NativeDevice
+from .. import err
 from ..base import convert
 from ..base.caps import Capabilities, GainStage, Range
-from .. import err
-
+from ..base.native import NativeDevice
 from . import lib, settings
+
 
 class RTLSDR(NativeDevice):
     TUNE_AT_OPEN = True

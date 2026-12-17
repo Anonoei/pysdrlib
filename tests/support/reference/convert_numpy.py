@@ -18,6 +18,7 @@ from functools import lru_cache
 
 import numpy as np
 
+
 @dataclass(frozen=True)
 class SampleFormat:
     """Layout of one component (I or Q) of the raw stream

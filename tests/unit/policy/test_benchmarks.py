@@ -11,6 +11,7 @@ import os
 import sys
 
 import pytest
+
 from support.paths import ROOT as REPO
 
 sys.path.insert(0, str(REPO / "tools"))

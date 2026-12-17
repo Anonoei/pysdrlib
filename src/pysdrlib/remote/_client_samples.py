@@ -1,15 +1,16 @@
 """`RemoteDevice`'s samples: what arrives from the server, and what `write` sends it"""
 import functools
 import time
+
 import numpy as np
 import zmq
+
 from .. import err
 from ..base.device import Device
-from ._client_calls import _Restarted
 from ..base.stream import StreamChanges
 from ..base.watchdog import StreamStats
-from . import protocol
-from . import settings
+from . import protocol, settings
+from ._client_calls import _Restarted
 from .control import Channel
 
 

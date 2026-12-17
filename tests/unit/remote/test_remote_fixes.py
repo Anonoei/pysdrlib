@@ -13,12 +13,11 @@ import pytest
 zmq = pytest.importorskip("zmq")
 
 import pysdrlib
-from support import signals
 from pysdrlib import err
-from pysdrlib.remote import Client, RemoteDevice, Server
-from pysdrlib.remote import cli, control, protocol
-from pysdrlib.remote import server as server_mod
 from pysdrlib import sim as sim_mod
+from pysdrlib.remote import Client, RemoteDevice, Server, cli, control, protocol
+from pysdrlib.remote import server as server_mod
+from support import signals
 
 SIM = {"realtime": True, "block_samples": 8192}
 posix = pytest.mark.skipif(sys.platform == "win32", reason="POSIX shared memory")

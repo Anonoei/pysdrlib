@@ -4,9 +4,8 @@ import dataclasses
 import pytest
 
 import pysdrlib
-
-from pysdrlib.base import caps as _caps
 from pysdrlib import testing
+from pysdrlib.base import caps as _caps
 
 # What each driver declares, and why: a radio that stamps its packets places every loss, one that counts only some do, and one
 # that gives neither shows only that fewer samples arrived than the rate needs

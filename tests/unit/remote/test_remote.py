@@ -1,15 +1,16 @@
 """Tests for the remote client/server (needs pyzmq). Everything runs against the sim device."""
 import threading
 import time
+
 import numpy as np
 import pytest
+
 zmq = pytest.importorskip("zmq")
 import pysdrlib
-from pysdrlib import units
-from pysdrlib import err
+from pysdrlib import err, units
 from pysdrlib.base import convert
 from pysdrlib.remote import Client, RemoteDevice, Server, protocol
-from support.remote_rigs import server, dev   # noqa: F401 (fixtures are used by name)
+from support.remote_rigs import dev, server  # noqa: F401 (fixtures are used by name)
 
 
 class TestProtocol:
@@ -209,6 +210,7 @@ class TestVersions:
 
     def test_a_send_with_no_peer_times_out(self):
         import zmq
+
         from pysdrlib.remote.control import Channel as _Channel
         c2 = _Channel("tcp://127.0.0.1:1", 0.3)   # (immediate: no queue before a peer, so a send blocks, as one does after a server restarts)
         try:
@@ -309,6 +311,7 @@ class TestServer:
     def _refuse(monkeypatch, refused):
         """Binding a port in `refused` raises EACCES, as Windows does for one reserved (Hyper-V's ranges...)"""
         import errno
+
         import zmq
         real = zmq.Socket.bind
         def bind(sock, addr):

@@ -69,7 +69,8 @@ older FPGA in flash works.
 - How-to [pysdr BladeRF](https://pysdr.org/content/bladerf.html)
 - Stand-alone implementation: [bladeRF](https://github.com/Nuand/bladeRF)
 """
-from .._ext import bladerf as ext, utils
+from .._ext import bladerf as ext
+from .._ext import utils
 
 BladeRF = utils.import_device(__name__, ".bladerf", "BladeRF", ext.LIB)
 Device = BladeRF

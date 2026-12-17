@@ -1,17 +1,16 @@
 """`Server`'s radios and the requests of its control socket"""
 import threading
 import time
-from .. import devices
-from .. import err
-from . import frontends as frontends_mod
-from . import inventory
-from . import protocol
-from . import settings
-from .relay import RelayWorker
-from .taps import TapWorker, host as host_tap
-from .worker import DeviceWorker
+
+from .. import devices, err
 from ..radios import UsbEvents
+from . import frontends as frontends_mod
+from . import inventory, protocol, settings
 from ._server_common import OPERATOR_ONLY
+from .relay import RelayWorker
+from .taps import TapWorker
+from .taps import host as host_tap
+from .worker import DeviceWorker
 
 
 class _Requests:

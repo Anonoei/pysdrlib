@@ -1,11 +1,10 @@
-import time
 import json
+import time
 
-import numpy as np
 import matplotlib.pyplot as plt
+import numpy as np
 
-from pysdrlib import units
-from pysdrlib import hackrf
+from pysdrlib import hackrf, units
 
 cf = 100_000_000
 Fs = 10_000_000

@@ -13,10 +13,8 @@ import time
 
 import zmq
 
-from .. import err
-from .. import logger
-from . import protocol
-from . import settings
+from .. import err, logger
+from . import protocol, settings
 from ._server_common import take_request, unpack_request
 from .publisher import Publisher
 

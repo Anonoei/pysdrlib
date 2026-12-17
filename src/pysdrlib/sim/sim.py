@@ -48,12 +48,13 @@ import time
 import numpy as np
 
 from .. import err
-from ..base import convert
 from ..air.noise import Noise
+from ..base import convert
 from ..base.caps import Capabilities, GainStage, Range
 from ..base.lib import samples as _samples
 from ..base.native import NativeDevice
-from ._hooks import _Hooks, TX_GAIN   # noqa: F401 (TX_GAIN is read from here)
+from ._hooks import TX_GAIN, _Hooks  # noqa: F401 (TX_GAIN is read from here)
+
 
 class Sim(_Hooks, NativeDevice):
     OWN_EXTENSION = False

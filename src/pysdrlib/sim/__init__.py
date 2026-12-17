@@ -8,6 +8,7 @@ another) share (`pysdrlib.air`). `Sim`'s arguments (`pysdrlib.open("sim", channe
 reference.
 """
 from .sim import Sim
+
 Device = Sim
 NEEDS_HARDWARE = False   # opens with no radio attached (`devices.needs_hardware`)
 

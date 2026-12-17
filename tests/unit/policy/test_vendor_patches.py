@@ -3,6 +3,7 @@ import shutil
 import subprocess
 
 import pytest
+
 from support.paths import ROOT
 
 try:

@@ -14,7 +14,6 @@ import pytest
 import pysdrlib
 from pysdrlib import err
 from pysdrlib.base.lib import samples as _samples
-
 from support.devices import BY_NAME, fake_lib
 
 BLOCK = np.zeros(2000, np.int8)   # 1000 samples

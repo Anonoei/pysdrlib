@@ -109,11 +109,12 @@ delivers* (for instance a 12-bit ADC in 16-bit words) and converts it to `comple
 `pysdrlib.remote` wire formats are `SampleFormat`s.
 """
 from enum import Enum
-
-import numpy as np
 from pathlib import Path
 
+import numpy as np
+
 from . import io as IO
+
 
 class Formats(Enum):
     """The sample formats `File` and `FileSink` understand, by name (`Formats["cf32"]`, `Formats.ls()`).

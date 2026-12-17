@@ -79,7 +79,7 @@ def auto() -> bool:
     return _env.flag("PYSDRLIB_IMAGES")
 
 def _download(url: str, show=None) -> bytes:
-    import urllib.request   # (here: finding radios loads this module, and needs none of it)
+    import urllib.request  # (here: finding radios loads this module, and needs none of it)
     request = urllib.request.Request(url, headers={"User-Agent": "pysdrlib"})
     data = io.BytesIO()
     with urllib.request.urlopen(request, timeout=60) as response:
@@ -100,7 +100,7 @@ def _put(target: Path, content: bytes):
 def fetch(name: str, force: bool = False, show=None) -> Path:
     """Download image `name` ("fw", "b210", "xA4"...: `pysdrlib images --list`) into the cache, unless it is there. Returns the directory. Raises
     RuntimeError when it can't be had or isn't what was pinned"""
-    import zipfile   # (here: finding radios loads this module, and needs none of it)
+    import zipfile  # (here: finding radios loads this module, and needs none of it)
     image = _IMAGES[name]
     target = directory(image.family)
     if have(name) and not force:
@@ -127,7 +127,7 @@ _FILES = {file: image.family for image in _IMAGES.values() for file in image.fil
 def install(source) -> list:
     """Copy images you have into the cache: a file, a vendor's zip, or a directory of them, known by their names. They
     are yours, so no hash is checked. Returns what was installed; raises RuntimeError when nothing there is known"""
-    import zipfile   # (here: finding radios loads this module, and needs none of it)
+    import zipfile  # (here: finding radios loads this module, and needs none of it)
     source = Path(source)
     if not source.exists():
         raise RuntimeError(f"no such file or directory: {source}")

@@ -147,7 +147,8 @@ or Python needed, just cmake, a C++17 compiler, Boost and libusb). `tools/vendor
 - Stand-alone implementation: [uhd](https://github.com/EttusResearch/uhd)
 """
 from .. import logger
-from .._ext import uhd as ext, utils
+from .._ext import uhd as ext
+from .._ext import utils
 
 B210 = utils.import_device(__name__, ".uhd", "B210", ext.LIB)
 X310 = utils.import_device(__name__, ".uhd", "X310", ext.LIB)

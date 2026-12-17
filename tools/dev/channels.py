@@ -14,9 +14,10 @@ import argparse
 import time
 
 import numpy as np
-
 from rfcheck import add_device_args, find_station, open_device
+
 from pysdrlib import units
+
 
 def section(name):
     print(f"\n== {name}", flush=True)

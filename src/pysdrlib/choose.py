@@ -26,9 +26,8 @@ This module is pure functions of `pysdrlib.base.caps.Capabilities`: no sockets, 
 """
 import math
 
+from . import settings, units
 from .base import caps as _caps
-from . import units
-from . import settings
 
 FIELDS = ("freq", "rate", "bandwidth", "channels", "tx")
 

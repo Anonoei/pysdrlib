@@ -44,8 +44,8 @@ group). `pysdrlib record udpiq://:5004 --rate 2e6 -o cap.sigmf` records one.
 - It is not listed by `pysdrlib.find()`: there is nothing to enumerate.
 - The socket is read on a thread of the extension's, without the GIL. TCP is `pysdrlib.tcpiq`.
 """
+from ..base.convert import NAMES as FORMATS  # the sample_format names open() takes
 from .udpiq import UdpIq
-from ..base.convert import NAMES as FORMATS   # the sample_format names open() takes
 
 Device = UdpIq
 NEEDS_HARDWARE = False   # opens with no radio attached (`devices.needs_hardware`)

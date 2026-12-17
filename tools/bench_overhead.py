@@ -18,18 +18,19 @@ The `hardware` group streams from whichever supported devices are plugged in (se
 import argparse
 import gc
 import io
-import sys
 import platform
 import statistics
 import subprocess
+import sys
 import time
 import warnings
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Callable, Optional
 
 import numpy as np
-from pathlib import Path
+
 from pysdrlib import units
 
 N = 131072            # complex samples in one HackRF USB transfer (256 KiB)
@@ -424,6 +425,7 @@ for _name in _FORMATS_WRITE:
 def _(quick):
     """File.read vs reading the same chunk straight from the format"""
     import tempfile
+
     from pysdrlib.base import Formats
     from pysdrlib.file import File
     tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".bin")

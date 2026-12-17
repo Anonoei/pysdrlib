@@ -1,10 +1,9 @@
 import time
 
-from ..base.native import NativeDevice
+from .. import err
 from ..base import convert
 from ..base.caps import Capabilities, GainStage, Range
-from .. import err
-
+from ..base.native import NativeDevice
 from . import lib, settings
 
 # The analog baseband filter bandwidths [Hz] the MAX2837 has

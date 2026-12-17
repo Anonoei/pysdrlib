@@ -1,13 +1,15 @@
 """The remote command line, and the wire formats"""
 import time
+
 import numpy as np
 import pytest
+
 zmq = pytest.importorskip("zmq")
 import pysdrlib
 from pysdrlib import err
 from pysdrlib.remote import Client, RemoteDevice, Server
 from pysdrlib.remote.cli import main as cli
-from support.remote_rigs import server, dev   # noqa: F401 (fixtures are used by name)
+from support.remote_rigs import dev, server  # noqa: F401 (fixtures are used by name)
 
 
 class TestCli:

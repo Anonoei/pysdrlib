@@ -4,14 +4,16 @@ import subprocess
 import sys
 import textwrap
 import time
+
 import numpy as np
 import pytest
+
 import pysdrlib
 from pysdrlib import units
-from pysdrlib.sim import Sim
 from pysdrlib.air import Air, airs
 from pysdrlib.shm import settings as shm_settings
-from support.air_rigs import air, pair, heard, tone, peak   # noqa: F401 (fixtures are used by name)
+from pysdrlib.sim import Sim
+from support.air_rigs import air, heard, pair, peak, tone  # noqa: F401 (fixtures are used by name)
 
 
 def test_heard_shifted_and_resampled(air):

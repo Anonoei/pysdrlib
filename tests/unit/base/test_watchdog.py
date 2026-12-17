@@ -5,9 +5,8 @@ import warnings
 import numpy as np
 import pytest
 
-from support.devices import BY_NAME, fake_lib
-
 from pysdrlib.base.watchdog import StreamStats, Watchdog
+from support.devices import BY_NAME, fake_lib
 
 RATE = 1_000_000
 CHUNK = 10_000   # 10 ms of samples

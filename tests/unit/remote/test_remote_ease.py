@@ -14,8 +14,7 @@ import pytest
 zmq = pytest.importorskip("zmq")
 
 from pysdrlib import err, logger
-from pysdrlib.remote import Client, RemoteDevice, Server
-from pysdrlib.remote import cli, control, service
+from pysdrlib.remote import Client, RemoteDevice, Server, cli, control, service
 from pysdrlib.remote import settings as remote_settings
 
 

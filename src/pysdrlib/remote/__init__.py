@@ -256,7 +256,7 @@ except ImportError as e:
 
 from .client import RemoteDevice
 from .control import Client
-from .server import Server
 from .discovery import Browser, discover
+from .server import Server
 
 Device = RemoteDevice

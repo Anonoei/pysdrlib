@@ -30,7 +30,6 @@ import sys
 import time
 from pathlib import Path
 
-
 NOT_DRIVERS = ("__init__", "utils", "settings", "build", "stubs")
 
 

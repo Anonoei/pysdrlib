@@ -3,7 +3,6 @@ import os
 import subprocess
 import sys
 
-
 SCRIPT = """
 import sys
 from pysdrlib.sim import Sim
@@ -52,6 +51,7 @@ def test_a_device_the_script_closed_is_not_closed_again(tmp_path):
 def test_open_devices_do_not_keep_themselves_alive():
     import gc
     import weakref
+
     from pysdrlib.base import lifetime
     from pysdrlib.sim import Sim
     sdr = Sim(realtime=False)

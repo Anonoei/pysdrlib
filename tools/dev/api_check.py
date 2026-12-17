@@ -8,10 +8,11 @@ Prints what it sees; read it against what the device should do (see test_generic
 import argparse
 import time
 
+from rfcheck import add_device_args, describe_gain, open_device
+
 import pysdrlib
 from pysdrlib import err
 
-from rfcheck import add_device_args, describe_gain, open_device
 
 def section(name):
     print(f"\n== {name}", flush=True)

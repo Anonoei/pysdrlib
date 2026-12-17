@@ -109,6 +109,7 @@ def test_reset_one_by_serial_or_port(bus, resets):
 
 def test_reset_refuses_one_a_program_has_open(bus, resets, monkeypatch):
     import os
+
     from pysdrlib import err
     from pysdrlib.base import usb
     monkeypatch.setattr(usb, "holders", lambda node: [os.getpid()])
@@ -141,6 +142,7 @@ def test_a_radio_a_program_holds_names_it(bus, monkeypatch):
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="a process's program is read from /proc")
 def test_the_program_of_a_process():
     import os
+
     from pysdrlib.base import usb
     assert f"(pid {os.getpid()})" in usb.program(os.getpid()) and usb.program(0) == "pid 0"
 

@@ -10,11 +10,10 @@ import types
 import pytest
 
 import pysdrlib
-from pysdrlib.base.gain import GENERATED_SETTERS
-from pysdrlib import units
-from pysdrlib import devices, err, scaffold, testing
+from pysdrlib import devices, err, scaffold, testing, units
 from pysdrlib.base.caps import Setting
 from pysdrlib.base.device import Device
+from pysdrlib.base.gain import GENERATED_SETTERS
 from pysdrlib.base.native import NativeDevice
 
 

@@ -10,14 +10,15 @@ from pathlib import Path
 
 import numpy as np
 
+from .. import err
 from ..base import convert
 from ..base.caps import Capabilities, Range
 from ..base.lib import samples as _samples
 from ..base.source import StreamSource
-from .. import err
+from . import sigmf as _sigmf
 from .file import File
 from .sink import FileSink
-from . import sigmf as _sigmf
+
 
 def _same_file(a, b):
     """The two paths name one file (by any spelling or link; one that doesn't exist yet: by the path it resolves to)"""

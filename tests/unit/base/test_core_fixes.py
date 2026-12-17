@@ -10,12 +10,12 @@ import time
 import numpy as np
 import pytest
 
-from pysdrlib import units
-from pysdrlib import Device, err
+from pysdrlib import Device, err, units
 from pysdrlib.base import gain as gain_mod
 from pysdrlib.base.caps import Capabilities, Chain, GainStage, Range
 from pysdrlib.base.native import NativeDevice
 from pysdrlib.sim import Sim
+
 
 class ManualSim(Sim):
     def _run(self):

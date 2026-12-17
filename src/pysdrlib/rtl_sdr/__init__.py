@@ -51,7 +51,8 @@ Apply the rule with `udevadm control --reload` and `udevadm trigger --action=cha
 already bound, from inside the container; the blacklist stops the host binding it again at the next boot or replug.
 Without the rule, `find()` lists the dongle with no serial, and opening it fails.
 """
-from .._ext import rtl_sdr as ext, utils
+from .._ext import rtl_sdr as ext
+from .._ext import utils
 
 RTLSDR = utils.import_device(__name__, ".rtlsdr", "RTLSDR", ext.LIB)
 Device = RTLSDR

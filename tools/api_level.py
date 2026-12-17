@@ -24,6 +24,7 @@ def shape() -> dict:
     """{name: its keywords, in order} for every public call and property of `Device`; "@Class": the fields of the data
     classes a program reads; "module.call": the calls of the modules a program imports (`pysdrlib._surface` says which)"""
     import dataclasses
+
     import pysdrlib
     from pysdrlib.base.device import Device
     out = {}

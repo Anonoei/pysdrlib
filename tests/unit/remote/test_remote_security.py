@@ -14,9 +14,8 @@ zmq = pytest.importorskip("zmq")
 
 import pysdrlib
 from pysdrlib import err
-from pysdrlib.remote import Client, Server, protocol
+from pysdrlib.remote import Client, Server, control, discovery, protocol, settings
 from pysdrlib.remote import server as server_mod
-from pysdrlib.remote import control, discovery, settings
 from pysdrlib.remote.control import Channel
 from pysdrlib.remote.publisher import Publisher
 from pysdrlib.shm import ring, stream
@@ -295,6 +294,7 @@ def test_list_says_where_the_controller_is(server):
 ])
 def test_the_program_a_client_reports(monkeypatch, argv, expected):
     import sys
+
     from pysdrlib.remote import protocol
     monkeypatch.setattr(sys, "argv", argv)
     main = type(sys)("__main__")

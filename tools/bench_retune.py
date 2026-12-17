@@ -40,7 +40,6 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _bench  # noqa: E402
-
 import pysdrlib  # noqa: E402
 
 HOPS = {   # name: (a, b) Hz: the same synthesizer band, a far hop, one that crosses a radio's tuner bands

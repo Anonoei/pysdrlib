@@ -15,16 +15,11 @@ method of the hosted device (e.g. its per-stage gain setters) is reachable by na
 import inspect
 import threading
 
-
-from .. import err
-from .. import logger
+from .. import choose, err, logger, targets
 from ..base.device import Device
-from .. import choose, targets
-from . import protocol
-from . import receive
-from . import settings
-from ._client_connection import _Connection, _host_of
+from . import protocol, receive, settings
 from ._client_calls import _Calls
+from ._client_connection import _Connection, _host_of
 from ._client_samples import _Samples
 
 

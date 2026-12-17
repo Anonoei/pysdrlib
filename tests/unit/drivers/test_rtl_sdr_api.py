@@ -6,8 +6,7 @@ from support.devices import BY_NAME, FakeDevice
 # A device whose vendor library cannot be built here (missing system packages) is skipped, not failed
 pytest.importorskip("pysdrlib.rtl_sdr", exc_type=ImportError)
 
-from pysdrlib import units
-from pysdrlib import err
+from pysdrlib import err, units
 from pysdrlib.rtl_sdr import Device as RTLSDR
 
 config = RTLSDR.CAPS

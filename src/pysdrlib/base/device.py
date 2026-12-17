@@ -31,23 +31,22 @@ from typing import Any
 
 import numpy as np
 
-from .. import _env, logger
-from .. import err, units
+from .. import _env, err, logger, units
 from . import caps as _caps
-from . import gainsearch as _capture
 from . import gain as _gain
+from . import gainsearch as _capture
+from . import lifetime, settings
 from . import track as _track
-from . import lifetime
-from . import settings
-from .rxstate import RxState
-from .tx import TxState
-from ._device_tuning import _Tuning
-from ._device_gain import _Gain
 from ._device_controls import _Controls
+from ._device_events import _Events
+from ._device_gain import _Gain
+from ._device_hooks import _Hooks
 from ._device_info import _Info
 from ._device_stream import _Stream
-from ._device_events import _Events
-from ._device_hooks import _Hooks
+from ._device_tuning import _Tuning
+from .rxstate import RxState
+from .tx import TxState
+
 
 def _stage_setter(cls, direction, stage, spec, name):
     hook = f"_set_{direction}_{stage.lower()}_gain"

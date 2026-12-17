@@ -6,7 +6,6 @@ import pytest
 
 import pysdrlib
 from pysdrlib import Formats
-
 from pysdrlib.base import formats
 
 
@@ -351,6 +350,7 @@ class TestScale:
 
 def test_unscale_is_the_inverse_of_scale(tmp_path):
     import numpy as np
+
     from pysdrlib import File, FileSink
     x = (0.5 * np.exp(2j * np.pi * np.arange(256) / 16)).astype(np.complex64)
     for name in ("ci8", "ci16", "cu8", "cu16", "cf32", "cf16"):
@@ -364,6 +364,7 @@ def test_unscale_is_the_inverse_of_scale(tmp_path):
 
 def test_big_endian_formats_round_trip_and_match_numpy(tmp_path):
     import io as _io
+
     import numpy as np
     rng = np.random.default_rng(1)
     for name, le in [("u16_be", "u16"), ("i32_be", "i32"), ("f16_be", "f16"), ("f64_be", "f64"), ("ci16_be", "ci16"),

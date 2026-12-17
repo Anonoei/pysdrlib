@@ -1,17 +1,14 @@
 """`Server`'s choice of a radio for a client"""
 import time
 
-from .. import devices
-from .. import err
-from .. import choose
+from .. import choose, devices, err
 from ..base import caps as _caps
-from . import inventory
-from . import protocol
+from . import inventory, protocol
 from . import relay as relay_mod
+from ._server_common import _clean, _program
 from .relay import RelayWorker
 from .taps import TapWorker
 from .worker import DeviceWorker
-from ._server_common import _clean, _program
 
 
 class _Choosing:

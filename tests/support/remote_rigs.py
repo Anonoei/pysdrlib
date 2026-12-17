@@ -1,6 +1,8 @@
 """What test_remote and the files split from it share"""
 import sys
+
 import pytest
+
 zmq = pytest.importorskip("zmq")
 import pysdrlib
 from pysdrlib.remote import Server

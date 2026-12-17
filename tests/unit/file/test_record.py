@@ -1,16 +1,16 @@
 """`pysdrlib record`: a radio attached here to a file, on the simulated one"""
 import argparse
 import signal
-import sys
 import subprocess
+import sys
 import time
+
 import numpy as np
 import pytest
 
 import pysdrlib
+from pysdrlib import cli, options, units
 from support import signals
-from pysdrlib import options, units
-from pysdrlib import cli
 
 
 def record(*args):
@@ -157,6 +157,7 @@ def test_status_lines_where_asked_for(tmp_path, capsys):
 def test_a_status_line_is_redrawn_on_a_terminal_and_makes_way_for_warnings(monkeypatch):
     import io
     import warnings
+
     from pysdrlib.status import Status
 
     class Terminal(io.StringIO):
@@ -253,6 +254,7 @@ def test_names_stay_text():
 def test_a_log_message_makes_way_too(monkeypatch):
     import io
     import logging
+
     from pysdrlib.status import Status
 
     class Terminal(io.StringIO):

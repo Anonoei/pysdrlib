@@ -12,7 +12,6 @@ import argparse
 import pathlib
 
 import numpy as np
-
 from rfcheck import add_device_args, open_device
 
 RATE = 20e6

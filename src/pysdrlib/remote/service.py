@@ -205,6 +205,7 @@ def _parsed(options: list) -> tuple:
     """(what `pysdrlib server` makes of `options`, its C2 endpoint, its device ports): a wrong option fails here, at
     installation, not in a task nobody is watching"""
     import argparse
+
     from . import cli
     parser = argparse.ArgumentParser(prog="pysdrlib")
     cli.add_parsers(parser.add_subparsers())

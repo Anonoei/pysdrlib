@@ -13,9 +13,9 @@ import numpy as np
 import pytest
 
 import pysdrlib
-from pysdrlib.tcpiq import settings
 from pysdrlib import devices, err, testing
 from pysdrlib.base import convert
+from pysdrlib.tcpiq import settings
 
 TcpIq = pytest.importorskip("pysdrlib.tcpiq").TcpIq
 pytest.importorskip("pysdrlib.tcpiq.lib")

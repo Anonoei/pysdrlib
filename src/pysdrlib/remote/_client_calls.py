@@ -1,18 +1,19 @@
 """`RemoteDevice`'s control of a radio, and the calls it has the server run"""
 import contextlib
 import time
+
 import numpy as np
 import zmq
+
 from .. import err, units
 from ..base import caps as _caps
 from ..base import convert
-from ..base import gainsearch as _capture
 from ..base import gain as _gain
+from ..base import gainsearch as _capture
 from ..base import track as _track
 from ..base.device import Device
 from ..base.stream import RxContext
-from . import protocol
-from . import settings
+from . import protocol, settings
 
 
 class _Restarted(Exception):

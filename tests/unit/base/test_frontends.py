@@ -9,11 +9,10 @@ import re
 import pytest
 
 import pysdrlib
-
+from pysdrlib import choose
 from pysdrlib.base import antennas
 from pysdrlib.base import caps as _caps
 from pysdrlib.base.caps import Capabilities, Chain, Port, Range
-from pysdrlib import choose
 from pysdrlib.remote import frontends
 from support.paths import ROOT as REPO
 
@@ -559,6 +558,7 @@ def test_a_channel_without_a_chain_gets_one():
 
 def test_save_puts_what_was_measured_in_the_radios_entry(tmp_path):
     import json
+
     import pysdrlib
     from pysdrlib import frontends
     from pysdrlib.remote import frontends as reader
@@ -618,6 +618,7 @@ def test_a_radio_with_a_gain_table_reports_the_actual_gain_and_scales_by_it():
 
 def test_a_frontends_file_can_hold_a_gain_table(tmp_path):
     import json
+
     from pysdrlib import frontends
     from pysdrlib.remote import frontends as reader
     path = tmp_path / "f.json"

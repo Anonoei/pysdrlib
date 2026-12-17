@@ -8,10 +8,8 @@ from support.devices import BY_NAME, UHD_FAKE, FakeDevice, fake_lib
 
 pytest.importorskip("pysdrlib.uhd", exc_type=ImportError)
 
-from pysdrlib import units
-from pysdrlib import err
-from pysdrlib.uhd import images
-from pysdrlib.uhd import B210
+from pysdrlib import err, units
+from pysdrlib.uhd import B210, images
 
 config = B210.CAPS
 from pysdrlib.uhd.lib import err as lib_err
@@ -38,8 +36,9 @@ def test_open_by_serial_goes_into_the_device_address(make_sdr, monkeypatch):
 
 
 def test_the_transport_settings_go_into_the_device_address(make_sdr, monkeypatch):
-    from pysdrlib.uhd import settings
     import sys
+
+    from pysdrlib.uhd import settings
     sdr = make_sdr()
     opened = []
     native = sys.modules[sdr.__class__.__module__].lib.uhd
