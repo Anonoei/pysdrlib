@@ -12,6 +12,8 @@ PyPI.
 ### Fixed
 
 - A server's `list` shows a radio that only transmits with its transmit frequency and rate, not receive tuning it doesn't have.
+- A remote device dropped without `close` could keep its radio held on the server until the program exited, if it was
+  dropped while a heartbeat was waiting for the server's answer.
 
 ## 0.11.0 (2026-12-13)
 
