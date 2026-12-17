@@ -167,3 +167,10 @@ def test_a_report_builds_nothing(monkeypatch):
     monkeypatch.setattr(utils.VendorLibrary, "build", build)
     monkeypatch.setattr(utils.VendorLibrary, "available", lambda self: False)   # (none is there: each would be built)
     info.radios()
+
+
+def test_a_radio_that_only_transmits_is_listed_with_its_transmit_tuning():
+    device = {"id": "tx-0", "type": "tx", "controlled": False, "freq": 100e6, "rate": 2e6, "wire": "ci16",
+              "tx": {"freq": 915e6, "rate": 1e6}}
+    _, rows, _ = list_rows({"devices": [device], "available": []})
+    assert rows[0][4] == "open, free: tx 915 MHz, 1 MS/s"

@@ -413,7 +413,9 @@ def list_rows(res) -> tuple:
         serial = d.get("serial") or unit.get("serial")
         name = _radio_name(unit.get("label") or d.get("name") or d["type"], serial, d.get("description") or unit.get("description", ""))
         who = protocol.describe_client(d.get("program"), d.get("client"), "a client") if d["controlled"] else None
-        tuned = ", ".join(x for x in (_megas(d.get("freq"), "Hz"), _megas(d.get("rate"), "S/s"), d.get("wire")) if x)
+        at = d.get("tx") or d   # (a radio that only transmits: its transmit tuning, and no receive wire format)
+        parts = (_megas(at.get("freq"), "Hz"), _megas(at.get("rate"), "S/s"), None if "tx" in d else d.get("wire"))
+        tuned = ("tx " if "tx" in d else "") + ", ".join(x for x in parts if x)
         flags = [k for k, v in d.get("state", {}).items() if v and k != "open"]
         state = f"{'used by ' + who if who else 'open, free'}: {tuned}" + (f" ({', '.join(flags)})" if flags else "")
         rows.append((d["id"], d["type"], serial or "-", name, state))
