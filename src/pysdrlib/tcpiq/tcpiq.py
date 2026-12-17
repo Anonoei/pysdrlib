@@ -2,14 +2,13 @@
 import threading
 import time
 
+from .. import err, warn
 from ..base import convert
 from ..base.caps import Capabilities, Range
 from ..base.source import StreamSource
 from ..base.stream import RxEvent
-from .. import err, warn
-from . import settings
+from . import lib, settings
 
-from . import lib
 
 class TcpIq(StreamSource):
     """Samples over TCP, raw interleaved I/Q. Connect to a server that sends them (`host`, `port`), or listen for a

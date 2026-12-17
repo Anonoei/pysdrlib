@@ -12,7 +12,6 @@ from pysdrlib import err
 from pysdrlib.remote import Browser, Client, Server, discover, discovery, protocol
 from pysdrlib.remote.cli import main as cli
 
-
 LISTEN = 1.5    # seconds discover() listens
 
 

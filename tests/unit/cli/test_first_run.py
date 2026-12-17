@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 import pysdrlib
-from pysdrlib import bench, cli, info, devices, err
+from pysdrlib import bench, cli, devices, err, info
 from pysdrlib._cli import completion, record
 
 

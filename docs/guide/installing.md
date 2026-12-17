@@ -5,6 +5,8 @@ pip install pysdrlib
 pip install pysdrlib[remote]     # also use radios on another machine (ZeroMQ, and zeroconf to find servers)
 ```
 
+pysdrlib runs on Python 3.10 to 3.15.
+
 `pysdrlib update` (or `python -m pysdrlib update`) installs the latest release with that Python's pip, keeping the
 `remote` extra, or says you have it already. It leaves a copy installed from source alone. Afterwards it lists the vendor
 libraries, to rebuild any that are stale; restart whatever was running pysdrlib, such as a server.

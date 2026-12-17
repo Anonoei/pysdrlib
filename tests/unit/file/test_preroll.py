@@ -30,8 +30,10 @@ def test_it_holds_the_last_seconds_in_whole_blocks():
 
 def test_start_writes_what_was_held_dated_by_its_first_sample(tmp_path):
     pre = PreRoll(0.2)
+    before = time.time()
     for x, m in blocks(10):
         pre.feed(x, m)
+    after = time.time()
     out = tmp_path / "event"
     sink = pre.start(str(out), sigmf=True, mark="trigger", description="test")
     x, m = next(blocks(1, start=10_000))
@@ -40,7 +42,8 @@ def test_start_writes_what_was_held_dated_by_its_first_sample(tmp_path):
     assert sink.count == 3000 and pre.held == 0
     meta = meta_of(out)
     first = dt.datetime.fromisoformat(meta["captures"][0]["core:datetime"].replace("Z", "+00:00"))
-    assert abs(first.timestamp() - (time.time() - 0.3)) < 0.1   # (the oldest block held was received 0.3 s ago, not now)
+    # the oldest block held was received 0.2 s before the blocks were made, however long writing them took
+    assert before - 0.2 - 0.05 < first.timestamp() < after - 0.2 + 0.05
     assert {"core:sample_start": 2000, "core:label": "trigger"}.items() <= meta["annotations"][0].items()
     assert meta["global"]["core:sample_rate"] == 10e3
     assert np.allclose(pysdrlib.File(f"{out}.sigmf").read(-1)[:3], 0.08)

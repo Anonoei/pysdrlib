@@ -21,9 +21,9 @@ across processes; this maps the memory and cleans up. `ShmStream` (in `stream`) 
 - The writer is the process that made it: in a forked child, `close_stream` does nothing and `destroy` only unmaps.
 """
 import os
-import shutil
 import re
 import secrets
+import shutil
 import threading
 from multiprocessing import shared_memory
 from pathlib import Path

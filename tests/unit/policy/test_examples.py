@@ -6,6 +6,7 @@ import subprocess
 import sys
 
 import pytest
+
 from support.paths import ROOT as REPO
 
 EXAMPLES = sorted((REPO / "examples").glob("*.py"))

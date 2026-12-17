@@ -38,6 +38,7 @@ from .. import options, units
 from ..recording import record
 from ..status import Status, short
 
+
 def apply_settings(dev, settings):
     """`options.apply_settings`, saying what each did, exiting on an error"""
     try:

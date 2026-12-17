@@ -56,9 +56,9 @@ same) is the end.
 
 The ring's own rules (one writer, complex64, polling, gaps) are in `ring`.
 """
+from .device import ShmDevice
 from .ring import SEGMENT_NAME, ShmReader, ShmWriter, fit_capacity
 from .stream import ShmStream, streams
-from .device import ShmDevice
 
 Device = ShmDevice
 NEEDS_HARDWARE = False   # opens with no radio attached (`devices.needs_hardware`)

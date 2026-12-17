@@ -166,6 +166,7 @@ def test_channels_can_be_named(tmp_path):
 
 def test_a_recording_ends_when_the_stop_event_is_set(tmp_path):
     import threading
+
     import pysdrlib
     stop = threading.Event()
     with pysdrlib.open("sim") as sdr:

@@ -1,7 +1,7 @@
 """The environment variables pysdrlib reads, all of them through here. Read when called, never at import, so setting one
 while running takes effect. Standard library only (setup.py and tools/ load this without the package's dependencies).
-(Writing one for a vendor library to read stays with the code that needs it, and goes through `set_ours` or
-`set_default`, which mark it as pysdrlib's: a child process inherits it, and can tell it was not the user's choice.)
+Writing one (for a vendor library to read) goes through here too: `set_ours` or `set_default` for pysdrlib's own choice,
+marked so that a child process inherits it and can tell it was not the user's, and `put` for what the user asked for.
 
 A variable that switches something on is on for "1", "true", "yes", "on" or "auto" (in any case), and off otherwise.
 """
@@ -46,6 +46,13 @@ def is_true(value: str) -> bool:
 def flag(name: str) -> bool:
     """`name` is set to something that switches it on"""
     return is_true(get(name))
+
+def put(name: str, value):
+    """Set `name` to what the user asked for, unmarked (None: take it out)"""
+    if value is None:
+        os.environ.pop(name, None)
+    else:
+        os.environ[name] = value
 
 def set_ours(name: str, value: str):
     """Put pysdrlib's own choice in `name`"""

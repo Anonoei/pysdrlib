@@ -11,8 +11,8 @@ import pytest
 from support.devices import BY_NAME, HW
 
 pytest.importorskip("pysdrlib.extio", exc_type=ImportError)   # loads (or builds) libsddc_core
-from pysdrlib.extio import lib
 from pysdrlib.extio import Device as RX888
+from pysdrlib.extio import lib
 
 config = RX888.CAPS
 from pysdrlib.extio.lib import err as lib_err

@@ -42,12 +42,13 @@ line) as it was, and a project declares its own the same way:
     parse_baud = units.Quantity("a symbol rate such as 50k", unit="Bd", minimum=0)
     parse_wide = units.parse_hz.extend(prefixes={"T": 10**12})
 """
-import enum
 import argparse
 import functools
 import math
 import re
 from decimal import Decimal
+
+from ._compat import StrEnum
 
 __all__ = ["UnitError", "Quantity", "PREFIXES", "parse_hz", "parse_count", "parse_time", "parse_size", "parse_rate",
            "parse_db", "parse_gain", "parse_range", "dB", "format"]
@@ -200,12 +201,12 @@ class dB:
         """How it crosses to a server (`remote.protocol.unpack` gives the `dB` back)"""
         return {"__dB__": self.value}
 
-class GainSearch(enum.StrEnum):
+class GainSearch(StrEnum):
     """A gain found once (`set_rx_gain`): `find_gain`'s goals "snr" and "clip". A string like any: `"auto"` is `GainSearch.AUTO`"""
     AUTO = "auto"
     AUTO_CLIP = "auto-clip"
 
-class GainMode(enum.StrEnum):
+class GainMode(StrEnum):
     """A receive gain mode (`set_rx_gain_mode`): "manual" (the gain set), "agc" (the radio's own), "track" and "track-clip"
     (a search kept up to date). A string like any: `"agc"` is `GainMode.AGC`"""
     MANUAL = "manual"

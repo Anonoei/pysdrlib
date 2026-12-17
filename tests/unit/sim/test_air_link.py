@@ -1,13 +1,14 @@
 """The air's link between radios: delay, doppler, noise, distance, per-link channels and each radio's errors"""
 import time
+
 import numpy as np
 import pytest
+
 import pysdrlib
-from pysdrlib.sim import Sim
 from pysdrlib.air import Air
 from pysdrlib.air import channel as channel_mod
-from support.air_rigs import air, pair, heard, tone, peak   # noqa: F401 (fixtures are used by name)
-
+from pysdrlib.sim import Sim
+from support.air_rigs import air, heard, pair, peak, tone  # noqa: F401 (fixtures are used by name)
 
 # --- the link: delay, doppler, phase and noise on what a receiver hears --- #
 

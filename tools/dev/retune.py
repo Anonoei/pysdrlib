@@ -16,9 +16,10 @@ import random
 import time
 
 import numpy as np
+from rfcheck import add_device_args, centre_power, describe_gain, find_station, open_device
 
 from pysdrlib.base.caps import nearest
-from rfcheck import add_device_args, centre_power, describe_gain, find_station, open_device
+
 
 def main():
     ap = add_device_args(argparse.ArgumentParser(description=__doc__.splitlines()[0]))

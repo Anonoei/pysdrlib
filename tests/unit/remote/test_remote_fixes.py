@@ -5,6 +5,7 @@ import subprocess
 import sys
 import threading
 import time
+import weakref
 
 import numpy as np
 import pytest
@@ -12,12 +13,11 @@ import pytest
 zmq = pytest.importorskip("zmq")
 
 import pysdrlib
-from support import signals
 from pysdrlib import err
-from pysdrlib.remote import Client, RemoteDevice, Server
-from pysdrlib.remote import cli
-from pysdrlib.remote import server as server_mod
 from pysdrlib import sim as sim_mod
+from pysdrlib.remote import Client, RemoteDevice, Server, cli, control, protocol
+from pysdrlib.remote import server as server_mod
+from support import signals
 
 SIM = {"realtime": True, "block_samples": 8192}
 posix = pytest.mark.skipif(sys.platform == "win32", reason="POSIX shared memory")
@@ -475,6 +475,26 @@ def test_a_client_object_dropped_without_close_lets_the_device_go(short):
     dev = pysdrlib.open(f"{short.endpoint}/sim")
     del dev
     gc.collect()
+    assert wait_for(lambda: not short.workers)
+
+
+def test_a_client_object_dropped_while_its_heartbeat_waits_for_an_answer_lets_the_device_go(short, monkeypatch):
+    pinging, answer = threading.Event(), threading.Event()
+    real = control.Channel.request
+    def request(self, op, *args, **kwargs):
+        if op == protocol.Op.PING:
+            pinging.set()
+            answer.wait(5)
+        return real(self, op, *args, **kwargs)
+    monkeypatch.setattr(control.Channel, "request", request)
+    dev = pysdrlib.open(f"{short.endpoint}/sim")
+    ref = weakref.ref(dev)
+    assert pinging.wait(5)
+    del dev
+    gc.collect()
+    held = ref() is not None
+    answer.set()
+    assert not held                         # the ping under way doesn't keep it
     assert wait_for(lambda: not short.workers)
 
 

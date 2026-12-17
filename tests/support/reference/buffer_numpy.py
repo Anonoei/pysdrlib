@@ -4,6 +4,7 @@ from threading import Lock
 
 import numpy as np
 
+
 class RotatingBuffer:
     """Thread-safe ring buffer between a driver's streaming thread and a consumer.
 

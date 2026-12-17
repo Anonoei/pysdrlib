@@ -1,9 +1,10 @@
 """`Device`'s helpers, and the hooks a driver defines"""
 import math
 import time
+
 import numpy as np
-from .. import warn
-from .. import err
+
+from .. import err, warn
 from . import caps as _caps
 from . import gain as _gain
 from . import settings

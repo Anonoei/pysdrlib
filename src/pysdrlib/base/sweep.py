@@ -3,8 +3,7 @@ import dataclasses
 
 import numpy as np
 
-from .. import err
-from .. import units
+from .. import err, units
 from . import gain as gains
 from . import settings
 from .gainsearch import AUTO

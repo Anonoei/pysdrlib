@@ -14,6 +14,7 @@ from pysdrlib.base import settings
 from pysdrlib.base.stream import Event, RxMeta
 from pysdrlib.file import sigmf
 
+
 def tone(n, scale=0.5):
     return (scale * np.exp(2j * np.pi * np.arange(n) / 16)).astype(np.complex64)
 
@@ -245,8 +246,8 @@ class TestRxContext:
     def test_the_level_calibration_and_feeds_travel_with_each_channel(self, tmp_path):
         """A two-feed capture: two recordings, one per channel, each with its channel's chain (its feed's polarization)
         and level calibration"""
-        from pysdrlib.base import caps
         from pysdrlib._cli.play import describe
+        from pysdrlib.base import caps
         feeds = [caps.Chain(lo=9.75e9, channel=k, polarization=p, name=f"LNB {p}") for k, p in enumerate("HV")]
         d = pysdrlib.device("sim", realtime=False, channels=2)
         d.open()

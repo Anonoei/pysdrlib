@@ -8,8 +8,7 @@ import time
 import numpy as np
 
 from .. import shm
-from . import protocol
-from . import settings
+from . import protocol, settings
 
 
 def _nothing():

@@ -12,10 +12,8 @@ import pysdrlib
 from pysdrlib import devices, err
 from pysdrlib.base.device import Device
 from pysdrlib.base.native import NativeDevice
-from pysdrlib.remote import Client, RemoteDevice, Server, protocol
-from pysdrlib.remote import inventory
+from pysdrlib.remote import Client, RemoteDevice, Server, inventory, protocol, settings
 from pysdrlib.remote import worker as worker_mod
-from pysdrlib.remote import settings
 from pysdrlib.sim import Sim
 
 

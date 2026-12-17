@@ -12,7 +12,6 @@ import pytest
 from pysdrlib import err
 from pysdrlib.base import Formats
 from pysdrlib.file import File
-
 from support.devices import SAMPLES, FakeDevice, fake_lib
 
 
@@ -82,8 +81,9 @@ class TestFile:
 
 
 zmq = pytest.importorskip("zmq")
-from pysdrlib.remote import RemoteDevice, Server  # noqa: E402
 from pathlib import Path
+
+from pysdrlib.remote import RemoteDevice, Server  # noqa: E402
 
 
 @pytest.fixture

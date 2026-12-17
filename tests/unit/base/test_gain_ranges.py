@@ -1,8 +1,8 @@
 """Limits that depend on the unit or the frequency: `caps` has the ones that hold where the radio is now"""
 import pytest
 
-from support.devices import BY_NAME
 from pysdrlib import units
+from support.devices import BY_NAME
 
 # The RX-888's two inputs: (HF attenuator, HF VGA), (tuner RF, tuner IF) [dB]
 HF = {"RF": (-31.5, -20.0, -10.0, 0.0), "IF": (-25.0, 0.0, 33.0)}

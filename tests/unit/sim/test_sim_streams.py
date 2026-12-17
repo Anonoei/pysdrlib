@@ -1,14 +1,15 @@
 """The simulated radio's streams: drops, latest, loss, the gain search and open arguments"""
 import threading
 import time
+
 import numpy as np
 import pytest
+
 import pysdrlib
-from pysdrlib import units
-from pysdrlib import err
+from pysdrlib import err, units
 from pysdrlib.base import convert
 from pysdrlib.sim import Sim
-from support.sim_rigs import tone_hz   # noqa: F401 (fixtures are used by name)
+from support.sim_rigs import tone_hz  # noqa: F401 (fixtures are used by name)
 
 
 class TestOnDrop:
@@ -277,6 +278,7 @@ class TestFindGain:
 
 def test_sigmf_sink_annotates_a_gap_inside_a_block_once(tmp_path):
     import json
+
     from pysdrlib.file import FileSink
     dev = Sim(realtime=True, block_samples=4096)
     dev.open()

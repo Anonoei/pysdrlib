@@ -6,11 +6,10 @@ devices, which must refuse a second channel.
 import numpy as np
 import pytest
 
-from pysdrlib import units
-from pysdrlib import err
+from pysdrlib import err, units
 from pysdrlib.base.caps import Port
-
 from support.devices import BY_NAME, SAMPLES, fake_lib
+
 
 @pytest.fixture
 def b210(monkeypatch):

@@ -2,9 +2,7 @@
 
 from pathlib import Path
 
-
-from .. import logger
-from .. import err
+from .. import err, logger
 from ..base import Formats, convert
 from . import sigmf as _sigmf
 

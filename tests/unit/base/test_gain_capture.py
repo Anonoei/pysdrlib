@@ -3,8 +3,8 @@ import numpy as np
 import pytest
 
 import pysdrlib
-from pysdrlib.base.caps import GainStage
 from pysdrlib import clip_fraction, units
+from pysdrlib.base.caps import GainStage
 
 SIM = {"tones": [(100e3, -10)], "gain_ref": 30, "realtime": False}
 

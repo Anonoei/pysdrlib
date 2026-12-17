@@ -46,7 +46,6 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _bench  # noqa: E402
-
 import pysdrlib  # noqa: E402
 
 CANDIDATE_RATES = (0.25, 0.5, 1, 2, 2.4, 3.2, 4, 5, 8, 10, 16, 20, 25, 30.72, 40, 50, 61.44)   # MS/s

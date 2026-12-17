@@ -53,6 +53,7 @@ def _native():
 def meta(args=None):
     """Where a run is from: checkout, machine, versions, native extensions, the benchmark's own options"""
     import numpy as np
+
     import pysdrlib
     native = _native()
     opts = {k: v for k, v in vars(args).items() if k not in OWN} if args is not None else {}

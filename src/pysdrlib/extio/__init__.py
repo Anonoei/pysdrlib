@@ -38,7 +38,8 @@ radio as it powers up (`04B4:00F3`), and again to what it turns into once pysdrl
 (`04B4:00F1`), so the first open on a new machine fails. Cypress's driver, which other SDDC software installs, is not
 used. Not yet tried with a radio on Windows.
 """
-from .._ext import extio as ext, utils
+from .._ext import extio as ext
+from .._ext import utils
 
 RX888 = utils.import_device(__name__, ".rx888", "RX888", ext.LIB)
 Device = RX888

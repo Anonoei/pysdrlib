@@ -8,7 +8,7 @@ How pysdrlib is built and how to add to it. The design is in the package docstri
 |---|---|
 | What a package, module or call is and why (design, contracts) | its docstring: the API pages render it |
 | How to use pysdrlib for a task | a guide in `docs/guide/`, embedding a script from `examples/` with `--8<-- "examples/<name>.py:section"` |
-| A runnable, self-checking demonstration | `examples/<name>.py`, run by `tests/unit/project/test_examples.py` |
+| A runnable, self-checking demonstration | `examples/<name>.py`, run by `tests/unit/policy/test_examples.py` |
 | What agents need first | `AGENTS.md`; `llms.txt` / `llms-full.txt` are generated from it and the docstrings |
 | What changed per release | `CHANGELOG.md` |
 
@@ -37,13 +37,12 @@ python tools/builder.py -s -c -t     # install with the dev extras, compile the 
 | `-d` | Build this site into `site/` |
 | `-u` | Upload `dist/` to TestPyPI (PyPI with `-r`) |
 
-The same helper, with the same flags, is in RPPS and pyspecan.
+`builder.py` is one file, the same in pysdrlib, RPPS and pyspecan, and `tests/unit/policy/test_builder.py` pins it: a change to
+it goes to all three. What is pysdrlib's own (`-n`, what `-c` runs) is in `tools/builder_local.py`.
 
 Releases are published by CI from a GitHub release tagged `vX.Y.Z`, and the site by `deploy-docs.yml` on every push to
-`main`. Between releases the version is the next one's `.devN` (`0.8.1.dev0`), so a server or `discover` shows a build
-from dev for what it is: `tools/builder.py -v f -r` makes it the release (`0.8.1`), and after the release
-`-v p -r` (or `m`, `M`) opens the next (`0.8.2.dev0`). CI refuses to publish a version that doesn't match the tag.
-A release also changes the version `docker/Dockerfile` installs, by hand: the tests fail until it matches. The Tests
+`main`. The version stays at the last release until the next one: `tools/builder.py -v p -r` (or `m`, `M`) bumps it, along
+with the version `docker/Dockerfile` installs, and CI refuses to publish a version that doesn't match the tag. The Tests
 workflow builds `docker/Dockerfile.source`, and the release workflow `docker/Dockerfile` once PyPI has the release.
 
 ### Build requirements
@@ -115,7 +114,7 @@ The package map, file by file, is in `AGENTS.md`.
 | a way of receiving (an override of the `_rx_*` hooks) | the override, and its entry in `RIGS` of `tests/unit/base/test_receive_contract.py` |
 | a change to the remote protocol | `remote/protocol.py`, then the ends that speak it: `server.py`/`worker.py`/`publisher.py` and `client.py`/`control.py`/`receive.py`; its tests take `transport` |
 | a tuning value | the package's `settings.py`, in the class of the module that reads it |
-| an environment variable pysdrlib reads | `pysdrlib._env` at the call that needs it, and the docstring that documents it |
+| an environment variable pysdrlib reads or sets | `pysdrlib._env` at the call that needs it (nothing else touches `os.environ`: a test checks), and the docstring that documents it |
 | an API page | `API_PAGES` in `tools/gen_docs.py`, and the nav in `zensical.toml` |
 
 ### Adding a driver
@@ -139,7 +138,7 @@ length is a setting (`tools/bench_stream.py` measures them). Never edit a snapsh
 
 ## Design rules
 
-For new and changed code. `tests/unit/project/test_encapsulation.py` checks these, with lists of what broke the first two when it was
+For new and changed code. `tests/unit/policy/test_encapsulation.py` checks these, with lists of what broke the first two when it was
 written: the lists only shrink.
 
 1. Nothing outside a class reads or writes its `_names`, and nothing outside a package imports its `_names` (the root
@@ -157,7 +156,7 @@ The C++ lives in `csrc/pysdrlib_native/` (a driver's wrapper and the shared stre
 ## Settings
 
 A number someone might tune (a timeout, a limit, a block size) goes in its package's `settings.py` (`pysdrlib/settings.py`
-for the root modules), in a class named after the module that reads it, with its comment. `tests/unit/project/test_settings.py`
+for the root modules), in a class named after the module that reads it, with its comment. `tests/unit/policy/test_settings.py`
 checks:
 
 - Read it through the module, where it is used: `from . import settings`, then `settings.server.LEASE`. A name
@@ -185,7 +184,7 @@ in `tests/support/`. A test file's name is unique across the folders.
 - `pytest -n auto` runs the tests in parallel, as CI and `python tools/builder.py -t` do: half the cores (all of them
   on CI), or `PYSDRLIB_TEST_WORKERS`. Plain `pytest` runs one at a time, which suits debugging a test.
 - `pytest -m benchmark` runs the timing-sensitive checks, which are left out by default.
-- `tests/unit/project/test_examples.py` runs every script in `examples/`; `tests/unit/project/test_docs.py` checks the docs are complete.
+- `tests/unit/policy/test_examples.py` runs every script in `examples/`; `tests/unit/policy/test_docs.py` checks the docs are complete.
 
 ### Benchmarks
 
@@ -235,20 +234,20 @@ until it is written again after a change that moves one. `docs/api/` is generate
 
 ## Changelog
 
-`CHANGELOG.md` is for people who use the library: what changed per release, in the words of what a program does, breaking changes first (under Upgrading). The open section is headed `## X.Y.Z (Unreleased)`; a feature says the `API_LEVEL` it came in. Nothing about how the project is built or released belongs in it.
+`CHANGELOG.md` is for people who use the library: what changed per release, in the words of what a program does, The open section is headed `## Unreleased`, and a section's parts come in this order, those that have something: Highlights, Upgrading, Breaking, Added, Changed, Fixed (as in RPPS and pyspecan). A feature says the `API_LEVEL` it came in. Nothing about how the project is built or released belongs in it.
 
 ## CI and releases
 
 | Workflow | When | Does |
 |---|---|---|
-| `tests.yml` | push to `main` / `dev`, pull requests, weekly | the tests on Python 3.12-3.14, Ubuntu and Windows (two shards each), and on Ubuntu with the oldest numpy `pyproject.toml` allows; sdist → wheel and the quickstart in a clean environment, with every vendor library built within 4 GiB; the bundled wheel on Linux (x86_64, arm64) and Windows; the Docker image; the docs build; `ruff check` (syntax errors and pyflakes, ruff pinned in the workflow and bumped by hand) |
+| `tests.yml` | push to `main` / `dev`, pull requests, weekly | the tests on Python 3.10-3.15, Ubuntu and Windows (two shards each), and on Ubuntu with the oldest numpy `pyproject.toml` allows; sdist → wheel and the quickstart in a clean environment, with every vendor library built within 4 GiB; the bundled wheel on Linux (x86_64, arm64) and Windows; the Docker image; the docs build; `ruff check` (syntax errors, pyflakes and import order, as `pyproject.toml` says; ruff is pinned in the workflow and the `dev` extra, bumped by hand) |
 | `deploy-docs.yml` | push to `main` | `python tools/builder.py -d` (Zensical) to GitHub Pages |
 | `python-publish.yml` | a GitHub release | waits for the commit's Tests run to pass; cibuildwheel; checks the tag against the version; publishes by trusted publishing (which names this file); attaches the libraries' sources; then `docker-publish.yml` |
 | `docker-publish.yml` | called by the release; by hand with a tag | builds the release's image from PyPI, tests it, pushes it to ghcr.io and Docker Hub |
 
 No commit is tested twice: a pull request from `dev` shows its push's checks, and a push to `main` whose files already passed on another branch skips the jobs. `PYSDRLIB_TEST_SHARD=1/2` runs every second test, which is how CI splits a pass. Actions are pinned to commits, which Dependabot proposes to move.
 
-To release: check CHANGELOG.md's section against [Changelog](#changelog) and give its "(Unreleased)" heading its date; `python tools/builder.py -v p` (or `m`, `M`) previews the bump and `-r` makes it; merge to `main`; publish a GitHub release tagged exactly `v<version>`.
+To release: check CHANGELOG.md's section against [Changelog](#changelog) and head it with the version and its date (`## 0.12.0 (2026-12-20)`); `python tools/builder.py -v p` (or `m`, `M`) previews the bump and `-r` makes it; merge to `main`; publish a GitHub release tagged exactly `v<version>`.
 
 ## Conventions
 

@@ -77,6 +77,7 @@ def test_the_gain_event_is_the_total_also_for_a_stage():
 def test_at_gain_follows_a_change_a_latest_read_skipped(flush):
     """`read(latest=True)` skips what was queued, a gain change with it: the block is still put on the gain asked for"""
     import time
+
     import pysdrlib
     from pysdrlib import units
     with pysdrlib.open("sim") as d:
@@ -93,6 +94,7 @@ def test_at_gain_follows_a_change_a_latest_read_skipped(flush):
 
 def test_a_block_read_as_received_can_be_put_on_a_gain_after():
     import time
+
     import pysdrlib
     from pysdrlib import units
     with pysdrlib.open("sim") as d:

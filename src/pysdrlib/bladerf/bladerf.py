@@ -1,8 +1,8 @@
-from ..base.native import MultiChannelNativeDevice
-from ..base import convert, sensors as _sensors
-from ..base.caps import Capabilities, GainStage, Range, Setting
 from .. import _env, err, images, logger
-
+from ..base import convert
+from ..base import sensors as _sensors
+from ..base.caps import Capabilities, GainStage, Range, Setting
+from ..base.native import MultiChannelNativeDevice
 from . import lib, settings
 
 CLOCK_SOURCES = ("internal", "external")

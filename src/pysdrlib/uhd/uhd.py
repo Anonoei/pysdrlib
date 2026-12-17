@@ -3,11 +3,11 @@ import contextlib
 import threading
 import weakref
 
-from ..base.native import MultiChannelNativeDevice
-from ..base import convert, sensors as _sensors
-from ..base.caps import Capabilities, GainStage, Range, Setting
 from .. import _env, err, warn
-
+from ..base import convert
+from ..base import sensors as _sensors
+from ..base.caps import Capabilities, GainStage, Range, Setting
+from ..base.native import MultiChannelNativeDevice
 from . import images, lib, settings
 
 TIME_SOURCES = ("none", "internal", "external", "gpsdo")

@@ -16,8 +16,12 @@ import argparse
 import os
 import shutil
 import sys
-import tomllib
 from pathlib import Path
+
+try:
+    import tomllib
+except ImportError:   # Python 3.10
+    import tomli as tomllib
 
 ROOT = Path(__file__).resolve().parent.parent
 DOCS = ROOT / "docs"
@@ -25,7 +29,7 @@ DOCS = ROOT / "docs"
 
 # The API reference: one page per entry, rendered by mkdocstrings from the docstrings (read statically: no compiled
 # extension is imported). A name ending in "/" is a package: its docstring, its own functions and classes, and each
-# public submodule. Every page must be in zensical.toml's nav (`--check` and tests/unit/project/test_docs.py check).
+# public submodule. Every page must be in zensical.toml's nav (`--check` and tests/unit/policy/test_docs.py check).
 API_PAGES = {
     "pysdrlib": ["pysdrlib"],
     "devices": ["pysdrlib.devices", "pysdrlib.targets"],
@@ -107,7 +111,8 @@ def api_pages(pkg):
         for t in targets:
             name = t.rstrip("/")
             obj = pkg if name == "pysdrlib" else pkg[name.removeprefix("pysdrlib.")]
-            rows.append(f"| [{name}]({page}.md) | {_summary(obj).replace('|', '\\|')} |")
+            summary = _summary(obj).replace("|", "\\|")
+            rows.append(f"| [{name}]({page}.md) | {summary} |")
     (out / "index.md").write_text("# API reference\n\nEvery public module, rendered from its docstrings. How to use "
                                   "them is in the guides; the device API every driver implements is "
                                   "[pysdrlib.base.device](device.md).\n\n| Module | What it is |\n|---|---|\n"

@@ -11,10 +11,9 @@ import pytest
 
 from pysdrlib import err
 from pysdrlib.base import convert
-from pysdrlib.base.native import NativeDevice
-
-from support.devices import SAMPLES
 from pysdrlib.base.caps import Port
+from pysdrlib.base.native import NativeDevice
+from support.devices import SAMPLES
 
 
 def test_is_a_native_device(spec):

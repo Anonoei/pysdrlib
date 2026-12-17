@@ -370,7 +370,7 @@ def tune(dev, args, channels=(0,), timeout: float = 5.0, say: Optional[Callable]
 def add_record_command(sub):
     """Add `record`, with the options of `pysdrlib record`, to a command's subparsers (`add_subparsers`). -> its parser.
     `args.run(args)` of what it parses records: it returns the exit status, and exits saying why on an error"""
-    from ._cli import record   # (which uses this module)
+    from ._cli import record  # (which uses this module)
     parser = record.add_arguments(sub)
     parser.set_defaults(run=record.run)
     return parser

@@ -7,6 +7,7 @@ import pysdrlib
 from pysdrlib import Capabilities, Range, testing
 from pysdrlib.base.caps import GainStage
 
+
 # --8<-- [start:driver]
 @pysdrlib.register("noise_source")
 class NoiseSource(pysdrlib.Device):

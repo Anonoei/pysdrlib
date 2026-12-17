@@ -1,7 +1,6 @@
 """FileSink annotates where the reference clock was not locked (RxMeta.ref_locked)"""
 import numpy as np
 
-
 from pysdrlib.base.stream import RxMeta
 from pysdrlib.file import FileSink
 

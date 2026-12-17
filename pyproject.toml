@@ -4,12 +4,12 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pysdrlib"
-version = "0.11.0"
+version = "0.11.1"
 description = "wrapper for hardware SDRs"
 readme = "README.md"
 license = "GPL-3.0-or-later"
 license-files = ["LICENSE"]
-requires-python = ">=3.12"
+requires-python = ">=3.10"
 authors = [
     {name = "Anonoei", email="to+dev@an0.us"}
 ]
@@ -23,18 +23,24 @@ classifiers = [
 
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
     "Programming Language :: C++",
     "Programming Language :: C",
 
     "Operating System :: OS Independent",
 ]
 keywords = ["anonoei", "sdr"]
-dependencies = ["numpy>=2.0"]
+dependencies = ["numpy>=2.0", "tomli>=1.1; python_version < '3.11'"]
 
 [project.optional-dependencies]
 remote = ["pyzmq", "zeroconf"]
 test = ["pytest", "pytest-xdist", "pybind11>=2.13", "setuptools>=77.0", "pysdrlib[remote]"]
-docs = ["zensical>=0.1.3", "mkdocstrings-python>=2.0", "numpy", "pyzmq", "zeroconf"]   # (the last three: the command line page is written from the parsers)
+docs = ["zensical>=0.1.3; python_version >= '3.11'", "mkdocstrings-python>=2.0", "numpy", "pyzmq", "zeroconf"]   # (the last three: the command line page is written from the parsers)
 # setuptools, numpy and pybind11: build_ext -i runs without build isolation; pybind11-stubgen: the extensions' .pyi
 dev = ["pysdrlib[remote,test,docs]", "twine", "build", "bumpver", "setuptools>=77.0", "numpy", "pybind11>=2.13",
        "pybind11-stubgen", "matplotlib", "ruff==0.17.6"]   # (ruff: the version CI's Lint job pins)
@@ -51,8 +57,8 @@ Source = "https://github.com/anonoei/pysdrlib"
 
 
 [tool.bumpver]
-current_version = "0.11.0"
-version_pattern = "MAJOR.MINOR.PATCH[.PYTAGNUM]"   # (between releases: the next one's .devN)
+current_version = "0.11.1"
+version_pattern = "MAJOR.MINOR.PATCH"
 commit_message = "bump version {old_version} -> {new_version}"
 tag_message = "{new_version}"
 tag_scope = "default"
@@ -68,11 +74,12 @@ push = false
     'version = "{version}"'
 ]
 "src/pysdrlib/__init__.py" = ['__version__ = "{version}"']
+"docker/Dockerfile" = ['ARG PYSDRLIB_VERSION={version}']
 
 
 [tool.cibuildwheel]
 # glibc Linux and 64-bit Windows only. A wheel carries the vendor libraries (tools/bundle.py)
-build = "cp312-* cp313-* cp314-*"
+build = "cp310-* cp311-* cp312-* cp313-* cp314-* cp315-*"
 skip = "*-musllinux_* *-win32"
 test-command = 'python -c "import pysdrlib; from pysdrlib.base.lib import _samples"'
 
@@ -81,6 +88,7 @@ before-all = "yum install -y --disablerepo=epel patch pkgconfig && /opt/python/c
 test-command = 'python -c "from pysdrlib.base.lib import _samples" && python {project}/tools/check_bundled.py'
 
 [tool.cibuildwheel.windows]
+repair-wheel-command = ""   # the wheel carries its DLLs already (tools/bundle.py): not delvewheel's to find
 before-all = 'python {project}\tools\bundle.py'
 test-command = 'python -c "from pysdrlib.base.lib import _samples" && python {project}\tools\check_bundled.py'
 
@@ -96,12 +104,20 @@ markers = [
 addopts = "--strict-markers --strict-config --dist=worksteal -m 'not benchmark'"
 
 [tool.ruff]
+line-length = 140
 src = ["src", "tests", "tools", "examples"]
+extend-exclude = ["vendor"]
 
 [tool.ruff.lint]
-select = ["E9", "F"]   # syntax errors and pyflakes: what is wrong, not style
+# syntax and runtime errors (E4, E7, E9), pyflakes (F), import order (I): the classic set, the rest is style
+select = ["E4", "E7", "E9", "F", "I"]
+ignore = ["E701", "E702", "E731", "E741"] # one line ifs, a; b, small lambdas and `l` are the house style
 
 [tool.ruff.lint.per-file-ignores]
-"__init__.py" = ["F401"]   # re-exports
-"tests/**" = ["F811"]      # a fixture imported, then taken by name as an argument
-"*.pyi" = ["F811"]         # stubs the extensions' tool writes
+"__init__.py" = ["F401"]              # re-exports
+"tools/**" = ["E402"]                 # sys.path set up before the imports
+"tests/**" = ["E402", "F811"]         # an importorskip first; a fixture imported, then taken by name as an argument
+"*.pyi" = ["F811", "I001"]            # stubs the extensions' tool writes
+
+[tool.ruff.lint.isort]
+known-first-party = ["pysdrlib"]

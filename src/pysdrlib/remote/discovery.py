@@ -12,10 +12,8 @@ import socket
 import threading
 import time
 
-from .. import devices
-from .. import err, logger
-from . import protocol
-from . import settings
+from .. import devices, err, logger
+from . import protocol, settings
 
 SERVICE = "_pysdrlib._tcp.local."
 
@@ -34,7 +32,7 @@ def _short_host():
 
 def _interface_addresses():
     """Every IPv4 address of this machine's interfaces, loopback left out"""
-    import ifaddr    # comes with zeroconf
+    import ifaddr  # comes with zeroconf
     found = []
     for adapter in ifaddr.get_adapters():
         for ip in adapter.ips:

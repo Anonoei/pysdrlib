@@ -1,4 +1,11 @@
 # pysdrlib
+
+[![PyPI](https://img.shields.io/pypi/v/pysdrlib)](https://pypi.org/project/pysdrlib/)
+[![Python](https://img.shields.io/badge/python-3.10--3.15-blue)](https://pypi.org/project/pysdrlib/)
+[![Tests](https://github.com/Anonoei/pysdrlib/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/Anonoei/pysdrlib/actions/workflows/tests.yml)
+[![Docs](https://img.shields.io/badge/docs-anonoei.github.io%2Fpysdrlib-blue)](https://anonoei.github.io/pysdrlib/)
+[![License](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](https://github.com/Anonoei/pysdrlib/blob/main/LICENSE)
+
 Python wrappers for hardware SDRs: every radio has the same API, and samples are always `complex64`.
 
 - [Documentation](https://anonoei.github.io/pysdrlib/): guides, examples and the API reference

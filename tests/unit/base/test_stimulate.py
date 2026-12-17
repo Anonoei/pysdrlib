@@ -144,6 +144,7 @@ def test_a_queue_held_back_by_a_timed_start_is_not_a_stall(sdr):
 
 def test_now_is_a_time_start_tx_takes_on_a_radio_with_or_without_a_clock():
     import time
+
     import pysdrlib
     with pysdrlib.open("sim") as sdr:
         t = sdr.now()
@@ -153,6 +154,7 @@ def test_now_is_a_time_start_tx_takes_on_a_radio_with_or_without_a_clock():
 
 def test_an_exact_rate_refuses_what_the_radio_can_only_come_near():
     import pytest
+
     import pysdrlib
     from pysdrlib import err
     with pysdrlib.open("sim") as sdr:

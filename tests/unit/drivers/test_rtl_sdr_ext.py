@@ -10,8 +10,8 @@ import pytest
 from support.devices import BY_NAME, HW
 
 pytest.importorskip("pysdrlib.rtl_sdr", exc_type=ImportError)   # loads (or builds) librtlsdr
-from pysdrlib.rtl_sdr import lib
 from pysdrlib.rtl_sdr import Device as RTLSDR
+from pysdrlib.rtl_sdr import lib
 
 config = RTLSDR.CAPS
 from pysdrlib.rtl_sdr.lib import err as lib_err

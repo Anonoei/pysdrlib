@@ -1,8 +1,9 @@
 """What test_air and the files split from it share"""
 import numpy as np
 import pytest
-from pysdrlib.sim import Sim
+
 from pysdrlib.air import Air
+from pysdrlib.sim import Sim
 
 
 @pytest.fixture

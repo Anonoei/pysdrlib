@@ -4,10 +4,14 @@ itself is built by `python tools/builder.py -d`, in CI.)"""
 import importlib.util
 import re
 import sys
-import tomllib
 from pathlib import Path
 
 import pytest
+
+try:
+    import tomllib
+except ImportError:   # Python 3.10
+    import tomli as tomllib
 from support.paths import ROOT
 
 sys.path.insert(0, str(ROOT / "tools"))

@@ -48,7 +48,10 @@ def user_unit() -> Path:
 
 def config_args(path) -> list:
     """The command line options a config file stands for. Raises SystemExit saying what is wrong with it"""
-    import tomllib
+    try:
+        import tomllib
+    except ImportError:   # Python 3.10
+        import tomli as tomllib
     try:
         with open(path, "rb") as f:
             data = tomllib.load(f)
@@ -202,6 +205,7 @@ def _parsed(options: list) -> tuple:
     """(what `pysdrlib server` makes of `options`, its C2 endpoint, its device ports): a wrong option fails here, at
     installation, not in a task nobody is watching"""
     import argparse
+
     from . import cli
     parser = argparse.ArgumentParser(prog="pysdrlib")
     cli.add_parsers(parser.add_subparsers())

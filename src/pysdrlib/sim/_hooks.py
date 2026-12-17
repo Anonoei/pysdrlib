@@ -2,13 +2,14 @@
 import math
 import threading
 import time
+
 import numpy as np
+
 from .. import err
 from ..air import Air
 from ..base.caps import GainStage
 from ..base.lib import samples as _samples
 from ._txqueue import TxQueue
-
 
 TX_GAIN = GainStage(1, 0, 47, 47)   # the "PA" stage of a transmitting sim: 47 dB is full scale, each dB less is 1 dB down
 

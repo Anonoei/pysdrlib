@@ -3,6 +3,7 @@ import time
 from dataclasses import dataclass
 from typing import Optional
 
+
 @dataclass(frozen=True)
 class StreamStats:
     """What a receive stream has done since `start_rx`"""

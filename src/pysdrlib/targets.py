@@ -28,13 +28,11 @@ import concurrent.futures
 import re
 import socket
 import urllib.parse
-from urllib.parse import urlsplit
 from dataclasses import dataclass, field
 from typing import Optional
+from urllib.parse import urlsplit
 
-from . import logger
-from . import _env
-from . import settings
+from . import _env, logger, settings
 
 SERVERS_ENV = "PYSDRLIB_SERVERS"
 RADIO_ENV = "PYSDRLIB_RADIO"   # the radio `pysdrlib.open()` (and a command given none) opens: a driver or a target

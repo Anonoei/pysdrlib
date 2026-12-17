@@ -23,19 +23,19 @@ import time
 
 import zmq
 
-from .. import devices
-from .. import err
-from .. import logger
+from .. import (
+    choose,  # noqa: F401 (what `Server` chooses with)
+    devices,
+    err,
+    logger,
+)
 from .. import settings as root_settings
 from . import frontends as frontends_mod
-from . import inventory
-from . import protocol
-from . import settings
-from .worker import DeviceWorker, Sockets
-from .. import choose   # noqa: F401 (what `Server` chooses with)
-from ._server_common import OPERATOR_ONLY, _clean, _program, take_request, unpack_request   # noqa: F401 (OPERATOR_ONLY is read from here)
-from ._server_requests import _Requests
+from . import inventory, protocol, settings
 from ._server_choosing import _Choosing
+from ._server_common import OPERATOR_ONLY, _clean, _program, take_request, unpack_request  # noqa: F401 (OPERATOR_ONLY is read from here)
+from ._server_requests import _Requests
+from .worker import DeviceWorker, Sockets
 
 
 def _parse_bind(bind: str):

@@ -9,7 +9,6 @@ import pytest
 from pysdrlib import devices
 from pysdrlib._ext import build, utils
 
-
 compile_extensions = build.compile_extensions   # the real one: the tests here and elsewhere must not compile
 
 

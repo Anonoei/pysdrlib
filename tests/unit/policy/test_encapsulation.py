@@ -23,7 +23,7 @@ CYCLES = """
 """
 
 # What `base/` may import of pysdrlib: itself and the root modules that import nothing above it
-BELOW_BASE = {"base", "_env", "err", "warn", "logger", "units"}
+BELOW_BASE = {"base", "_compat", "_env", "err", "warn", "logger", "units"}
 
 FILES = {p.relative_to(SRC).as_posix(): ast.parse(p.read_text(encoding="utf-8"))
          for p in sorted(SRC.rglob("*.py")) if not SKIP & set(p.relative_to(SRC).parts)}
@@ -131,26 +131,17 @@ def upward_imports():
             for mod, _ in _own_imports(rel, tree) if mod[0] not in BELOW_BASE}
 
 
-def environment_reads():
-    """"<file>:<line>": the environment read outside `_env`. Writing it (`os.environ[name] = value`, `setdefault`,
-    `update`, `pop`, `del`) is left to the code a vendor library needs that from"""
+def environment_uses():
+    """"<file>:<line>": `os.environ` or `os.getenv` outside `_env`, read or written"""
+    names = ("environ", "environb", "getenv", "putenv", "unsetenv")
     found = set()
     for rel, tree in FILES.items():
         if rel == "_env.py":
             continue
-        writes = set()
         for node in ast.walk(tree):
-            if isinstance(node, ast.Subscript) and isinstance(node.ctx, (ast.Store, ast.Del)):
-                writes.add(node.value)
-            elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) \
-                    and node.func.attr in ("setdefault", "update", "pop"):
-                writes.add(node.func.value)
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Attribute) and node.attr in ("environ", "environb", "getenv") and node not in writes \
-                    and isinstance(node.value, ast.Name) and node.value.id == "os":
+            if isinstance(node, ast.Attribute) and node.attr in names and isinstance(node.value, ast.Name) and node.value.id == "os":
                 found.add(f"{rel}:{node.lineno}")
-            elif isinstance(node, ast.ImportFrom) and node.module == "os" \
-                    and any(a.name in ("environ", "environb", "getenv") for a in node.names):
+            elif isinstance(node, ast.ImportFrom) and node.module == "os" and any(a.name in names for a in node.names):
                 found.add(f"{rel}:{node.lineno}")
     return found
 
@@ -184,5 +175,5 @@ def test_the_modules_below_base_stay_there():
     assert not bad
 
 
-def test_only_env_reads_the_environment():
-    assert not environment_reads(), "read it through pysdrlib._env: " + ", ".join(sorted(environment_reads()))
+def test_only_env_touches_the_environment():
+    assert not environment_uses(), "read and write it through pysdrlib._env: " + ", ".join(sorted(environment_uses()))

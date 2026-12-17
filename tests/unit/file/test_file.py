@@ -4,6 +4,7 @@ import io
 import multiprocessing
 import pickle
 from concurrent.futures import ProcessPoolExecutor
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -12,7 +13,6 @@ import pysdrlib
 from pysdrlib import err
 from pysdrlib.base import Formats, convert
 from pysdrlib.file import File, FileSink, sigmf
-from pathlib import Path
 
 N = 100
 
@@ -283,8 +283,8 @@ class TestExtensions:
             File(path, scale=False)
 
     def test_sink_guesses_too(self, tmp_path):
-        from pysdrlib.file import FileSink
         from pysdrlib import Formats
+        from pysdrlib.file import FileSink
         assert FileSink(tmp_path / "x.cs16", scale=False).fmt is Formats.ci16
         assert FileSink(tmp_path / "x.bin", scale=False).fmt is Formats.cf32
 
@@ -376,6 +376,7 @@ def test_sink_open_on_construction_and_top_level_export(tmp_path):
 class TestClip:
     def test_clips_and_warns_once_on_close(self, tmp_path):
         import logging
+
         from pysdrlib.file import FileSink
         path = tmp_path / "c.bin"
         x = np.array([1 + 2j, 40000 - 50000j, -3 + 0j, 0 + 33000j], dtype=np.complex64)

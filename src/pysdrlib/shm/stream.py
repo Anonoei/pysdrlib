@@ -13,13 +13,12 @@ import tempfile
 import threading
 import time
 import weakref
-from typing import Optional
 from pathlib import Path
+from typing import Optional
 
-from ..base.io import retry_busy
-from . import ring
-from . import settings
 from .. import _env
+from ..base.io import retry_busy
+from . import ring, settings
 
 FORMAT = 2                    # the manifest's "format": a reader refuses a later one
 DIR_ENV = "PYSDRLIB_SHM_DIR"
@@ -214,7 +213,7 @@ class ShmStream:
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as f:
                 json.dump(self.manifest, f)
-            retry_busy(tmp.replace, self.path)
+            retry_busy(os.replace, tmp, self.path)   # (not Path.replace: 3.10 binds os.replace at import, out of a test's reach)
         except BaseException:
             try:
                 tmp.unlink()

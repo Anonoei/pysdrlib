@@ -5,9 +5,8 @@ import pytest
 
 import pysdrlib
 from pysdrlib import choose, err
-from pysdrlib.sim import Sim
 from pysdrlib.base import caps as _caps
-
+from pysdrlib.sim import Sim
 from support.devices import BY_NAME
 
 

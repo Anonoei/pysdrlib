@@ -59,15 +59,14 @@ methods its settings name, and the ones its class lists in `Device.REMOTE_METHOD
 Endpoints handed out by the server may contain `{host}`, which the client replaces with the host
 it used to reach the C2 socket (so a server bound to 0.0.0.0 doesn't need to know its own address).
 """
-import re
-from pathlib import Path
 import json
+import re
 import struct
+from pathlib import Path
 
 import numpy as np
 
-from .. import err
-from .. import units
+from .. import err, units
 from ..base import convert
 
 COMPLEX64_LE = np.dtype("<c8")

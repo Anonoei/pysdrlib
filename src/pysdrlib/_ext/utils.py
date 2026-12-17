@@ -11,11 +11,10 @@ import subprocess
 import sys
 import tempfile
 import uuid
-import warnings
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
-from .. import _env
+from .. import _compat, _env
 from . import settings
 
 PATH_MOD = Path(__file__).parent.parent
@@ -170,7 +169,7 @@ def _replace(path: Path, write):
     temp = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
     try:
         write(temp)
-        temp.replace(path)
+        os.replace(temp, path)   # (not Path.replace: 3.10 binds os.replace at import, out of a test's reach)
     finally:
         temp.unlink(missing_ok=True)
 
@@ -387,9 +386,9 @@ class VendorLibrary:
                 continue
             if kind == "stale":
                 driver = self.driver or self.name
-                warnings.warn(f"{self.name}{'' if driver == self.name else f' ({driver})'} was built from older sources than this pysdrlib's: run "
-                              f"`pysdrlib build --all` (or set PYSDRLIB_BUILD=auto) to rebuild it", StaleLibrary,
-                              skip_file_prefixes=(f"{PATH_MOD.absolute()}{os.sep}",))
+                _compat.warn_outside(f"{self.name}{'' if driver == self.name else f' ({driver})'} was built from older sources than this pysdrlib's: run "
+                                     f"`pysdrlib build --all` (or set PYSDRLIB_BUILD=auto) to rebuild it", StaleLibrary,
+                                     (f"{PATH_MOD.absolute()}{os.sep}",))
             return f"system library {found}" if kind == "system" else f"{kind} {found}"
         if not build:
             if broken:

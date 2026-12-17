@@ -75,7 +75,8 @@ sdr.write(samples)        # complex64; blocks while the 0.25 s queue is full
 sdr.stop_tx(drain=True)   # once all of it is sent (without drain: at once)
 ```
 """
-from .._ext import hackrf as ext, utils
+from .._ext import hackrf as ext
+from .._ext import utils
 
 HackRF = utils.import_device(__name__, ".hackrf", "HackRF", ext.LIB)
 Device = HackRF

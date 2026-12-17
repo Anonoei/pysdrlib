@@ -14,7 +14,6 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _bench  # noqa: E402
-
 from pysdrlib.remote import RemoteDevice, Server  # noqa: E402
 
 BLOCK = 65536

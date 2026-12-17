@@ -10,6 +10,7 @@ import sys
 import sysconfig
 
 import pytest
+
 from support.paths import ROOT as REPO
 from support.paths import SUPPORT
 

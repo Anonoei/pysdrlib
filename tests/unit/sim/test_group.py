@@ -224,6 +224,7 @@ def tx_pair(tmp_path):
 
 def test_a_tx_group_starts_both_at_one_time_and_writes_each(tx_pair):
     import numpy as np
+
     from pysdrlib.group import TxGroup
     with TxGroup(tx_pair) as g:
         t = g.start(lead=0.3)
@@ -234,8 +235,8 @@ def test_a_tx_group_starts_both_at_one_time_and_writes_each(tx_pair):
 
 
 def test_a_tx_group_refuses_what_cant_time_its_start_or_is_hardware(tx_pair, monkeypatch):
-    from pysdrlib.group import TxGroup
     import pysdrlib.group as group
+    from pysdrlib.group import TxGroup
     tx_pair[1].caps.timed_tx = False
     with pytest.raises(err.NotSupported, match="timed_tx"):
         TxGroup(tx_pair)

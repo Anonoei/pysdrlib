@@ -9,6 +9,7 @@ import sys
 import types
 from dataclasses import dataclass
 from typing import Optional
+
 from . import _env, err, logger
 from .base.device import Device
 
@@ -78,7 +79,7 @@ def _read_entry_points():
     _entry_points_read = True
     if _env.flag("PYSDRLIB_NO_PLUGINS"):
         return
-    import importlib.metadata   # (only here: its import takes longer than everything else of opening a radio)
+    import importlib.metadata  # (only here: its import takes longer than everything else of opening a radio)
     try:
         points = importlib.metadata.entry_points(group=ENTRY_POINT_GROUP)
     except Exception as exc:   # a broken installation of some other package must not break this one

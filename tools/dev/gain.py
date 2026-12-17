@@ -16,8 +16,8 @@ is where SNR stops improving, before spurs or clipping appear. Then what `find_g
 import argparse
 
 import numpy as np
-
 from rfcheck import add_device_args, centre_power, describe_gain, find_station, open_device, psd
+
 
 def main():
     ap = add_device_args(argparse.ArgumentParser(description=__doc__.splitlines()[0]))

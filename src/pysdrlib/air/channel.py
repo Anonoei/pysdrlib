@@ -6,11 +6,10 @@ import time
 import numpy as np
 
 from .. import err, warn
-from . import settings
-from .oscillator import Oscillator
-
 from ..base.lib import samples as _samples
+from . import settings
 from .noise import Noise
+from .oscillator import Oscillator
 
 _IDS = itertools.count()
 CLOCKS = ("wall", "samples")

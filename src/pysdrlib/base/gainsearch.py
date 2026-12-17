@@ -2,12 +2,10 @@
 
 import numpy as np
 
-from .. import err
-from .. import units
+from .. import err, units
 from . import gain as gains
+from . import settings, track
 from .bandsnr import band_snr_gains
-from . import settings
-from . import track
 
 GOALS = ("clip", "snr")
 AUTO = {units.GainSearch.AUTO: "snr", units.GainSearch.AUTO_CLIP: "clip"}   # gain search -> find_gain's goal

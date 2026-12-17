@@ -75,7 +75,7 @@ def test_a_setting_changed_in_a_block_is_an_event_at_its_index(sdr, spec):
 
 
 def test_kinds_picks_what_a_listener_hears(sdr, spec):
-    from pysdrlib.base.stream import Event, SETTING_KINDS
+    from pysdrlib.base.stream import SETTING_KINDS, Event
     every, rest = [], []
     sdr.on_event(every.append)
     sdr.on_event(rest.append, kinds={"loss"})

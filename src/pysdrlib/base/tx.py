@@ -7,6 +7,7 @@ import numpy as np
 from .. import err
 from . import settings
 
+
 class TxState:
     def __init__(self):
         self._epoch = 0     # counts transmit streams started and stopped: a `write` ends with the one it began in

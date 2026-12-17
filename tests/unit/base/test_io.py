@@ -1,11 +1,12 @@
-import struct
 import io as _io
+import struct
+
+import numpy as np
+import pytest
 
 from pysdrlib import Formats
 from pysdrlib.base import io
 
-import numpy as np
-import pytest
 
 def _to_buff(data: bytearray):
     return _io.BytesIO(data)

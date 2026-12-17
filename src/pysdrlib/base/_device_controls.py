@@ -3,7 +3,8 @@ import contextlib
 import time
 
 from .. import err
-from . import loopback as _loopback, settings
+from . import loopback as _loopback
+from . import settings
 
 
 class _Controls:

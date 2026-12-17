@@ -10,7 +10,6 @@ import pytest
 
 from pysdrlib.base import convert
 from pysdrlib.base.lib import samples
-
 from support.reference import buffer_numpy, convert_numpy
 
 S = convert.SampleFormat

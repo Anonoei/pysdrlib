@@ -9,6 +9,7 @@ from pysdrlib.base.caps import Chain, chain_from_json, from_json
 from pysdrlib.base.stream import RxContext
 from pysdrlib.remote import frontends
 
+
 @pytest.fixture
 def sim():
     sdr = pysdrlib.open("sim", transmit=True)

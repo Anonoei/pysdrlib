@@ -14,10 +14,9 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))   # for `reference`
-from support.reference import buffer_numpy, convert_numpy  # noqa: E402
-
 from pysdrlib.base import convert  # noqa: E402
 from pysdrlib.base.lib import samples  # noqa: E402
+from support.reference import buffer_numpy, convert_numpy  # noqa: E402
 
 FORMATS = {
     "int8 (HackRF)": convert.INT8, "uint8 (RTL-SDR)": convert.UINT8, "int16": convert.INT16,

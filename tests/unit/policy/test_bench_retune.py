@@ -2,6 +2,7 @@
 import sys
 
 import numpy as np
+
 from support.paths import ROOT
 
 sys.path.insert(0, str(ROOT / "tools"))

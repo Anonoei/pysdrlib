@@ -129,8 +129,7 @@ def test_needs_hardware():
 
 
 def test_remote_lists_only_openable_types_as_openable(monkeypatch):
-    from pysdrlib import targets
-    from pysdrlib import remote
+    from pysdrlib import remote, targets
 
     class FakeClient:
         def __init__(self, *a): pass

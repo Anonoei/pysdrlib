@@ -7,8 +7,7 @@ from support.devices import BY_NAME
 # A device whose vendor library cannot be built here (missing system packages) is skipped, not failed
 pytest.importorskip("pysdrlib.extio", exc_type=ImportError)
 
-from pysdrlib import units
-from pysdrlib import err
+from pysdrlib import err, units
 from pysdrlib.extio import Device as RX888
 
 config = RX888.CAPS

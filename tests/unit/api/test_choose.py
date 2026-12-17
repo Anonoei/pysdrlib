@@ -4,10 +4,9 @@ import sys
 import pytest
 
 import pysdrlib
-from pysdrlib import err
+from pysdrlib import choose, err
 from pysdrlib.base.caps import Capabilities, Range
 from pysdrlib.devices import DeviceInfo
-from pysdrlib import choose
 from pysdrlib.remote import Client, Server, inventory
 
 SIM = {"realtime": False, "block_samples": 8192}
@@ -397,7 +396,7 @@ def test_connect_without_an_address_uses_the_best_server(two_servers):
 @pytestmark_zmq
 def test_connect_without_an_address_finds_a_hosted_id(two_servers):
     servers, _ = two_servers
-    owner = pysdrlib.open(f"{servers["plain"].endpoint}/sim", init_kwargs=SIM)
+    owner = pysdrlib.open(f"{servers['plain'].endpoint}/sim", init_kwargs=SIM)
     try:
         view = pysdrlib.open(f"*/{owner.id}")
         try:

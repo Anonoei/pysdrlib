@@ -5,8 +5,8 @@ import time
 
 import numpy as np
 
-from .. import logger
 from .. import err as pysdr_err
+from .. import logger
 from ..base import Formats
 from ..base.io import RangeError
 from . import sigmf as _sigmf

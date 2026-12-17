@@ -13,10 +13,8 @@ import pytest
 
 import pysdrlib
 import pysdrlib.err
-
-from support.reference import buffer_numpy, convert_numpy
-
 from support.devices import SAMPLES, SPECS
+from support.reference import buffer_numpy, convert_numpy
 
 
 @pytest.fixture

@@ -198,7 +198,7 @@ The reference documentation is generated from docstrings: document the class, an
 as you would for a user. Fill in the docstring of `<name>/__init__.py`: what the radio is, its specs, what to install,
 and what you measured (the existing drivers show the shape). Add a row to the supported-devices table in the top-level
 README, and its page to `API_PAGES` in `tools/gen_docs.py` and under *Drivers* in `zensical.toml` (`python tools/builder.py -d` builds
-the site; `tests/unit/project/test_docs.py` checks both).
+the site; `tests/unit/policy/test_docs.py` checks both).
 
 ## Out of tree
 

@@ -12,7 +12,6 @@ import numpy as np
 import pytest
 
 from pysdrlib import Capabilities, Device, Range, err
-
 from support.devices import BY_NAME, fake_lib
 
 RATE = 2e6

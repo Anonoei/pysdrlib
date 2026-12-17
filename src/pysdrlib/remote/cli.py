@@ -25,15 +25,15 @@ import argparse
 import json
 import sys
 
-from ..base.antennas import format_antenna
-from .. import units
-from .. import settings as root_settings
-from . import frontends, protocol, settings
-from ..status import Status, short
+from .. import _env, units
 from .. import devices as devices_mod
+from .. import settings as root_settings
 from .._cli import record as file_record
 from .._cli.record import apply_settings
+from ..base.antennas import format_antenna
 from ..options import parse_setting, parse_value
+from ..status import Status, short
+from . import frontends, protocol, settings
 
 
 def _port_range(text):
@@ -264,7 +264,7 @@ def run_server(args):
     """`pysdrlib server`: host devices until Ctrl+C or SIGTERM. Logs to stderr (the journal, under systemd) or --log-file.
     --install-service installs the service instead (`service.install`, given `args.argv`: the options as typed)"""
     import logging
-    import os
+
     from .. import logger
     if args.install_service:
         from . import service
@@ -272,7 +272,7 @@ def run_server(args):
     if args.user or args.memory_max:
         raise SystemExit("error: --user and --memory-max go with --install-service")
     if args.uhd_log:   # UHD reads this when its library loads (the first scan), so set it before then
-        os.environ["UHD_LOG_CONSOLE_LEVEL"] = args.uhd_log
+        _env.put("UHD_LOG_CONSOLE_LEVEL", args.uhd_log)
     level = logging.DEBUG if args.verbose else logging.INFO
     try:
         logger.configure(level, timestamps=args.log_timestamps or bool(args.log_file), path=args.log_file,
@@ -295,9 +295,10 @@ def run_server(args):
 
 def _serve(args, log):
     import signal
-    from .server import Server
+
     from .. import err
     from .discovery import NotAdvertisable
+    from .server import Server
     devices = args.devices.split(",") if args.devices else None
     allowed = {}
     for spec in args.allow_arg:
@@ -346,6 +347,7 @@ def _serve(args, log):
 def run_relay(args):
     """`pysdrlib relay`: host a far device here until Ctrl+C, or until the far server stops answering"""
     import logging
+
     from .. import logger
     if args.verbose:
         logger.configure(logging.DEBUG)
@@ -413,7 +415,9 @@ def list_rows(res) -> tuple:
         serial = d.get("serial") or unit.get("serial")
         name = _radio_name(unit.get("label") or d.get("name") or d["type"], serial, d.get("description") or unit.get("description", ""))
         who = protocol.describe_client(d.get("program"), d.get("client"), "a client") if d["controlled"] else None
-        tuned = ", ".join(x for x in (_megas(d.get("freq"), "Hz"), _megas(d.get("rate"), "S/s"), d.get("wire")) if x)
+        at = d.get("tx") or d   # (a radio that only transmits: its transmit tuning, and no receive wire format)
+        parts = (_megas(at.get("freq"), "Hz"), _megas(at.get("rate"), "S/s"), None if "tx" in d else d.get("wire"))
+        tuned = ("tx " if "tx" in d else "") + ", ".join(x for x in parts if x)
         flags = [k for k, v in d.get("state", {}).items() if v and k != "open"]
         state = f"{'used by ' + who if who else 'open, free'}: {tuned}" + (f" ({', '.join(flags)})" if flags else "")
         rows.append((d["id"], d["type"], serial or "-", name, state))
@@ -447,9 +451,9 @@ def print_list(c):
 
 def run_discover(args):
     """`pysdrlib discover`: the servers announcing themselves here, and with --list what each has"""
-    from .discovery import discover
-    from .control import Client
     from . import protocol
+    from .control import Client
+    from .discovery import discover
     found = discover(args.timeout, all_versions=args.all_versions)
     if not found:
         print("no servers found (a server must run with --advertise, on this network)")

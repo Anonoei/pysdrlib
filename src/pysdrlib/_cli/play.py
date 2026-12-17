@@ -13,6 +13,7 @@ import numpy as np
 
 from .. import units
 
+
 def add_arguments(sub):
     """Add the `play` command to the `pysdrlib` command's subparsers"""
     p = sub.add_parser("play", help="look at a recording, play it in real time, or serve it like a radio",
@@ -90,6 +91,7 @@ def _db(power):
 def run(args, server=None) -> int:
     """`pysdrlib play`: returns the exit status. server(): the class `--serve` hosts with (`pysdrlib.remote.Server`)"""
     import pysdrlib
+
     from ..file import File
     if args.rate is not None and not args.rate > 0:
         raise SystemExit(f"error: --rate is above 0, not {args.rate:g}")
@@ -144,10 +146,11 @@ def _serve(args, open_args, server_class):
         Server = server_class()
     except ImportError as e:
         raise SystemExit(f"error: --serve needs pyzmq: pip install pysdrlib[remote] ({e})")
-    from .. import logger
     import logging
+
+    from .. import logger
     logger.configure(logging.INFO)
-    import zmq   # (there: the server's class was imported)
+    import zmq  # (there: the server's class was imported)
     try:
         hosting = Server(args.serve, devices=["file"])
     except (ValueError, OSError, zmq.ZMQError) as e:   # an endpoint that isn't one, or can't be bound

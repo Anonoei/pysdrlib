@@ -32,12 +32,12 @@ setter, so a radio on a server needs control (`claim()`) for all but `dc`. A pro
 is shown, say) beside these, and the values `dc` and `spectrum_inversion` set are this program's, not the radio's (a server's
 radio isn't changed by them).
 """
-import enum
 import math
 from dataclasses import asdict, dataclass
 from typing import Optional
 
 from . import logger, units
+from ._compat import StrEnum
 
 _log = logger.new("controls")
 
@@ -46,7 +46,7 @@ __all__ = ["Control", "Group", "GROUPS", "controls", "apply", "apply_noted", "la
 _ACRONYMS = {"dc": "DC", "iq": "IQ", "rf": "RF", "if": "IF", "bb": "BB", "agc": "AGC", "lna": "LNA", "vga": "VGA", "pps": "PPS",
              "gpio": "GPIO", "adc": "ADC", "lo": "LO", "ddc": "DDC", "dac": "DAC", "fpga": "FPGA", "lvds": "LVDS", "snr": "SNR",
              "pll": "PLL", "tcxo": "TCXO", "ocxo": "OCXO"}
-class Group(enum.StrEnum):
+class Group(StrEnum):
     """Where a control is shown (`Control.group`), in the order a view lists them: a string like any, so `"Gain"` is `Group.GAIN`"""
     TUNING = "Tuning"
     GAIN = "Gain"
@@ -223,7 +223,7 @@ def _set_inversion(dev, value, text, ch):
 
 def _set_gain(dev, value, text, ch):
     parsed = units.parse_gain(text) if isinstance(text, str) else text
-    if parsed in units.GainMode:   # (a mode, with the headroom it keeps)
+    if parsed in tuple(units.GainMode):   # (a mode, with the headroom it keeps)
         return _set_gain_mode(dev, value, parsed, ch)
     return dev.set_rx_gain(parsed, channel=ch, flush=True)
 

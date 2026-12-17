@@ -9,12 +9,11 @@ import numpy as np
 import pytest
 
 import pysdrlib
-from pysdrlib import units
-from pysdrlib import RxMeta, err
+from pysdrlib import RxMeta, err, units
 from pysdrlib.base import caps as caps_mod
 from pysdrlib.sim import Sim
-
 from support.devices import BY_NAME, fake_lib
+
 
 def sim(rate=1e6, realtime=True, block=4096):
     s = Sim(realtime=realtime, block_samples=block)

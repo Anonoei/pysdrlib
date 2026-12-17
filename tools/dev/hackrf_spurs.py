@@ -15,7 +15,6 @@ import collections
 import pathlib
 
 import numpy as np
-
 from rfcheck import add_device_args, open_device
 
 FREQS = (16e6, 50e6, 100e6, 480e6, 2680e6, 5160e6)   # strong spurs of an empty-port sweep

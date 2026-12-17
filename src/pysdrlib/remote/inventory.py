@@ -5,11 +5,8 @@ The decisions are functions of what they are given; `Attached` keeps what the la
 import collections
 import threading
 
-from .. import choose
-from .. import devices
-from .. import err
+from .. import choose, devices, err
 from . import protocol
-
 
 # Arguments that say which unit to open. A driver may put one into a vendor device string ("serial=...,addr=..."), where a
 # "," or "=" in it would add arguments of the client's choosing: so these are held to being what their name says

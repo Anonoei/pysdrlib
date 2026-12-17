@@ -41,20 +41,34 @@ import contextlib
 import importlib
 import inspect
 import os
-from pathlib import Path
 import re
 import sys
 import tempfile
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Optional
 
-from . import err, logger
-from .base.device import Device
-from . import _registry
-from ._registry import (   # noqa: F401 (the registry's names are read from here)
-    NOT_DRIVERS, packages, ENTRY_POINT_GROUP, register, unregister, families, members, family_of,
-    is_a, accepts, require_type, describe_drivers, no_unit, resolve, ls, needs_hardware, get,
+from . import _registry, err, logger
+from ._registry import (  # noqa: F401 (the registry's names are read from here)
+    ENTRY_POINT_GROUP,
+    NOT_DRIVERS,
+    accepts,
+    describe_drivers,
+    families,
+    family_of,
+    get,
+    is_a,
+    ls,
+    members,
+    needs_hardware,
+    no_unit,
+    packages,
+    register,
+    require_type,
+    resolve,
+    unregister,
 )
+from .base.device import Device
 
 _log = logger.new("devices")
 
@@ -209,8 +223,9 @@ def unanswered(found=None, held=(), root=None) -> list:
     brings it back). found: what `find()` returned (None: asked now). held: serials of radios this process has open
     (a server's), which a driver doesn't list either"""
     import os
-    from .base import usb
+
     from ._ext.utils import no_build
+    from .base import usb
     if found is None:
         found = find()
     missing = set(unbuilt())
@@ -251,8 +266,8 @@ def unanswered(found=None, held=(), root=None) -> list:
 
 def _on_usb(driver: str) -> bool:
     """`driver`'s radios are on USB (a stream, a file or a network radio is not "attached")"""
-    from .base import usb
     from ._ext.utils import no_build
+    from .base import usb
     try:
         with no_build():
             return bool(usb.ids_of(getattr(get(driver), "Device", None)))
@@ -487,7 +502,7 @@ def open(what=None, serial=None, *, label=None, need=None, want=None, program=No
 
     With `what` None, `$PYSDRLIB_RADIO` (a driver or target) is opened when it is set: `PYSDRLIB_RADIO=radiohost/` points
     every program that opens "a radio" at a server's"""
-    from . import targets, _env
+    from . import _env, targets
     if what is None and serial is None and label is None:
         what = _env.get(targets.RADIO_ENV).strip() or None
     chosen = {k: v for k, v in (("label", label), ("need", need), ("want", want)) if v is not None}

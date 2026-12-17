@@ -33,6 +33,7 @@ def test_the_antennas_are_lines():
 
 def test_a_radio_says_what_it_can_do_apart_from_what_the_library_has():
     import pytest
+
     from pysdrlib.base._device_info import _CAN
     with pysdrlib.open("sim", realtime=False) as sdr:
         found = sdr.abilities()

@@ -1,11 +1,10 @@
 """`Device`'s gain: the one value, its stages, and the modes"""
 import time
-from .. import err
-from .. import units
-from . import gainsearch as _capture
-from . import gain as _gain
-from . import track as _track
 
+from .. import err, units
+from . import gain as _gain
+from . import gainsearch as _capture
+from . import track as _track
 
 _CLIPPED = ("clipping", "the converter overloaded")   # the reasons that hold the gain below the one that clipped
 

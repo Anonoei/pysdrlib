@@ -86,6 +86,7 @@ def test_the_browser_is_in_the_api():
 def test_usb_events_wait_is_a_plain_wait_without_messages():
     import threading
     import time
+
     from pysdrlib.radios import UsbEvents
     usb = UsbEvents()
     stop = threading.Event()
@@ -100,6 +101,7 @@ def test_usb_events_wait_is_a_plain_wait_without_messages():
 
 def test_a_browser_can_start_on_its_own_thread_pause_and_change_servers():
     import time
+
     import pysdrlib
     from pysdrlib import RadioBrowser
     seen, errors = [], []

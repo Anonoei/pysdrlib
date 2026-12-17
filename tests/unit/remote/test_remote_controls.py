@@ -1,15 +1,16 @@
 """The generic controls, channels, transmit and streams over a server"""
 import sys
 import time
+
 import numpy as np
 import pytest
+
 zmq = pytest.importorskip("zmq")
 import pysdrlib
-from pysdrlib import units
-from pysdrlib import err
+from pysdrlib import err, units
 from pysdrlib.remote import Client, RemoteDevice, Server, protocol
 from pysdrlib.remote.cli import main as cli
-from support.remote_rigs import server, dev   # noqa: F401 (fixtures are used by name)
+from support.remote_rigs import dev, server  # noqa: F401 (fixtures are used by name)
 
 
 class TestGenericControlsRemotely:

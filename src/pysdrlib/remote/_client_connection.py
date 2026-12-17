@@ -3,13 +3,13 @@ import socket
 import threading
 import time
 import weakref
+
 import zmq
+
 from .. import err
 from ..base import lifetime
-from ..base.stream import RxEvent, SETTING_KINDS
-from . import protocol
-from . import receive
-from . import settings
+from ..base.stream import SETTING_KINDS, RxEvent
+from . import protocol, receive, settings
 from .control import Channel, hello
 
 _UNREACHABLE = (TimeoutError, err.Lost, zmq.ZMQError, ConnectionError)   # a server that does not answer, or is gone
@@ -98,7 +98,7 @@ class _Connection:
         res = self._c2.request(protocol.Op.OPEN_TAP, wait=max(self._c2.timeout, settings.client.OPEN_TIMEOUT), device=self.id,
                                token=self.token, offset=float(offset), rate=None if rate is None else float(rate),
                                channel=int(channel), program=self.program)
-        from .client import RemoteDevice, RemoteTap   # (it is made of this module)
+        from .client import RemoteDevice, RemoteTap  # (it is made of this module)
         dev = RemoteDevice(self.address, id=res["device"], timeout=self.timeout, transport=self.transport, program=self.program)
         try:
             dev.open()   # (attached: the controller's token is the one the server made for this client)
@@ -293,25 +293,27 @@ class _Connection:
                     dev = ref()
                     if dev is None:
                         break
-                    token = dev.token
+                    token, dev_id = dev.token, dev.id
+                    dev = None      # not held while the server answers, or between pings
                     if token is None:
                         break
                     try:
-                        ch.request(protocol.Op.PING, device=dev.id, token=token)
+                        ch.request(protocol.Op.PING, device=dev_id, token=token)
                     except (err.NotController, err.NoDevice) as e:
-                        dev._lost_control(token, e)
+                        dev = ref()
+                        if dev is not None:
+                            dev._lost_control(token, e)
                         break
                     except Exception as e:
                         if failing is None:
                             failing = time.monotonic()
-                            log.warning("%s: the server doesn't answer heartbeats (%s); still trying", dev.id, e)
+                            log.warning("%s: the server doesn't answer heartbeats (%s); still trying", dev_id, e)
                         else:
                             log.debug("heartbeat failed: %s", e)
                     else:
                         if failing is not None:
-                            log.info("%s: the server answers again, after %.0f s", dev.id, time.monotonic() - failing)
+                            log.info("%s: the server answers again, after %.0f s", dev_id, time.monotonic() - failing)
                             failing = None
-                    dev = None      # not held while waiting
             finally:
                 ch.close()
         self._beat = threading.Thread(target=beat, name="pysdrlib-heartbeat", daemon=True)

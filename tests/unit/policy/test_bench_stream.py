@@ -3,6 +3,7 @@ import importlib.util
 import sys
 
 import pytest
+
 from support.paths import ROOT
 
 sys.path.insert(0, str(ROOT / "tools"))

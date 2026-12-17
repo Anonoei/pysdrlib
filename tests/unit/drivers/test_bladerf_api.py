@@ -2,12 +2,11 @@
 import numpy as np
 import pytest
 
-from support.devices import BY_NAME, BLADERF_FAKE, FakeDevice
+from support.devices import BLADERF_FAKE, BY_NAME, FakeDevice
 
 pytest.importorskip("pysdrlib.bladerf", exc_type=ImportError)
 
-from pysdrlib import units
-from pysdrlib import err
+from pysdrlib import err, units
 from pysdrlib.bladerf import Device as BladeRF
 
 config = BladeRF.CAPS

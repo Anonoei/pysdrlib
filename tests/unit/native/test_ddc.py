@@ -6,8 +6,8 @@ import threading
 import numpy as np
 import pytest
 
-from pysdrlib.base import settings
 from pysdrlib import err, units
+from pysdrlib.base import settings
 from pysdrlib.base.caps import Range
 from pysdrlib.base.lib import _samples
 from pysdrlib.sim import Sim

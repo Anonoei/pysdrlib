@@ -18,18 +18,19 @@ The `hardware` group streams from whichever supported devices are plugged in (se
 import argparse
 import gc
 import io
-import sys
 import platform
 import statistics
 import subprocess
+import sys
 import time
 import warnings
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Callable, Optional
 
 import numpy as np
-from pathlib import Path
+
 from pysdrlib import units
 
 N = 131072            # complex samples in one HackRF USB transfer (256 KiB)
@@ -424,6 +425,7 @@ for _name in _FORMATS_WRITE:
 def _(quick):
     """File.read vs reading the same chunk straight from the format"""
     import tempfile
+
     from pysdrlib.base import Formats
     from pysdrlib.file import File
     tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".bin")
@@ -517,7 +519,7 @@ for _name, _hw in HARDWARE.items():
 # ------------------------------------------------------------------ results, command line
 def record(results):
     """A `_bench.Record` of `run`'s results: each time in µs, each gauge in its unit. (The overheads against numpy are
-    ratios of times of a microsecond or less, too noisy to compare runs by: tests/unit/project/test_benchmarks.py bounds them)"""
+    ratios of times of a microsecond or less, too noisy to compare runs by: tests/unit/policy/test_benchmarks.py bounds them)"""
     import _bench
     rec = _bench.Record("overhead")
     for name, e in results.items():

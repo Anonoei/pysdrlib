@@ -34,16 +34,16 @@ pysdrlib (`get_include`, `require`).
 | `pysdrlib.testing`, `pysdrlib.contributing`, `pysdrlib.scaffold` | Adding a driver for a new radio: the checks, the guide, the skeleton |
 """
 
-__version__ = "0.11.0"
+__version__ = "0.11.1"
 # What the library's calls are, as one number a program can ask (`has`, `require_api`) in place of a version: raised by one
 # whenever `Device`'s public calls change (a call or a keyword added; one removed is a breaking change: see the changelog's
 # Upgrading). A policy test fails until it is, and `python tools/api_level.py` records the new shape
 API_LEVEL = 2   # 1: 0.10.0; 2: gain modes everywhere, tune_rx, set_rx_channels, stimulate, read(at_gain=), sweep(like=)...
 __author__ = "Anonoei <to+dev@an0.us>"
 
-import importlib
-import re
-from typing import TYPE_CHECKING
+import importlib  # noqa: E402
+import re  # noqa: E402
+from typing import TYPE_CHECKING  # noqa: E402
 
 # Imported when first used, so `from pysdrlib import units` (say) doesn't wait for numpy and the rest
 _EXPORTS = {name: module for module, names in (
@@ -64,21 +64,21 @@ _EXPORTS = {name: module for module, names in (
 ) for name in names}
 
 if TYPE_CHECKING:
-    from . import err, warn, devices, options, units, status, images
-    from .base.formats import Formats
-    from .base.device import Device
-    from .file import File, FileSink, PreRoll
-    from .devices import device, find, open, capabilities, register, DeviceInfo
-    from .targets import discover, Radio
-    from .radios import RadioBrowser
-    from .base.caps import Capabilities, Range, Setting, Chain
-    from .base.convert import SampleFormat, sample_format
-    from .base.stream import RxMeta, RxContext, Event, RxEvent
-    from .recording import record, Recording
-    from .group import RxGroup, TxGroup
-    from .base.gain import clip_fraction, CLIP_LEVEL
-    from .base.antennas import format_antenna
+    from . import devices, err, images, options, status, units, warn
     from ._include import get_include
+    from .base.antennas import format_antenna
+    from .base.caps import Capabilities, Chain, Range, Setting
+    from .base.convert import SampleFormat, sample_format
+    from .base.device import Device
+    from .base.formats import Formats
+    from .base.gain import CLIP_LEVEL, clip_fraction
+    from .base.stream import Event, RxContext, RxEvent, RxMeta
+    from .devices import DeviceInfo, capabilities, device, find, open, register
+    from .file import File, FileSink, PreRoll
+    from .group import RxGroup, TxGroup
+    from .radios import RadioBrowser
+    from .recording import Recording, record
+    from .targets import Radio, discover
 
 def __getattr__(name):
     if name in _EXPORTS:
@@ -129,6 +129,7 @@ def has(feature: str) -> bool:
     (`Capabilities` says that)"""
     import dataclasses
     import inspect
+
     from .base.device import Device
     parts = str(feature).split(".")
     if not all(parts) or any(p.startswith("_") for p in parts):

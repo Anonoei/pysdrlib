@@ -13,10 +13,8 @@ import time
 
 import zmq
 
-from .. import err
-from .. import logger
-from . import protocol
-from . import settings
+from .. import err, logger
+from . import protocol, settings
 from ._server_common import take_request, unpack_request
 from .publisher import Publisher
 
@@ -341,6 +339,12 @@ class DeviceWorker:
         return {"state": dict(dev.state), "freq": dev.get_rx_freq(), "rate": dev.get_rx_sample_rate(),
                 "rx_channels": list(dev.rx_channels), "tx_channels": list(dev.tx_channels)}
 
+    def _tx_tuning(self, caps) -> dict:
+        """`{"tx": {"freq", "rate"}}` for a radio with no receiver, whose receive tuning says nothing"""
+        if caps.channels.get("rx", 0) or not caps.channels.get("tx", 0):
+            return {}
+        return {"tx": {"freq": self.device.get_tx_freq(), "rate": self.device.get_tx_sample_rate()}}
+
     def _look(self):
         """-> (what `status` says of the device, whether it was busy). While a call into the device is under way (a slow
         stop_rx...), what was last seen of it"""
@@ -350,14 +354,15 @@ class DeviceWorker:
         try:
             self.caps_seen = self.device.caps
             self._last_look = {"name": type(self.device).NAME, **self._now(), "serial": self.serial(),
-                               "chains": _chain_list(self.caps_seen), "description": self.caps_seen.description}
+                               "chains": _chain_list(self.caps_seen), "description": self.caps_seen.description,
+                               **self._tx_tuning(self.caps_seen)}
             return self._last_look, False
         finally:
             self.lock.release()
 
     def status(self) -> dict:
         """What `list` shows clients: id, type, name, state, frequency, sample rate, channels, wire format, chains, serial,
-        description, health and who controls it (`program`, and `client`, the address it last spoke from). `busy` is set when the device is in a call, and the rest is as last seen"""
+        description, `tx` (the transmit frequency and rate of a radio with no receiver), health and who controls it (`program`, and `client`, the address it last spoke from). `busy` is set when the device is in a call, and the rest is as last seen"""
         seen, busy = self._look()
         out = {"id": self.id, "type": self.type, **seen, "wire": protocol.wire_name(self.wire), "health": self.health,
                "controlled": self.token is not None, "program": self.program, "client": self.controller_peer if self.token else None,

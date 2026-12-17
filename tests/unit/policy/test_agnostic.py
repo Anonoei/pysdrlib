@@ -7,8 +7,7 @@ import re
 import numpy as np
 import pytest
 
-from pysdrlib import units
-from pysdrlib import err
+from pysdrlib import err, units
 from pysdrlib.base import convert
 from pysdrlib.base.caps import Capabilities, GainStage, Range
 from pysdrlib.base.device import Device
