@@ -293,25 +293,27 @@ class _Connection:
                     dev = ref()
                     if dev is None:
                         break
-                    token = dev.token
+                    token, dev_id = dev.token, dev.id
+                    dev = None      # not held while the server answers, or between pings
                     if token is None:
                         break
                     try:
-                        ch.request(protocol.Op.PING, device=dev.id, token=token)
+                        ch.request(protocol.Op.PING, device=dev_id, token=token)
                     except (err.NotController, err.NoDevice) as e:
-                        dev._lost_control(token, e)
+                        dev = ref()
+                        if dev is not None:
+                            dev._lost_control(token, e)
                         break
                     except Exception as e:
                         if failing is None:
                             failing = time.monotonic()
-                            log.warning("%s: the server doesn't answer heartbeats (%s); still trying", dev.id, e)
+                            log.warning("%s: the server doesn't answer heartbeats (%s); still trying", dev_id, e)
                         else:
                             log.debug("heartbeat failed: %s", e)
                     else:
                         if failing is not None:
-                            log.info("%s: the server answers again, after %.0f s", dev.id, time.monotonic() - failing)
+                            log.info("%s: the server answers again, after %.0f s", dev_id, time.monotonic() - failing)
                             failing = None
-                    dev = None      # not held while waiting
             finally:
                 ch.close()
         self._beat = threading.Thread(target=beat, name="pysdrlib-heartbeat", daemon=True)
