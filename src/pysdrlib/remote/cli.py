@@ -26,7 +26,7 @@ import json
 import sys
 
 from ..base.antennas import format_antenna
-from .. import units
+from .. import _env, units
 from .. import settings as root_settings
 from . import frontends, protocol, settings
 from ..status import Status, short
@@ -264,7 +264,6 @@ def run_server(args):
     """`pysdrlib server`: host devices until Ctrl+C or SIGTERM. Logs to stderr (the journal, under systemd) or --log-file.
     --install-service installs the service instead (`service.install`, given `args.argv`: the options as typed)"""
     import logging
-    import os
     from .. import logger
     if args.install_service:
         from . import service
@@ -272,7 +271,7 @@ def run_server(args):
     if args.user or args.memory_max:
         raise SystemExit("error: --user and --memory-max go with --install-service")
     if args.uhd_log:   # UHD reads this when its library loads (the first scan), so set it before then
-        os.environ["UHD_LOG_CONSOLE_LEVEL"] = args.uhd_log
+        _env.put("UHD_LOG_CONSOLE_LEVEL", args.uhd_log)
     level = logging.DEBUG if args.verbose else logging.INFO
     try:
         logger.configure(level, timestamps=args.log_timestamps or bool(args.log_file), path=args.log_file,

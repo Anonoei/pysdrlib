@@ -115,7 +115,7 @@ The package map, file by file, is in `AGENTS.md`.
 | a way of receiving (an override of the `_rx_*` hooks) | the override, and its entry in `RIGS` of `tests/unit/base/test_receive_contract.py` |
 | a change to the remote protocol | `remote/protocol.py`, then the ends that speak it: `server.py`/`worker.py`/`publisher.py` and `client.py`/`control.py`/`receive.py`; its tests take `transport` |
 | a tuning value | the package's `settings.py`, in the class of the module that reads it |
-| an environment variable pysdrlib reads | `pysdrlib._env` at the call that needs it, and the docstring that documents it |
+| an environment variable pysdrlib reads or sets | `pysdrlib._env` at the call that needs it (nothing else touches `os.environ`: a test checks), and the docstring that documents it |
 | an API page | `API_PAGES` in `tools/gen_docs.py`, and the nav in `zensical.toml` |
 
 ### Adding a driver

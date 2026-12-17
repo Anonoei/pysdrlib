@@ -64,7 +64,7 @@ pysdrlib info                     # this installation: libraries, udev, radios, 
 | `recording.py`, `status.py` | `pysdrlib.record` (what `pysdrlib record` runs); the progress line. Both public |
 | `err.py`, `warn.py`, `logger.py` | pysdrlib's exceptions, warnings and loggers |
 | `settings.py`, `<package>/settings.py` | Tuning values, a class a module (`docs/contributing.md`, Settings) |
-| `_env.py` | The one reader of environment variables |
+| `_env.py` | The one place environment variables are read and written |
 | `_compat.py` | What the oldest supported Python lacks (`StrEnum`, `warnings.warn`'s `skip_file_prefixes`), once |
 | `udev.py`, `_update.py` | `pysdrlib udev` and `pysdrlib update` |
 | `info.py`, `bench.py` | `pysdrlib info` (what is installed and ready, with the fix for what isn't) and `pysdrlib bench` (format and drive speed); public, so a program's own report embeds them |

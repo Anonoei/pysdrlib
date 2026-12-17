@@ -10,7 +10,7 @@ import json
 import sys
 from pathlib import Path
 
-RECORD = Path(__file__).resolve().parent.parent / "tests" / "unit" / "project" / "api_level.json"
+RECORD = Path(__file__).resolve().parent.parent / "tests" / "unit" / "policy" / "api_level.json"
 
 
 def _keywords(call):
