@@ -8,7 +8,7 @@ How pysdrlib is built and how to add to it. The design is in the package docstri
 |---|---|
 | What a package, module or call is and why (design, contracts) | its docstring: the API pages render it |
 | How to use pysdrlib for a task | a guide in `docs/guide/`, embedding a script from `examples/` with `--8<-- "examples/<name>.py:section"` |
-| A runnable, self-checking demonstration | `examples/<name>.py`, run by `tests/unit/project/test_examples.py` |
+| A runnable, self-checking demonstration | `examples/<name>.py`, run by `tests/unit/policy/test_examples.py` |
 | What agents need first | `AGENTS.md`; `llms.txt` / `llms-full.txt` are generated from it and the docstrings |
 | What changed per release | `CHANGELOG.md` |
 
@@ -139,7 +139,7 @@ length is a setting (`tools/bench_stream.py` measures them). Never edit a snapsh
 
 ## Design rules
 
-For new and changed code. `tests/unit/project/test_encapsulation.py` checks these, with lists of what broke the first two when it was
+For new and changed code. `tests/unit/policy/test_encapsulation.py` checks these, with lists of what broke the first two when it was
 written: the lists only shrink.
 
 1. Nothing outside a class reads or writes its `_names`, and nothing outside a package imports its `_names` (the root
@@ -157,7 +157,7 @@ The C++ lives in `csrc/pysdrlib_native/` (a driver's wrapper and the shared stre
 ## Settings
 
 A number someone might tune (a timeout, a limit, a block size) goes in its package's `settings.py` (`pysdrlib/settings.py`
-for the root modules), in a class named after the module that reads it, with its comment. `tests/unit/project/test_settings.py`
+for the root modules), in a class named after the module that reads it, with its comment. `tests/unit/policy/test_settings.py`
 checks:
 
 - Read it through the module, where it is used: `from . import settings`, then `settings.server.LEASE`. A name
@@ -185,7 +185,7 @@ in `tests/support/`. A test file's name is unique across the folders.
 - `pytest -n auto` runs the tests in parallel, as CI and `python tools/builder.py -t` do: half the cores (all of them
   on CI), or `PYSDRLIB_TEST_WORKERS`. Plain `pytest` runs one at a time, which suits debugging a test.
 - `pytest -m benchmark` runs the timing-sensitive checks, which are left out by default.
-- `tests/unit/project/test_examples.py` runs every script in `examples/`; `tests/unit/project/test_docs.py` checks the docs are complete.
+- `tests/unit/policy/test_examples.py` runs every script in `examples/`; `tests/unit/policy/test_docs.py` checks the docs are complete.
 
 ### Benchmarks
 

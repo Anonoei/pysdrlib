@@ -1,8 +1,8 @@
 """The shape of `Device`'s public calls, hashed: what `pysdrlib.API_LEVEL` is raised for.
 
-    python tools/api_level.py          # record the shape and the level (tests/unit/project/api_level.json)
+    python tools/api_level.py          # record the shape and the level (tests/unit/policy/api_level.json)
 
-tests/unit/project/test_api_shape.py fails when the calls changed and the recorded level is still `pysdrlib.API_LEVEL`:
+tests/unit/policy/test_api_shape.py fails when the calls changed and the recorded level is still `pysdrlib.API_LEVEL`:
 raise it, then run this."""
 import hashlib
 import inspect

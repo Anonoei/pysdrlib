@@ -16,7 +16,7 @@ python tools/builder.py -c         # compile the extensions in place
 python tools/builder.py -t         # pytest (no hardware needed)
 python tools/builder.py -d         # docs site into site/ (+ llms.txt, llms-full.txt)
 python tools/gen_contracts.py     # docs/guide/contracts.md: which calls wait, raise and clamp, read from the code
-python tools/api_level.py         # record Device's calls after raising pysdrlib.API_LEVEL (tests/unit/project/api_level.json)
+python tools/api_level.py         # record Device's calls after raising pysdrlib.API_LEVEL (tests/unit/policy/api_level.json)
 pytest -n auto                    # in parallel (what CI runs): skips are fine, failures are not
 PYSDRLIB_HW=1 pytest              # plus hardware tests, each skipping if its radio is absent
 PYSDRLIB_HW=1 PYSDRLIB_TX=1 pytest  # plus the ones that transmit (marked `transmit`)
@@ -162,7 +162,7 @@ of a feature that was here; most of what was asked of this library was the other
 - No backwards-compatibility aliases: rename, then fix the callers.
 - Docs have one home per kind:
   - concepts and reference live in docstrings, which are the API pages
-  - how-to lives in `docs/guide/*.md`, which embed `examples/*.py` (tested by `tests/unit/project/test_examples.py`)
+  - how-to lives in `docs/guide/*.md`, which embed `examples/*.py` (tested by `tests/unit/policy/test_examples.py`)
   - orientation lives here
   - what changed per release lives in `CHANGELOG.md` (the site's Changelog page): add a line under the unreleased
     version for anything a user would notice, breaking changes first
