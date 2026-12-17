@@ -42,12 +42,13 @@ line) as it was, and a project declares its own the same way:
     parse_baud = units.Quantity("a symbol rate such as 50k", unit="Bd", minimum=0)
     parse_wide = units.parse_hz.extend(prefixes={"T": 10**12})
 """
-from ._compat import StrEnum
 import argparse
 import functools
 import math
 import re
 from decimal import Decimal
+
+from ._compat import StrEnum
 
 __all__ = ["UnitError", "Quantity", "PREFIXES", "parse_hz", "parse_count", "parse_time", "parse_size", "parse_rate",
            "parse_db", "parse_gain", "parse_range", "dB", "format"]

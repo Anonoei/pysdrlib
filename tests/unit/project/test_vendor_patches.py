@@ -1,13 +1,14 @@
 """pysdrlib's patches to vendored libraries (tools/vendor/<name>/patches/*.patch) are in the snapshots and named there"""
 import shutil
 import subprocess
+
+import pytest
+from support.paths import ROOT
+
 try:
     import tomllib
 except ImportError:   # Python 3.10
     import tomli as tomllib
-
-import pytest
-from support.paths import ROOT
 
 PATCHES = sorted((ROOT / "tools" / "vendor").glob("*/patches/*.patch"))
 

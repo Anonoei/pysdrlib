@@ -16,11 +16,12 @@ import argparse
 import os
 import shutil
 import sys
+from pathlib import Path
+
 try:
     import tomllib
 except ImportError:   # Python 3.10
     import tomli as tomllib
-from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 DOCS = ROOT / "docs"

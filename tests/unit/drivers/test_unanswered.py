@@ -174,3 +174,13 @@ def test_a_radio_that_only_transmits_is_listed_with_its_transmit_tuning():
               "tx": {"freq": 915e6, "rate": 1e6}}
     _, rows, _ = list_rows({"devices": [device], "available": []})
     assert rows[0][4] == "open, free: tx 915 MHz, 1 MS/s"
+
+
+@pytest.mark.parametrize("channels, said", [({"tx": 1}, True), ({"rx": 1, "tx": 1}, False), ({"rx": 1}, False)],
+                         ids=["tx only", "both", "rx only"])
+def test_a_server_says_transmit_tuning_only_of_a_radio_with_no_receiver(channels, said):
+    pytest.importorskip("zmq")
+    from pysdrlib.remote.worker import DeviceWorker
+    device = SimpleNamespace(get_tx_freq=lambda: 915e6, get_tx_sample_rate=lambda: 1e6)
+    out = DeviceWorker._tx_tuning(SimpleNamespace(device=device), SimpleNamespace(channels=channels))
+    assert out == ({"tx": {"freq": 915e6, "rate": 1e6}} if said else {})

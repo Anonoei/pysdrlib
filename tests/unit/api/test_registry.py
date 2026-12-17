@@ -4,13 +4,14 @@ No hardware: the plugins are classes made here. (tcpiq: tests/unit/streams/test_
 """
 import importlib
 import sys
+from importlib.metadata import EntryPoint
+
+import pytest
+
 try:
     import tomllib
 except ImportError:   # Python 3.10
     import tomli as tomllib
-from importlib.metadata import EntryPoint
-
-import pytest
 
 import pysdrlib
 from pysdrlib import _registry, devices, err, scaffold, testing
