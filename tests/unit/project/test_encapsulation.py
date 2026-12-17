@@ -23,7 +23,7 @@ CYCLES = """
 """
 
 # What `base/` may import of pysdrlib: itself and the root modules that import nothing above it
-BELOW_BASE = {"base", "_env", "err", "warn", "logger", "units"}
+BELOW_BASE = {"base", "_compat", "_env", "err", "warn", "logger", "units"}
 
 FILES = {p.relative_to(SRC).as_posix(): ast.parse(p.read_text(encoding="utf-8"))
          for p in sorted(SRC.rglob("*.py")) if not SKIP & set(p.relative_to(SRC).parts)}

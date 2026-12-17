@@ -9,7 +9,7 @@ description = "wrapper for hardware SDRs"
 readme = "README.md"
 license = "GPL-3.0-or-later"
 license-files = ["LICENSE"]
-requires-python = ">=3.12"
+requires-python = ">=3.10"
 authors = [
     {name = "Anonoei", email="to+dev@an0.us"}
 ]
@@ -23,13 +23,19 @@ classifiers = [
 
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
     "Programming Language :: C++",
     "Programming Language :: C",
 
     "Operating System :: OS Independent",
 ]
 keywords = ["anonoei", "sdr"]
-dependencies = ["numpy>=2.0"]
+dependencies = ["numpy>=2.0", "tomli>=1.1; python_version < '3.11'"]
 
 [project.optional-dependencies]
 remote = ["pyzmq", "zeroconf"]
@@ -72,7 +78,7 @@ push = false
 
 [tool.cibuildwheel]
 # glibc Linux and 64-bit Windows only. A wheel carries the vendor libraries (tools/bundle.py)
-build = "cp312-* cp313-* cp314-*"
+build = "cp310-* cp311-* cp312-* cp313-* cp314-* cp315-*"
 skip = "*-musllinux_* *-win32"
 test-command = 'python -c "import pysdrlib; from pysdrlib.base.lib import _samples"'
 

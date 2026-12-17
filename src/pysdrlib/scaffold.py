@@ -236,7 +236,7 @@ name = "pysdrlib-@DIST@"
 version = "0.1.0"
 description = "TODO: one line on the radio. A pysdrlib driver"
 readme = "README.md"
-requires-python = ">=3.12"
+requires-python = ">=3.10"
 dependencies = ["pysdrlib"]
 
 # This is how pysdrlib learns of the driver: once installed, pysdrlib.find / open / ls know "@NAME@".

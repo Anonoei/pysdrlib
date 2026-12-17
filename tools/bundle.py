@@ -64,7 +64,10 @@ def source(name: str, work: Path) -> Path:
         urllib.request.urlretrieve(url, part)
         part.rename(archive)
     with open(archive, "rb") as f:
-        digest = hashlib.file_digest(f, "sha256").hexdigest()
+        h = hashlib.sha256()   # (hashlib.file_digest is 3.11)
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+        digest = h.hexdigest()
     if digest != sha256:
         sys.exit(f"error: {archive} has sha256 {digest}, not {sha256}")
     folder = work / archive.name.split(".tar")[0]

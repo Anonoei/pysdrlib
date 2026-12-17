@@ -4,7 +4,10 @@ No hardware: the plugins are classes made here. (tcpiq: tests/unit/streams/test_
 """
 import importlib
 import sys
-import tomllib
+try:
+    import tomllib
+except ImportError:   # Python 3.10
+    import tomli as tomllib
 from importlib.metadata import EntryPoint
 
 import pytest

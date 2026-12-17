@@ -74,7 +74,7 @@ restart after changing them (this disconnects clients, and a client opened with 
 
 ## On Windows
 
-Install [Python](https://www.python.org/downloads/windows/) 3.12 or later and Microsoft's
+Install [Python](https://www.python.org/downloads/windows/) 3.10 or later and Microsoft's
 [Visual C++ Redistributable](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist). The wheel carries the
 radios' libraries, so there is nothing to build. A radio needs the WinUSB driver: a HackRF gets it by itself, an RTL-SDR
 needs [Zadig](https://zadig.akeo.ie/) ([Installing](installing.md)).

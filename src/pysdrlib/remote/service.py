@@ -48,7 +48,10 @@ def user_unit() -> Path:
 
 def config_args(path) -> list:
     """The command line options a config file stands for. Raises SystemExit saying what is wrong with it"""
-    import tomllib
+    try:
+        import tomllib
+    except ImportError:   # Python 3.10
+        import tomli as tomllib
     try:
         with open(path, "rb") as f:
             data = tomllib.load(f)

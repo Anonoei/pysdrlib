@@ -397,7 +397,7 @@ def test_connect_without_an_address_uses_the_best_server(two_servers):
 @pytestmark_zmq
 def test_connect_without_an_address_finds_a_hosted_id(two_servers):
     servers, _ = two_servers
-    owner = pysdrlib.open(f"{servers["plain"].endpoint}/sim", init_kwargs=SIM)
+    owner = pysdrlib.open(f"{servers['plain'].endpoint}/sim", init_kwargs=SIM)
     try:
         view = pysdrlib.open(f"*/{owner.id}")
         try:

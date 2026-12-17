@@ -39,7 +39,10 @@ import subprocess
 import sys
 import tarfile
 import tempfile
-import tomllib
+try:
+    import tomllib
+except ImportError:   # Python 3.10
+    import tomli as tomllib
 import urllib.request
 from pathlib import Path
 

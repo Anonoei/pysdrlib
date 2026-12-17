@@ -3,6 +3,16 @@
 What changed in each release, newest first. Each release is tagged `vX.Y.Z` on GitHub, and the same version is on
 PyPI.
 
+## Unreleased
+
+### Added
+
+- Python 3.10, 3.11 and 3.15: pysdrlib runs on 3.10 to 3.15, with wheels for each. On 3.10 it installs `tomli`.
+
+### Fixed
+
+- A server's `list` shows a radio that only transmits with its transmit frequency and rate, not receive tuning it doesn't have.
+
 ## 0.11.0 (2026-12-13)
 
 A program that shows a radio's controls, tracks its gain or sweeps across it stops working around what the library left to it:

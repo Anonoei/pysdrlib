@@ -15,6 +15,7 @@ first capture has no `core:datetime` but a later one does, the first sample's ti
 rate.
 Only single-channel, little-endian recordings in a datatype `Formats` has (see `Formats.sigmf`).
 """
+import os
 import datetime as _dt
 import json
 from bisect import bisect_right
@@ -269,7 +270,7 @@ def write(path, fmt, rate=None, captures=(), datetime=None, annotations=(), extr
     try:
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(doc, f, indent=2, default=_plain)
-        retry_busy(tmp.replace, meta_path)
+        retry_busy(os.replace, tmp, meta_path)   # (not Path.replace: 3.10 binds os.replace at import)
     except BaseException:   # (a full disk: no half-written file left behind)
         tmp.unlink(missing_ok=True)
         raise

@@ -214,7 +214,7 @@ class ShmStream:
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as f:
                 json.dump(self.manifest, f)
-            retry_busy(tmp.replace, self.path)
+            retry_busy(os.replace, tmp, self.path)
         except BaseException:
             try:
                 tmp.unlink()
