@@ -88,6 +88,7 @@ before-all = "yum install -y --disablerepo=epel patch pkgconfig && /opt/python/c
 test-command = 'python -c "from pysdrlib.base.lib import _samples" && python {project}/tools/check_bundled.py'
 
 [tool.cibuildwheel.windows]
+repair-wheel-command = ""   # the wheel carries its DLLs already (tools/bundle.py): not delvewheel's to find
 before-all = 'python {project}\tools\bundle.py'
 test-command = 'python -c "from pysdrlib.base.lib import _samples" && python {project}\tools\check_bundled.py'
 
