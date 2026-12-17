@@ -3,17 +3,24 @@
 What changed in each release, newest first. Each release is tagged `vX.Y.Z` on GitHub, and the same version is on
 PyPI.
 
-## Unreleased
+## 0.11.1 (2026-12-17)
+
+### Highlights
+
+pysdrlib runs on Python 3.10 to 3.15 (it was 3.12 and newer), and a remote radio is freed when the program using it drops it.
 
 ### Added
 
-- Python 3.10, 3.11 and 3.15: pysdrlib runs on 3.10 to 3.15, with wheels for each. On 3.10 it installs `tomli`.
+- Python 3.10, 3.11 and 3.15, with wheels for each. On 3.10, `tomli` is installed with it, to read server config and
+  frontends files.
+- A driver skeleton from `python -m pysdrlib.scaffold` allows Python 3.10 and newer, as pysdrlib does.
 
 ### Fixed
 
-- A server's `list` shows a radio that only transmits with its transmit frequency and rate, not receive tuning it doesn't have.
 - A remote device dropped without `close` could keep its radio held on the server until the program exited, if it was
   dropped while a heartbeat was waiting for the server's answer.
+- A server's `list` shows a radio that only transmits with its transmit frequency and rate. It showed receive tuning the
+  radio doesn't have.
 
 ## 0.11.0 (2026-12-13)
 
