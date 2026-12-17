@@ -73,10 +73,7 @@ def cmd_docs(args, local) -> None:
 
 
 def cmd_version(args, local) -> None:
-    bump = [{"M": "--major", "m": "--minor", "p": "--patch"}.get(args.version)]
-    if local.DEV_VERSIONS:   # 0.8.0 -> 0.8.1.dev0 with p, and 0.8.1.dev0 -> 0.8.1 with f
-        bump = ["--tag", "final"] if args.version == "f" else [*bump, "--tag", "dev"]
-    cmd = ["bumpver", "update", "--allow-dirty", *bump]
+    cmd = ["bumpver", "update", "--allow-dirty", {"M": "--major", "m": "--minor", "p": "--patch"}[args.version]]
     if not args.run:
         cmd += ["--dry", "-n"]
     run(*cmd)
@@ -105,11 +102,7 @@ def main(argv=None) -> None:
     for short, long, text, command in local.ACTIONS:
         dest = long.lstrip("-").replace("-", "_")
         action(short, long, lambda a, _, dest=dest, command=command: py(*command, getattr(a, dest)), metavar="NAME", help=text)
-    if local.DEV_VERSIONS:
-        action("-v", "--version", cmd_version, choices=["M", "m", "p", "f"],
-               help="open the next major, minor or patch version as .dev0, or f: make the .dev version the release (dry run without -r)")
-    else:
-        action("-v", "--version", cmd_version, choices=["M", "m", "p"], help="bump the major, minor or patch version (dry run without -r)")
+    action("-v", "--version", cmd_version, choices=["M", "m", "p"], help="bump the major, minor or patch version (dry run without -r)")
     if local.COMPILE:
         action("-c", "--compile", cmd_compile, action="store_true", help="build the compiled code in place")
     action("-b", "--build", cmd_build, action="store_true", help="build the sdist and wheel")

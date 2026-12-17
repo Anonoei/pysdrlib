@@ -29,7 +29,7 @@ python tools/builder.py -s -c -t     # install with the dev extras, compile the 
 | --- | --- |
 | `-s` | Install the package and the dev extras (editable) |
 | `-n NAME` | Generate the skeleton of a new driver (`python -m pysdrlib.scaffold`) |
-| `-v M\|m\|p\|f` | Open the next major, minor or patch version as `.dev0`, or `f`: make it the release (a dry run without `-r`) |
+| `-v M\|m\|p` | Bump the major, minor or patch version (a dry run without `-r`) |
 | `-c` | Compile the extensions in place |
 | `-b` | Build the sdist and wheel into `dist/`, and check them with twine |
 | `-l` | Install in editable mode |
@@ -38,13 +38,11 @@ python tools/builder.py -s -c -t     # install with the dev extras, compile the 
 | `-u` | Upload `dist/` to TestPyPI (PyPI with `-r`) |
 
 `builder.py` is one file, the same in pysdrlib, RPPS and pyspecan, and `tests/unit/policy/test_builder.py` pins it: a change to
-it goes to all three. What is pysdrlib's own (`-n`, what `-c` runs, `.dev` versions) is in `tools/builder_local.py`.
+it goes to all three. What is pysdrlib's own (`-n`, what `-c` runs) is in `tools/builder_local.py`.
 
 Releases are published by CI from a GitHub release tagged `vX.Y.Z`, and the site by `deploy-docs.yml` on every push to
-`main`. Between releases the version is the next one's `.devN` (`0.8.1.dev0`), so a server or `discover` shows a build
-from dev for what it is: `tools/builder.py -v f -r` makes it the release (`0.8.1`), and after the release
-`-v p -r` (or `m`, `M`) opens the next (`0.8.2.dev0`). CI refuses to publish a version that doesn't match the tag.
-A release also changes the version `docker/Dockerfile` installs, by hand: the tests fail until it matches. The Tests
+`main`. The version stays at the last release until the next one: `tools/builder.py -v p -r` (or `m`, `M`) bumps it, along
+with the version `docker/Dockerfile` installs, and CI refuses to publish a version that doesn't match the tag. The Tests
 workflow builds `docker/Dockerfile.source`, and the release workflow `docker/Dockerfile` once PyPI has the release.
 
 ### Build requirements

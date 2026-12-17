@@ -3,7 +3,7 @@ copy both files to the other two. What one project needs alone goes in its tools
 import hashlib
 from pathlib import Path
 
-SHA256 = "75d06b687da04fab2d51682e6e6b00013bb2c2bff6f371a220bff255bad89473"
+SHA256 = "18b44a1b10d470dcd8474de232eae1cae3a4df299a3ccc1d5505abe815e7622b"
 
 
 def test_builder_is_the_shared_file():

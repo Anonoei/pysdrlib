@@ -11,10 +11,6 @@ COMPILE = [
     ["setup.py", "build_ext", "-i"],
 ]
 
-# -v: True keeps the version at the next release's .dev0 between releases (M/m/p open it, f makes it the release);
-# False bumps straight to the next release
-DEV_VERSIONS = True
-
 # actions of this project's own that take a name: (short flag, long flag, help, the command, which the name is added to)
 ACTIONS = [
     ("-n", "--new-device", "generate the skeleton of a new driver", ["-m", "pysdrlib.scaffold"]),
